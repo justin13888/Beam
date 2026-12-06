@@ -17,12 +17,13 @@ use kynos::http::StatusCode;
 use serde_json::Value;
 
 use super::admin_tests::{
-    TestFixture, build_client, make_test_state, make_test_state_with_users, seed_user_session,
+    TestFixture, build_client, make_test_state, make_test_state_with_users, signed_in_client,
 };
 use crate::models::{
     AdminStatus, AdminUserConnection, ContentRatingBand, CreateLibraryRequest, Library,
     LibraryConnection, UpdateAdminUserRequest, UserAccess,
 };
+use crate::routes::test_support::WithSession;
 
 // ─── Admin users & system status (issue #85) ─────────────────────────────────
 
@@ -65,25 +66,18 @@ async fn seed_session_for(fixture: &TestFixture, user_id: &str) {
 async fn the_admin_user_and_status_endpoints_are_closed_to_a_regular_user_and_leave_the_target_enabled_with_its_sessions()
  {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, false).await;
+    let client = signed_in_client(&fixture, false).await;
     let target = seed_plain_user(&fixture, "target-subj", "Target").await;
     seed_session_for(&fixture, &target.id.to_string()).await;
 
     assert_eq!(
-        client
-            .get("/v1/admin/users")
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .status(),
+        client.get("/v1/admin/users").send().await.status(),
         StatusCode::FORBIDDEN
     );
 
     assert_eq!(
         client
             .patch(&format!("/v1/admin/users/{}", target.id))
-            .cookie("beam_session", &token)
             .json(&UpdateAdminUserRequest { disabled: true })
             .send()
             .await
@@ -92,12 +86,7 @@ async fn the_admin_user_and_status_endpoints_are_closed_to_a_regular_user_and_le
     );
 
     assert_eq!(
-        client
-            .get("/v1/admin/status")
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .status(),
+        client.get("/v1/admin/status").send().await.status(),
         StatusCode::FORBIDDEN
     );
 
@@ -129,7 +118,6 @@ async fn the_admin_user_and_status_endpoints_are_closed_to_a_regular_user_and_le
 #[tokio::test]
 async fn an_admin_whose_row_is_gone_is_401_on_admin_routes() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
     let orphan = uuid::Uuid::from_u128(0xdead);
     let token = fixture
         .session_store
@@ -146,11 +134,11 @@ async fn an_admin_whose_row_is_gone_is_401_on_admin_routes() {
         )
         .await
         .expect("seed session should succeed");
+    let client = build_client(&fixture).with_session(&token);
 
     for path in ["/v1/admin/status", "/v1/admin/users", "/v1/admin/logs"] {
         client
             .get(path)
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
@@ -167,14 +155,9 @@ async fn a_user_store_failure_is_a_500_never_an_empty_user_list() {
         InMemoryUserRepository::default(),
         UserRepositoryOperation::ListPage,
     )));
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
-    let response = client
-        .get("/v1/admin/users")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/users").send().await;
     response
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
@@ -198,18 +181,13 @@ async fn listing_admin_users_without_a_session_is_401() {
 #[tokio::test]
 async fn the_admin_user_list_paginates_and_reports_the_total() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await; // user 1 (admin)
+    let client = signed_in_client(&fixture, true).await; // user 1 (admin)
     seed_plain_user(&fixture, "s2", "Alice").await;
     seed_plain_user(&fixture, "s3", "Bob").await;
     seed_plain_user(&fixture, "s4", "Carol").await;
 
     // The default page holds everyone, all enabled, exactly one admin.
-    let response = client
-        .get("/v1/admin/users")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/users").send().await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: AdminUserConnection = response.json();
     assert_eq!(body.total, 4);
@@ -221,12 +199,7 @@ async fn the_admin_user_list_paginates_and_reports_the_total() {
     // Two pages of two, the second after the first's `end_cursor`, cover all
     // four users exactly once, and `total` stays the full count on every
     // page.
-    let page1: AdminUserConnection = client
-        .get("/v1/admin/users?first=2")
-        .cookie("beam_session", &token)
-        .send()
-        .await
-        .json();
+    let page1: AdminUserConnection = client.get("/v1/admin/users?first=2").send().await.json();
     assert!(page1.page_info.has_next_page);
     assert!(!page1.page_info.has_previous_page);
     let after = page1
@@ -236,7 +209,6 @@ async fn the_admin_user_list_paginates_and_reports_the_total() {
         .expect("a full page ends somewhere");
     let page2: AdminUserConnection = client
         .get(&format!("/v1/admin/users?first=2&after={after}"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .json();
@@ -260,7 +232,6 @@ async fn the_admin_user_list_paginates_and_reports_the_total() {
     // `QueryParams` check rather than served.
     client
         .get("/v1/admin/users?first=0")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST)
@@ -280,7 +251,6 @@ async fn the_admin_user_list_paginates_and_reports_the_total() {
     for after in [logs, past_offset] {
         client
             .get(&format!("/v1/admin/users?after={after}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -291,8 +261,7 @@ async fn the_admin_user_list_paginates_and_reports_the_total() {
 #[tokio::test]
 async fn disabling_a_user_revokes_their_sessions_and_re_enabling_flips_the_flag() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let admin_token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     let target = seed_plain_user(&fixture, "target-subj", "Target").await;
     seed_session_for(&fixture, &target.id.to_string()).await;
@@ -312,7 +281,6 @@ async fn disabling_a_user_revokes_their_sessions_and_re_enabling_flips_the_flag(
     assert_eq!(
         client
             .patch(&path)
-            .cookie("beam_session", &admin_token)
             .json(&UpdateAdminUserRequest { disabled: true })
             .send()
             .await
@@ -342,7 +310,6 @@ async fn disabling_a_user_revokes_their_sessions_and_re_enabling_flips_the_flag(
     assert_eq!(
         client
             .patch(&path)
-            .cookie("beam_session", &admin_token)
             .json(&UpdateAdminUserRequest { disabled: false })
             .send()
             .await
@@ -371,8 +338,7 @@ async fn disabling_a_user_revokes_their_sessions_and_re_enabling_flips_the_flag(
 #[tokio::test]
 async fn an_admin_cannot_disable_their_own_account() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
     let admin = fixture
         .user_repo
         .find_by_oidc_identity("https://test.example", "admin-subj")
@@ -382,7 +348,6 @@ async fn an_admin_cannot_disable_their_own_account() {
 
     let response = client
         .patch(&format!("/v1/admin/users/{}", admin.id))
-        .cookie("beam_session", &token)
         .json(&UpdateAdminUserRequest { disabled: true })
         .send()
         .await;
@@ -401,13 +366,11 @@ async fn an_admin_cannot_disable_their_own_account() {
 #[tokio::test]
 async fn patching_an_unknown_user_is_404_and_an_unparseable_id_is_400() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     assert_eq!(
         client
             .patch(&format!("/v1/admin/users/{}", uuid::Uuid::new_v4()))
-            .cookie("beam_session", &token)
             .json(&UpdateAdminUserRequest { disabled: true })
             .send()
             .await
@@ -418,7 +381,6 @@ async fn patching_an_unknown_user_is_404_and_an_unparseable_id_is_400() {
     assert_eq!(
         client
             .patch("/v1/admin/users/not-a-uuid")
-            .cookie("beam_session", &token)
             .json(&UpdateAdminUserRequest { disabled: true })
             .send()
             .await
@@ -430,14 +392,12 @@ async fn patching_an_unknown_user_is_404_and_an_unparseable_id_is_400() {
 #[tokio::test]
 async fn the_status_endpoint_reports_counts_queue_state_and_recent_scans() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await; // user 1 (admin)
+    let client = signed_in_client(&fixture, true).await; // user 1 (admin)
     seed_plain_user(&fixture, "s2", "Alice").await; // user 2
 
     // One library created through the API, one file indexed into it.
     let create_response = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -504,11 +464,7 @@ async fn the_status_endpoint_reports_counts_queue_state_and_recent_scans() {
         .await
         .unwrap();
 
-    let response = client
-        .get("/v1/admin/status")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/status").send().await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: AdminStatus = response.json();
 
@@ -605,11 +561,9 @@ async fn the_status_endpoint_reports_how_each_library_is_watched() {
     use beam_index::services::watch_status::{PollReason, WatchMode};
 
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
     let library: Library = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -622,7 +576,6 @@ async fn the_status_endpoint_reports_how_each_library_is_watched() {
     let get_watcher = || async {
         client
             .get("/v1/admin/status")
-            .cookie("beam_session", &token)
             .send()
             .await
             .json::<AdminStatus>()
@@ -720,8 +673,8 @@ fn sorted(mut ids: Vec<uuid::Uuid>) -> Vec<uuid::Uuid> {
 #[tokio::test]
 async fn a_users_access_reads_back_as_it_was_set_and_is_replaced_whole() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
     let (_, admin) = seed_named_user(&fixture, "admin", true).await;
+    let client = build_client(&fixture).with_session(&admin);
     let (child, _) = seed_named_user(&fixture, "child", false).await;
     let (kids, family) = (
         seed_library(&fixture, "kids").await,
@@ -731,7 +684,6 @@ async fn a_users_access_reads_back_as_it_was_set_and_is_replaced_whole() {
 
     let unrestricted: UserAccess = client
         .get(&path)
-        .cookie("beam_session", &admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -764,7 +716,6 @@ async fn a_users_access_reads_back_as_it_was_set_and_is_replaced_whole() {
     ] {
         let mut stored: UserAccess = client
             .put(&path)
-            .cookie("beam_session", &admin)
             .json(&access)
             .send()
             .await
@@ -772,7 +723,6 @@ async fn a_users_access_reads_back_as_it_was_set_and_is_replaced_whole() {
             .json();
         let mut read: UserAccess = client
             .get(&path)
-            .cookie("beam_session", &admin)
             .send()
             .await
             .assert_status(StatusCode::OK)
@@ -791,8 +741,8 @@ async fn a_users_access_reads_back_as_it_was_set_and_is_replaced_whole() {
 #[tokio::test]
 async fn access_naming_a_missing_library_or_both_kinds_of_grant_is_422_and_changes_nothing() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
     let (_, admin) = seed_named_user(&fixture, "admin", true).await;
+    let client = build_client(&fixture).with_session(&admin);
     let (child, _) = seed_named_user(&fixture, "child", false).await;
     let kids = seed_library(&fixture, "kids").await;
     let path = format!("/v1/admin/users/{child}/access");
@@ -819,7 +769,6 @@ async fn access_naming_a_missing_library_or_both_kinds_of_grant_is_422_and_chang
     ] {
         let problem: Value = client
             .put(&path)
-            .cookie("beam_session", &admin)
             .json(&body)
             .send()
             .await
@@ -850,9 +799,10 @@ async fn access_naming_a_missing_library_or_both_kinds_of_grant_is_422_and_chang
 #[tokio::test]
 async fn access_is_an_administrators_to_read_and_set_and_names_a_user_that_exists() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
     let (_, admin) = seed_named_user(&fixture, "admin", true).await;
+    let admin = build_client(&fixture).with_session(&admin);
     let (child, child_token) = seed_named_user(&fixture, "child", false).await;
+    let viewer = build_client(&fixture).with_session(&child_token);
     let body = UserAccess {
         all_libraries: true,
         library_ids: vec![],
@@ -860,31 +810,27 @@ async fn access_is_an_administrators_to_read_and_set_and_names_a_user_that_exist
     };
 
     let own = format!("/v1/admin/users/{child}/access");
-    client
+    viewer
         .get(&own)
-        .cookie("beam_session", &child_token)
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN);
-    client
+    viewer
         .put(&own)
-        .cookie("beam_session", &child_token)
         .json(&body)
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN);
 
     let nobody = format!("/v1/admin/users/{}/access", uuid::Uuid::new_v4());
-    client
+    admin
         .get(&nobody)
-        .cookie("beam_session", &admin)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#user-not-found");
-    client
+    admin
         .put(&nobody)
-        .cookie("beam_session", &admin)
         .json(&body)
         .send()
         .await
@@ -898,19 +844,16 @@ async fn access_is_an_administrators_to_read_and_set_and_names_a_user_that_exist
 #[tokio::test]
 async fn a_restricted_viewer_reads_only_the_libraries_granted_to_them() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
     let (_, admin) = seed_named_user(&fixture, "admin", true).await;
+    let admin = build_client(&fixture).with_session(&admin);
     let (child, child_token) = seed_named_user(&fixture, "child", false).await;
+    let viewer = build_client(&fixture).with_session(&child_token);
     let (kids, grown) = (
         seed_library(&fixture, "kids").await,
         seed_library(&fixture, "grown").await,
     );
     let listed = || async {
-        let response = client
-            .get("/v1/libraries")
-            .cookie("beam_session", &child_token)
-            .send()
-            .await;
+        let response = viewer.get("/v1/libraries").send().await;
         assert_eq!(response.status(), StatusCode::OK);
         sorted(
             response
@@ -922,28 +865,14 @@ async fn a_restricted_viewer_reads_only_the_libraries_granted_to_them() {
         )
     };
     let read = |path: String| {
-        let client = &client;
-        let token = child_token.clone();
-        async move {
-            client
-                .get(&path)
-                .cookie("beam_session", &token)
-                .send()
-                .await
-                .status()
-        }
+        let viewer = &viewer;
+        async move { viewer.get(&path).send().await.status() }
     };
     let set = |access: UserAccess| {
-        let client = &client;
-        let admin = admin.clone();
+        let admin = &admin;
         async move {
             let path = format!("/v1/admin/users/{child}/access");
-            let response = client
-                .put(&path)
-                .cookie("beam_session", &admin)
-                .json(&access)
-                .send()
-                .await;
+            let response = admin.put(&path).json(&access).send().await;
             assert_eq!(response.status(), StatusCode::OK);
         }
     };
@@ -1009,7 +938,6 @@ async fn a_failed_revocation_on_disable_is_a_counted_session_store_error() {
         services.user_repo = users.clone();
         services.session_store = sessions.clone();
     });
-    let client = served_client(state);
 
     let admin = users
         .create(CreateUser {
@@ -1048,10 +976,10 @@ async fn a_failed_revocation_on_disable_is_a_counted_session_store_error() {
         )
         .await
         .unwrap();
+    let client = served_client(state).with_session(&admin_token);
 
     client
         .patch(&format!("/v1/admin/users/{}", target.id))
-        .cookie("beam_session", &admin_token)
         .json(&UpdateAdminUserRequest { disabled: true })
         .send()
         .await
