@@ -180,11 +180,26 @@ mod tests {
     }
 
     /// The round trip's upper bound is jiff's last instant, and that instant
-    /// converts exactly rather than saturating.
+    /// converts exactly rather than saturating. Saturation also yields
+    /// `Timestamp::MAX`, so equality alone cannot tell the two apart: the
+    /// wire text must read back in chrono as the same instant, and the
+    /// instant just before it must convert to something below the bound.
     #[test]
     fn jiffs_last_instant_converts_exactly() {
         let last = chrono_instant(*rfc3339_seconds().end(), LAST_NANOSECOND);
-        assert_eq!(timestamp(last), Timestamp::MAX);
+        let wire = timestamp(last);
+        assert_eq!(wire, Timestamp::MAX);
+
+        let text = serde_json::to_value(wire).expect("serializes");
+        let read_back: DateTime<Utc> = serde_json::from_value(text).expect("chrono reads it");
+        assert_eq!(read_back, last);
+
+        let previous = chrono_instant(*rfc3339_seconds().end(), LAST_NANOSECOND - 1);
+        assert_eq!(
+            timestamp(previous),
+            Timestamp::new(*rfc3339_seconds().end(), 999_999_998).expect("valid")
+        );
+        assert_ne!(timestamp(previous), Timestamp::MAX);
     }
 
     #[test]
