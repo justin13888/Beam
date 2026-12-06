@@ -2,8 +2,10 @@
 
 `beam-server` never transcodes, remuxes, or re-encodes media at request time — it serves the bytes
 of whichever file the request resolves to, and nothing else. There is no ffmpeg anywhere in the
-request path; the only ffmpeg usage in the workspace is `beam-index`'s metadata probing at index
-time, which populates `media_streams`. See [ADR-0004](decisions/ADR-0004-never-transcode.md) for
+request path. ffmpeg is confined to `beam-index` and runs only in the background, never to answer
+a request: metadata probing at index time, which populates `media_streams`; decoding one keyframe
+per tile for the scrub-preview (trickplay) sheets; and decoding the opening and ending audio of
+episodes for skip-marker detection. None of it writes a media file a client is served. See [ADR-0004](decisions/ADR-0004-never-transcode.md) for
 the rationale and accepted trade-offs. Adaptive-bitrate streaming (HLS/DASH) is not deferred, it is
 rejected — see [ADR-0014](decisions/ADR-0014-adaptive-streaming-rejected.md), which also records the
 client-side work that answers the compatibility and bandwidth problems ABR would have been reached
@@ -37,8 +39,9 @@ of one edition in one folder, listed in part order in the source's `parts`, each
 Android's ExoPlayer as consecutive `MediaItem`s, a browser by moving to the next part's stream when
 one ends. The web player does so ([#138](https://github.com/justin13888/beam/issues/138)): it moves
 to the next part's stream when one ends, reports each part's position against that part's file, and
-resumes the part the title's watch state names. The Android app still starts a multi-part source at
-its first part and stops there. Either way every request is still a direct play of one file: the server
+resumes the part the title's watch state names. The Android app does the same: its player loads
+every part as one `MediaItem` each, moves on to the next as one ends, and starts at the part the
+title's watch state names. Either way every request is still a direct play of one file: the server
 never concatenates or remuxes parts, which would be the transcoding ADR-0004 rules out. Watch
 state is kept per title ([#188](https://github.com/justin13888/beam/issues/188)) with the file last
 played, so a multi-part movie is one continue-watching row, and resuming it resumes the part that
@@ -133,20 +136,36 @@ Both endpoints authenticate via the session cookie like every other request; no 
 
 ## Range requests and caching
 
-The correctness bar is standard HTTP semantics, not media semantics:
+The correctness bar is standard HTTP semantics (RFC 9110), not media semantics. Both endpoints
+build their response with Kynos's `Served` range engine (`beam-server/src/routes/stream.rs`):
 
-- `Accept-Ranges: bytes` is always advertised.
-- Single-range `Range: bytes=start-end` (including open-ended `bytes=N-` and suffix `bytes=-N`
-  forms) returns `206 Partial Content` with `Content-Range`. A syntactically invalid or multi-range
-  header is rejected with `400`; a range past end-of-file returns `416 Range Not Satisfiable`.
-  Requests without a `Range` header get `200` with the full body.
-- `Content-Type` comes from `files.mime_type` (with a container-derived fallback);
+- `Accept-Ranges: bytes` is advertised on every `200` and `206`.
+- `Range: bytes=start-end` (including open-ended `bytes=N-` and suffix `bytes=-N` forms) returns
+  `206 Partial Content` with `Content-Range`; an end past end-of-file is clamped to it. A range
+  set of several specs is answered with its first satisfiable one, as one `206` -- never
+  `multipart/byteranges`. A `Range` header that cannot be used (malformed, an unknown unit, more
+  than eight specs) is ignored, as RFC 9110 section 14.2 requires, and the full body is sent with
+  `200`; there is no `400` for a bad `Range`. A range starting past end-of-file returns
+  `416 Range Not Satisfiable`. Requests without a `Range` header get `200` with the full body.
+- `HEAD` is served on both endpoints as its own operation and answers with the same status and
+  fields as the `GET` would -- `Content-Length`, `Content-Type`, the validators and, for a
+  download, `Content-Disposition` -- without reading a byte of the file, so a player can size the
+  stream before it starts.
+- `Content-Type` comes from `files.mime_type`, which the indexer derives from the probed container
+  when it indexes the file; a file with none is served as `application/octet-stream`.
   `Content-Length` always reflects the bytes actually being sent.
 - Responses carry `Cache-Control: private, max-age=3600` -- private because whether a file is
   served at all depends on who asks (per-user access, issue #263), so a shared cache must never
-  answer one viewer with what it stored for another -- and a size-derived `ETag` as a coarse
-  validator; a changed file is caught by the indexer's `mtime`/`hash_xxh3` change detection (see
-  `data-model.md`).
+  answer one viewer with what it stored for another -- with `Last-Modified` from the file's
+  modification time and a strong `ETag` built from that modification time and the file's length.
+  The previous size-only tag collided for any two files of the same size; a file rewritten in
+  place changes its modification time and so its tag.
+- Conditional requests are honoured against those validators. A matching `If-None-Match`, or an
+  `If-Modified-Since` the file is not newer than, is answered `304 Not Modified` with no body. An
+  `If-Range` that no longer matches the file makes the server ignore the `Range` and send the full
+  body with `200`, so a resumed download never splices bytes of a changed file. A failing
+  `If-Match` or `If-Unmodified-Since` is `412 Precondition Failed`. Separately, a changed file is
+  caught by the indexer's `mtime`/`hash_xxh3` change detection (see `data-model.md`).
 
 ## Subtitles
 

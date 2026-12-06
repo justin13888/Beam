@@ -35,7 +35,7 @@ use crate::routes::lists::{
     remove_from_watchlist,
 };
 use crate::routes::media::get_media_detail;
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state};
 use crate::services::lists::{ListDependencies, ListService};
 use crate::services::metadata::{DbMetadataService, MetadataRepositories, MetadataService};
 use crate::services::playback::{DbPlaybackService, PlaybackRepositories, PlaybackService};
@@ -69,7 +69,7 @@ fn fixture_over(lists: Arc<dyn UserListRepository>, clock: Arc<TestClock>) -> Fi
     let genres = Arc::new(InMemoryGenreRepository::default());
     let sources = Arc::new(SourceCatalog::new(crate::services::sources::SourceRepositories {movies: movies.clone(), files: files.clone(), streams: Arc::new(InMemoryMediaStreamRepository::default()), sidecars: Arc::new(
             beam_domain::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository::default(),
-        ), chapters: Arc::new(beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default()), trickplay: Arc::new(beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default()),}));
+        ), chapters: Arc::new(beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default()), trickplay: Arc::new(beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default()), markers: Arc::new(beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository::default()),}));
     let playback: Arc<dyn PlaybackService> =
         Arc::new(DbPlaybackService::new(PlaybackRepositories {
             watch_state: Arc::new(
@@ -148,10 +148,10 @@ fn client(fixture: &Fixture) -> TestClient<AppState> {
     TestClient::new(service)
 }
 
-/// A session for a new user: every entry is keyed by the user, so one token
-/// is one viewer.
-async fn session(fixture: &Fixture) -> String {
-    fixture
+/// A client signed in as a new user: every entry is keyed by the user, so one
+/// client is one viewer.
+async fn signed_in(fixture: &Fixture) -> TestClient<AppState> {
+    let token = fixture
         .state
         .services
         .session_store
@@ -167,7 +167,8 @@ async fn session(fixture: &Fixture) -> String {
             86_400,
         )
         .await
-        .expect("the in-memory session store issues a session")
+        .expect("the in-memory session store issues a session");
+    client(fixture).with_session(&token)
 }
 
 impl Fixture {
@@ -198,6 +199,7 @@ impl Fixture {
                 title: "Pilot".to_string(),
                 runtime: None,
                 air_date: None,
+                numbering: beam_domain::utils::media_path::EpisodeNumbering::Standard,
             })
             .await
             .unwrap();
@@ -205,26 +207,16 @@ impl Fixture {
     }
 }
 
-async fn put(client: &TestClient<AppState>, token: &str, path: &str) -> StatusCode {
-    client
-        .put(path)
-        .cookie("beam_session", token)
-        .send()
-        .await
-        .status()
+async fn put(client: &TestClient<AppState>, path: &str) -> StatusCode {
+    client.put(path).send().await.status()
 }
 
-async fn delete(client: &TestClient<AppState>, token: &str, path: &str) -> StatusCode {
-    client
-        .delete(path)
-        .cookie("beam_session", token)
-        .send()
-        .await
-        .status()
+async fn delete(client: &TestClient<AppState>, path: &str) -> StatusCode {
+    client.delete(path).send().await.status()
 }
 
-async fn page(client: &TestClient<AppState>, token: &str, path: &str) -> UserListConnection {
-    let response = client.get(path).cookie("beam_session", token).send().await;
+async fn page(client: &TestClient<AppState>, path: &str) -> UserListConnection {
+    let response = client.get(path).send().await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
     response.json()
 }
@@ -240,12 +232,8 @@ fn ids(connection: &UserListConnection) -> Vec<Uuid> {
         .collect()
 }
 
-async fn detail(client: &TestClient<AppState>, token: &str, id: Uuid) -> MediaMetadata {
-    let response = client
-        .get(&format!("/v1/media/{id}"))
-        .cookie("beam_session", token)
-        .send()
-        .await;
+async fn detail(client: &TestClient<AppState>, id: Uuid) -> MediaMetadata {
+    let response = client.get(&format!("/v1/media/{id}")).send().await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
     response.json()
 }
@@ -267,39 +255,35 @@ fn flags(media: &MediaMetadata) -> (Option<bool>, Option<bool>) {
 #[tokio::test]
 async fn titles_put_on_the_watchlist_list_newest_first_with_their_metadata() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let movie = fixture.movie("Arrival").await;
     let show = fixture.show("Dark").await;
 
     assert_eq!(
-        put(&client, &token, &format!("/v1/watchlist/{movie}")).await,
+        put(&client, &format!("/v1/watchlist/{movie}")).await,
         StatusCode::NO_CONTENT
     );
     fixture.clock.advance(Duration::from_secs(60));
     assert_eq!(
-        put(&client, &token, &format!("/v1/watchlist/{show}")).await,
+        put(&client, &format!("/v1/watchlist/{show}")).await,
         StatusCode::NO_CONTENT
     );
 
-    let watchlist = page(&client, &token, "/v1/watchlist").await;
+    let watchlist = page(&client, "/v1/watchlist").await;
     assert_eq!(ids(&watchlist), [show, movie], "newest addition first");
     assert_eq!(watchlist.total, 2);
     assert!(!watchlist.page_info.has_next_page);
     assert!(!watchlist.page_info.has_previous_page);
     assert_eq!(
         watchlist.items[1].added_at,
-        watchlist.items[0].added_at - chrono::Duration::seconds(60)
+        watchlist.items[0].added_at - jiff::SignedDuration::from_secs(60)
     );
     let MediaMetadata::Movie(listed) = &watchlist.items[1].media else {
         panic!("the movie is listed as a movie");
     };
     assert_eq!(listed.title.original, "Arrival");
     assert!(
-        page(&client, &token, "/v1/favourites")
-            .await
-            .items
-            .is_empty(),
+        page(&client, "/v1/favourites").await.items.is_empty(),
         "the other list is its own"
     );
 }
@@ -307,20 +291,19 @@ async fn titles_put_on_the_watchlist_list_newest_first_with_their_metadata() {
 #[tokio::test]
 async fn adding_a_title_twice_keeps_it_once_where_it_was() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let (first, second) = (fixture.movie("Arrival").await, fixture.movie("Blade").await);
 
-    put(&client, &token, &format!("/v1/favourites/{first}")).await;
+    put(&client, &format!("/v1/favourites/{first}")).await;
     fixture.clock.advance(Duration::from_secs(1));
-    put(&client, &token, &format!("/v1/favourites/{second}")).await;
+    put(&client, &format!("/v1/favourites/{second}")).await;
     fixture.clock.advance(Duration::from_secs(1));
     assert_eq!(
-        put(&client, &token, &format!("/v1/favourites/{first}")).await,
+        put(&client, &format!("/v1/favourites/{first}")).await,
         StatusCode::NO_CONTENT
     );
 
-    let favourites = page(&client, &token, "/v1/favourites").await;
+    let favourites = page(&client, "/v1/favourites").await;
     assert_eq!(ids(&favourites), [second, first]);
     assert_eq!(favourites.total, 2);
 }
@@ -328,83 +311,70 @@ async fn adding_a_title_twice_keeps_it_once_where_it_was() {
 #[tokio::test]
 async fn removing_takes_a_title_off_and_removing_it_again_is_no_change() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let movie = fixture.movie("Arrival").await;
-    put(&client, &token, &format!("/v1/watchlist/{movie}")).await;
-    put(&client, &token, &format!("/v1/favourites/{movie}")).await;
+    put(&client, &format!("/v1/watchlist/{movie}")).await;
+    put(&client, &format!("/v1/favourites/{movie}")).await;
 
     for _ in 0..2 {
         assert_eq!(
-            delete(&client, &token, &format!("/v1/watchlist/{movie}")).await,
+            delete(&client, &format!("/v1/watchlist/{movie}")).await,
             StatusCode::NO_CONTENT
         );
     }
 
-    let watchlist = page(&client, &token, "/v1/watchlist").await;
+    let watchlist = page(&client, "/v1/watchlist").await;
     assert!(watchlist.items.is_empty());
     assert_eq!(watchlist.total, 0);
     assert_eq!(
-        ids(&page(&client, &token, "/v1/favourites").await),
+        ids(&page(&client, "/v1/favourites").await),
         [movie],
         "only the list named lost it"
     );
     assert_eq!(
-        delete(&client, &token, &format!("/v1/favourites/{movie}")).await,
+        delete(&client, &format!("/v1/favourites/{movie}")).await,
         StatusCode::NO_CONTENT
     );
-    assert!(
-        page(&client, &token, "/v1/favourites")
-            .await
-            .items
-            .is_empty()
-    );
+    assert!(page(&client, "/v1/favourites").await.items.is_empty());
 }
 
 #[tokio::test]
 async fn a_titles_detail_says_which_lists_it_is_on() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let movie = fixture.movie("Arrival").await;
     let show = fixture.show("Dark").await;
 
     assert_eq!(
-        flags(&detail(&client, &token, movie).await),
+        flags(&detail(&client, movie).await),
         (Some(false), Some(false)),
         "present, and false, on a title on no list"
     );
-    put(&client, &token, &format!("/v1/watchlist/{movie}")).await;
-    put(&client, &token, &format!("/v1/favourites/{show}")).await;
+    put(&client, &format!("/v1/watchlist/{movie}")).await;
+    put(&client, &format!("/v1/favourites/{show}")).await;
 
     assert_eq!(
-        flags(&detail(&client, &token, movie).await),
+        flags(&detail(&client, movie).await),
         (Some(true), Some(false))
     );
     assert_eq!(
-        flags(&detail(&client, &token, show).await),
+        flags(&detail(&client, show).await),
         (Some(false), Some(true))
     );
 
-    let stranger = session(&fixture).await;
+    let stranger = signed_in(&fixture).await;
     assert_eq!(
-        flags(&detail(&client, &stranger, movie).await),
+        flags(&detail(&stranger, movie).await),
         (Some(false), Some(false)),
         "one viewer's lists are not another's"
     );
-    assert!(
-        page(&client, &stranger, "/v1/watchlist")
-            .await
-            .items
-            .is_empty()
-    );
+    assert!(page(&stranger, "/v1/watchlist").await.items.is_empty());
 }
 
 #[tokio::test]
 async fn a_season_or_an_episode_is_refused_as_not_a_title() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let show = fixture.show("Dark").await;
     let (season, episode) = fixture.season_and_episode(show).await;
 
@@ -415,33 +385,25 @@ async fn a_season_or_an_episode_is_refused_as_not_a_title() {
         ] {
             client
                 .put(&path)
-                .cookie("beam_session", &token)
                 .send()
                 .await
                 .assert_status(StatusCode::BAD_REQUEST)
                 .assert_problem_type("https://beam.justinchung.net/reference/errors/#not-a-title");
             client
                 .delete(&path)
-                .cookie("beam_session", &token)
                 .send()
                 .await
                 .assert_status(StatusCode::BAD_REQUEST)
                 .assert_problem_type("https://beam.justinchung.net/reference/errors/#not-a-title");
         }
     }
-    assert!(
-        page(&client, &token, "/v1/watchlist")
-            .await
-            .items
-            .is_empty()
-    );
+    assert!(page(&client, "/v1/watchlist").await.items.is_empty());
 }
 
 #[tokio::test]
 async fn an_id_naming_nothing_is_a_404_media_not_found() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let nothing = Uuid::new_v4();
 
     for request in [
@@ -449,7 +411,6 @@ async fn an_id_naming_nothing_is_a_404_media_not_found() {
         client.delete(&format!("/v1/favourites/{nothing}")),
     ] {
         request
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND)
@@ -460,12 +421,11 @@ async fn an_id_naming_nothing_is_a_404_media_not_found() {
 #[tokio::test]
 async fn following_end_cursor_visits_every_title_once_in_order() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let mut expected = Vec::new();
     for title in ["Arrival", "Blade", "Contact"] {
         let movie = fixture.movie(title).await;
-        put(&client, &token, &format!("/v1/watchlist/{movie}")).await;
+        put(&client, &format!("/v1/watchlist/{movie}")).await;
         fixture.clock.advance(Duration::from_secs(1));
         expected.push(movie);
     }
@@ -478,7 +438,7 @@ async fn following_end_cursor_visits_every_title_once_in_order() {
             Some(cursor) => format!("/v1/watchlist?first=2&after={cursor}"),
             None => "/v1/watchlist?first=2".to_string(),
         };
-        let connection = page(&client, &token, &path).await;
+        let connection = page(&client, &path).await;
         assert_eq!(connection.page_info.has_previous_page, after.is_some());
         assert_eq!(connection.total, 3);
         seen.extend(ids(&connection));
@@ -493,13 +453,12 @@ async fn following_end_cursor_visits_every_title_once_in_order() {
 #[tokio::test]
 async fn one_lists_cursor_is_refused_by_the_other() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     for title in ["Arrival", "Blade"] {
         let movie = fixture.movie(title).await;
-        put(&client, &token, &format!("/v1/watchlist/{movie}")).await;
+        put(&client, &format!("/v1/watchlist/{movie}")).await;
     }
-    let cursor = page(&client, &token, "/v1/watchlist?first=1")
+    let cursor = page(&client, "/v1/watchlist?first=1")
         .await
         .page_info
         .end_cursor
@@ -511,7 +470,6 @@ async fn one_lists_cursor_is_refused_by_the_other() {
     ] {
         client
             .get(&path)
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -575,8 +533,7 @@ impl UserListRepository for FailingLists {
 #[tokio::test]
 async fn a_list_store_failure_is_a_500_never_an_empty_list_or_a_missing_flag() {
     let fixture = fixture_over(Arc::new(FailingLists), Arc::new(TestClock::new()));
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in(&fixture).await;
     let movie = fixture.movie("Arrival").await;
 
     for request in [
@@ -586,7 +543,6 @@ async fn a_list_store_failure_is_a_500_never_an_empty_list_or_a_missing_flag() {
         client.get(&format!("/v1/media/{movie}")),
     ] {
         request
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)

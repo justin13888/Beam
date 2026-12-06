@@ -199,7 +199,9 @@ pub fn encode_otlp_json(report: &LibraryReport) -> Vec<u8> {
         total_size,
     } = report;
 
-    let midnight = Utc.from_utc_datetime(&generated_on.and_time(NaiveTime::MIN));
+    let midnight = Utc.from_utc_datetime(
+        &crate::models::time::naive_date(*generated_on).and_time(NaiveTime::MIN),
+    );
     let time_unix_nano = midnight
         .timestamp_nanos_opt()
         .unwrap_or_default()

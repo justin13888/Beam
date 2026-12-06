@@ -1,4 +1,4 @@
-use kynos::Schema;
+use kynos::{ParamValue, Schema};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -74,8 +74,10 @@ pub struct MediaSource {
     #[serde(default)]
     pub chapters: Vec<Chapter>,
     /// The spans of the file a client offers to skip -- its intro, its
-    /// credits, a recap, a preview -- read from the chapters titled for
-    /// them, in the order they start; empty when no chapter is.
+    /// credits, a recap, a preview -- in the order they start: for each
+    /// kind, the one an administrator set or Beam detected in the audio a
+    /// season's episodes share (issue #332), else the one a chapter titled
+    /// for it names; empty when there is none.
     #[serde(default)]
     pub markers: Vec<PlaybackMarker>,
     /// The file's scrub-preview sheets; absent until Beam has made them for
@@ -266,7 +268,7 @@ pub struct Chapter {
 }
 
 /// What a [`PlaybackMarker`] marks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema, ParamValue)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaybackMarkerKind {
     /// A recap of earlier episodes (`Previously on...`).
@@ -279,8 +281,9 @@ pub enum PlaybackMarkerKind {
     Preview,
 }
 
-/// A span of a file a client offers to skip (issue #265), read from the
-/// file's chapter titled for it (`Previously On`, `Opening`, `Intro`,
+/// A span of a file a client offers to skip (issue #265): the one an
+/// administrator set, or Beam detected (issue #332), else the one read from
+/// the file's chapter titled for it (`Previously On`, `Opening`, `Intro`,
 /// `Ending`, `End Credits`, `Next Episode`). At most one of each kind per
 /// file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema)]
@@ -289,6 +292,54 @@ pub struct PlaybackMarker {
     /// Where the span starts, in milliseconds from the file's start.
     pub start_ms: u64,
     /// Where it ends; always after `start_ms`.
+    pub end_ms: u64,
+}
+
+impl PlaybackMarkerKind {
+    /// Every kind, in the order a file usually plays them.
+    pub const ALL: [Self; 4] = [Self::Recap, Self::Intro, Self::Credits, Self::Preview];
+}
+
+/// Where one of a file's markers comes from (issue #332).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackMarkerOrigin {
+    /// A chapter of the file titled for it.
+    Chapter,
+    /// Beam found it in the audio the file shares with other episodes of
+    /// its season.
+    Detected,
+    /// An administrator set it.
+    Admin,
+}
+
+/// One of a file's markers, as an administrator manages it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema)]
+pub struct FileMarker {
+    pub kind: PlaybackMarkerKind,
+    /// Where the span starts, in milliseconds from the file's start.
+    pub start_ms: u64,
+    /// Where it ends; always after `start_ms`.
+    pub end_ms: u64,
+    /// Where it comes from: a set or detected marker overrides the
+    /// chapter-named one of its kind.
+    pub origin: PlaybackMarkerOrigin,
+}
+
+/// A file's markers, as every `/v1/admin/files/{file_id}/markers` operation
+/// answers: at most one of each kind, in the order they start -- the
+/// `markers` its sources carry, with where each comes from.
+#[derive(Clone, Debug, Serialize, serde::Deserialize, Schema)]
+pub struct FileMarkerList {
+    pub file_id: Uuid,
+    pub items: Vec<FileMarker>,
+}
+
+/// The span to mark, in milliseconds from the file's start.
+#[derive(Clone, Debug, Serialize, serde::Deserialize, Schema)]
+pub struct SetFileMarkerRequest {
+    pub start_ms: u64,
+    /// After `start_ms`, and no later than the file's end.
     pub end_ms: u64,
 }
 
@@ -321,4 +372,26 @@ pub struct Trickplay {
     pub tile_count: u32,
     /// Where to fetch each sheet, in order (`image/jpeg`).
     pub sheet_urls: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlaybackMarkerKind;
+    use crate::models::param_value_contract::{assert_param_value_round_trips, schema_values};
+
+    #[test]
+    fn every_marker_kind_the_schema_lists_round_trips_as_a_path_segment() {
+        assert_param_value_round_trips::<PlaybackMarkerKind>();
+    }
+
+    /// `ALL` is every kind the schema lists, so a kind added to the type is
+    /// one the marker code iterates over too.
+    #[test]
+    fn all_holds_every_described_kind() {
+        let all: Vec<String> = PlaybackMarkerKind::ALL
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(all, schema_values::<PlaybackMarkerKind>());
+    }
 }

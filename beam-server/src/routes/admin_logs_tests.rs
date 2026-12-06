@@ -8,16 +8,31 @@
 use std::sync::Arc;
 
 use beam_domain::models::enrichment::EnrichmentTargetId;
-use beam_domain::repositories::EnrichmentStateRepository;
-use beam_index::services::notification::{AdminEvent, EventCategory, NotificationService};
+use beam_domain::models::{AdminLog, AdminLogCategory, CreateAdminLog};
+use beam_domain::repositories::{AdminLogRepository, EnrichmentStateRepository};
+use beam_index::services::notification::{
+    AdminEvent, EventCategory, LibraryChangeCursor, LibraryChanges, NewAdminEvent,
+    NotificationService,
+};
 use kynos::http::StatusCode;
 use serde_json::Value;
 use tokio::sync::broadcast;
 
+use kynos::test::TestClient;
+
 use super::admin_tests::{
-    build_client, make_test_state, make_test_state_with_notification, seed_user_session,
+    TestFixture, build_client, make_test_state, make_test_state_with_notification,
+    seed_user_session,
 };
 use crate::models::AdminLogConnection;
+use crate::routes::test_support::{WithSession, outage};
+use crate::state::AppState;
+
+/// [`build_client`], signed in as a seeded user who is an administrator or
+/// not.
+async fn signed_in(fixture: &TestFixture, is_admin: bool) -> TestClient<AppState> {
+    build_client(fixture).with_session(&seed_user_session(fixture, is_admin).await)
+}
 
 /// A notification service whose live feed is finite.
 ///
@@ -35,22 +50,41 @@ use crate::models::AdminLogConnection;
 /// handler encoded onto the wire.
 #[derive(Debug)]
 struct FiniteEventFeed {
-    events: Vec<AdminEvent>,
+    events: Vec<NewAdminEvent>,
+}
+
+/// `events` as published, each stamped with its position as its id.
+fn stamped(events: &[NewAdminEvent]) -> Vec<AdminEvent> {
+    events
+        .iter()
+        .zip(1u128..)
+        .map(|(event, n)| {
+            event
+                .clone()
+                .stamp(uuid::Uuid::from_u128(n), chrono::DateTime::UNIX_EPOCH)
+        })
+        .collect()
 }
 
 impl NotificationService for FiniteEventFeed {
-    fn publish(&self, _event: AdminEvent) {}
+    fn publish(&self, _event: NewAdminEvent) {}
 
     fn subscribe(&self) -> broadcast::Receiver<AdminEvent> {
         let (sender, receiver) = broadcast::channel(self.events.len().max(1));
-        for event in &self.events {
-            let _ = sender.send(event.clone());
+        for event in stamped(&self.events) {
+            let _ = sender.send(event);
         }
         receiver
     }
 
     fn recent_events(&self, limit: usize) -> Vec<AdminEvent> {
-        self.events.iter().take(limit).cloned().collect()
+        stamped(&self.events).into_iter().take(limit).collect()
+    }
+
+    fn library_changed(&self, _library_id: uuid::Uuid) {}
+
+    fn library_changes(&self, _since: Option<LibraryChangeCursor>) -> LibraryChanges {
+        unreachable!("the admin event routes never read the library change feed")
     }
 }
 
@@ -59,14 +93,9 @@ impl NotificationService for FiniteEventFeed {
 #[tokio::test]
 async fn reading_admin_logs_as_a_regular_user_is_403() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, false).await;
+    let client = signed_in(&fixture, false).await;
 
-    let response = client
-        .get("/v1/admin/logs")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/logs").send().await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
@@ -78,23 +107,18 @@ async fn an_admin_reads_the_seeded_log_entries() {
         .state
         .services
         .admin_log
-        .log(
-            beam_domain::models::AdminLogLevel::Info,
-            beam_domain::models::AdminLogCategory::System,
-            "server started".to_string(),
-            None,
-        )
+        .create(beam_domain::models::CreateAdminLog {
+            level: beam_domain::models::AdminLogLevel::Info,
+            category: beam_domain::models::AdminLogCategory::System,
+            message: "server started".to_string(),
+            details: None,
+        })
         .await
         .unwrap();
 
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
 
-    let response = client
-        .get("/v1/admin/logs")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/logs").send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let logs: AdminLogConnection = response.json();
@@ -114,24 +138,18 @@ async fn the_admin_log_pages_by_cursor() {
             .state
             .services
             .admin_log
-            .log(
-                beam_domain::models::AdminLogLevel::Info,
-                beam_domain::models::AdminLogCategory::System,
-                message.to_string(),
-                None,
-            )
+            .create(beam_domain::models::CreateAdminLog {
+                level: beam_domain::models::AdminLogLevel::Info,
+                category: beam_domain::models::AdminLogCategory::System,
+                message: message.to_string(),
+                details: None,
+            })
             .await
             .unwrap();
     }
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
 
-    let page1: AdminLogConnection = client
-        .get("/v1/admin/logs?first=2")
-        .cookie("beam_session", &token)
-        .send()
-        .await
-        .json();
+    let page1: AdminLogConnection = client.get("/v1/admin/logs?first=2").send().await.json();
     assert_eq!(page1.items.len(), 2);
     assert_eq!(page1.total, 3);
     assert!(page1.page_info.has_next_page);
@@ -144,7 +162,6 @@ async fn the_admin_log_pages_by_cursor() {
         .expect("a full page ends somewhere");
     let page2: AdminLogConnection = client
         .get(&format!("/v1/admin/logs?first=2&after={after}"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .json();
@@ -173,8 +190,7 @@ async fn the_admin_log_pages_by_cursor() {
 #[tokio::test]
 async fn the_admin_log_refuses_a_cursor_it_did_not_issue() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
     let users = crate::services::cursor::offset::encode(
         crate::services::cursor::offset::OffsetList::AdminUsers,
         0,
@@ -183,11 +199,66 @@ async fn the_admin_log_refuses_a_cursor_it_did_not_issue() {
     for after in [users.as_str(), "not-a-cursor"] {
         client
             .get(&format!("/v1/admin/logs?after={after}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
             .assert_problem_type("https://beam.justinchung.net/reference/errors/#invalid-cursor");
+    }
+}
+
+/// An admin log store that fails every call.
+#[derive(Debug)]
+pub(super) struct UnavailableAdminLog;
+
+#[async_trait::async_trait]
+impl AdminLogRepository for UnavailableAdminLog {
+    async fn create(&self, _entry: CreateAdminLog) -> Result<AdminLog, sea_orm::DbErr> {
+        Err(outage())
+    }
+
+    async fn list(&self, _limit: u64, _offset: u64) -> Result<Vec<AdminLog>, sea_orm::DbErr> {
+        Err(outage())
+    }
+
+    async fn list_by_category(
+        &self,
+        _category: AdminLogCategory,
+        _limit: u64,
+        _offset: u64,
+    ) -> Result<Vec<AdminLog>, sea_orm::DbErr> {
+        Err(outage())
+    }
+
+    async fn count(&self) -> Result<u64, sea_orm::DbErr> {
+        Err(outage())
+    }
+}
+
+/// NFR-205: an admin log store that cannot be read is a 500 on both routes
+/// that read it, never an empty log or an empty scan history, and the
+/// store's message stays off the wire.
+#[tokio::test]
+async fn an_admin_log_store_failure_is_a_500_on_the_log_and_the_status() {
+    let mut fixture = make_test_state();
+    let mut services = fixture.state.services.clone();
+    services.admin_log = Arc::new(UnavailableAdminLog);
+    fixture.state = crate::state::AppState::new(
+        fixture.state.config.clone(),
+        services,
+        fixture.state.probe.clone(),
+        None,
+    );
+    let client = signed_in(&fixture, true).await;
+
+    for path in ["/v1/admin/logs", "/v1/admin/status"] {
+        let response = client.get(path).send().await;
+        response
+            .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+            .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
+        assert!(
+            !response.text().contains("store unavailable"),
+            "{path}: the store's message never reaches the wire"
+        );
     }
 }
 
@@ -199,7 +270,7 @@ async fn the_admin_log_refuses_a_cursor_it_did_not_issue() {
 async fn the_admin_event_snapshot_returns_the_newest_events_within_the_limit() {
     let fixture = make_test_state();
     for message in ["oldest", "middle", "newest"] {
-        fixture.notification.publish(AdminEvent::info(
+        fixture.notification.publish(NewAdminEvent::info(
             EventCategory::LibraryScan,
             message,
             None,
@@ -207,14 +278,9 @@ async fn the_admin_event_snapshot_returns_the_newest_events_within_the_limit() {
         ));
     }
 
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
 
-    let response = client
-        .get("/v1/admin/events?first=2")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/events?first=2").send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json();
@@ -238,26 +304,21 @@ async fn the_admin_event_snapshot_returns_the_newest_events_within_the_limit() {
 #[tokio::test]
 async fn the_admin_event_snapshot_is_admin_only() {
     let fixture = make_test_state();
-    fixture.notification.publish(AdminEvent::info(
+    fixture.notification.publish(NewAdminEvent::info(
         EventCategory::LibraryScan,
         "scan of a private library",
         None,
         Some("Private".to_string()),
     ));
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, false).await;
+    let client = signed_in(&fixture, false).await;
 
-    let refused = client
-        .get("/v1/admin/events")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let refused = client.get("/v1/admin/events").send().await;
     refused
         .assert_status(StatusCode::FORBIDDEN)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#admin-required");
     assert!(!refused.text().contains("Private"));
 
-    let anonymous = client.get("/v1/admin/events").send().await;
+    let anonymous = build_client(&fixture).get("/v1/admin/events").send().await;
     anonymous.assert_status(StatusCode::UNAUTHORIZED);
     assert!(!anonymous.text().contains("Private"));
 }
@@ -265,23 +326,21 @@ async fn the_admin_event_snapshot_is_admin_only() {
 #[tokio::test]
 async fn the_admin_event_stream_is_admin_only() {
     let fixture = make_test_state_with_notification(Arc::new(FiniteEventFeed { events: vec![] }));
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, false).await;
+    let client = signed_in(&fixture, false).await;
 
     // Authentication resolves before the stream is committed, so this is a
     // normal response rather than an error arriving after a 200 is on the wire.
     assert_eq!(
-        client
-            .get("/v1/admin/events/stream")
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .status(),
+        client.get("/v1/admin/events/stream").send().await.status(),
         StatusCode::FORBIDDEN
     );
 
     assert_eq!(
-        client.get("/v1/admin/events/stream").send().await.status(),
+        build_client(&fixture)
+            .get("/v1/admin/events/stream")
+            .send()
+            .await
+            .status(),
         StatusCode::UNAUTHORIZED
     );
 }
@@ -292,14 +351,14 @@ async fn the_admin_event_stream_is_admin_only() {
 async fn the_admin_event_stream_encodes_each_event_as_json() {
     let fixture = make_test_state_with_notification(Arc::new(FiniteEventFeed {
         events: vec![
-            AdminEvent::info(
+            NewAdminEvent::info(
                 EventCategory::LibraryScan,
                 "scan started",
                 Some(uuid::Uuid::from_u128(1)),
                 Some("Movies".to_string()),
             ),
-            AdminEvent::warning(EventCategory::System, "disk nearly full", None, None),
-            AdminEvent::info(
+            NewAdminEvent::warning(EventCategory::System, "disk nearly full", None, None),
+            NewAdminEvent::info(
                 EventCategory::ScanProgress,
                 "Scanning 'Movies': 3 of 8 files",
                 Some(uuid::Uuid::from_u128(1)),
@@ -315,7 +374,7 @@ async fn the_admin_event_stream_encodes_each_event_as_json() {
                     ..Default::default()
                 },
             }),
-            AdminEvent::warning(
+            NewAdminEvent::warning(
                 EventCategory::Enrichment,
                 "No enrichment match for \"Heat\"",
                 None,
@@ -330,14 +389,9 @@ async fn the_admin_event_stream_encodes_each_event_as_json() {
             }),
         ],
     }));
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
 
-    let response = client
-        .get("/v1/admin/events/stream")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/events/stream").send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -404,22 +458,28 @@ async fn the_admin_event_stream_encodes_each_event_as_json() {
 /// event the buffer kept, and the one after that `Closed`.
 #[derive(Debug)]
 struct LaggingEventFeed {
-    events: Vec<AdminEvent>,
+    events: Vec<NewAdminEvent>,
 }
 
 impl NotificationService for LaggingEventFeed {
-    fn publish(&self, _event: AdminEvent) {}
+    fn publish(&self, _event: NewAdminEvent) {}
 
     fn subscribe(&self) -> broadcast::Receiver<AdminEvent> {
         let (sender, receiver) = broadcast::channel(1);
-        for event in &self.events {
-            let _ = sender.send(event.clone());
+        for event in stamped(&self.events) {
+            let _ = sender.send(event);
         }
         receiver
     }
 
     fn recent_events(&self, _limit: usize) -> Vec<AdminEvent> {
         Vec::new()
+    }
+
+    fn library_changed(&self, _library_id: uuid::Uuid) {}
+
+    fn library_changes(&self, _since: Option<LibraryChangeCursor>) -> LibraryChanges {
+        unreachable!("the admin event routes never read the library change feed")
     }
 }
 
@@ -430,17 +490,12 @@ async fn a_lagging_event_stream_skips_and_keeps_delivering() {
     let fixture = make_test_state_with_notification(Arc::new(LaggingEventFeed {
         events: ["missed", "also missed", "delivered"]
             .into_iter()
-            .map(|message| AdminEvent::info(EventCategory::System, message, None, None))
+            .map(|message| NewAdminEvent::info(EventCategory::System, message, None, None))
             .collect(),
     }));
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
 
-    let response = client
-        .get("/v1/admin/events/stream")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/admin/events/stream").send().await;
 
     response.assert_status(StatusCode::OK);
     let messages: Vec<String> = response
@@ -465,8 +520,7 @@ async fn refreshing_media_metadata_as_a_regular_user_is_403_and_queues_nothing()
     use beam_domain::repositories::MovieRepository;
 
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, false).await;
+    let client = signed_in(&fixture, false).await;
     // A real title, enriched, so a refresh that got through would be visible
     // as the row going back to pending.
     let movie = fixture
@@ -494,7 +548,6 @@ async fn refreshing_media_metadata_as_a_regular_user_is_403_and_queues_nothing()
 
     client
         .post(&format!("/v1/admin/media/{}/refresh", movie.id))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN)
@@ -517,8 +570,7 @@ async fn refreshing_media_metadata_as_an_admin_queues_the_title_and_is_204() {
     use beam_domain::repositories::MovieRepository;
 
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
     let movie = fixture
         .movie_repo
         .find_or_create_by_identity(CreateMovie::new("Heat".to_string(), Some(1995), None))
@@ -544,7 +596,6 @@ async fn refreshing_media_metadata_as_an_admin_queues_the_title_and_is_204() {
 
     let response = client
         .post(&format!("/v1/admin/media/{}/refresh", movie.id))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -567,12 +618,10 @@ async fn refreshing_media_metadata_as_an_admin_queues_the_title_and_is_204() {
 #[tokio::test]
 async fn refreshing_an_unknown_media_id_is_404() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
 
     client
         .post("/v1/admin/media/0199a1f0-0000-7000-8000-000000000001/refresh")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
@@ -588,12 +637,10 @@ async fn refreshing_an_unknown_media_id_is_404() {
 #[tokio::test]
 async fn refreshing_a_malformed_media_id_is_400() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in(&fixture, true).await;
 
     client
         .post("/v1/admin/media/not-a-uuid/refresh")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);

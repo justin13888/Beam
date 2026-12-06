@@ -77,6 +77,10 @@ ktlint = "1.8.0"
 # on amd64 and arm64, so neither needs an `os` filter.
 "aqua:helm/helm" = "4.3.0"
 "aqua:yannh/kubeconform" = "0.8.0"
+# promtool, for `check:chart-rules`: the chart's PrometheusRule is checked by
+# the same parser Prometheus loads it with. The release archive ships it
+# beside the prometheus binary.
+"aqua:prometheus/prometheus" = "3.16.0"
 
 [env]
 # Wrap the git hooks in `mise x` so contributors who have not activated mise in
@@ -1045,6 +1049,12 @@ else
     cache_next=
     set -- build
 fi
+# The commit beam_build_info reports. Outside a git checkout the Containerfile's
+# `unknown` default stands. The build layer this busts reruns on every commit
+# regardless, since `COPY . .` precedes it.
+if commit=$(git rev-parse HEAD 2>/dev/null); then
+    set -- "$@" --build-arg "BEAM_GIT_COMMIT=$commit"
+fi
 echo "ts:e2e: $engine $* --file beam-server/Containerfile --tag $image ."
 "$engine" "$@" --file beam-server/Containerfile --tag "$image" .
 if [ -n "$cache_next" ]; then
@@ -1664,6 +1674,71 @@ fi
 exit "$status"
 '''
 
+[tasks."check:build-commit"]
+description = "Assert every server image build passes the commit beam_build_info reports"
+# beam_build_info{commit} is compiled in from an environment variable that
+# beam-server/src/metrics.rs reads with `option_env!`. Nothing fails when an
+# image build stops passing it: the server still builds and reports
+# `unknown`, which is how every image shipped before #485. Proving it with a
+# real image build needs a container runtime and the FFmpeg stage, which
+# `ci` excludes by definition, so this guards the wiring instead: the name is
+# read from the server's own reader, and every place that builds the image has
+# to pass that name.
+#
+#   * beam-server/Containerfile: the stage that runs `cargo build` for
+#     beam-server declares it as an ARG and exports it as ENV before that RUN,
+#     and after `cargo chef cook`, so a new commit never invalidates the
+#     cached dependency layers.
+#   * release.yml: the build-push step passes it, scoped to beam-server (the
+#     matrix builds other images from the same step).
+#   * ts:e2e: its image build passes it.
+run = '''
+set -eu
+status=0
+
+name=$(sed -n 's/^const BUILD_COMMIT: .*option_env!("\([A-Z0-9_]*\)").*/\1/p' beam-server/src/metrics.rs)
+if [ -z "$name" ]; then
+    echo "beam-server/src/metrics.rs: no BUILD_COMMIT read through option_env! found" >&2
+    exit 1
+fi
+
+# Per stage: reset at every FROM, and judge the order at the beam-server build.
+if ! awk -v name="$name" '
+    /^FROM / { cook = 0; arg = 0; env = 0 }
+    /^RUN cargo chef cook/ { cook = NR }
+    $1 == "ARG" && ($2 == name || index($2, name "=") == 1) { arg = NR }
+    $1 == "ENV" && $2 == name "=${" name "}" { env = NR }
+    /^RUN cargo build .*--package beam-server/ {
+        found = 1
+        ok = cook > 0 && arg > cook && env > arg
+    }
+    END { exit (found && ok) ? 0 : 1 }
+' beam-server/Containerfile; then
+    echo "beam-server/Containerfile: the beam-server build stage must declare ARG $name and ENV $name=\${$name} after \`cargo chef cook\` and before \`cargo build\`" >&2
+    status=1
+fi
+
+if ! grep -qE "^[[:space:]]*build-args:.*matrix\.image == 'beam-server'.*$name=" .github/workflows/release.yml; then
+    echo ".github/workflows/release.yml: the image build passes no $name build-arg scoped to beam-server" >&2
+    status=1
+fi
+
+e2e=$(awk '
+    $0 == "[tasks.\"ts:e2e\"]" { inside = 1; next }
+    inside && /^\[tasks\./ { exit }
+    inside { print }
+' mise.toml)
+if ! printf '%s\n' "$e2e" | grep -qF -- "--build-arg \"$name="; then
+    echo "mise.toml: ts:e2e builds the server image without --build-arg $name" >&2
+    status=1
+fi
+
+if [ "$status" -eq 0 ]; then
+    echo "every server image build passes $name"
+fi
+exit "$status"
+'''
+
 [tasks."check:ffmpeg-build"]
 description = "Build the ffmpeg-builder stage of beam-server/Containerfile (needs a container runtime)"
 # `check:ffmpeg-version` only proves the pins agree on a version string. It
@@ -1883,11 +1958,11 @@ git clone -q "$tmp/src" "$tmp/clone"
 '''
 
 [tasks."check:compose-invariants"]
-description = "Assert the compose topology keeps the dev IdP opt-in, declares its networks, lets dev admin work, forwards what dev:up sets and .env.example names, and mounts libraries read-only"
-# Seven properties the dev stack depends on, none of which any other gate sees.
+description = "Assert the compose topology keeps the dev IdP opt-in, declares its networks, lets dev admin work, forwards what dev:up sets and .env.example names, mounts libraries read-only, proxies only the server's /v1, and publishes the server, web and Postgres ports on loopback only"
+# Nine properties the stack depends on, none of which any other gate sees.
 # `dev:verify-oidc` asserts the first two, but it needs a container runtime and
 # so sits outside `ci` (NFR-201) -- which means nothing runs them automatically.
-# These seven are pure configuration, hermetic, and belong here:
+# These nine are pure configuration, hermetic, and belong here:
 #
 #   1. `dex` stays behind the `dev-idp` profile, so a bare `compose up` is the
 #      production shape and starts no IdP (FR-110, NFR-406).
@@ -1924,6 +1999,27 @@ description = "Assert the compose topology keeps the dev IdP opt-in, declares it
 #      an operator to, and a name set in `.env` that no service lists is
 #      dropped as silently as the one property 6 guards (#221). A name counts
 #      whether it is set or commented out, since an operator uncomments it.
+#   8. Every Traefik router rule on a `server` service is restricted to the
+#      versioned API: it conjoins ``PathPrefix(`/v1`)`` and has no `||` or `!`
+#      that could widen it again, and at least one such router exists. The
+#      server's other routes -- the unauthenticated `/metrics` and `/openapi`
+#      -- stay off the public entrypoint, as the Helm ingress keeps them
+#      (check:chart-invariants property 6) and the operations docs promise.
+#   9. Every port a `server`, `web` or `postgres` service publishes binds
+#      127.0.0.1, and each of the three is declared somewhere. A published
+#      port with no address listens on every interface: for `server` that
+#      hands the whole server -- `/metrics` included -- to the network and
+#      bypasses property 8; for `web` it is a plain-HTTP path around Traefik's
+#      TLS router; for `postgres` it hands the database, with the default
+#      POSTGRES_PASSWORD, to anything that can reach the host (#495). Traefik's
+#      own 80/443 are the stack's one intended public entrypoint, and `dex`'s
+#      5556 is part of its issuer string, so neither is under this property.
+#
+# Properties 8 and 9 are predicates, and each is run first over fixed
+# fixtures: the shapes it must refuse (the unrestricted rule and the
+# all-interfaces ports these properties were written against) and ones it must
+# accept. A predicate weakened until it accepts everything fails there, even
+# while the tracked files still satisfy it.
 #
 # The files are the ones compose.yaml `include`s, read from there rather than
 # restated, so a compose file is under these checks from the moment it is
@@ -2046,6 +2142,60 @@ for (const [f, doc] of docs)
     }
 check(libraryMounts > 0, "some compose service mounts the media library (HOST_VIDEO_DIR/BEAM_VIDEO_DIR)");
 
+// Properties 8 and 9. Labels are a map or a list of NAME=value; a port is a
+// short-form string (`[ip:]host:container`) or a long-form map with host_ip.
+const apiOnlyRule = (rule) =>
+  !/\|\||!/.test(rule) &&
+  rule.split("&&").some((term) => /^\s*PathPrefix\(`\/v1\/?`\)\s*$/.test(term));
+const loopbackPort = (port) =>
+  typeof port === "string" ? port.startsWith("127.0.0.1:") : port?.host_ip === "127.0.0.1";
+for (const [rule, want] of [
+  ["Host(`server.beam.localhost`)", false],
+  ["Host(`server.beam.localhost`) || PathPrefix(`/v1`)", false],
+  ["Host(`server.beam.localhost`) && !PathPrefix(`/v1`)", false],
+  ["Host(`server.beam.localhost`) && PathPrefix(`/`)", false],
+  ["Host(`server.beam.localhost`) && PathPrefix(`/v1`)", true],
+])
+  check(apiOnlyRule(rule) === want, `fixture: the /v1 router predicate ${want ? "accepts" : "refuses"} ${rule}`);
+for (const [port, want] of [
+  ["${BEAM_SERVER_HOST_PORT:-8000}:8000", false],
+  ["${WEB_HOST_PORT:-8080}:80", false],
+  ["${POSTGRES_HOST_PORT:-5432}:5432", false],
+  ["0.0.0.0:8000:8000", false],
+  ["8000", false],
+  [{ target: 8000, published: 8000 }, false],
+  [{ target: 5432, published: 5432, host_ip: "0.0.0.0" }, false],
+  ["127.0.0.1:${BEAM_SERVER_HOST_PORT:-8000}:8000", true],
+  ["127.0.0.1:${WEB_HOST_PORT:-8080}:80", true],
+  ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432", true],
+  [{ target: 8000, published: 8000, host_ip: "127.0.0.1" }, true],
+])
+  check(loopbackPort(port) === want, `fixture: the loopback predicate ${want ? "accepts" : "refuses"} ${JSON.stringify(port)}`);
+
+let serverRouters = 0;
+for (const [f, doc] of docs) {
+  const svc = doc.services?.server;
+  if (svc === undefined) continue;
+  const labels = Array.isArray(svc?.labels)
+    ? Object.fromEntries(svc.labels.map((l) => { const i = String(l).indexOf("="); return [String(l).slice(0, i), String(l).slice(i + 1)]; }))
+    : svc?.labels ?? {};
+  for (const [key, rule] of Object.entries(labels)) {
+    if (!/^traefik\.http\.routers\.[^.]+\.rule$/.test(key)) continue;
+    serverRouters += 1;
+    check(apiOnlyRule(String(rule)), `${f}: server router ${key} is restricted to PathPrefix(\`/v1\`) (${rule})`);
+  }
+}
+check(serverRouters > 0, "some compose file routes the server through Traefik");
+
+// Property 9.
+for (const name of ["server", "web", "postgres"]) {
+  const declaring = [...docs].filter(([, doc]) => doc.services?.[name] !== undefined);
+  check(declaring.length > 0, `some compose file declares a ${name} service`);
+  for (const [f, doc] of declaring)
+    for (const port of doc.services[name]?.ports ?? [])
+      check(loopbackPort(port), `${f}: ${name} publishes ${JSON.stringify(port)} on 127.0.0.1 only`);
+}
+
 process.exit(status);
 '
 '''
@@ -2078,22 +2228,79 @@ description = "Render the Helm chart for every CI scenario and validate the mani
 # complaint.
 #
 # kubeconform fetches each schema once from its default registry and caches it
-# under the XDG cache, so only a cold cache needs the network.
+# under the XDG cache, so only a cold cache needs the network. The Prometheus
+# Operator's ServiceMonitor and PrometheusRule are not Kubernetes kinds, so
+# their schemas come from the datree CRDs catalog, which publishes one per
+# CRD version; a kind found in neither fails, rather than passing unchecked.
 run = '''
 set -eu
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/beam/kubeconform"
 mkdir -p "$cache"
+# raw: mise renders this script through Tera, which would read kubeconform's
+# Go-template placeholders as its own.
+crds='{% raw %}https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json{% endraw %}'
 for kube in 1.29.0 1.37.0; do
   for values in charts/beam/ci/*-values.yaml; do
     echo "== $values against Kubernetes $kube"
     helm template beam charts/beam -f "$values" --kube-version "$kube" \
-      | kubeconform -strict -summary -kubernetes-version "$kube" -cache "$cache"
+      | kubeconform -strict -summary -kubernetes-version "$kube" -cache "$cache" \
+          -schema-location default -schema-location "$crds"
   done
 done
 '''
 
+[tasks."check:chart-rules"]
+description = "Check the chart's rendered PrometheusRule with promtool, for every CI scenario that renders one"
+# promtool reads a Prometheus rule file, which is the PrometheusRule's `spec`
+# alone. Each scenario's rule is rendered, unwrapped and checked: the PromQL
+# parses, every alert's annotation template parses, and no group or alert
+# name repeats. At least one scenario must render a rule, or the check would
+# pass by checking nothing. Then promtool's rule unit tests in
+# charts/beam/ci/prometheusrule-test.yaml run against full-values.yaml's rule. Which metrics the rules name is held by a test in
+# beam-server/src/metrics_tests.rs instead, against the server's own
+# descriptions.
+#
+# Run through check:chart-invariants' depends, so ci, CI's helm-chart job and
+# the pre-push hook all reach it without a list of their own to keep.
+run = '''
+set -eu
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+checked=0
+for values in charts/beam/ci/*-values.yaml; do
+  name="$(basename "$values" .yaml)"
+  helm template beam charts/beam -f "$values" --show-only templates/prometheusrule.yaml \
+    > "$out/$name.yaml" 2> /dev/null || continue
+  bun -e '
+    const [from, to] = process.argv.slice(1);
+    const docs = [Bun.YAML.parse(await Bun.file(from).text())].flat().filter(Boolean);
+    const rules = docs.filter((d) => d.kind === "PrometheusRule");
+    if (rules.length !== 1) throw new Error(`${from}: expected one PrometheusRule, found ${rules.length}`);
+    await Bun.write(to, JSON.stringify(rules[0].spec));
+  ' "$out/$name.yaml" "$out/$name.rules.json"
+  echo "== promtool check rules ($values)"
+  promtool check rules "$out/$name.rules.json"
+  checked=$((checked + 1))
+done
+if [ "$checked" -eq 0 ]; then
+  echo "FAIL  no scenario in charts/beam/ci renders the PrometheusRule"
+  exit 1
+fi
+# Firing behaviour: the unit tests beside the scenarios feed each alert series
+# and state when it fires and when it stays silent, against the rule
+# full-values.yaml renders.
+if [ ! -f "$out/full-values.rules.json" ]; then
+  echo "FAIL  charts/beam/ci/full-values.yaml no longer renders the PrometheusRule its unit tests run against"
+  exit 1
+fi
+cp charts/beam/ci/prometheusrule-test.yaml "$out/"
+echo "== promtool test rules (charts/beam/ci/prometheusrule-test.yaml)"
+promtool test rules "$out/prometheusrule-test.yaml"
+'''
+
 [tasks."check:chart-invariants"]
-description = "Assert the rendered Helm chart keeps one Recreate replica, read-only libraries, a hardened pod, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, and an opt-in migration Job that shares the server's image, database Secret and security settings"
+depends = ["check:chart-rules"]
+description = "Assert the rendered Helm chart keeps one Recreate replica, read-only libraries, a hardened pod, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, and an opt-in migration Job that shares the server's image, database Secret and security settings"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2128,12 +2335,31 @@ description = "Assert the rendered Helm chart keeps one Recreate replica, read-o
 #      server directly and could forge the header.
 #   9. The server pod's terminationGracePeriodSeconds is longer than
 #      BEAM_SHUTDOWN_TIMEOUT_SECS, so the kubelet's SIGKILL never cuts a drain
-#      short.
+#      short, and BEAM_SHUTDOWN_TIMEOUT_SECS is plain digits the server can
+#      parse -- never the exponent form Helm gives a float of a million or more.
 #  10. The server pod runs as the image's user (uid and gid 1000, which own
 #      /data in the image) and with exactly the supplemental groups the
 #      scenario sets in server.podSecurityContext.supplementalGroups -- the
 #      one way to let it read media a group can read.
-#  11. A migration Job renders only when the scenario sets
+#  11. The watcher and settle values reach the server as the env vars they
+#      name: watch.pollIntervalSeconds as BEAM_WATCH_POLL_INTERVAL_SECS,
+#      watch.debounceMs as BEAM_WATCH_DEBOUNCE_MS and scan.settleSeconds as
+#      BEAM_SCAN_SETTLE_SECS, from the scenario or else the chart's defaults.
+#  12. A library mount carries mountPropagation only when the library is a
+#      hostPath that sets it, and then only HostToContainer. The chart refuses
+#      it on any other source and refuses any other mode: Bidirectional would
+#      let the pod mount onto the host.
+#  13. BEAM_LIBRARIES declares exactly the scenario's libraries, in order, each
+#      by its name at the /videos path the chart mounts it on, so the server
+#      creates every mounted library at boot (issue #455); a scenario with no
+#      libraries sets no BEAM_LIBRARIES.
+#  14. The ServiceMonitor, the PrometheusRule and the Grafana dashboard
+#      ConfigMap each render exactly when the scenario enables metrics and
+#      that object's flag (issue #459), and the chart refuses a flag without
+#      metrics.enabled. The ServiceMonitor scrapes /metrics on the server
+#      Service's port; the dashboard is valid JSON under the sidecar's label.
+#      The rule's own syntax is check:chart-rules', run first as a depends.
+#  15. A migration Job renders only when the scenario sets
 #      migrations.job.enabled, and then exactly one: a pre-install,pre-upgrade
 #      hook running `beam-migration up` from the server's image, reading the
 #      server's database secretKeyRef, with the server pod's and container's
@@ -2182,7 +2408,39 @@ for source in '{"emptyDir":{}}' '{"ephemeral":{"volumeClaimTemplate":{"spec":{}}
   fi
 done
 
-# 11, refusal half: the migration Job is a pre-install hook, so it runs before
+# 12, refusal half: mount propagation off a hostPath, or in any mode but
+# HostToContainer, must not render. The first library renders without the key.
+if ! helm template beam "$chart" -f "$base" \
+  --set-json 'libraries=[{"name":"media","volume":{"hostPath":{"path":"/srv/media"}}}]' > /dev/null 2>&1; then
+  echo "FAIL  a hostPath library without mountPropagation must render for the propagation refusal checks to mean anything"
+  status=1
+fi
+for library in \
+  '{"name":"media","mountPropagation":"HostToContainer","volume":{"nfs":{"server":"nas.test","path":"/media"}}}' \
+  '{"name":"media","mountPropagation":"HostToContainer","volume":{"persistentVolumeClaim":{"claimName":"media"}}}' \
+  '{"name":"media","mountPropagation":"Bidirectional","volume":{"hostPath":{"path":"/srv/media"}}}' \
+  '{"name":"media","mountPropagation":"None","volume":{"hostPath":{"path":"/srv/media"}}}'; do
+  if helm template beam "$chart" -f "$base" --set-json "libraries=[$library]" > /dev/null 2>&1; then
+    echo "FAIL  the chart renders the library $library"
+    status=1
+  else
+    echo "ok    the chart refuses the library $library"
+  fi
+done
+
+# 14, refusal half: a monitoring object without metrics.enabled must not
+# render; the base scenario leaves metrics off.
+for object in serviceMonitor prometheusRule grafanaDashboard; do
+  if helm template beam "$chart" -f "$base" --set metrics.enabled=false \
+    --set "metrics.$object.enabled=true" > /dev/null 2>&1; then
+    echo "FAIL  the chart renders metrics.$object without metrics.enabled"
+    status=1
+  else
+    echo "ok    the chart refuses metrics.$object without metrics.enabled"
+  fi
+done
+
+# 15, refusal half: the migration Job is a pre-install hook, so it runs before
 # the Secret the chart creates for an inline database.url exists.
 if helm template beam "$chart" -f "$base" --set migrations.job.enabled=true > /dev/null 2>&1; then
   echo "FAIL  the chart renders the migration Job with an inline database.url, whose Secret a pre-install hook cannot read"
@@ -2191,6 +2449,7 @@ else
   echo "ok    the chart refuses the migration Job with an inline database.url"
 fi
 
+cp "$chart/values.yaml" "$out/chart-defaults.yaml"
 for values in "$chart"/ci/*-values.yaml; do
   name="$(basename "$values" .yaml)"
   helm template beam "$chart" -f "$values" > "$out/$name.rendered.yaml"
@@ -2200,6 +2459,7 @@ done
 bun -e '
 const dir = process.argv[1];
 const scenarios = [...new Bun.Glob("*.rendered.yaml").scanSync(dir)].map((f) => f.replace(/\.rendered\.yaml$/, ""));
+const defaults = Bun.YAML.parse(await Bun.file(`${dir}/chart-defaults.yaml`).text()) ?? {};
 
 let status = 0;
 const check = (ok, what) => {
@@ -2318,12 +2578,14 @@ for (const scenario of scenarios.sort()) {
     );
   }
 
-  // 9.
-  const drain = Number(env.get("BEAM_SHUTDOWN_TIMEOUT_SECS"));
+  // 9. Digits only, not Number(): Number("1e+06") is an integer to JavaScript,
+  // but the server parses the value as a plain integer and refuses it (#481).
+  const drainRaw = env.get("BEAM_SHUTDOWN_TIMEOUT_SECS");
+  const drain = /^[0-9]+$/.test(drainRaw ?? "") ? Number(drainRaw) : NaN;
   const grace = pod.terminationGracePeriodSeconds;
   check(
     Number.isInteger(drain) && Number.isInteger(grace) && grace > drain,
-    `${tag} terminationGracePeriodSeconds (${grace}) outlasts BEAM_SHUTDOWN_TIMEOUT_SECS (${JSON.stringify(env.get("BEAM_SHUTDOWN_TIMEOUT_SECS"))})`,
+    `${tag} terminationGracePeriodSeconds (${grace}) outlasts BEAM_SHUTDOWN_TIMEOUT_SECS (${JSON.stringify(drainRaw)})`,
   );
 
   // 10.
@@ -2340,6 +2602,92 @@ for (const scenario of scenarios.sort()) {
   );
 
   // 11.
+  for (const [section, key, envName] of [
+    ["watch", "pollIntervalSeconds", "BEAM_WATCH_POLL_INTERVAL_SECS"],
+    ["watch", "debounceMs", "BEAM_WATCH_DEBOUNCE_MS"],
+    ["scan", "settleSeconds", "BEAM_SCAN_SETTLE_SECS"],
+  ]) {
+    const want = values[section]?.[key] ?? defaults[section]?.[key];
+    check(
+      want !== undefined && env.get(envName) === String(want),
+      `${tag} ${section}.${key} reaches the server as ${envName} (want ${JSON.stringify(want)}, got ${JSON.stringify(env.get(envName))})`,
+    );
+  }
+
+  // 12.
+  const libraries = new Map((values.libraries ?? []).map((l) => [`/videos/${l.name}`, l]));
+  for (const m of libraryMounts) {
+    const library = libraries.get(m.mountPath);
+    const want = library?.volume?.hostPath !== undefined ? library.mountPropagation : undefined;
+    check(
+      m.mountPropagation === want && (want === undefined || want === "HostToContainer"),
+      `${tag} ${m.mountPath} has mountPropagation ${JSON.stringify(want)} (got ${JSON.stringify(m.mountPropagation)})`,
+    );
+  }
+
+  // 13.
+  const wantDeclared = (values.libraries ?? []).map((l) => ({ name: l.name, path: `/videos/${l.name}` }));
+  const declaredRaw = env.get("BEAM_LIBRARIES");
+  if (wantDeclared.length === 0) {
+    check(declaredRaw === undefined, `${tag} no libraries, so no BEAM_LIBRARIES (got ${JSON.stringify(declaredRaw)})`);
+  } else {
+    let declared;
+    try {
+      declared = JSON.parse(declaredRaw ?? "");
+    } catch {
+      declared = undefined;
+    }
+    check(
+      JSON.stringify(declared) === JSON.stringify(wantDeclared),
+      `${tag} BEAM_LIBRARIES declares each library at its mount (want ${JSON.stringify(wantDeclared)}, got ${JSON.stringify(declaredRaw)})`,
+    );
+    for (const { path } of declared ?? [])
+      check(libraryMounts.some((m) => m.mountPath === path), `${tag} declared library path ${path} is a library mount`);
+  }
+
+  // 14.
+  const metricsOn = (values.metrics?.enabled ?? defaults.metrics?.enabled) === true;
+  const flag = (key) => metricsOn && (values.metrics?.[key]?.enabled ?? defaults.metrics?.[key]?.enabled) === true;
+  const monitors = rendered.filter((d) => d.kind === "ServiceMonitor");
+  const rules = rendered.filter((d) => d.kind === "PrometheusRule");
+  const dashboards = rendered.filter((d) => d.kind === "ConfigMap" && d.data?.["beam.json"] !== undefined);
+  for (const [key, found] of [["serviceMonitor", monitors], ["prometheusRule", rules], ["grafanaDashboard", dashboards]])
+    check(
+      found.length === (flag(key) ? 1 : 0),
+      `${tag} metrics.${key} renders ${flag(key) ? "one object" : "nothing"} (found ${found.length})`,
+    );
+  const serverService = rendered.find((d) => d.kind === "Service" && component(d) === "server");
+  for (const monitor of monitors) {
+    const selector = monitor.spec?.selector?.matchLabels ?? {};
+    const labels = serverService?.metadata?.labels ?? {};
+    check(
+      Object.keys(selector).length > 0 && Object.entries(selector).every(([k, v]) => labels[k] === v),
+      `${tag} the ServiceMonitor selects the server Service (selector ${JSON.stringify(selector)})`,
+    );
+    const ports = new Set((serverService?.spec?.ports ?? []).map((p) => p.name));
+    const endpoints = monitor.spec?.endpoints ?? [];
+    check(
+      endpoints.length > 0 && endpoints.every((e) => ports.has(e.port) && e.path === "/metrics"),
+      `${tag} the ServiceMonitor scrapes /metrics on a server Service port (${JSON.stringify(endpoints.map((e) => [e.port, e.path]))})`,
+    );
+  }
+  for (const dashboard of dashboards) {
+    let parsed;
+    try {
+      parsed = JSON.parse(dashboard.data["beam.json"]);
+    } catch {
+      parsed = undefined;
+    }
+    check(Array.isArray(parsed?.panels) && parsed.panels.length > 0, `${tag} the dashboard ConfigMap holds a dashboard with panels`);
+    const wantLabels = values.metrics?.grafanaDashboard?.labels ?? defaults.metrics?.grafanaDashboard?.labels ?? {};
+    check(
+      Object.keys(wantLabels).length > 0 &&
+        Object.entries(wantLabels).every(([k, v]) => dashboard.metadata?.labels?.[k] === v),
+      `${tag} the dashboard ConfigMap carries the sidecar label ${JSON.stringify(wantLabels)}`,
+    );
+  }
+
+  // 15.
   const wantJob = values.migrations?.job?.enabled === true;
   const jobs = rendered.filter((d) => d.kind === "Job");
   check(jobs.length === (wantJob ? 1 : 0), `${tag} ${wantJob ? "exactly one" : "no"} migration Job renders (found ${jobs.length})`);
@@ -2899,6 +3247,7 @@ depends = [
     "rust:deny",
     "rust:lockfile",
     "check:ffmpeg-version",
+    "check:build-commit",
     "check:mutants-skip-fakes",
     "check:file-size",
     "check:compose-invariants",

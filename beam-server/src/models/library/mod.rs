@@ -1,10 +1,14 @@
+mod changes;
 mod file;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::Schema;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::models::time;
+
+pub use changes::*;
 pub use file::*;
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize, Schema)]
@@ -15,9 +19,9 @@ pub struct Library {
     /// How many indexed files the library holds now.
     pub file_count: u64,
     /// When the last scan started
-    pub last_scan_started_at: Option<DateTime<Utc>>,
+    pub last_scan_started_at: Option<Timestamp>,
     /// When the last scan finished
-    pub last_scan_finished_at: Option<DateTime<Utc>>,
+    pub last_scan_finished_at: Option<Timestamp>,
     /// Number of files found in the last scan
     pub last_scan_file_count: Option<u64>,
 }
@@ -42,8 +46,8 @@ impl Library {
             name,
             description,
             file_count,
-            last_scan_started_at,
-            last_scan_finished_at,
+            last_scan_started_at: last_scan_started_at.map(time::timestamp),
+            last_scan_finished_at: last_scan_finished_at.map(time::timestamp),
             // The column is a signed `integer` because Postgres has no
             // unsigned one; a count is never negative, and one that somehow
             // were is reported as unknown rather than wrapped.

@@ -10,7 +10,7 @@ use beam_domain::models::playback_telemetry::{
     BitrateClass, ClientKind, FailureReason, FailureStage, HeightClass, RebufferBucket,
     SwitchTrigger,
 };
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use kynos::Schema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -333,8 +333,8 @@ pub struct PlaybackTelemetryReport {
     /// reports are being counted now. Counts kept while it was on remain
     /// readable after it is turned off.
     pub enabled: bool,
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     /// How many days counts are kept after the day they count.
     pub retention_days: u32,
     pub totals: PlaybackTelemetryTotals,

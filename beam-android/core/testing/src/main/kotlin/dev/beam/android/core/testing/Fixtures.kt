@@ -9,10 +9,7 @@ import uniffi.beam_client_core.DeviceSession
 import uniffi.beam_client_core.EnrichmentCounts
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.FailureRateRow
-import uniffi.beam_client_core.FileContentType
-import uniffi.beam_client_core.FileIndexStatus
 import uniffi.beam_client_core.HistoryEntry
-import uniffi.beam_client_core.LibraryFileSummary
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaKind
@@ -30,6 +27,7 @@ import uniffi.beam_client_core.SeasonSummary
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionState
 import uniffi.beam_client_core.SourceSwitchRow
+import uniffi.beam_client_core.StartTracks
 import uniffi.beam_client_core.SubtitleOrigin
 import uniffi.beam_client_core.SubtitleTrackView
 import uniffi.beam_client_core.SwitchTrigger
@@ -281,12 +279,14 @@ public object Fixtures {
         fileId: String = "file-1",
         durationSecs: Double? = 3_000.0,
         sidecars: List<SubtitleTrackView> = emptyList(),
+        startTracks: StartTracks? = null,
     ): PlaybackPart =
         PlaybackPart(
             fileId = fileId,
             url = "https://beam.test/v1/files/$fileId/stream",
             durationSecs = durationSecs,
             sidecarSubtitles = sidecars,
+            startTracks = startTracks,
         )
 
     /** A subtitle file beside a media file. */
@@ -394,27 +394,6 @@ public object Fixtures {
             isAdmin = isAdmin,
             disabled = disabled,
             createdAtUnix = 1_690_000_000L,
-        )
-
-    /** One indexed file, as a library's contents list shows it. */
-    public fun libraryFile(
-        id: String = "file-1",
-        libraryId: String = "library-1",
-        path: String = "/media/films/Arrival (2016)/Arrival.mkv",
-        status: FileIndexStatus = FileIndexStatus.KNOWN,
-        contentType: FileContentType = FileContentType.MOVIE,
-    ): LibraryFileSummary =
-        LibraryFileSummary(
-            id = id,
-            libraryId = libraryId,
-            path = path,
-            sizeBytes = 4_500_000_000uL,
-            containerFormat = "matroska",
-            mimeType = "video/x-matroska",
-            durationSecs = 6_960.0,
-            contentType = contentType,
-            status = status,
-            scannedAtUnix = 1_700_000_000L,
         )
 
     /** A playback telemetry summary with one codec, one client and one switch. */

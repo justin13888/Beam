@@ -144,10 +144,7 @@ async fn refuse_hidden_file(
     match hides_file(state, auth, file_id).await {
         Ok(false) => Ok(()),
         Ok(true) => Err(SubtitleError::FileNotFound.into()),
-        // `hides_file` logged the cause when it built its own fault.
-        Err(_) => Err(SubtitleDeliveryError::Internal(ServerFault::logged(
-            "Failed to look up file",
-        ))),
+        Err(fault) => Err(SubtitleDeliveryError::Internal(fault)),
     }
 }
 
@@ -183,8 +180,9 @@ async fn deliver_stored(
         .deliver(conditions)
         .await
         .map_err(|err| {
-            error!(?err, "failed to read subtitle file span");
-            SubtitleDeliveryError::Internal(ServerFault::logged("Failed to read subtitle file"))
+            SubtitleDeliveryError::Internal(ServerFault::new(format_args!(
+                "failed to read subtitle file span: {err:?}"
+            )))
         })
 }
 

@@ -73,6 +73,12 @@ extra seam before then.
 a byte ceiling, with concurrent misses for one key collapsed into a single upstream fetch. There is
 no in-process byte cache above the files: the OS page cache already holds every recently served
 poster, and a second LRU would duplicate it while needing its own ceiling, eviction and accounting.
+(Amended, [#266](https://github.com/justin13888/beam/issues/266): the endpoint takes an optional
+`size` from a fixed ladder of widths, `w185` to `w1280`. Each rendition is resized once from the
+cached original and stored in the same cache under its own key -- the upstream URL plus the
+width -- so it has its own strong `ETag` and is evicted on its own, against the same ceiling. An
+image already no wider than the rung, or a GIF or AVIF, is served at its original size. A ladder
+rather than an open width keeps one client from filling the ceiling with renditions of one poster.)
 
 There is also no cache invalidation, which is the objection ADR-0008 raised when it called
 "cache-busting when a title's artwork changes on the provider side" part of what made a proxy

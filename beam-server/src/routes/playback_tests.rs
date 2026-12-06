@@ -39,7 +39,7 @@ use crate::routes::playback::{
     clear_title_progress, dismiss_continue_watching, get_continue_watching, get_history,
     get_title_progress, mark_unwatched, mark_watched, report_playback_progress,
 };
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state};
 use crate::services::metadata::{DbMetadataService, MetadataRepositories};
 use crate::services::playback::{DbPlaybackService, PlaybackRepositories};
 use crate::services::sources::SourceCatalog;
@@ -67,7 +67,7 @@ pub(super) fn fixture() -> Fixture {
     let clock = Arc::new(TestClock::new());
     let sources = Arc::new(SourceCatalog::new(crate::services::sources::SourceRepositories {movies: movies.clone(), files: files.clone(), streams: Arc::new(InMemoryMediaStreamRepository::default()), sidecars: Arc::new(
             beam_domain::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository::default(),
-        ), chapters: Arc::new(beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default()), trickplay: Arc::new(beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default()),}));
+        ), chapters: Arc::new(beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default()), trickplay: Arc::new(beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default()), markers: Arc::new(beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository::default()),}));
     let playback = Arc::new(DbPlaybackService::new(PlaybackRepositories {
         watch_state: Arc::new(
             beam_domain::repositories::watch_state::in_memory::InMemoryWatchStateRepository::new(
@@ -165,6 +165,11 @@ pub(super) async fn session(fixture: &Fixture) -> String {
         )
         .await
         .expect("the in-memory session store issues a session")
+}
+
+/// [`client`] signed in as a new viewer, through [`session`].
+pub(super) async fn viewer(fixture: &Fixture) -> TestClient<AppState> {
+    client(fixture).with_session(&session(fixture).await)
 }
 
 impl Fixture {
@@ -267,6 +272,7 @@ impl Fixture {
                 title: format!("Episode {number}"),
                 runtime: None,
                 air_date: None,
+                numbering: beam_domain::utils::media_path::EpisodeNumbering::Standard,
             })
             .await
             .unwrap()
@@ -290,14 +296,12 @@ impl Fixture {
 
 async fn report(
     client: &TestClient<AppState>,
-    token: &str,
     file_id: Uuid,
     position_secs: f64,
     duration_secs: Option<f64>,
 ) -> kynos::test::TestResponse {
     client
         .put(&format!("/v1/files/{file_id}/progress"))
-        .cookie("beam_session", token)
         .json(&ReportProgressRequest {
             position_secs,
             duration_secs,
@@ -307,56 +311,31 @@ async fn report(
 }
 
 /// Report `position_secs` of a 100-second file, which must be accepted.
-pub(super) async fn watch(
-    client: &TestClient<AppState>,
-    token: &str,
-    file_id: Uuid,
-    position_secs: f64,
-) {
-    let response = report(client, token, file_id, position_secs, Some(100.0)).await;
+pub(super) async fn watch(client: &TestClient<AppState>, file_id: Uuid, position_secs: f64) {
+    let response = report(client, file_id, position_secs, Some(100.0)).await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
 }
 
-pub(super) async fn progress(
-    client: &TestClient<AppState>,
-    token: &str,
-    id: Uuid,
-) -> UserTitleState {
-    let response = client
-        .get(&format!("/v1/media/{id}/progress"))
-        .cookie("beam_session", token)
-        .send()
-        .await;
+pub(super) async fn progress(client: &TestClient<AppState>, id: Uuid) -> UserTitleState {
+    let response = client.get(&format!("/v1/media/{id}/progress")).send().await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
     response.json()
 }
 
-pub(super) async fn continue_watching(
-    client: &TestClient<AppState>,
-    token: &str,
-) -> ContinueWatchingConnection {
-    let response = client
-        .get("/v1/continue-watching")
-        .cookie("beam_session", token)
-        .send()
-        .await;
+pub(super) async fn continue_watching(client: &TestClient<AppState>) -> ContinueWatchingConnection {
+    let response = client.get("/v1/continue-watching").send().await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
     response.json()
 }
 
-async fn history(client: &TestClient<AppState>, token: &str, query: &str) -> HistoryConnection {
-    let response = client
-        .get(&format!("/v1/history{query}"))
-        .cookie("beam_session", token)
-        .send()
-        .await;
+async fn history(client: &TestClient<AppState>, query: &str) -> HistoryConnection {
+    let response = client.get(&format!("/v1/history{query}")).send().await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
     response.json()
 }
 
 pub(super) async fn set_watched(
     client: &TestClient<AppState>,
-    token: &str,
     id: Uuid,
     watched: bool,
 ) -> StatusCode {
@@ -366,7 +345,7 @@ pub(super) async fn set_watched(
     } else {
         client.delete(&path)
     };
-    request.cookie("beam_session", token).send().await.status()
+    request.send().await.status()
 }
 
 // ── Store failures (NFR-205) ─────────────────────────────────────────────────
@@ -407,6 +386,9 @@ async fn a_watch_state_store_failure_is_a_500_never_an_empty_shelf_or_history() 
             trickplay: Arc::new(
                 beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default(),
             ),
+            markers: Arc::new(
+                beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository::default(),
+            ),
         },
     ));
     let playback = Arc::new(DbPlaybackService::new(PlaybackRepositories {
@@ -426,10 +408,11 @@ async fn a_watch_state_store_failure_is_a_500_never_an_empty_shelf_or_history() 
             )
             .build(state)
             .expect("the playback router describes itself"),
-    );
+    )
+    .with_session(&token);
 
     for path in ["/v1/continue-watching", "/v1/history"] {
-        let response = client.get(path).cookie("beam_session", &token).send().await;
+        let response = client.get(path).send().await;
         response
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
             .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
@@ -448,12 +431,11 @@ async fn a_watch_state_store_failure_is_a_500_never_an_empty_shelf_or_history() 
 #[tokio::test]
 async fn an_earlier_part_reaching_its_end_marks_nothing_and_resumes_in_that_part() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
     let movie = fixture.movie("Heat").await;
     let parts = fixture.movie_parts(movie, 3).await;
 
-    let response = report(&client, &token, parts[0], 99.0, Some(100.0)).await;
+    let response = report(&client, parts[0], 99.0, Some(100.0)).await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
     let state: UserTitleState = response.json();
     assert_eq!(
@@ -461,7 +443,7 @@ async fn an_earlier_part_reaching_its_end_marks_nothing_and_resumes_in_that_part
         (false, 99.0, 0),
         "part 1 at 99% is not the movie's end"
     );
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     let rows: Vec<(Uuid, Uuid, f64)> = shelf
         .items
         .iter()
@@ -469,13 +451,13 @@ async fn an_earlier_part_reaching_its_end_marks_nothing_and_resumes_in_that_part
         .collect();
     assert_eq!(rows, vec![(movie, parts[0], 99.0)], "resumed in part 1");
 
-    watch(&client, &token, parts[1], 97.0).await;
-    let state = progress(&client, &token, movie).await;
+    watch(&client, parts[1], 97.0).await;
+    let state = progress(&client, movie).await;
     assert_eq!((state.played, state.position_secs), (false, 97.0));
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     assert_eq!(shelf.items[0].file_id, parts[1], "resumed in part 2");
 
-    let past_the_end = report(&client, &token, parts[1], 180.0, Some(100.0)).await;
+    let past_the_end = report(&client, parts[1], 180.0, Some(100.0)).await;
     assert_eq!(
         past_the_end.status(),
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -486,21 +468,20 @@ async fn an_earlier_part_reaching_its_end_marks_nothing_and_resumes_in_that_part
 #[tokio::test]
 async fn the_last_part_reaching_its_end_marks_the_movie_played() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
     let movie = fixture.movie("Heat").await;
     let parts = fixture.movie_parts(movie, 2).await;
-    watch(&client, &token, parts[0], 99.0).await;
+    watch(&client, parts[0], 99.0).await;
 
-    watch(&client, &token, parts[1], 95.0).await;
+    watch(&client, parts[1], 95.0).await;
 
-    let state = progress(&client, &token, movie).await;
+    let state = progress(&client, movie).await;
     assert_eq!(
         (state.played, state.position_secs, state.play_count),
         (true, 0.0, 1),
         "95% of the last part is the end"
     );
-    assert!(continue_watching(&client, &token).await.items.is_empty());
+    assert!(continue_watching(&client).await.items.is_empty());
 }
 
 #[tokio::test]
@@ -536,23 +517,22 @@ async fn another_source_of_a_title_resumes_where_the_first_stopped() {
     let movie = fixture.movie("Heat").await;
     let hd = fixture.movie_file(movie, 1_000).await;
     let uhd = fixture.movie_file(movie, 4_000).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    watch(&client, &token, hd, 40.0).await;
+    watch(&client, hd, 40.0).await;
 
-    let state = progress(&client, &token, movie).await;
+    let state = progress(&client, movie).await;
     assert_eq!(state.position_secs, 40.0);
     assert_eq!(state.last_file_id, Some(hd));
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     assert_eq!(shelf.items.len(), 1);
     assert_eq!(
         shelf.items[0].file_id, hd,
         "resume on the source the viewer chose, not the primary ({uhd})"
     );
 
-    watch(&client, &token, uhd, 45.0).await;
-    let state = progress(&client, &token, movie).await;
+    watch(&client, uhd, 45.0).await;
+    let state = progress(&client, movie).await;
     assert_eq!((state.position_secs, state.last_file_id), (45.0, Some(uhd)));
 }
 
@@ -561,23 +541,22 @@ async fn reaching_the_end_plays_the_title_and_a_rewind_never_unplays_it() {
     let fixture = fixture();
     let movie = fixture.movie("Heat").await;
     let file = fixture.movie_file(movie, 1_000).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    watch(&client, &token, file, 95.0).await;
-    let state = progress(&client, &token, movie).await;
+    watch(&client, file, 95.0).await;
+    let state = progress(&client, movie).await;
     assert!(state.played);
     assert_eq!((state.position_secs, state.play_count), (0.0, 1));
     assert!(
-        continue_watching(&client, &token).await.items.is_empty(),
+        continue_watching(&client).await.items.is_empty(),
         "a finished movie leaves the shelf"
     );
 
-    watch(&client, &token, file, 10.0).await;
-    let state = progress(&client, &token, movie).await;
+    watch(&client, file, 10.0).await;
+    let state = progress(&client, movie).await;
     assert!(state.played, "a rewind is a rewatch");
     assert_eq!(state.position_secs, 10.0);
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     assert_eq!(shelf.items.len(), 1, "a rewatch resumes");
     assert_eq!(shelf.items[0].reason, ContinueWatchingReason::Resume);
 }
@@ -587,9 +566,8 @@ async fn a_report_no_player_could_send_is_refused_and_changes_nothing() {
     let fixture = fixture();
     let movie = fixture.movie("Heat").await;
     let file = fixture.movie_file(movie, 1_000).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
-    watch(&client, &token, file, 30.0).await;
+    let client = viewer(&fixture).await;
+    watch(&client, file, 30.0).await;
 
     for (position, duration, pointer) in [
         (-5.0, Some(100.0), "/position_secs"),
@@ -598,18 +576,20 @@ async fn a_report_no_player_could_send_is_refused_and_changes_nothing() {
         // No duration in the report: the probed 100 seconds is the end.
         (500.0, None, "/position_secs"),
     ] {
-        let response = report(&client, &token, file, position, duration).await;
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body: serde_json::Value = response.json();
-        assert_eq!(
-            body["type"],
-            "https://beam.justinchung.net/reference/errors/#validation-failed"
+        let response = report(&client, file, position, duration).await;
+        response.assert_problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "https://beam.justinchung.net/reference/errors/#validation-failed",
         );
-        assert_eq!(body["errors"][0]["pointer"], pointer, "{body}");
+        let errors: serde_json::Value = response
+            .problem()
+            .extension("errors")
+            .expect("a validation problem lists its errors");
+        assert_eq!(errors[0]["pointer"], pointer, "{errors}");
     }
-    assert_eq!(progress(&client, &token, movie).await.position_secs, 30.0);
+    assert_eq!(progress(&client, movie).await.position_secs, 30.0);
 
-    let response = report(&client, &token, file, 101.0, Some(100.0)).await;
+    let response = report(&client, file, 101.0, Some(100.0)).await;
     assert_eq!(
         response.status(),
         StatusCode::OK,
@@ -622,20 +602,18 @@ async fn a_report_no_player_could_send_is_refused_and_changes_nothing() {
 #[tokio::test]
 async fn a_report_for_a_file_that_is_no_title_is_a_404() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
     let orphan = fixture
         .file(MediaFileContent::movie(Uuid::new_v4()), 1_000, 100)
         .await;
 
     for file in [Uuid::new_v4(), orphan] {
-        let response = report(&client, &token, file, 10.0, Some(100.0)).await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let body: serde_json::Value = response.json();
-        assert_eq!(
-            body["type"],
-            "https://beam.justinchung.net/reference/errors/#file-not-found"
-        );
+        report(&client, file, 10.0, Some(100.0))
+            .await
+            .assert_problem(
+                StatusCode::NOT_FOUND,
+                "https://beam.justinchung.net/reference/errors/#file-not-found",
+            );
     }
 }
 
@@ -648,41 +626,23 @@ async fn title_progress_is_zeros_before_a_play_and_only_for_movies_and_episodes(
     let show = fixture.show("Dark").await;
     let (episode, _) = fixture.episode(show, 1, 1).await;
     let season = fixture.shows.find_seasons_by_show_id(show).await.unwrap()[0].id;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    assert_eq!(
-        progress(&client, &token, movie).await,
-        UserTitleState::default()
-    );
-    assert_eq!(
-        progress(&client, &token, episode).await,
-        UserTitleState::default()
-    );
+    assert_eq!(progress(&client, movie).await, UserTitleState::default());
+    assert_eq!(progress(&client, episode).await, UserTitleState::default());
     for id in [show, season] {
-        let response = client
-            .get(&format!("/v1/media/{id}/progress"))
-            .cookie("beam_session", &token)
-            .send()
-            .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body: serde_json::Value = response.json();
-        assert_eq!(
-            body["type"],
-            "https://beam.justinchung.net/reference/errors/#progress-not-available-for-show"
+        let response = client.get(&format!("/v1/media/{id}/progress")).send().await;
+        response.assert_problem(
+            StatusCode::BAD_REQUEST,
+            "https://beam.justinchung.net/reference/errors/#progress-not-available-for-show",
         );
     }
     let unknown = client
         .get(&format!("/v1/media/{}/progress", Uuid::new_v4()))
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
-    let malformed = client
-        .get("/v1/media/not-a-uuid/progress")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let malformed = client.get("/v1/media/not-a-uuid/progress").send().await;
     assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -693,28 +653,23 @@ async fn clearing_progress_drops_the_title_from_the_shelf_and_keeps_played_in_hi
     let started_file = fixture.movie_file(started, 1_000).await;
     let rewatching = fixture.movie("Ronin").await;
     let rewatching_file = fixture.movie_file(rewatching, 1_000).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
-    watch(&client, &token, started_file, 30.0).await;
-    watch(&client, &token, rewatching_file, 99.0).await;
-    watch(&client, &token, rewatching_file, 20.0).await;
-    assert_eq!(continue_watching(&client, &token).await.items.len(), 2);
+    let client = viewer(&fixture).await;
+    watch(&client, started_file, 30.0).await;
+    watch(&client, rewatching_file, 99.0).await;
+    watch(&client, rewatching_file, 20.0).await;
+    assert_eq!(continue_watching(&client).await.items.len(), 2);
 
     for id in [started, rewatching] {
         let response = client
             .delete(&format!("/v1/media/{id}/progress"))
-            .cookie("beam_session", &token)
             .send()
             .await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
 
-    assert!(continue_watching(&client, &token).await.items.is_empty());
-    assert_eq!(
-        progress(&client, &token, started).await,
-        UserTitleState::default()
-    );
-    let page = history(&client, &token, "").await;
+    assert!(continue_watching(&client).await.items.is_empty());
+    assert_eq!(progress(&client, started).await, UserTitleState::default());
+    let page = history(&client, "").await;
     assert_eq!(page.total, 1, "only the played title stays in history");
     assert_eq!(page.items[0].media_id, rewatching);
     assert!(page.items[0].played);
@@ -729,23 +684,18 @@ async fn marking_a_show_watched_plays_every_episode_and_unwatched_forgets_them()
     let (e1, _) = fixture.episode(show, 1, 1).await;
     let (e2, _) = fixture.episode(show, 1, 2).await;
     let (e3, _) = fixture.episode(show, 2, 1).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
     assert_eq!(
-        set_watched(&client, &token, show, true).await,
+        set_watched(&client, show, true).await,
         StatusCode::NO_CONTENT
     );
     assert_eq!(
-        set_watched(&client, &token, show, true).await,
+        set_watched(&client, show, true).await,
         StatusCode::NO_CONTENT
     );
 
-    let response = client
-        .get(&format!("/v1/media/{show}"))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(&format!("/v1/media/{show}")).send().await;
     let MediaMetadata::Show(detail) = response.json() else {
         panic!("a show's detail");
     };
@@ -765,25 +715,25 @@ async fn marking_a_show_watched_plays_every_episode_and_unwatched_forgets_them()
         }
     }
     assert!(
-        continue_watching(&client, &token).await.items.is_empty(),
+        continue_watching(&client).await.items.is_empty(),
         "nothing is left to watch"
     );
 
     // An episode added later is unwatched, and next up.
     fixture.later();
     let (e4, _) = fixture.episode(show, 2, 2).await;
-    assert!(!progress(&client, &token, e4).await.played);
+    assert!(!progress(&client, e4).await.played);
 
     let season_one = fixture.shows.find_seasons_by_show_id(show).await.unwrap()[0].id;
     assert_eq!(
-        set_watched(&client, &token, season_one, false).await,
+        set_watched(&client, season_one, false).await,
         StatusCode::NO_CONTENT
     );
     for (episode, played) in [(e1, false), (e2, false), (e3, true)] {
-        assert_eq!(progress(&client, &token, episode).await.played, played);
+        assert_eq!(progress(&client, episode).await.played, played);
     }
     assert_eq!(
-        set_watched(&client, &token, Uuid::new_v4(), true).await,
+        set_watched(&client, Uuid::new_v4(), true).await,
         StatusCode::NOT_FOUND
     );
 }
@@ -793,21 +743,17 @@ async fn one_viewers_state_is_never_anothers() {
     let fixture = fixture();
     let movie = fixture.movie("Heat").await;
     let file = fixture.movie_file(movie, 1_000).await;
-    let client = client(&fixture);
-    let (alice, bob) = (session(&fixture).await, session(&fixture).await);
+    let (alice, bob) = (viewer(&fixture).await, viewer(&fixture).await);
 
-    watch(&client, &alice, file, 30.0).await;
+    watch(&alice, file, 30.0).await;
     assert_eq!(
-        set_watched(&client, &alice, movie, true).await,
+        set_watched(&alice, movie, true).await,
         StatusCode::NO_CONTENT
     );
 
-    assert_eq!(
-        progress(&client, &bob, movie).await,
-        UserTitleState::default()
-    );
-    assert!(continue_watching(&client, &bob).await.items.is_empty());
-    assert_eq!(history(&client, &bob, "").await.total, 0);
+    assert_eq!(progress(&bob, movie).await, UserTitleState::default());
+    assert!(continue_watching(&bob).await.items.is_empty());
+    assert_eq!(history(&bob, "").await.total, 0);
 }
 
 // ── History ──────────────────────────────────────────────────────────────────
@@ -817,19 +763,18 @@ async fn history_pages_by_cursor_newest_first_with_display_fields() {
     let fixture = fixture();
     let show = fixture.show("Dark").await;
     let (episode, episode_file) = fixture.episode(show, 1, 1).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
     let mut movies = Vec::new();
     for title in ["A", "B", "C"] {
         let movie = fixture.movie(title).await;
         let file = fixture.movie_file(movie, 1_000).await;
-        watch(&client, &token, file, 99.0).await;
+        watch(&client, file, 99.0).await;
         fixture.later();
         movies.push(movie);
     }
-    watch(&client, &token, episode_file, 40.0).await;
+    watch(&client, episode_file, 40.0).await;
 
-    let first = history(&client, &token, "?first=2").await;
+    let first = history(&client, "?first=2").await;
     assert_eq!(first.total, 4);
     assert!(first.page_info.has_next_page);
     assert_eq!(first.items[0].episode_id, Some(episode));
@@ -840,17 +785,13 @@ async fn history_pages_by_cursor_newest_first_with_display_fields() {
     assert_eq!(first.items[1].title, "C");
 
     let after = first.page_info.end_cursor.expect("a cursor to page on");
-    let second = history(&client, &token, &format!("?first=2&after={after}")).await;
+    let second = history(&client, &format!("?first=2&after={after}")).await;
     let ids: Vec<Uuid> = second.items.iter().map(|i| i.media_id).collect();
     assert_eq!(ids, vec![movies[1], movies[0]]);
     assert!(!second.page_info.has_next_page);
     assert!(second.page_info.has_previous_page);
 
-    let bad = client
-        .get("/v1/history?after=not-a-cursor")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let bad = client.get("/v1/history?after=not-a-cursor").send().await;
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -867,33 +808,27 @@ async fn browse_carries_each_movies_state_for_the_viewer() {
     let started_file = fixture.movie_file(started, 1_000).await;
     let untouched = fixture.movie("Thief").await;
     fixture.movie_file(untouched, 1_000).await;
-    let client = client(&fixture);
-    let (token, other) = (session(&fixture).await, session(&fixture).await);
-    watch(&client, &token, played_file, 99.0).await;
-    watch(&client, &token, started_file, 40.0).await;
+    let (client, other) = (viewer(&fixture).await, viewer(&fixture).await);
+    watch(&client, played_file, 99.0).await;
+    watch(&client, started_file, 40.0).await;
 
-    let browse = |token: String| {
-        let client = &client;
-        async move {
-            let response = client
-                .get("/v1/media")
-                .cookie("beam_session", &token)
-                .send()
-                .await;
-            assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
-            response
-                .json::<MediaConnection>()
-                .items
-                .into_iter()
-                .filter_map(|title| match title {
-                    MediaMetadata::Movie(movie) => Some((movie.id, movie.user_state)),
-                    MediaMetadata::Show(_) => None,
-                })
-                .collect::<std::collections::HashMap<Uuid, UserTitleState>>()
-        }
-    };
+    async fn browse(
+        client: &TestClient<AppState>,
+    ) -> std::collections::HashMap<Uuid, UserTitleState> {
+        let response = client.get("/v1/media").send().await;
+        assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
+        response
+            .json::<MediaConnection>()
+            .items
+            .into_iter()
+            .filter_map(|title| match title {
+                MediaMetadata::Movie(movie) => Some((movie.id, movie.user_state)),
+                MediaMetadata::Show(_) => None,
+            })
+            .collect()
+    }
 
-    let states = browse(token.clone()).await;
+    let states = browse(&client).await;
     assert_eq!(states.len(), 3, "{states:?}");
     let heat = &states[&played];
     assert!(heat.played);
@@ -906,7 +841,7 @@ async fn browse_carries_each_movies_state_for_the_viewer() {
     );
     assert_eq!(states[&untouched], UserTitleState::default());
 
-    let theirs = browse(other).await;
+    let theirs = browse(&other).await;
     assert!(
         theirs
             .values()
@@ -924,15 +859,10 @@ async fn an_episodes_detail_carries_its_show_its_neighbours_and_the_viewers_stat
     // No file to play: navigation steps over it, as next-up does.
     fixture.bare_episode(show, 1, 2).await;
     let (e2, _) = fixture.episode(show, 2, 1).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
-    watch(&client, &token, f1, 42.0).await;
+    let client = viewer(&fixture).await;
+    watch(&client, f1, 42.0).await;
 
-    let response = client
-        .get(&format!("/v1/episodes/{e1}"))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(&format!("/v1/episodes/{e1}")).send().await;
     assert_eq!(response.status(), StatusCode::OK);
     let detail: EpisodeDetail = response.json();
     assert_eq!(detail.episode.id, e1);
@@ -956,18 +886,10 @@ async fn an_episodes_detail_carries_its_show_its_neighbours_and_the_viewers_stat
         // A show's id is no episode's.
         format!("/v1/episodes/{show}"),
     ] {
-        let response = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&path).send().await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     }
-    let malformed = client
-        .get("/v1/episodes/nope")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let malformed = client.get("/v1/episodes/nope").send().await;
     assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -992,18 +914,12 @@ async fn an_episodes_next_is_after_the_run_its_file_holds() {
     fixture.episode(show, 1, 2).await;
     let (e3, _) = fixture.episode(show, 1, 3).await;
     let (e4, _) = fixture.episode(show, 1, 4).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
     let detail = |id: Uuid| {
         let client = &client;
-        let token = &token;
         async move {
-            let response = client
-                .get(&format!("/v1/episodes/{id}"))
-                .cookie("beam_session", token)
-                .send()
-                .await;
+            let response = client.get(&format!("/v1/episodes/{id}")).send().await;
             assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
             response.json::<EpisodeDetail>()
         }
@@ -1026,16 +942,11 @@ async fn a_seasons_detail_carries_its_episodes_states_and_its_own() {
     let show = fixture.show("Dark").await;
     let (e1, f1) = fixture.episode(show, 1, 1).await;
     let (e2, _) = fixture.episode(show, 1, 2).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
-    watch(&client, &token, f1, 99.0).await;
+    let client = viewer(&fixture).await;
+    watch(&client, f1, 99.0).await;
     let season = fixture.shows.find_seasons_by_show_id(show).await.unwrap()[0].id;
 
-    let response = client
-        .get(&format!("/v1/seasons/{season}"))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(&format!("/v1/seasons/{season}")).send().await;
     assert_eq!(response.status(), StatusCode::OK);
     let detail: SeasonDetail = response.json();
     assert_eq!(detail.show.id, show);
@@ -1062,15 +973,10 @@ async fn a_movies_detail_carries_the_viewers_state() {
     let fixture = fixture();
     let movie = fixture.movie("Heat").await;
     let file = fixture.movie_file(movie, 1_000).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
-    watch(&client, &token, file, 99.0).await;
+    let client = viewer(&fixture).await;
+    watch(&client, file, 99.0).await;
 
-    let response = client
-        .get(&format!("/v1/media/{movie}"))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(&format!("/v1/media/{movie}")).send().await;
     let MediaMetadata::Movie(detail) = response.json() else {
         panic!("a movie's detail");
     };
