@@ -62,7 +62,7 @@ pub enum FileMarkerError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 impl From<MarkerError> for FileMarkerError {

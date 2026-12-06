@@ -362,6 +362,7 @@ async fn a_store_that_fails_is_an_internal_error() {
     ));
     let admin = session(&state, true).await;
     let client = served_client(state);
+    let (logs, _subscriber) = crate::routes::log_capture::capture();
 
     let listed: Value = client
         .get(&format!("/v1/admin/files/{}/markers", file.id))
@@ -374,6 +375,10 @@ async fn a_store_that_fails_is_an_internal_error() {
         !listed.to_string().contains("store unavailable"),
         "{listed}"
     );
+    // The cause stays off the wire but reaches the operator: one event,
+    // Kynos's report of the 500, carrying it and the site that raised it.
+    logs.assert_one_error_containing(&["status=500", "store unavailable", "src/routes/markers.rs"]);
+    logs.clear();
     client
         .put(&format!("/v1/admin/files/{}/markers/intro", file.id))
         .cookie("beam_session", &admin)
@@ -381,6 +386,7 @@ async fn a_store_that_fails_is_an_internal_error() {
         .send()
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    logs.assert_one_error_containing(&["status=500", "store unavailable", "src/routes/markers.rs"]);
 }
 
 /// A kind in a path is spelled as it is in a body: the path's `Display` and

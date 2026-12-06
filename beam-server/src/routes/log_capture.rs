@@ -37,6 +37,25 @@ impl CapturedLogs {
             .collect()
     }
 
+    /// Asserts exactly one `ERROR` event was captured, carrying each of
+    /// `expected`: none, or more than one -- a fault reported twice -- fails.
+    pub(crate) fn assert_one_error_containing(&self, expected: &[&str]) {
+        let errors = self.errors();
+        let [event] = errors.as_slice() else {
+            panic!(
+                "one ERROR event per fault, not {}: {}",
+                errors.len(),
+                self.text()
+            );
+        };
+        for expected in expected {
+            assert!(
+                event.contains(expected),
+                "the event lacks {expected:?}: {event}"
+            );
+        }
+    }
+
     pub(crate) fn clear(&self) {
         self.0.lock().unwrap().clear();
     }
