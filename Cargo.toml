@@ -69,7 +69,6 @@ kynos = { version = "0.6.2", features = [
     "cookie",
     "compression",
     "uuid1",
-    "time-chrono04",
     "time-jiff1",
     "decimal-rust1",
     "docs",

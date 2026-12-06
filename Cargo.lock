@@ -3045,7 +3045,6 @@ checksum = "e1e166475029c15bca8fbaea39d2ef54c457b2b018d0b7616f9c847f5c950332"
 dependencies = [
  "async-compression",
  "bytes",
- "chrono",
  "futures-core",
  "http",
  "http-body",

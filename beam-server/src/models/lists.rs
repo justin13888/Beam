@@ -1,11 +1,6 @@
 //! Wire shapes for the watchlist and favourites (issue #262).
-#![allow(
-    deprecated,
-    clippy::let_unit_value,
-    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
-)]
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::Schema;
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +11,7 @@ use crate::models::search::PageInfo;
 #[derive(Clone, Debug, Serialize, Deserialize, Schema)]
 pub struct UserListItem {
     /// When the viewer added it: the list is newest first by this.
-    pub added_at: DateTime<Utc>,
+    pub added_at: Timestamp,
     /// The movie or show, as a browse result lists it, with the viewer's
     /// state for a movie.
     pub media: MediaMetadata,

@@ -1,16 +1,12 @@
-#![allow(
-    deprecated,
-    clippy::let_unit_value,
-    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
-)]
-
 use std::path::{Component, Path};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::Schema;
 use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
+
+use crate::models::time;
 
 /// File indexing status
 #[derive(Clone, Copy, Debug, Serialize, Schema, Eq, PartialEq)]
@@ -70,9 +66,9 @@ pub struct LibraryFile {
     /// What kind of content this file represents
     pub content_type: FileContentType,
     /// When this file was first scanned
-    pub scanned_at: DateTime<Utc>,
+    pub scanned_at: Timestamp,
     /// When this file was last updated
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// `path` relative to `root`, with components joined by `/`.
@@ -160,8 +156,8 @@ impl LibraryFile {
             container_format,
             status: status.into(),
             content_type,
-            scanned_at,
-            updated_at,
+            scanned_at: time::timestamp(scanned_at),
+            updated_at: time::timestamp(updated_at),
         }
     }
 }
