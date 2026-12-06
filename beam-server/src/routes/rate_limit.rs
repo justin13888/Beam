@@ -13,7 +13,8 @@
 //!   has its own. The per-flow interval (ADR-0017) is what paces the IdP; this
 //!   caps how many flows one client can drive at once.
 //! * **search** — `GET /v1/media` (the browse/search endpoint), the single
-//!   most expensive read path (it fans out into metadata queries).
+//!   most expensive read path (it fans out into metadata queries), and
+//!   `GET /v1/people` (people search), which shares its budget.
 //!
 //! Everything else is intentionally *not* limited:
 //!

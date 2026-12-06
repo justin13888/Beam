@@ -21,6 +21,7 @@ C4Context
     System_Ext(idp, "OIDC Identity Provider", "Dex (dev) / any OIDC-compliant IdP (prod)")
     System_Ext(tmdb, "TMDB API", "Movie/show metadata, posters, ratings (optional API key)")
     System_Ext(anilist, "AniList API", "Anime metadata (keyless)")
+    System_Ext(tvdb, "TheTVDB API", "Series and movie metadata (asked only when an API key is set)")
     SystemDb_Ext(pg, "PostgreSQL", "Catalog, sessions, enrichment queue, admin logs")
     System_Ext(fs, "Media filesystem", "Read-only library root(s) mounted into the server")
 
@@ -29,6 +30,7 @@ C4Context
     Rel(beam, idp, "Authorization Code + PKCE, OIDC discovery")
     Rel(beam, tmdb, "Metadata search/lookup (background enrichment worker)")
     Rel(beam, anilist, "Metadata search/lookup (background enrichment worker)")
+    Rel(beam, tvdb, "Metadata search/lookup (background enrichment worker)")
     Rel(beam, pg, "SQL (sea-orm)")
     Rel(beam, fs, "Read-only scan + byte-range reads")
 ```
@@ -88,9 +90,11 @@ types — Kynos is a `beam-server` dependency and nothing else's. Does
 **not** link `ffmpeg-next` — see [ADR-0004](decisions/ADR-0004-never-transcode.md).
 
 **beam-domain**
-Framework-agnostic core: domain types (movie, show, episode, file, media stream, user, session),
-repository and provider traits (`EnrichmentProvider`), and pure domain logic. Zero dependency on
-Kynos, sea-orm, or `ffmpeg-next` — that isolation is what makes the service layer testable without
+Framework-agnostic core: catalog domain types (movie, show, episode, file, media stream; the user
+and session types are `beam-auth`'s), repository and provider traits (`EnrichmentProvider`), the
+shared `Clock` and `IdGenerator` seams, and pure domain logic. No dependency on Kynos or
+`ffmpeg-next`, and it builds no SQL: `sea-orm` is a dependency only because the repository traits
+return its `DbErr` -- that isolation is what makes the service layer testable without
 infrastructure. Codecs are plain strings/enums, never FFI types.
 
 **beam-entity**
@@ -112,9 +116,11 @@ implementation. Transport-independent: the HTTP adapter for the flow lives in `b
 
 **beam-index** (library crate)
 Owns library scanning, change detection (size/mtime/inode+ctime/XXH3 hash), classification of each file from its
-path (the pure rules live in `beam-domain`'s `utils::media_path` and `utils::path_policy`), and the async metadata enrichment pipeline built on the `cameo` crate (TMDB + AniList).
-The only crate in the workspace that links `ffmpeg-next`, and only for reading technical stream
-metadata at index time — never at stream time. See
+path (the pure rules live in `beam-domain`'s `utils::media_path` and `utils::path_policy`), and the async metadata enrichment pipeline built on the `cameo` crate (TMDB + AniList) and its
+own TheTVDB adapter. The only crate in the workspace that calls `ffmpeg-next`, and only in
+background work, never to answer a request: reading technical stream metadata at index time,
+decoding keyframes into scrub-preview (trickplay) sheets, and decoding episode audio for
+skip-marker detection. See
 [ADR-0006](decisions/ADR-0006-cameo-enrichment.md) and
 [ADR-0007](decisions/ADR-0007-vendored-ffmpeg-local-dev.md).
 

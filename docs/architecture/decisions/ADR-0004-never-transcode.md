@@ -26,7 +26,11 @@ multiple pre-existing indexed file versions of the same title (e.g. a 1080p and 
 indexed independently) — never a server-generated bitrate. Consequently, the stubbed HLS generator,
 the fMP4 remux-on-request path, the `ffmpeg` CLI shell-out, the `stream_cache` table, and
 `TranscodeService` were all deleted. `ffmpeg-next` usage is confined entirely to `beam-index`, for
-probing technical metadata at index time only; `beam-server` and `beam-domain` dropped the
+probing technical metadata at index time only (amended: `beam-index` has since also decoded
+keyframes into scrub-preview sheets under `BEAM_DATA_DIR/trickplay`, #265, and the opening and
+ending of episode audio for skip-marker detection, #332 -- both background work, never at request
+time, and neither produces media a client is served; the request path still has no ffmpeg);
+`beam-server` and `beam-domain` dropped the
 dependency entirely, which also fixed the `CodecId::Other(AVCodecID)` FFI-type leak in what is
 supposed to be a framework-agnostic domain layer — codecs are plain strings/enums.
 
@@ -35,6 +39,9 @@ supposed to be a framework-agnostic domain layer — codecs are plain strings/en
 **Positive:**
 - Eliminates an entire category of server-side complexity and operational cost (no encoder resource
   management, no hardware-acceleration configuration, no derived-artifact cache to invalidate).
+  (Amended: the trickplay sheets, #265, are derived artifacts, but images rather than media, made
+  in the background and keyed to the file's current content, so a changed file's sheets are
+  regenerated rather than invalidated in place.)
 - Server CPU/memory usage becomes predictable and roughly constant regardless of concurrent playback
   count, since serving byte ranges is cheap compared to encoding.
 - Removes a meaningful attack surface: no external process invocation (`ffmpeg` CLI) driven by

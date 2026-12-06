@@ -28,7 +28,7 @@ against the IdP itself, and holds the same opaque credential (see
    system trust store, and requests are bounded (10 s to connect, 30 s in total) so an IdP that
    stops answering cannot stall startup discovery or a login.
 4. **JIT provisioning.** A `users` row is looked up (or created) by `(oidc_issuer, oidc_subject)` —
-   there is no separate registration step. `is_admin` is recomputed here from the allowlist (below).
+   there is no separate registration step. `is_admin` is recomputed here from the verified ID token's admin claim (below).
 5. **Session creation.** An opaque, high-entropy token is generated; only its SHA-256 hash is stored
    in `sessions`; the cookie is set `HttpOnly`, `SameSite=Lax`, `Secure` per the resolution rules
    below. The IdP tokens are discarded — `beam-server` never talks to the IdP again mid-session.
@@ -275,11 +275,9 @@ longer than an honest file of the same size.
 - Startup logs redact secrets: `ServerConfig` has a hand-written `Debug` impl that redacts
   credential fields, and destructures all fields so adding a config field without classifying it is
   a compile error.
-- Request handlers return `500` instead of panicking when expected injected state is missing —
-  a wiring bug degrades one request, not the process.
 - Rate limiting: in-process token buckets (see `beam-server/src/routes/rate_limit.rs`) guard the auth
   endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`), device-login polls
-  (`/v1/auth/device/token`, their own class) and the browse/search endpoint (`GET /v1/media`),
+  (`/v1/auth/device/token`, their own class) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
   keyed per client IP, returning `429` with a `Retry-After` header when exceeded. Streaming/download
   paths are excluded on purpose. Enforced since [#69](https://github.com/justin13888/beam/issues/69);
   tunable via `BEAM_RATE_LIMIT_*` (see [configuration](../operations/configuration.md)).
