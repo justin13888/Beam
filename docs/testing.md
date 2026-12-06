@@ -5,9 +5,8 @@
 `AGENTS.md` (checked into the repo root, symlinked as `CLAUDE.md`) states the project's testing
 mandate directly:
 
-> Unit tests must verify essential services end-to-end without spinning up external dependencies
-> (e.g., Postgres, Docker Compose)... All tests must pass immediately using `cargo test --workspace`.
-> They must NEVER require the services in `compose.dependencies.yaml` to be running.
+> The whole strategy rests on one invariant: **`cargo test --workspace` passes with zero
+> infrastructure** -- no Postgres, no Docker Compose, no network (NFR-201).
 
 This is restated as a normative requirement in `docs/requirements/non-functional.md` (NFR-201): the
 full Rust workspace suite passes with zero external infrastructure running — no Postgres, Docker
@@ -327,11 +326,7 @@ loop, serially, against the composed Postgres, Dex and beam-server stack:
 4. **Direct play** -- the player fetches the original file from the stream endpoint and the
    `<video>` element's clock advances, which only a decoded stream does.
 
-Steps 3 and 4 are written but held as `test.fixme` until
-[#297](https://github.com/justin13888/beam/issues/297). They were written while the SPA still read
-the pre-#190 response shapes; [#146](https://github.com/justin13888/beam/issues/146) brought
-Explore and the media page onto the `/v1` connections, and turning the two steps on is #297's.
-Steps 1 and 2 run today.
+All four steps run (`beam-web/e2e/core-loop.e2e.ts`).
 
 The fixture is generated per run, not committed: ten seconds of H.264/AAC in an MP4, written into
 the library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
@@ -524,7 +519,7 @@ behaves the way our fakes assume."
 | Suite | Tool | Threshold | Enforced by |
 |---|---|---|---|
 | Rust workspace | `cargo-llvm-cov` | lines 81%, regions 81%, functions 73% | the `rust:coverage` task in `mise.toml`, run by the `rust-test` job in `.github/workflows/ci.yml` |
-| Web (`beam-web`) | `@vitest/coverage-v8` | lines 79%, functions 72%, branches 70%, statements 76% | `coverage.thresholds` in `beam-web/vitest.config.ts` — **not currently enforced**, see "Web test stack" |
+| Web (`beam-web`) | `@vitest/coverage-v8` | lines 79%, functions 72%, branches 70%, statements 76% | `coverage.thresholds` in `beam-web/vitest.config.ts`, through the `ts:coverage` task the `ts-test` job runs (see "Web test stack") |
 | Android (`beam-android`) | JUnit + Robolectric | no percentage gate; the suite must pass | the `android:test` task in `mise.toml`, run by the `android-test` job |
 | Android screenshots | Roborazzi | every reference must match | the `android:screenshot` task, run by the `android-screenshot` job |
 | Apple (`beam-apple`) | swift-testing | no percentage gate; the suite must pass on macOS and the iOS simulator | the `apple:test` task in `mise.toml`, run by the `apple-test` job |

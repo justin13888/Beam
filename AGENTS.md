@@ -141,9 +141,10 @@ mise run rust:coverage:report           # the between-runs proxy
    upstream, then take the fix from a published release: Beam tracks both as crates.io version requirements, never
    git revisions. Until a release carries it, record the gap in a comment naming the issue.
 
-   Using a different *supported* API is not a workaround. When `kynos` accepted a route-level `tag = ...` and silently
-   dropped it, the fix was to declare the tags on group scopes -- where Kynos does read them -- and file the bug, not to
-   post-process the emitted document.
+   Using a different *supported* API is not a workaround. When `kynos` 0.1 accepted a route-level `tag = ...` and
+   silently dropped it, the fix was to declare the tags on group scopes -- where Kynos did read them -- and file the bug
+   (getkono/kynos#94), not to post-process the emitted document. Once a release applied route-level tags, routes went
+   back to naming their own.
 
 ## Where to look first
 
