@@ -48,6 +48,10 @@ use crate::state::AppState;
 pub(crate) mod test_support;
 
 #[cfg(test)]
+#[path = "log_capture.rs"]
+pub(crate) mod log_capture;
+
+#[cfg(test)]
 #[path = "contract_tests.rs"]
 mod contract_tests;
 

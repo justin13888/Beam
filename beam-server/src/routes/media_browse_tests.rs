@@ -388,22 +388,13 @@ async fn an_internal_failure_never_echoes_its_cause() {
     ))
     .await;
 
-    let logs: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer({
-                let logs = logs.clone();
-                move || LogWriter(logs.clone())
-            })
-            .finish(),
-    );
+    let (logs, _subscriber) = crate::routes::log_capture::capture();
 
     for (route, client, path) in [
         ("browse", browse, "/v1/media".to_owned()),
         ("title", read, format!("/v1/media/{MOVIE_ID}")),
     ] {
-        logs.lock().unwrap().clear();
+        logs.clear();
         let response = client.get(&path).send().await;
         response
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -418,7 +409,7 @@ async fn an_internal_failure_never_echoes_its_cause() {
             !body.to_string().contains("10.0.0.7"),
             "{route}: the cause reached the wire: {body}"
         );
-        let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+        let logged = logs.text();
         assert!(
             logged.contains(CAUSE),
             "{route}: the cause is logged for the operator: {logged}"
@@ -453,9 +444,10 @@ impl beam_domain::repositories::AccessPolicyRepository for FailingPolicies {
 /// NFR-108 across every route module that reads the caller's access policy:
 /// genres, media, people, collections, artwork, stream, subtitle, trickplay,
 /// playback, lists and the library reads. Each answers the fixed `detail`,
-/// keeps the cause off the wire, and logs it exactly once -- a second
-/// `ServerFault` wrapped around the one the access lookup built would log a
-/// second event carrying only the fixed sentence.
+/// keeps the cause off the wire, and emits exactly one `ERROR` event: Kynos's
+/// report of the 5xx, carrying the cause and where it was raised. A second
+/// event -- a `ServerFault` logging itself, or one wrapped around the fault the
+/// access lookup built -- would make two, or carry only the fixed sentence.
 #[tokio::test]
 async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
     let library = Library::new();
@@ -477,16 +469,7 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
     )
     .with_session(&token);
 
-    let logs: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer({
-                let logs = logs.clone();
-                move || LogWriter(logs.clone())
-            })
-            .finish(),
-    );
+    let (logs, _subscriber) = crate::routes::log_capture::capture();
 
     let id = uuid::Uuid::new_v4();
     for path in [
@@ -514,7 +497,7 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
         format!("/v1/libraries/{id}"),
         format!("/v1/libraries/{id}/files"),
     ] {
-        logs.lock().unwrap().clear();
+        logs.clear();
         let response = client.get(&path).send().await;
         response
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -529,41 +512,28 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
             !body.to_string().contains("10.0.0.9"),
             "{path}: the cause reached the wire: {body}"
         );
-        let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
-        assert_eq!(
-            logged.matches(POLICY_CAUSE).count(),
-            1,
-            "{path}: the cause is logged once for the operator: {logged}"
-        );
-        // Kynos records every derived 5xx it sends as one `kynos::error`
-        // event (getkono/kynos#1179), whose `error` is the variant's
-        // `Display` -- the fixed sentence, beside the status and `type`. That
-        // event is the response's record, not a second fault: what must never
-        // appear is a Beam event carrying only the sentence.
-        let beam_events: Vec<&str> = logged
-            .lines()
-            .filter(|line| !line.contains(" kynos::error: "))
-            .collect();
-        assert!(
-            !beam_events
-                .iter()
-                .any(|line| line.contains(crate::routes::api_error::INTERNAL_DETAIL)),
-            "{path}: an event recorded only the fixed sentence: {logged}"
-        );
-    }
-}
-
-/// A `tracing` writer appending to a shared buffer.
-struct LogWriter(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        let errors = logs.errors();
+        let [event] = errors.as_slice() else {
+            panic!(
+                "{path}: one ERROR event per fault, not {}: {}",
+                errors.len(),
+                logs.text()
+            );
+        };
+        // Kynos's report of the 5xx it sent (getkono/kynos#1179): the status
+        // and `type` the client received, and the `ServerFault` as the
+        // error's source -- the cause, then the handler that raised it.
+        for expected in [
+            "status=500",
+            "/reference/errors/#internal",
+            POLICY_CAUSE,
+            "src/routes/",
+        ] {
+            assert!(
+                event.contains(expected),
+                "{path}: the event lacks {expected:?}: {event}"
+            );
+        }
     }
 }
 

@@ -183,11 +183,11 @@ pub enum LoginStartError {
     /// server is working, the identity provider is not reachable.
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/auth/callback`.
@@ -225,7 +225,7 @@ pub enum LoginCallbackError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/auth/device`.
@@ -245,11 +245,11 @@ pub enum DeviceLoginStartError {
 
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/auth/device/token`.
@@ -301,11 +301,11 @@ pub enum DeviceLoginPollError {
     /// polling again may succeed.
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/me`.
@@ -322,7 +322,7 @@ pub enum CurrentUserError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `DELETE /v1/sessions/{id}`.
@@ -342,7 +342,7 @@ pub enum SessionRevokeError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 // A redirect target that is not a field value is a server fault: the IdP's URL

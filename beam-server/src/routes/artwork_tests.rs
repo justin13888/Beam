@@ -691,14 +691,37 @@ mod tests {
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
         let client = signed_in(&fixture).await;
 
-        client
+        let (logs, _subscriber) = crate::routes::log_capture::capture();
+
+        let response = client
             .get(&format!("/v1/artwork/movie/{id}/poster"))
             .send()
-            .await
+            .await;
+        response
             .assert_status(StatusCode::BAD_GATEWAY)
             .assert_problem_type(
                 "https://beam.justinchung.net/reference/errors/#artwork-upstream-failed",
             );
+        let body = response.json::<serde_json::Value>();
+        assert_eq!(
+            body["detail"],
+            crate::routes::api_error::ARTWORK_UPSTREAM_FAILED_DETAIL
+        );
+
+        // One event for the operator, Kynos's report of the 502, naming the
+        // URL and what the provider answered -- neither of which is sent.
+        let errors = logs.errors();
+        let [event] = errors.as_slice() else {
+            panic!(
+                "one ERROR event per fault, not {}: {}",
+                errors.len(),
+                logs.text()
+            );
+        };
+        for expected in ["status=502", POSTER_URL, "status 503"] {
+            assert!(event.contains(expected), "lacks {expected:?}: {event}");
+        }
+        assert!(!body.to_string().contains(POSTER_URL), "{body}");
     }
 
     /// A stored URL the fetcher refuses never produced a request, so nothing
