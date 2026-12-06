@@ -8,14 +8,16 @@
 //!
 //! [`BeamClient`] is defined here with the server registry, sign-in and the
 //! plumbing every request shares. Each API resource adds its own exported
-//! `impl` block in a submodule: `playback`, `catalog`, `progress`, `telemetry`,
-//! `download` and `admin`. `device_login` adds the device grant's poll loop.
+//! `impl` block in a submodule: `playback`, `catalog`, `preferences`,
+//! `progress`, `telemetry`, `download` and `admin`. `device_login` adds the
+//! device grant's poll loop.
 
 mod admin;
 mod catalog;
 mod device_login;
 mod download;
 mod playback;
+mod preferences;
 mod progress;
 mod telemetry;
 

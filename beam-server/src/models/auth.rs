@@ -2,7 +2,7 @@
 //! current user, the session list, and the device login's bodies.
 
 use beam_auth::utils::session_store::SessionData;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::Schema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -41,16 +41,16 @@ pub struct SessionSummary {
     pub device_hash: String,
     pub ip: String,
     /// When the session was signed in.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the session was last used, to the hour: activity slides it
     /// forward at most once an hour.
-    pub last_active_at: DateTime<Utc>,
+    pub last_active_at: Timestamp,
 }
 
 impl SessionSummary {
     /// The wire view of one stored session.
     ///
-    /// The store keeps whole Unix seconds, which a `DateTime` holds for any
+    /// The store keeps whole Unix seconds, which a `Timestamp` holds for any
     /// time a session can have; one it cannot is a corrupt row, reported as
     /// such rather than rendered as some other instant.
     pub(crate) fn from_store(id: Uuid, data: SessionData) -> Result<Self, String> {
@@ -62,8 +62,8 @@ impl SessionSummary {
             last_active,
         } = data;
         let instant = |secs: i64| {
-            DateTime::from_timestamp(secs, 0)
-                .ok_or_else(|| format!("session {id} has an unrepresentable timestamp {secs}"))
+            Timestamp::from_second(secs)
+                .map_err(|_| format!("session {id} has an unrepresentable timestamp {secs}"))
         };
         Ok(Self {
             id,

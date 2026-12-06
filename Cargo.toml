@@ -42,6 +42,10 @@ cameo = { version = "0.2.0", default-features = false, features = ["tmdb", "anil
 chrono = "0.4.45"
 confique = "0.4.0"
 ffmpeg-next = "9.0"
+# beam-server's wire time types (#509). The major must be the one Kynos's
+# `time-jiff1` feature implements `Schema` for. Only `Timestamp` and
+# `civil::Date` cross the wire, so no time zone database is compiled in.
+jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
 jsonwebtoken = { version = "11.0.0", features = ["aws_lc_rs"] }
 # The stream trait the generated client's event stream is built on, named by
 # beam-client-core only. 0.3.32 is spargen's floor for a generated streaming client: its E023
@@ -54,7 +58,7 @@ futures-core = "0.3.32"
 # subtree -- 3.1 has no way to describe a sequential body, so Kynos gates the
 # whole subtree on it rather than describe a stream inaccurately. Confined to
 # `beam-server`: no other crate may depend on this.
-kynos = { version = "0.5.0", features = [
+kynos = { version = "0.6.2", features = [
     "openapi32",
     "macros",
     "server",
@@ -64,9 +68,9 @@ kynos = { version = "0.5.0", features = [
     "trace",
     "cookie",
     "compression",
-    "uuid",
-    "time-chrono",
-    "decimal-rust",
+    "uuid1",
+    "time-jiff1",
+    "decimal-rust1",
     "docs",
 ] }
 # The `metrics` facade is a no-op unless a recorder is installed

@@ -230,12 +230,9 @@ async fn locate_file(state: &AppState, file_id: Uuid) -> Result<LocatedFile, Del
     match state.services.library.get_file_by_id(file_id).await {
         Ok(Some(file)) => Ok(file),
         Ok(None) => Err(DeliveryError::FileNotFound("File not found".into())),
-        Err(err) => {
-            error!(?err, "failed to look up file");
-            Err(DeliveryError::Internal(ServerFault::logged(
-                "Failed to look up file",
-            )))
-        }
+        Err(err) => Err(DeliveryError::Internal(ServerFault::new(format_args!(
+            "failed to look up file: {err:?}"
+        )))),
     }
 }
 
@@ -270,7 +267,10 @@ async fn granted_file(
 
     // A file of a title the caller may not see is one that does not exist
     // (issue #263).
-    if hides_file_for(state, user_id, file_id).await? {
+    if hides_file_for(state, user_id, file_id)
+        .await
+        .map_err(DeliveryError::Internal)?
+    {
         return Err(DeliveryError::FileNotFound("File not found".into()));
     }
     let file = locate_file(state, file_id).await?;
@@ -287,7 +287,7 @@ pub(crate) async fn hides_file(
     state: &AppState,
     auth: &SessionAuth,
     file_id: Uuid,
-) -> Result<bool, DeliveryError> {
+) -> Result<bool, ServerFault> {
     hides_file_for(state, auth.0.user_id, file_id).await
 }
 
@@ -297,19 +297,19 @@ async fn hides_file_for(
     state: &AppState,
     user_id: Uuid,
     file_id: Uuid,
-) -> Result<bool, DeliveryError> {
+) -> Result<bool, ServerFault> {
     let policy = state
         .services
         .access
         .policy(user_id)
         .await
-        .map_err(|err| DeliveryError::Internal(ServerFault::new(err)))?;
+        .map_err(|err| ServerFault::new(err))?;
     state
         .services
         .access
         .hides_file(&policy, file_id)
         .await
-        .map_err(|err| DeliveryError::Internal(ServerFault::new(err)))
+        .map_err(|err| ServerFault::new(err))
 }
 
 /// A validator that changes whenever the bytes do.
@@ -375,8 +375,9 @@ async fn deliver(
     }
 
     served.deliver(conditions).await.map_err(|err| {
-        error!(?err, "failed to read source file span");
-        DeliveryError::Internal(ServerFault::logged("Failed to read source file"))
+        DeliveryError::Internal(ServerFault::new(format_args!(
+            "failed to read source file span: {err:?}"
+        )))
     })
 }
 
@@ -457,7 +458,7 @@ pub struct MediaGrantUrls {
     /// The first instant at which both URLs are refused. A player still
     /// playing then is refused its next range, so a client asks for a fresh
     /// grant to start again.
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: jiff::Timestamp,
 }
 
 /// Grant one file's bytes to a client without the session cookie.
@@ -481,7 +482,10 @@ pub async fn grant_file(
 ) -> Result<Json<MediaGrantUrls>, DeliveryError> {
     let FilePath { file_id } = path;
     let user_id = auth.0.user_id;
-    if hides_file_for(&state, user_id, file_id).await? {
+    if hides_file_for(&state, user_id, file_id)
+        .await
+        .map_err(DeliveryError::Internal)?
+    {
         return Err(DeliveryError::FileNotFound("File not found".into()));
     }
     // A grant of a file the index does not have would answer 404 on every
@@ -495,7 +499,7 @@ pub async fn grant_file(
     Ok(Json(MediaGrantUrls {
         stream_url: format!("/v1/files/{file_id}/stream?grant={token}"),
         download_url: format!("/v1/files/{file_id}/download?grant={token}"),
-        expires_at,
+        expires_at: crate::models::time::timestamp(expires_at),
     }))
 }
 

@@ -33,90 +33,6 @@
                 }
               }
             }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Cross-origin request rejected; Malformed Origin/Referer header",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
-                    }
-                  ]
-                }
-              }
-            }
           }
         }
       }
@@ -163,7 +79,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -226,47 +142,6 @@
                         "type": {
                           "type": "string",
                           "const": "https://beam.justinchung.net/reference/errors/#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
                         }
                       }
                     }
@@ -414,7 +289,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -840,7 +715,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1190,7 +1065,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1386,7 +1261,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1600,7 +1475,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1795,7 +1670,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1991,7 +1866,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2198,7 +2073,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2408,7 +2283,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2739,7 +2614,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3069,7 +2944,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3453,6 +3328,28 @@
               }
             }
           },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "413": {
             "description": "Payload Too Large",
             "content": {
@@ -3684,7 +3581,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4481,7 +4378,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4873,7 +4770,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5153,6 +5050,28 @@
                             ]
                           },
                           "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
                         }
                       }
                     }
@@ -5811,7 +5730,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6446,7 +6365,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6705,7 +6624,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7117,7 +7036,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7531,7 +7450,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7943,7 +7862,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8584,7 +8503,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9042,7 +8961,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9501,7 +9420,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9940,7 +9859,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10383,7 +10302,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10792,7 +10711,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11129,7 +11048,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11199,47 +11118,6 @@
                 }
               }
             }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
           }
         },
         "security": [
@@ -11302,7 +11180,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11519,7 +11397,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11943,6 +11821,28 @@
               }
             }
           },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "413": {
             "description": "Payload Too Large",
             "content": {
@@ -12176,7 +12076,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12210,38 +12110,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -13271,7 +13139,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13444,7 +13312,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13478,38 +13346,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -13889,6 +13725,28 @@
                             ]
                           },
                           "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
                         }
                       }
                     }
@@ -14440,7 +14298,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14474,38 +14332,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -14717,7 +14543,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14751,38 +14577,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -14922,7 +14716,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14956,38 +14750,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -15069,47 +14831,6 @@
                 }
               }
             }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
           }
         },
         "security": [
@@ -15185,7 +14906,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15219,38 +14940,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -15632,6 +15321,28 @@
               }
             }
           },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "413": {
             "description": "Payload Too Large",
             "content": {
@@ -15831,7 +15542,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15865,38 +15576,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -16243,6 +15922,28 @@
               }
             }
           },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "413": {
             "description": "Payload Too Large",
             "content": {
@@ -16464,7 +16165,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16498,38 +16199,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -16597,47 +16266,6 @@
                 }
               }
             }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
           }
         },
         "security": [
@@ -16690,7 +16318,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16724,38 +16352,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -16816,47 +16412,6 @@
                         "type": {
                           "type": "string",
                           "const": "https://beam.justinchung.net/reference/errors/#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
                         }
                       }
                     }
@@ -16939,7 +16494,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16973,38 +16528,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -17225,7 +16748,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17259,38 +16782,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -17499,7 +16990,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17533,38 +17024,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -17780,7 +17239,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17814,38 +17273,6 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -18230,6 +17657,28 @@
                             ]
                           },
                           "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
                         }
                       }
                     }
@@ -18911,6 +18360,28 @@
                             ]
                           },
                           "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
                         }
                       }
                     }
@@ -19664,7 +19135,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19727,47 +19198,6 @@
                         "type": {
                           "type": "string",
                           "const": "https://beam.justinchung.net/reference/errors/#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
                         }
                       }
                     }
@@ -19858,7 +19288,7 @@
             "description": "the request succeeded and there is no content to send",
             "headers": {
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -20017,7 +19447,7 @@
             "description": "the request succeeded and there is no content to send",
             "headers": {
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -20136,7 +19566,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20199,47 +19629,6 @@
                         "type": {
                           "type": "string",
                           "const": "https://beam.justinchung.net/reference/errors/#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
                         }
                       }
                     }
@@ -20411,7 +19800,7 @@
             "description": "the request succeeded and there is no content to send",
             "headers": {
               "Set-Cookie": {
-                "required": false,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -20512,7 +19901,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20575,47 +19964,6 @@
                         "type": {
                           "type": "string",
                           "const": "https://beam.justinchung.net/reference/errors/#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
                         }
                       }
                     }
@@ -20754,6 +20102,28 @@
                             ]
                           },
                           "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
                         }
                       }
                     }
@@ -20989,7 +20359,7 @@
                 }
               },
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -21034,49 +20404,6 @@
                           "const": "https://beam.justinchung.net/reference/errors/#internal"
                         }
                       }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Cross-origin request rejected; Malformed Origin/Referer header",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -21282,7 +20609,7 @@
                 }
               },
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -21290,57 +20617,21 @@
             }
           },
           "403": {
-            "description": "Account is disabled; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Account is disabled",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "oneOf": [
+                  "allOf": [
                     {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#account-disabled"
-                            }
-                          }
-                        }
-                      ]
+                      "$ref": "#/components/schemas/Problem"
                     },
                     {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
-                            }
-                          }
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#account-disabled"
                         }
-                      ],
-                      "title": "Cross-origin request rejected"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Malformed Origin/Referer header"
+                      }
                     }
                   ]
                 }
@@ -21762,6 +21053,28 @@
                         }
                       ],
                       "title": "Login failed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
                     }
                   ]
                 }

@@ -488,6 +488,8 @@ pub(crate) mod tests {
             .build(make_app_state())
             .expect("the served router describes itself");
 
+        let (logs, _subscriber) = crate::routes::log_capture::capture();
+
         let response = TestClient::new(service).get("/v1/auth/login").send().await;
 
         response
@@ -498,6 +500,13 @@ pub(crate) mod tests {
             None,
             "no attempt was started, so there is no state to bind"
         );
+        // One event for the operator, Kynos's report of the 503, saying why
+        // the identity provider is unavailable and which route raised it.
+        logs.assert_one_error_containing(&[
+            "status=503",
+            "OIDC login unavailable",
+            "src/routes/auth.rs",
+        ]);
     }
 
     // ─── GET /v1/auth/callback ─────────────────────────────────────────────
@@ -1077,6 +1086,7 @@ pub(crate) mod tests {
         );
         let (state_cookie, _) = do_login(&harness, None).await;
         let begin = harness.oidc_client.last_begin().unwrap();
+        let (logs, _subscriber) = crate::routes::log_capture::capture();
 
         let response = do_callback(&harness, &state_cookie, &begin.state).await;
 
@@ -1087,6 +1097,13 @@ pub(crate) mod tests {
             live_cookie(&response, SESSION_COOKIE).is_none(),
             "a failed lookup must not set a session cookie"
         );
+        // NFR-108: the operator gets one event, Kynos's report of the 500,
+        // with the store's cause and the auth route that raised it.
+        logs.assert_one_error_containing(&[
+            "status=500",
+            "injected failure in FindByOidcIdentity",
+            "src/routes/auth.rs",
+        ]);
     }
 
     #[tokio::test]

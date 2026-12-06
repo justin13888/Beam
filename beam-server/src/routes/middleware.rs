@@ -15,7 +15,7 @@
 //! emitted spec entirely. A Kynos `Interceptor` declares what it answers with
 //! and what it reads, so both now appear on every operation it covers.
 
-use kynos::http::{Method, Request};
+use kynos::http::Request;
 use kynos::middleware::{Continued, Interceptor, Next};
 use kynos::prelude::*;
 
@@ -82,6 +82,11 @@ pub enum CrossOriginRejected {
 }
 
 /// CSRF defense-in-depth for cookie-authenticated state-changing requests.
+///
+/// It checks every request it runs on: which requests those are is the
+/// mount's to say. `routes::v1_group` mounts it with
+/// `intercept_when(UnsafeMethods, ..)`, so a safe method -- which changes no
+/// state, so has nothing to forge -- neither runs it nor declares its 403.
 pub struct EnforceSameOrigin;
 
 impl Interceptor<AppState> for EnforceSameOrigin {
@@ -96,14 +101,6 @@ impl Interceptor<AppState> for EnforceSameOrigin {
         context: &AppState,
         next: Next<'_, AppState>,
     ) -> Result<Continued<()>, CrossOriginRejected> {
-        // A safe method changes no state, so there is nothing to forge.
-        if matches!(
-            *request.method(),
-            Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE
-        ) {
-            return Ok(next.run(request).await);
-        }
-
         let OriginHeaders { origin, referer } = reads;
         let Some(raw_origin) = origin.or(referer) else {
             // No Origin/Referer at all -- allow. SameSite=Lax already stops the

@@ -422,8 +422,8 @@ fn a_session_with_an_unrepresentable_timestamp_is_an_error() {
     assert!(SessionSummary::from_store(id, data(0, i64::MAX)).is_err());
     let summary = SessionSummary::from_store(id, data(1_700_000_000, 1_700_007_200))
         .expect("representable seconds convert");
-    assert_eq!(summary.created_at.timestamp(), 1_700_000_000);
-    assert_eq!(summary.last_active_at.timestamp(), 1_700_007_200);
+    assert_eq!(summary.created_at.as_second(), 1_700_000_000);
+    assert_eq!(summary.last_active_at.as_second(), 1_700_007_200);
 }
 
 #[tokio::test]

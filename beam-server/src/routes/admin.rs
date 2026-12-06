@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::models::enrichment::MetadataProviderStatus;
+use crate::models::time;
 use crate::models::{
     AdminEvent, AdminEventConnection, AdminLogConnection, AdminLogEntry, AdminStatus,
     AdminStatusCounts, AdminUser, AdminUserConnection, CreateLibraryRequest, EnrichmentQueueCounts,
@@ -956,8 +957,8 @@ pub async fn preview_library_telemetry(
     Ok(Json(LibraryTelemetryPreview {
         destination_configured: telemetry.destination_configured(),
         destination_origin,
-        last_sent_at,
-        next_send_at,
+        last_sent_at: last_sent_at.map(time::timestamp),
+        next_send_at: next_send_at.map(time::timestamp),
         report,
         content_type: content_type.to_owned(),
         // The encoder writes JSON, which is UTF-8; lossless in practice, and
@@ -972,10 +973,10 @@ pub async fn preview_library_telemetry(
 #[derive(Debug, Serialize, Deserialize, Schema, QueryParams)]
 pub struct PlaybackTelemetryQuery {
     /// First day, inclusive (default: 29 days before `to`).
-    pub from: Option<chrono::NaiveDate>,
+    pub from: Option<jiff::civil::Date>,
     /// Last day, inclusive (default: today, UTC). At most 366 days after
     /// `from`.
-    pub to: Option<chrono::NaiveDate>,
+    pub to: Option<jiff::civil::Date>,
 }
 
 impl From<ReportError> for PlaybackTelemetryReportError {
@@ -1006,7 +1007,10 @@ pub async fn get_playback_telemetry(
     let report = state
         .services
         .playback_telemetry
-        .report(query.from, query.to)
+        .report(
+            query.from.map(time::naive_date),
+            query.to.map(time::naive_date),
+        )
         .await?;
     Ok(Json(report))
 }

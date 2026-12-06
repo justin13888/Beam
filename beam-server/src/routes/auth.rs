@@ -42,6 +42,7 @@ use beam_domain::models::{AdminLogCategory, AdminLogLevel};
 use beam_domain::repositories::AdminLogRepository;
 use beam_index::services::admin_log::record;
 use kynos::http::forwarded::Forwarded;
+use kynos::middleware::cookies::SetCookieHeaders;
 use kynos::prelude::*;
 use kynos::response::cookie::{Cookie, SameSite};
 use kynos::response::headers::WithHeaders;
@@ -131,17 +132,17 @@ pub struct AuthCookies {
 }
 
 // ── Response header groups ───────────────────────────────────────────────────
+//
+// A cookie an operation writes travels as Kynos's `SetCookieHeaders`, returned
+// in `WithHeaders`: it declares `Set-Cookie` on the operation's responses, sends
+// each cookie as its own field, and answers 500 in place of the response where
+// a cookie has no header spelling.
 
-/// A `Set-Cookie` this operation writes.
-///
-/// Kynos has no per-handler cookie jar: `SetCookies` is an interceptor for a
-/// fixed cookie, and a session credential is minted per request. A header group
-/// is the sanctioned way to say it, and it puts `Set-Cookie` in the operation's
-/// declared response headers -- which the Salvo implementation never did.
-#[derive(Schema, HeaderParams)]
-pub struct SetCookie {
-    #[header(rename = "Set-Cookie")]
-    set_cookie: String,
+/// The `Set-Cookie` group that writes `cookie` alone.
+fn set_cookie(cookie: Cookie) -> SetCookieHeaders {
+    SetCookieHeaders {
+        cookies: vec![cookie],
+    }
 }
 
 /// `Cache-Control: no-store` and `Pragma: no-cache` on a response that
@@ -169,30 +170,6 @@ impl NoStore {
     }
 }
 
-/// A `Set-Cookie` value that could not be rendered as header text.
-///
-/// Its own type rather than a variant of any handler's error, because every
-/// handler that writes a cookie needs it and none of them should widen to the
-/// rest of another's statuses to get it. `oidc_logout` returned the login
-/// solely to carry this, and so advertised a 400, a 403 and a 503 it could not
-/// produce.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct CookieEncodingError(String);
-
-impl SetCookie {
-    fn new(cookie: &Cookie) -> Result<Self, CookieEncodingError> {
-        let encoded = cookie
-            .encode()
-            .ok_or_else(|| CookieEncodingError("could not encode session cookie".into()))?;
-        let set_cookie = encoded
-            .to_str()
-            .map_err(|_| CookieEncodingError("session cookie is not valid header text".into()))?
-            .to_owned();
-        Ok(Self { set_cookie })
-    }
-}
-
 // ── Errors ───────────────────────────────────────────────────────────────────
 //
 // One type per operation shape, for the reason `api_error` sets out: Kynos
@@ -210,11 +187,11 @@ pub enum LoginStartError {
     /// server is working, the identity provider is not reachable.
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/auth/callback`.
@@ -252,7 +229,7 @@ pub enum LoginCallbackError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/auth/device`.
@@ -272,11 +249,11 @@ pub enum DeviceLoginStartError {
 
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/auth/device/token`.
@@ -328,11 +305,11 @@ pub enum DeviceLoginPollError {
     /// polling again may succeed.
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/me`.
@@ -349,7 +326,7 @@ pub enum CurrentUserError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `DELETE /v1/sessions/{id}`.
@@ -369,26 +346,11 @@ pub enum SessionRevokeError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
-// A cookie that cannot be rendered is a server fault wherever it happens, so
-// each of these is the same 500 reached through a different handler's type.
-
-impl From<CookieEncodingError> for LoginStartError {
-    fn from(e: CookieEncodingError) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-impl From<CookieEncodingError> for LoginCallbackError {
-    fn from(e: CookieEncodingError) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-// Likewise a redirect target that is not a field value: the IdP's URL and the
-// configured web URL are both the server's own to get right.
+// A redirect target that is not a field value is a server fault: the IdP's URL
+// and the configured web URL are both the server's own to get right.
 
 impl From<InvalidLocation> for LoginStartError {
     fn from(e: InvalidLocation) -> Self {
@@ -398,18 +360,6 @@ impl From<InvalidLocation> for LoginStartError {
 
 impl From<InvalidLocation> for LoginCallbackError {
     fn from(e: InvalidLocation) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-impl From<CookieEncodingError> for SessionRevokeError {
-    fn from(e: CookieEncodingError) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-impl From<CookieEncodingError> for InternalError {
-    fn from(e: CookieEncodingError) -> Self {
         Self::Internal(ServerFault::new(e))
     }
 }
@@ -662,7 +612,7 @@ pub async fn oidc_login(
     Inject(oidc_client): Inject<Arc<dyn OidcClient>>,
     Inject(pending_auth_store): Inject<Arc<dyn PendingAuthStore>>,
     Inject(config): Inject<OidcRuntimeConfig>,
-) -> Result<WithHeaders<Redirect<302>, SetCookie>, LoginStartError> {
+) -> Result<WithHeaders<Redirect<302>, SetCookieHeaders>, LoginStartError> {
     let redirect_path = sanitize_redirect_path(query.redirect.as_deref());
 
     let begin = oidc_client.begin_auth().map_err(|e| {
@@ -698,7 +648,7 @@ pub async fn oidc_login(
 
     Ok(WithHeaders::new(
         Redirect::to(Location::try_from(begin.auth_url)?),
-        SetCookie::new(&cookie)?,
+        set_cookie(cookie),
     ))
 }
 
@@ -727,7 +677,7 @@ pub async fn oidc_callback(
     Inject(user_repo): Inject<Arc<dyn UserRepository>>,
     Inject(config): Inject<OidcRuntimeConfig>,
     Inject(admin_log): Inject<Arc<dyn AdminLogRepository>>,
-) -> Result<WithHeaders<Redirect<302>, SetCookie>, LoginCallbackError> {
+) -> Result<WithHeaders<Redirect<302>, SetCookieHeaders>, LoginCallbackError> {
     // Every answer the callback gives ends a sign-in, so each is counted; the
     // block is the handler's body, so no early return can skip the count.
     let outcome = async move {
@@ -880,7 +830,7 @@ pub async fn oidc_callback(
                 "{}{}",
                 config.web_url, redirect_path
             ))?),
-            SetCookie::new(&cookie)?,
+            set_cookie(cookie),
         ))
     }
     .await;
@@ -1140,7 +1090,7 @@ pub async fn oidc_me(
 pub async fn oidc_logout(
     Cookies(cookies): Cookies<AuthCookies>,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
-) -> Result<WithHeaders<NoContent, SetCookie>, InternalError> {
+) -> Result<WithHeaders<NoContent, SetCookieHeaders>, InternalError> {
     if let Some(token) = cookies.beam_session {
         // Read first only to say whose session ended: a read that fails or
         // finds nothing still deletes, and the delete is what is reported.
@@ -1159,7 +1109,7 @@ pub async fn oidc_logout(
 
     Ok(WithHeaders::new(
         NoContent,
-        SetCookie::new(&clearing_cookie(SESSION_COOKIE, "/"))?,
+        set_cookie(clearing_cookie(SESSION_COOKIE, "/")),
     ))
 }
 
@@ -1168,7 +1118,7 @@ pub async fn oidc_logout(
 pub async fn oidc_logout_all(
     auth: SessionAuth,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
-) -> Result<WithHeaders<NoContent, SetCookie>, InternalError> {
+) -> Result<WithHeaders<NoContent, SetCookieHeaders>, InternalError> {
     let revoked = session_store
         .delete_all_for_user(&auth.0.user_id.to_string())
         .await
@@ -1184,7 +1134,7 @@ pub async fn oidc_logout_all(
 
     Ok(WithHeaders::new(
         NoContent,
-        SetCookie::new(&clearing_cookie(SESSION_COOKIE, "/"))?,
+        set_cookie(clearing_cookie(SESSION_COOKIE, "/")),
     ))
 }
 
@@ -1222,7 +1172,7 @@ pub async fn oidc_delete_session(
     Path(path): Path<SessionPath>,
     Cookies(cookies): Cookies<AuthCookies>,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
-) -> Result<WithHeaders<NoContent, SessionRevoked>, SessionRevokeError> {
+) -> Result<WithHeaders<NoContent, SetCookieHeaders>, SessionRevokeError> {
     let deleted = session_store
         .delete_by_id(path.id, &auth.0.user_id.to_string())
         .await
@@ -1261,28 +1211,17 @@ pub async fn oidc_delete_session(
         None => false,
     };
 
-    let set_cookie = if still_valid {
-        None
+    // 204 either way: whether revoking it also signed the caller out of this
+    // device differs only in whether `Set-Cookie` is present. An empty group
+    // writes no field, and the group declares `Set-Cookie` as not required, so
+    // the description states that a client cannot count on it.
+    let cookies = if still_valid {
+        Vec::new()
     } else {
-        let SetCookie { set_cookie } = SetCookie::new(&clearing_cookie(SESSION_COOKIE, "/"))?;
-        Some(set_cookie)
+        vec![clearing_cookie(SESSION_COOKIE, "/")]
     };
 
-    Ok(WithHeaders::new(NoContent, SessionRevoked { set_cookie }))
-}
-
-/// Whether revoking a session also signed the caller out of this device.
-///
-/// 204 either way: the two outcomes differ only in whether `Set-Cookie` is
-/// present, which is a header, not a status. An `Option` field is how a header
-/// group says "sometimes": it is written only when `Some`, and declared with
-/// `required: false`, so the description states that a client cannot count on
-/// it. This replaced a hand-written `IntoResponse`/`Responses` pair that
-/// declared the header required on a response that usually omits it.
-#[derive(Schema, HeaderParams)]
-pub struct SessionRevoked {
-    #[header(rename = "Set-Cookie")]
-    set_cookie: Option<String>,
+    Ok(WithHeaders::new(NoContent, SetCookieHeaders { cookies }))
 }
 
 #[cfg(test)]

@@ -9,7 +9,8 @@
 //! (ADR-0019).
 
 use beam_domain::utils::telemetry::{CountBucket, FileSizeBucket, TotalSizeBucket};
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::Timestamp;
+use jiff::civil::Date;
 use kynos::Schema;
 use serde::Serialize;
 
@@ -161,7 +162,7 @@ pub struct LibraryReport {
     pub server_version: String,
     /// The UTC day the report describes. A day rather than an instant, so the
     /// moment of sending says nothing about when the server is running.
-    pub generated_on: NaiveDate,
+    pub generated_on: Date,
     pub libraries: LibraryCountBucket,
     pub titles: LibraryReportTitles,
     /// Seasons with at least one present episode file.
@@ -188,9 +189,9 @@ pub struct LibraryTelemetryPreview {
     /// shown, since they may carry an ingest token.
     pub destination_origin: Option<String>,
     /// When a report last reached the collector.
-    pub last_sent_at: Option<DateTime<Utc>>,
+    pub last_sent_at: Option<Timestamp>,
     /// When the next report is due, once the schedule is running.
-    pub next_send_at: Option<DateTime<Utc>>,
+    pub next_send_at: Option<Timestamp>,
     pub report: LibraryReport,
     /// The `Content-Type` the payload is sent under.
     pub content_type: String,
