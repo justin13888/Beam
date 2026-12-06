@@ -5,6 +5,11 @@
 //!
 //! Named without `Dto`/`Response` suffixes, per the wire conventions; the
 //! domain types they mirror stay free of any web-framework derive.
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use beam_domain::models::catalog;
 use beam_domain::models::enrichment as domain;

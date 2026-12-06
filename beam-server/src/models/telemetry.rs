@@ -7,6 +7,11 @@
 //! that two reports cannot be linked -- a distinctive enough shape, held
 //! steady from week to week, may still let a collector correlate them
 //! (ADR-0019).
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use beam_domain::utils::telemetry::{CountBucket, FileSizeBucket, TotalSizeBucket};
 use chrono::{DateTime, NaiveDate, Utc};

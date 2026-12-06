@@ -14,7 +14,7 @@ use beam_auth::utils::session_store::get_and_touch;
 use kynos::error::rejection::AuthRejection;
 use kynos::prelude::*;
 use kynos::security::{
-    Authenticates, Authenticator, Scope, Unscoped,
+    Authenticates, Authenticator, Authorizer, Scope,
     auth::{Auth, Scoped, Scopes},
     requirement::{AnyOf, Either2},
 };
@@ -230,7 +230,9 @@ impl Authenticator<SessionCookie, AppState> for SessionAuthenticator {
 
         Ok(AuthenticatedUser { user_id })
     }
+}
 
+impl Authorizer<SessionCookie, AppState, BeamScope> for SessionAuthenticator {
     /// Beam's only scope is `admin`, checked against the user row rather than
     /// against anything carried in the credential -- a session outlives a
     /// change to the flag, and the row is the truth.
@@ -335,18 +337,5 @@ impl Authenticator<MediaGrant, AppState> for MediaGrantAuthenticator {
             user_id: claims.user_id,
             file_id: claims.file_id,
         })
-    }
-
-    /// A grant carries no scope, and no operation demands one of it.
-    async fn authorize(
-        &self,
-        _credential: &GrantedFile,
-        scopes: &[Unscoped],
-        _context: &AppState,
-    ) -> Result<(), AuthRejection> {
-        match scopes.first() {
-            None => Ok(()),
-            Some(never) => match *never {},
-        }
     }
 }

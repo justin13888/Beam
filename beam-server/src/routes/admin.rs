@@ -8,6 +8,11 @@
 //! the handler signature. Under Salvo it was a `require_admin(req, state)` call
 //! in the body, which no describer could see, so the emitted document said
 //! nothing about who may call these.
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use std::time::Duration;
 

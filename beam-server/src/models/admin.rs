@@ -7,6 +7,11 @@
 //! Named without `Dto`/`Response` suffixes, per the wire conventions
 //! (`routes/conventions_tests.rs`). Where a wire type shares its name with the
 //! domain type it mirrors, the domain type is reached through its module.
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use beam_domain::models::access::{AccessPolicy, ContentRating, LibraryAccess};
 use beam_domain::models::admin_log::{self, AdminLog, AdminLogLevel};

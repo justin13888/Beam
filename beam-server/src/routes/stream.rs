@@ -17,6 +17,11 @@
 //! * The `ETag` is no longer `"{file_size}"`. That collided for any two files
 //!   of the same size, which made it unsafe to resume against -- exactly the
 //!   guarantee `If-Range` exists to provide.
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

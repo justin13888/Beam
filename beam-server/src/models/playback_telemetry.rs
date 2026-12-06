@@ -5,6 +5,11 @@
 //! each file to coarse dimensions and keeps only daily counts, so there is no
 //! field below -- in the report or anywhere after ingest -- that could hold a
 //! user, file or title identifier.
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use beam_domain::models::playback_telemetry::{
     BitrateClass, ClientKind, FailureReason, FailureStage, HeightClass, RebufferBucket,

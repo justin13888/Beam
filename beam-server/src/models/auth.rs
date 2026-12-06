@@ -1,5 +1,10 @@
 //! Wire types of the sign-in and session endpoints (`routes::auth`): the
 //! current user, the session list, and the device login's bodies.
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use beam_auth::utils::session_store::SessionData;
 use chrono::{DateTime, Utc};

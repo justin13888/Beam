@@ -3,6 +3,11 @@
 //! Moved out of `services::playback` by the Kynos migration: ADR-0010 keeps the
 //! service layer transport-independent, and a `Schema` derive is transport. The
 //! service still owns the queries and imports these from here.
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use chrono::{DateTime, Utc};
 use kynos::Schema;
