@@ -33,10 +33,11 @@ pub mod trickplay;
 
 use kynos::middleware::catch_panic::Propagate;
 use kynos::middleware::cors::Cors;
-use kynos::middleware::stack::Cons;
+use kynos::middleware::stack::{Cons, When};
 use kynos::openapi::Info;
 use kynos::prelude::*;
 use kynos::router::docs::Docs;
+use kynos::router::group::UnsafeMethods;
 
 use crate::bootstrap;
 use crate::routes::rate_limit::{BeamLimiter, BeamRateLimit, Class};
@@ -62,29 +63,117 @@ mod taxonomy_tests;
 #[path = "conventions_tests.rs"]
 mod conventions_tests;
 
+/// The same-origin check as every `/v1` group carries it: on writes only.
+///
+/// [`v1_group`] is where it is attached; this is its type, so the scopes below
+/// can name it.
+pub type SameOriginOnWrites = When<UnsafeMethods, middleware::EnforceSameOrigin>;
+
 /// The interceptors the groups inside [`rest_routes`] carry, innermost last.
 ///
 /// Kynos carries every scope's interceptors in the router's type, so that
 /// mounting one that collides with another covering the same operation fails
 /// to compile rather than at startup. Written out rather than inferred: a new
-/// rate-limited group is then a compile error here, next to the list it joins,
-/// instead of a return type that silently widens.
-pub type RestScopes = Cons<BeamLimiter, Cons<BeamLimiter, Cons<BeamLimiter, ()>>>;
+/// group is then a compile error here, next to the list it joins, instead of a
+/// return type that silently widens. The last group mounted comes first, and
+/// within a group its last interceptor does.
+pub type RestScopes = Cons<
+    // Device-login polls.
+    BeamLimiter,
+    Cons<
+        SameOriginOnWrites,
+        Cons<
+            // The operations that begin an OIDC flow.
+            BeamLimiter,
+            Cons<
+                SameOriginOnWrites,
+                Cons<
+                    // `member_routes`.
+                    SameOriginOnWrites,
+                    Cons<
+                        // Search.
+                        BeamLimiter,
+                        Cons<
+                            SameOriginOnWrites,
+                            // `catalogue_routes`.
+                            Cons<SameOriginOnWrites, ()>,
+                        >,
+                    >,
+                >,
+            >,
+        >,
+    >,
+>;
 
-/// [`RestScopes`] beneath the two interceptors [`create_router`] wraps `/v1` in.
-pub type ServedScopes = Cons<middleware::EnforceSameOrigin, Cons<Cors, RestScopes>>;
+/// [`RestScopes`] beneath the CORS policy [`create_router`] wraps `/v1` in.
+pub type ServedScopes = Cons<Cors, RestScopes>;
+
+/// The group every `/v1` operation is mounted in.
+///
+/// It carries [`middleware::EnforceSameOrigin`] on the unsafe methods alone,
+/// so a `GET` or `HEAD` neither runs the check nor declares its 403: a safe
+/// method changes no state, so there is nothing to forge. Kynos settles which
+/// operations it covers from each one's declared method when the group is
+/// mounted, so the description and the behaviour come from this one call.
+///
+/// Kynos scopes an interceptor to a method set only on a `Group`, and groups do
+/// not nest, so every group in [`rest_routes`] starts here rather than the
+/// check being attached once around `/v1`. `contract_tests` fails a write that
+/// does not declare the check, so a group built some other way is caught.
+pub(crate) fn v1_group() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
+    Group::new("/").intercept_when(UnsafeMethods, middleware::EnforceSameOrigin)
+}
 
 /// Every `/v1` operation, as one table.
 ///
-/// Mounted flat: each route names its own tag in its attribute, and Kynos
-/// applies it there and registers the tag's metadata with it. A `Group` exists
-/// only where a set of operations shares an interceptor.
+/// Each route names its own tag in its attribute, and Kynos applies it there
+/// and registers the tag's metadata with it. Every operation sits in a
+/// [`v1_group`], for the same-origin check on writes; a further group exists
+/// only where a set of operations shares a rate limit, and the groups are
+/// ordered to keep the document's operation order.
 ///
 /// One `mount` per module rather than one list: `routes!` builds a tuple, and
 /// the arity runs out well before Beam's operation count. Grouping by module is
 /// what the split would have been anyway.
 pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
     Router::new()
+        .group(catalogue_routes())
+        // `browse_media` fans out into metadata queries, so it is the most
+        // expensive read path and the one worth a budget; people search is a
+        // search too, and shares it. Their own group: two `RateLimit`s on one
+        // operation would both declare a 429 and both add `X-RateLimit-*`,
+        // which Kynos refuses at build time.
+        .group(
+            v1_group()
+                .mount(kynos::routes![media::browse_media, people::search_people])
+                .intercept(BeamRateLimit::interceptor(Class::Search)),
+        )
+        .group(member_routes())
+        // The operations that begin an OIDC flow, sharing one budget -- which
+        // is what makes the auth class a class. Keyed by client only, so
+        // spending the budget on `login` also spends it for `callback` and for
+        // starting a device login.
+        .group(
+            v1_group()
+                .mount(kynos::routes![
+                    auth::oidc_login,
+                    auth::oidc_callback,
+                    auth::start_device_login,
+                ])
+                .intercept(BeamRateLimit::interceptor(Class::Auth)),
+        )
+        // Device-login polls: frequent by design, so a budget of their own
+        // rather than the auth one (see `rate_limit`).
+        .group(
+            v1_group()
+                .mount(kynos::routes![auth::poll_device_login])
+                .intercept(BeamRateLimit::interceptor(Class::DevicePoll)),
+        )
+}
+
+/// The catalogue reads, mounted ahead of the search group.
+fn catalogue_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
+    v1_group()
         .mount(kynos::routes![health::health_check])
         .mount(kynos::routes![genres::list_genres])
         .mount(kynos::routes![artwork::get_artwork, artwork::head_artwork])
@@ -99,16 +188,12 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
             collections::list_collections,
             collections::get_collection,
         ])
-        // `browse_media` fans out into metadata queries, so it is the most
-        // expensive read path and the one worth a budget; people search is a
-        // search too, and shares it. Their own group: two `RateLimit`s on one
-        // operation would both declare a 429 and both add `X-RateLimit-*`,
-        // which Kynos refuses at build time.
-        .group(
-            Group::new("/")
-                .mount(kynos::routes![media::browse_media, people::search_people])
-                .intercept(BeamRateLimit::interceptor(Class::Search)),
-        )
+}
+
+/// Everything past browsing a signed-in user or an administrator does, mounted
+/// between the search and auth groups.
+fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
+    v1_group()
         .mount(kynos::routes![
             playback::report_playback_progress,
             playback::get_title_progress,
@@ -194,26 +279,6 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
             me::get_language_preferences,
             me::set_language_preferences,
         ])
-        // The operations that begin an OIDC flow, sharing one budget -- which
-        // is what makes the auth class a class. Keyed by client only, so
-        // spending the budget on `login` also spends it for `callback` and for
-        // starting a device login.
-        .group(
-            Group::new("/")
-                .mount(kynos::routes![
-                    auth::oidc_login,
-                    auth::oidc_callback,
-                    auth::start_device_login,
-                ])
-                .intercept(BeamRateLimit::interceptor(Class::Auth)),
-        )
-        // Device-login polls: frequent by design, so a budget of their own
-        // rather than the auth one (see `rate_limit`).
-        .group(
-            Group::new("/")
-                .mount(kynos::routes![auth::poll_device_login])
-                .intercept(BeamRateLimit::interceptor(Class::DevicePoll)),
-        )
 }
 
 /// The router the process serves and the document is derived from.
@@ -234,14 +299,17 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
 /// pass [`AllowedOrigins::none`](bootstrap::AllowedOrigins::none); `main`
 /// passes the configured ones.
 ///
-/// The CORS policy and the same-origin check are mounted in one expression
-/// because they are one control over one list. `bootstrap::cors_policy` lets
-/// the allowed origins read a credentialed response, and `EnforceSameOrigin`
-/// lets the same origins write; both read [`bootstrap::AllowedOrigins`].
+/// The CORS policy and the same-origin check are one control over one list.
+/// `bootstrap::cors_policy` lets the allowed origins read a credentialed
+/// response, and `EnforceSameOrigin` lets the same origins write; both read
+/// [`bootstrap::AllowedOrigins`]. The check is mounted inside
+/// [`rest_routes`], by [`v1_group`], because Kynos scopes an interceptor to
+/// writes only on a group.
 ///
-/// CORS is listed first so it is the outer of the two: a rejected cross-origin
-/// write still leaves with `Access-Control-Allow-Origin`, so the browser
-/// reports the real 403 rather than an opaque network error.
+/// CORS is mounted on the nested router, so it is outside every group's
+/// interceptors: a rejected cross-origin write still leaves with
+/// `Access-Control-Allow-Origin`, so the browser reports the real 403 rather
+/// than an opaque network error.
 ///
 /// Neither reaches `/metrics` or the docs pages. They are mounted at the root,
 /// and Kynos copies a nested router's interceptors onto that router's own
@@ -259,9 +327,7 @@ pub fn create_router(
         .info(Info::new("Beam Server API", env!("CARGO_PKG_VERSION")))
         .nest(
             "/v1",
-            rest_routes()
-                .intercept(bootstrap::cors_policy(cors_origins))
-                .intercept(middleware::EnforceSameOrigin),
+            rest_routes().intercept(bootstrap::cors_policy(cors_origins)),
         )
         .mount(kynos::routes![metrics_mw::render_metrics])
         .observe(metrics_mw::HttpMetrics)

@@ -183,6 +183,74 @@ mod tests {
         serde_json::to_value(&exported).expect("the document serializes")
     }
 
+    /// Whether an operation's 403 names a refusal of
+    /// [`CrossOriginRejected`](crate::routes::middleware::CrossOriginRejected).
+    ///
+    /// Kynos describes a status by joining, with `"; "`, the title of every
+    /// declaration of it, and each variant's title is its `Display`. The
+    /// description is what to read: where a 403 has several problem types the
+    /// schema is the bare `Problem`, so the title is the only trace of each.
+    fn declares_cross_origin_rejection(operation: &serde_json::Value) -> bool {
+        use crate::routes::middleware::CrossOriginRejected;
+
+        let titles = [
+            CrossOriginRejected::NotAllowed.to_string(),
+            CrossOriginRejected::Malformed.to_string(),
+        ];
+        operation["responses"]["403"]["description"]
+            .as_str()
+            .is_some_and(|description| {
+                description
+                    .split("; ")
+                    .any(|title| titles.iter().any(|declared| declared == title))
+            })
+    }
+
+    /// `EnforceSameOrigin` is declared on every unsafe-method operation and
+    /// on no safe-method one (#506).
+    ///
+    /// A safe method changes no state, so the check never runs on one -- and an
+    /// operation that declared its 403 anyway would tell every generated client
+    /// to handle a refusal it can never receive. Which methods are safe is
+    /// Kynos's `SafeMethods`, the set `v1_group` scopes the check against, and
+    /// the operations are the document's own, so an operation mounted outside a
+    /// `v1_group` fails here however it was added.
+    #[test]
+    fn the_same_origin_check_is_declared_on_every_write_and_no_read() {
+        use kynos::openapi::Method;
+        use kynos::router::group::{MethodSet, SafeMethods};
+
+        let document = exported_document();
+        let (mut reads, mut writes) = (0_usize, 0_usize);
+        let mut violations = Vec::new();
+
+        for (path, method) in operations(&document) {
+            let wire = method.to_ascii_uppercase();
+            let parsed = Method::from_wire_str(&wire)
+                .unwrap_or_else(|| panic!("{method} {path}: not a method Kynos knows"));
+            let declared = declares_cross_origin_rejection(&document["paths"][&path][&method]);
+
+            if SafeMethods::METHODS.contains(parsed) {
+                reads += 1;
+                if declared {
+                    violations.push(format!("{wire} {path} declares a cross-origin 403"));
+                }
+            } else {
+                writes += 1;
+                if !declared {
+                    violations.push(format!("{wire} {path} does not declare a cross-origin 403"));
+                }
+            }
+        }
+
+        assert!(
+            reads > 0 && writes > 0,
+            "the document has {reads} safe and {writes} unsafe operations, so one half of \
+             the rule would pass vacuously"
+        );
+        assert!(violations.is_empty(), "{}", violations.join("\n"));
+    }
+
     /// Every `(path, method)` the document lists under `/v1/admin`.
     fn admin_operations(document: &serde_json::Value) -> Vec<(String, String)> {
         operations(document)
