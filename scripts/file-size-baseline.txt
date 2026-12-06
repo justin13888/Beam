@@ -64,7 +64,6 @@ beam-server/src/routes/admin.rs
 beam-server/src/routes/admin_tests.rs
 beam-server/src/routes/admin_users_tests.rs
 beam-server/src/routes/api_error.rs
-beam-server/src/routes/artwork_tests.rs
 beam-server/src/routes/auth.rs
 beam-server/src/routes/auth_tests.rs
 beam-server/src/routes/conventions_tests.rs
