@@ -23,6 +23,10 @@ services:
       # BEAM_DATABASE_URL (default postgres://beam:password@postgres:5432/beam;
       # the default below points at this compose file's `postgres` service)
       - BEAM_DATABASE_URL=${BEAM_DATABASE_URL:-postgres://beam:password@postgres:5432/beam}
+      - BEAM_DB_MAX_CONNECTIONS=${BEAM_DB_MAX_CONNECTIONS:-20}
+      - BEAM_DB_MIN_CONNECTIONS=${BEAM_DB_MIN_CONNECTIONS:-5}
+      # How long a graceful shutdown waits for in-flight requests to drain.
+      - BEAM_SHUTDOWN_TIMEOUT_SECS=${BEAM_SHUTDOWN_TIMEOUT_SECS:-30}
       # RUST_LOG (default: every Beam crate at info; beam-server's
       # DEFAULT_LOG_FILTER, which a test holds this to)
       - RUST_LOG=${RUST_LOG:-beam_server=info,beam_auth=info,beam_domain=info,beam_entity=info,beam_index=info,beam_migration=info,kynos=info}
@@ -31,6 +35,9 @@ services:
       # BEAM_DATA_DIR is server-writable state.
       - BEAM_VIDEO_DIR=${BEAM_VIDEO_DIR:-/videos}
       - BEAM_DATA_DIR=${BEAM_DATA_DIR:-/data}
+      # Libraries the deployment declares, as a JSON array of {"name","path"}
+      # objects (unset declares none; see docs/operations/configuration.md).
+      - BEAM_LIBRARIES
 
       - BEAM_ENABLE_METRICS=${BEAM_ENABLE_METRICS:-false}
 
@@ -62,10 +69,20 @@ services:
       # BEAM_TVDB_API_KEY absent means TheTVDB is not asked; BEAM_TVDB_PIN is
       # only for a user-supported key.
       - BEAM_ENRICH_INTERVAL_SECS=${BEAM_ENRICH_INTERVAL_SECS:-300}
+      - BEAM_ENRICH_BATCH_SIZE=${BEAM_ENRICH_BATCH_SIZE:-25}
+      - BEAM_ENRICH_MIN_CONFIDENCE=${BEAM_ENRICH_MIN_CONFIDENCE:-0.7}
       - BEAM_TMDB_API_TOKEN
       - BEAM_ANILIST_ENABLED=${BEAM_ANILIST_ENABLED:-true}
       - BEAM_TVDB_API_KEY
       - BEAM_TVDB_PIN
+      # BCP-47 tag (e.g. en-US); unset uses each provider's default.
+      - BEAM_METADATA_LANGUAGE
+
+      # Artwork cache under BEAM_DATA_DIR/artwork (ADR-0015).
+      - BEAM_ARTWORK_CACHE_MAX_BYTES=${BEAM_ARTWORK_CACHE_MAX_BYTES:-1073741824}
+      - BEAM_ARTWORK_FETCH_TIMEOUT_SECS=${BEAM_ARTWORK_FETCH_TIMEOUT_SECS:-10}
+      - BEAM_ARTWORK_MAX_IMAGE_BYTES=${BEAM_ARTWORK_MAX_IMAGE_BYTES:-16777216}
+      - BEAM_ARTWORK_NEGATIVE_TTL_SECS=${BEAM_ARTWORK_NEGATIVE_TTL_SECS:-300}
 
       # OIDC auth (see ADR-0003 / docs/architecture/security.md). Login is
       # disabled with a clear error -- not a crash -- until issuer,
@@ -108,6 +125,18 @@ services:
       - BEAM_COOKIE_SECURE
       - BEAM_SESSION_IDLE_DAYS=${BEAM_SESSION_IDLE_DAYS:-14}
       - BEAM_SESSION_MAX_DAYS=${BEAM_SESSION_MAX_DAYS:-60}
+
+      # Rate limiting (NFR-107) and the client address behind a reverse
+      # proxy. Behind one -- Traefik below, or your own -- set
+      # BEAM_TRUSTED_PROXIES to its network, or every client shares the
+      # proxy's address (docs/operations/deployment.md). Unset believes no
+      # X-Forwarded-For at all.
+      - BEAM_RATE_LIMIT_ENABLED=${BEAM_RATE_LIMIT_ENABLED:-true}
+      - BEAM_RATE_LIMIT_AUTH_PER_MINUTE=${BEAM_RATE_LIMIT_AUTH_PER_MINUTE:-10}
+      - BEAM_RATE_LIMIT_DEVICE_POLL_PER_MINUTE=${BEAM_RATE_LIMIT_DEVICE_POLL_PER_MINUTE:-30}
+      - BEAM_RATE_LIMIT_SEARCH_PER_MINUTE=${BEAM_RATE_LIMIT_SEARCH_PER_MINUTE:-60}
+      - BEAM_RATE_LIMIT_TRUST_FORWARDED_FOR=${BEAM_RATE_LIMIT_TRUST_FORWARDED_FOR:-false}
+      - BEAM_TRUSTED_PROXIES
     ports:
       # Loopback only. The port carries the whole server -- the unauthenticated
       # `/metrics` (with BEAM_ENABLE_METRICS) and `/openapi` included -- so

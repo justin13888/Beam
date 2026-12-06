@@ -5,8 +5,9 @@ authority for server variable names, defaults, and semantics — this document m
 ever disagree, `config.rs` wins and this file has a bug.
 
 `beam-server` loads a `.env` file if present (via `dotenvy`) and then the process environment.
-In compose deployments, variables flow from the repo-root `.env` through the list-form
-`environment:` block in `compose.beam.yaml`. That list form is deliberate: an *unset* variable
+In compose deployments, every `beam-server` variable in the table below flows from the repo-root
+`.env` (or the shell) through the list-form `environment:` block in `compose.beam.yaml`, which
+forwards each one, with the default this table gives where it has one. That list form is deliberate: an *unset* variable
 must arrive inside the container as genuinely absent, not as an empty string — for optional
 settings like `BEAM_OIDC_ISSUER`, an explicitly empty value would parse as "set to empty" and,
 for example, make the server believe OIDC is configured against an empty issuer URL. Leave
@@ -42,7 +43,7 @@ optional variables unset/commented rather than blank.
 | `BEAM_TVDB_API_KEY` | unset | TheTVDB v4 API key, for TheTVDB-sourced enrichment: series with their specials and absolute episode numbering, and movies. Asked after TMDB and AniList. Absent or empty → TheTVDB is not asked. |
 | `BEAM_TVDB_PIN` | unset | The subscriber PIN TheTVDB issues with a user-supported API key; unset for a licensed project key. |
 | `BEAM_METADATA_LANGUAGE` | unset | Preferred metadata language as a BCP-47 tag, e.g. `en` or `en-US` (lowercase language, uppercase region). Affects TMDB only — AniList has no language concept. Unset or empty → the provider's default. An invalid tag **fails startup** with an error naming the bad tag (an explicitly-set knob is never silently ignored; leaving it unset keeps the graceful warn-and-disable behavior for other cameo build failures). |
-| `BEAM_ARTWORK_CACHE_MAX_BYTES` | `1073741824` | Ceiling for the on-disk artwork cache under `BEAM_DATA_DIR/artwork`. Past it, the least recently served images are deleted. Sizing it below a library's artwork costs re-fetches, never correctness. |
+| `BEAM_ARTWORK_CACHE_MAX_BYTES` | `1073741824` | Ceiling for the on-disk artwork cache under `BEAM_DATA_DIR/artwork`. Past it, the least recently served images are deleted. Each narrower rendition the artwork endpoint's `size` parameter asks for is its own entry against the same ceiling. Sizing it below a library's artwork costs re-fetches, never correctness. |
 | `BEAM_ARTWORK_FETCH_TIMEOUT_SECS` | `10` | How long to wait on a provider CDN for one image. |
 | `BEAM_ARTWORK_MAX_IMAGE_BYTES` | `16777216` | Largest single image accepted from a provider; a larger response is refused rather than buffered. |
 | `BEAM_ARTWORK_NEGATIVE_TTL_SECS` | `300` | How long a failed artwork fetch is remembered, so a provider that is down (or art deleted upstream) is not re-requested once per client per grid render. |
@@ -58,7 +59,7 @@ optional variables unset/commented rather than blank.
 | `BEAM_COOKIE_SECURE` | unset (derived) | Whether auth cookies are marked `Secure`. Unset → derived from `BEAM_SERVER_URL`'s scheme. If other configured origins imply HTTPS while cookies would resolve insecure and this is unset, **the server refuses to start**; set it explicitly (`true` for TLS-terminating proxies in front of a plain-HTTP origin, `false` only if you genuinely want insecure cookies — loudly warned). |
 | `BEAM_SESSION_IDLE_DAYS` | `14` | Session idle timeout (slides forward on activity, capped by the absolute lifetime). |
 | `BEAM_SESSION_MAX_DAYS` | `60` | Absolute session lifetime. |
-| `BEAM_RATE_LIMIT_ENABLED` | `true` | Whether the in-process rate limiter is installed on the auth and search endpoints (NFR-107). When `false`, no limiter middleware is mounted at all. |
+| `BEAM_RATE_LIMIT_ENABLED` | `true` | Whether the in-process rate limiter enforces its budgets on the auth and search endpoints (NFR-107). When `false`, the limiter stays mounted -- so the `429` stays in the API description whatever the deployment -- and admits every request. |
 | `BEAM_RATE_LIMIT_AUTH_PER_MINUTE` | `10` | Sustained request rate — and burst — per client for `/v1/auth/login`, `/v1/auth/callback` and `/v1/auth/device`, in requests/minute. Must be ≥ 1. |
 | `BEAM_RATE_LIMIT_DEVICE_POLL_PER_MINUTE` | `30` | Sustained request rate — and burst — per client for device-login polls (`/v1/auth/device/token`), in requests/minute. Its own budget because a waiting device polls every few seconds; each flow's poll interval separately paces what reaches the IdP. Must be ≥ 1. |
 | `BEAM_RATE_LIMIT_SEARCH_PER_MINUTE` | `60` | Sustained request rate — and burst — per client for `GET /v1/media` (browse/search) and `GET /v1/people` (people search), one budget between them, in requests/minute. Must be ≥ 1. |
