@@ -1,4 +1,4 @@
-use kynos::Schema;
+use kynos::{ParamValue, Schema};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -268,7 +268,7 @@ pub struct Chapter {
 }
 
 /// What a [`PlaybackMarker`] marks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema, ParamValue)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaybackMarkerKind {
     /// A recap of earlier episodes (`Previously on...`).
@@ -298,44 +298,7 @@ pub struct PlaybackMarker {
 impl PlaybackMarkerKind {
     /// Every kind, in the order a file usually plays them.
     pub const ALL: [Self; 4] = [Self::Recap, Self::Intro, Self::Credits, Self::Preview];
-
-    /// The kind's one spelling, on the wire and in a path.
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Recap => "recap",
-            Self::Intro => "intro",
-            Self::Credits => "credits",
-            Self::Preview => "preview",
-        }
-    }
 }
-
-/// A path segment that names no marker kind.
-#[derive(Debug, Clone, Copy, thiserror::Error)]
-#[error("unrecognised marker kind")]
-pub struct UnknownMarkerKind;
-
-// `Display` and `FromStr` because Kynos parses and renders a path parameter
-// through those (`/v1/admin/files/{file_id}/markers/{kind}`, issue #332),
-// both read from the one spelling `as_str` gives.
-impl std::fmt::Display for PlaybackMarkerKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl std::str::FromStr for PlaybackMarkerKind {
-    type Err = UnknownMarkerKind;
-
-    fn from_str(segment: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == segment)
-            .ok_or(UnknownMarkerKind)
-    }
-}
-
-impl kynos::schema::ParamValue for PlaybackMarkerKind {}
 
 /// Where one of a file's markers comes from (issue #332).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Schema)]

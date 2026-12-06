@@ -19,11 +19,11 @@ use beam_index::services::enrichment::control::{
 };
 use beam_index::services::notification::EnrichmentEvent as DomainEvent;
 use chrono::{DateTime, Utc};
-use kynos::Schema;
+use kynos::{ParamValue, Schema};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::models::search::{PageInfo, TitleKind, UnknownVariant};
+use crate::models::search::{PageInfo, TitleKind};
 
 impl From<catalog::TitleKind> for TitleKind {
     fn from(kind: catalog::TitleKind) -> Self {
@@ -35,7 +35,7 @@ impl From<catalog::TitleKind> for TitleKind {
 }
 
 /// Where a title's enrichment stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema, ParamValue)]
 #[serde(rename_all = "snake_case")]
 pub enum EnrichmentStatus {
     /// Waiting for the enrichment worker, or to be retried.
@@ -47,18 +47,6 @@ pub enum EnrichmentStatus {
     Unmatched,
     /// Gave up after repeated errors.
     Failed,
-}
-
-impl EnrichmentStatus {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Enriched => "enriched",
-            Self::Unmatched => "unmatched",
-            Self::Failed => "failed",
-        }
-    }
 }
 
 impl From<domain::EnrichmentStatus> for EnrichmentStatus {
@@ -82,26 +70,6 @@ impl From<EnrichmentStatus> for domain::EnrichmentStatus {
         }
     }
 }
-
-impl std::fmt::Display for EnrichmentStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl std::str::FromStr for EnrichmentStatus {
-    type Err = UnknownVariant;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        domain::EnrichmentStatus::ALL
-            .into_iter()
-            .map(Self::from)
-            .find(|status| status.as_str() == value)
-            .ok_or_else(|| UnknownVariant::new("pending, enriched, unmatched, failed", value))
-    }
-}
-
-impl kynos::schema::ParamValue for EnrichmentStatus {}
 
 /// A piece of a title's metadata an administrator can lock, so enrichment
 /// leaves it as it is.
