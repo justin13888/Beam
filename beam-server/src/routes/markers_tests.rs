@@ -252,13 +252,13 @@ async fn a_span_that_does_not_end_after_it_starts_or_ends_past_the_file_is_refus
         // The file is 1,320,000 ms long.
         json!({"start_ms": 1_300_000, "end_ms": 1_320_001}),
     ] {
-        let problem: Value = f
-            .put("intro", body.clone())
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY)
-            .json();
-        assert_eq!(problem["type"], VALIDATION_FAILED, "{body}");
-        assert_eq!(problem["errors"][0]["pointer"], "/end_ms", "{body}");
+        let response = f.put("intro", body.clone()).await;
+        response.assert_problem(StatusCode::UNPROCESSABLE_ENTITY, VALIDATION_FAILED);
+        let errors: Value = response
+            .problem()
+            .extension("errors")
+            .unwrap_or_else(|| panic!("a validation problem lists its errors: {body}"));
+        assert_eq!(errors[0]["pointer"], "/end_ms", "{body}");
     }
     f.put("intro", json!({"start_ms": 1_300_000, "end_ms": 1_320_000}))
         .await
@@ -283,13 +283,11 @@ async fn a_file_nobody_indexed_is_not_found_and_an_unknown_kind_is_a_bad_request
                 .json(&json!({"start_ms": 0, "end_ms": 1_000})),
             _ => f.client.delete(&path),
         };
-        let problem: Value = request
+        request
             .cookie("beam_session", &f.admin)
             .send()
             .await
-            .assert_status(StatusCode::NOT_FOUND)
-            .json();
-        assert_eq!(problem["type"], FILE_NOT_FOUND, "{method} {path}");
+            .assert_problem(StatusCode::NOT_FOUND, FILE_NOT_FOUND);
     }
     assert!(f.markers.find_by_file_id(unknown).await.unwrap().is_empty());
 

@@ -164,11 +164,6 @@ impl Fixture {
     }
 }
 
-fn problem_type(body: &[u8]) -> String {
-    let problem: serde_json::Value = serde_json::from_slice(body).expect("a problem document");
-    problem["type"].as_str().unwrap_or_default().to_owned()
-}
-
 fn url(file_id: Uuid, subtitle_id: Uuid) -> String {
     format!("/v1/files/{file_id}/subtitles/{subtitle_id}")
 }
@@ -331,10 +326,9 @@ async fn ass_and_an_oversized_file_have_no_webvtt_rendition() {
             .cookie("beam_session", &token)
             .send()
             .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        assert_eq!(
-            problem_type(response.bytes()),
-            "https://beam.justinchung.net/reference/errors/#subtitle-rendition-unavailable"
+        response.assert_problem(
+            StatusCode::NOT_FOUND,
+            "https://beam.justinchung.net/reference/errors/#subtitle-rendition-unavailable",
         );
     }
 }
@@ -389,10 +383,9 @@ async fn a_subtitle_is_found_only_beside_its_own_present_video() {
             .send()
             .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{why}");
-        assert_eq!(
-            problem_type(response.bytes()),
-            format!("https://beam.justinchung.net/reference/errors/#{code}"),
-            "{why}"
+        response.assert_problem(
+            StatusCode::NOT_FOUND,
+            &format!("https://beam.justinchung.net/reference/errors/#{code}"),
         );
     }
 }
@@ -412,11 +405,9 @@ async fn a_subtitle_deleted_from_disk_is_source_file_missing() {
             .cookie("beam_session", &token)
             .send()
             .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(
-            problem_type(response.bytes()),
+        response.assert_problem(
+            StatusCode::NOT_FOUND,
             "https://beam.justinchung.net/reference/errors/#source-file-missing",
-            "{path}"
         );
     }
 }
@@ -464,10 +455,9 @@ async fn a_subtitle_replaced_by_a_link_or_a_fifo_is_source_file_missing() {
             .await
             .unwrap_or_else(|_| panic!("{name}: {path} waited on the file"));
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{name}: {path}");
-            assert_eq!(
-                problem_type(response.bytes()),
+            response.assert_problem(
+                StatusCode::NOT_FOUND,
                 "https://beam.justinchung.net/reference/errors/#source-file-missing",
-                "{name}: {path}"
             );
         }
     }
@@ -510,11 +500,9 @@ async fn a_folder_above_a_subtitle_replaced_by_a_link_is_source_file_missing() {
             .cookie("beam_session", &token)
             .send()
             .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(
-            problem_type(response.bytes()),
+        response.assert_problem(
+            StatusCode::NOT_FOUND,
             "https://beam.justinchung.net/reference/errors/#source-file-missing",
-            "{path}"
         );
     }
 }
@@ -859,15 +847,9 @@ async fn a_subtitle_store_failure_is_a_500_never_subtitle_not_found() {
             .cookie("beam_session", &token)
             .send()
             .await;
-        assert_eq!(
-            response.status(),
+        response.assert_problem(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "{path}"
-        );
-        assert_eq!(
-            problem_type(response.bytes().as_ref()),
             "https://beam.justinchung.net/reference/errors/#internal",
-            "{path}"
         );
     }
 }

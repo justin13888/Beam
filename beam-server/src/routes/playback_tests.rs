@@ -603,13 +603,15 @@ async fn a_report_no_player_could_send_is_refused_and_changes_nothing() {
         (500.0, None, "/position_secs"),
     ] {
         let response = report(&client, &token, file, position, duration).await;
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body: serde_json::Value = response.json();
-        assert_eq!(
-            body["type"],
-            "https://beam.justinchung.net/reference/errors/#validation-failed"
+        response.assert_problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "https://beam.justinchung.net/reference/errors/#validation-failed",
         );
-        assert_eq!(body["errors"][0]["pointer"], pointer, "{body}");
+        let errors: serde_json::Value = response
+            .problem()
+            .extension("errors")
+            .expect("a validation problem lists its errors");
+        assert_eq!(errors[0]["pointer"], pointer, "{errors}");
     }
     assert_eq!(progress(&client, &token, movie).await.position_secs, 30.0);
 
@@ -633,13 +635,12 @@ async fn a_report_for_a_file_that_is_no_title_is_a_404() {
         .await;
 
     for file in [Uuid::new_v4(), orphan] {
-        let response = report(&client, &token, file, 10.0, Some(100.0)).await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let body: serde_json::Value = response.json();
-        assert_eq!(
-            body["type"],
-            "https://beam.justinchung.net/reference/errors/#file-not-found"
-        );
+        report(&client, &token, file, 10.0, Some(100.0))
+            .await
+            .assert_problem(
+                StatusCode::NOT_FOUND,
+                "https://beam.justinchung.net/reference/errors/#file-not-found",
+            );
     }
 }
 
@@ -669,11 +670,9 @@ async fn title_progress_is_zeros_before_a_play_and_only_for_movies_and_episodes(
             .cookie("beam_session", &token)
             .send()
             .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body: serde_json::Value = response.json();
-        assert_eq!(
-            body["type"],
-            "https://beam.justinchung.net/reference/errors/#progress-not-available-for-show"
+        response.assert_problem(
+            StatusCode::BAD_REQUEST,
+            "https://beam.justinchung.net/reference/errors/#progress-not-available-for-show",
         );
     }
     let unknown = client

@@ -1384,13 +1384,11 @@ async fn registering_a_root_that_overlaps_an_existing_library_is_409_and_changes
     // The fixture's validator resolves every request to the same root.
     let response = create().await;
 
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let problem: serde_json::Value = response.json();
-    assert_eq!(
-        problem["type"],
-        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-library"
+    response.assert_problem(
+        StatusCode::CONFLICT,
+        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-library",
     );
-    let detail = problem["detail"].as_str().unwrap_or_default();
+    let detail = response.problem().detail.unwrap_or_default();
     assert!(
         !detail.contains('/'),
         "the detail names no path (NFR-108): {detail:?}"
@@ -1425,13 +1423,11 @@ async fn registering_a_root_that_holds_the_data_directory_is_400_and_changes_not
         .send()
         .await;
 
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let problem: serde_json::Value = response.json();
-    assert_eq!(
-        problem["type"],
-        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-data-dir"
+    response.assert_problem(
+        StatusCode::BAD_REQUEST,
+        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-data-dir",
     );
-    let detail = problem["detail"].as_str().unwrap_or_default();
+    let detail = response.problem().detail.unwrap_or_default();
     assert!(
         !detail.contains('/'),
         "the detail names no path (NFR-108): {detail:?}"

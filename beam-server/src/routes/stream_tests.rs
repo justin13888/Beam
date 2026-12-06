@@ -405,14 +405,15 @@ async fn a_video_replaced_by_a_link_is_not_followed() {
     let token = seed_session_token(&fixture).await;
 
     for url in [STREAM, DOWNLOAD] {
-        let response = client.get(url).cookie("beam_session", &token).send().await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{url}");
-        let problem: serde_json::Value =
-            serde_json::from_slice(response.bytes()).expect("a problem document");
-        assert_eq!(
-            problem["type"], "https://beam.justinchung.net/reference/errors/#source-file-missing",
-            "{url}"
-        );
+        client
+            .get(url)
+            .cookie("beam_session", &token)
+            .send()
+            .await
+            .assert_problem(
+                StatusCode::NOT_FOUND,
+                "https://beam.justinchung.net/reference/errors/#source-file-missing",
+            );
     }
 }
 
@@ -449,14 +450,15 @@ async fn a_folder_above_a_video_replaced_by_a_link_is_not_followed() {
     std::os::unix::fs::symlink(outside.path(), root.path().join("Film")).unwrap();
 
     for url in [STREAM, DOWNLOAD] {
-        let response = client.get(url).cookie("beam_session", &token).send().await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{url}");
-        let problem: serde_json::Value =
-            serde_json::from_slice(response.bytes()).expect("a problem document");
-        assert_eq!(
-            problem["type"], "https://beam.justinchung.net/reference/errors/#source-file-missing",
-            "{url}"
-        );
+        client
+            .get(url)
+            .cookie("beam_session", &token)
+            .send()
+            .await
+            .assert_problem(
+                StatusCode::NOT_FOUND,
+                "https://beam.justinchung.net/reference/errors/#source-file-missing",
+            );
     }
 }
 

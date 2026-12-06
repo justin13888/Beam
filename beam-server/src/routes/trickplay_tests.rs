@@ -152,11 +152,6 @@ fn url(file_id: Uuid, sheet: u32) -> String {
     format!("/v1/files/{file_id}/trickplay/{sheet}")
 }
 
-fn problem_type(body: &[u8]) -> String {
-    let problem: serde_json::Value = serde_json::from_slice(body).expect("a problem document");
-    problem["type"].as_str().unwrap_or_default().to_owned()
-}
-
 #[tokio::test]
 async fn a_sheet_is_served_as_a_jpeg_with_a_validator_a_revalidation_matches() {
     let f = fixture().await;
@@ -226,15 +221,9 @@ async fn a_sheet_the_file_does_not_have_is_trickplay_not_found() {
             .cookie("beam_session", &token)
             .send()
             .await;
-        assert_eq!(
-            response.status(),
+        response.assert_problem(
             StatusCode::NOT_FOUND,
-            "{file_id}/{sheet}"
-        );
-        assert_eq!(
-            problem_type(response.bytes().as_ref()),
             "https://beam.justinchung.net/reference/errors/#trickplay-not-found",
-            "{file_id}/{sheet}"
         );
     }
 }
@@ -251,10 +240,9 @@ async fn the_sheets_of_an_unknown_file_are_file_not_found() {
         .send()
         .await;
 
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        problem_type(response.bytes().as_ref()),
-        "https://beam.justinchung.net/reference/errors/#file-not-found"
+    response.assert_problem(
+        StatusCode::NOT_FOUND,
+        "https://beam.justinchung.net/reference/errors/#file-not-found",
     );
 }
 
