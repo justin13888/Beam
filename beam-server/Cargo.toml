@@ -34,6 +34,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 # a file with (ADR-0022). Already in the tree through hkdf, against the same
 # digest 0.11 as sha2.
 hmac = "0.13"
+jiff = { workspace = true }
 kynos = { workspace = true }
 metrics = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }

@@ -17,11 +17,6 @@
 //! * The `ETag` is no longer `"{file_size}"`. That collided for any two files
 //!   of the same size, which made it unsafe to resume against -- exactly the
 //!   guarantee `If-Range` exists to provide.
-#![allow(
-    deprecated,
-    clippy::let_unit_value,
-    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
-)]
 
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -463,7 +458,7 @@ pub struct MediaGrantUrls {
     /// The first instant at which both URLs are refused. A player still
     /// playing then is refused its next range, so a client asks for a fresh
     /// grant to start again.
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: jiff::Timestamp,
 }
 
 /// Grant one file's bytes to a client without the session cookie.
@@ -504,7 +499,7 @@ pub async fn grant_file(
     Ok(Json(MediaGrantUrls {
         stream_url: format!("/v1/files/{file_id}/stream?grant={token}"),
         download_url: format!("/v1/files/{file_id}/download?grant={token}"),
-        expires_at,
+        expires_at: crate::models::time::timestamp(expires_at),
     }))
 }
 

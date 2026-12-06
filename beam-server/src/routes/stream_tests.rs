@@ -621,8 +621,8 @@ async fn a_grant_is_refused_from_its_expiry() {
     ));
     let granted = grant_fixture(clock.clone()).await;
     let grant = granted.grant(GRANT).await;
-    let lifetime = (grant.expires_at - beam_domain::services::Clock::now(clock.as_ref()))
-        .to_std()
+    let now = crate::models::time::timestamp(beam_domain::services::Clock::now(clock.as_ref()));
+    let lifetime = std::time::Duration::try_from(grant.expires_at.duration_since(now))
         .expect("a grant expires in the future");
     assert!(
         lifetime >= std::time::Duration::from_secs(60 * 60),

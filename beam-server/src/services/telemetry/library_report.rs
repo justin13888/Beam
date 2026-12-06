@@ -61,7 +61,7 @@ pub fn build_library_report(
     LibraryReport {
         schema_version: LIBRARY_REPORT_SCHEMA_VERSION,
         server_version: server_version.to_string(),
-        generated_on,
+        generated_on: crate::models::time::date(generated_on),
         libraries: LibraryCountBucket::of(*libraries),
         titles: LibraryReportTitles {
             movies: LibraryCountBucket::of(*movies),

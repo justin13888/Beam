@@ -1,15 +1,9 @@
-#![allow(
-    deprecated,
-    clippy::let_unit_value,
-    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
-)]
-
 use super::{ExternalIdentifiers, Ratings};
 
 use super::Title;
 use crate::models::people::{CastCredit, CrewCredit};
 use crate::models::playback::{UserGroupState, UserTitleState};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use kynos::Schema;
 use serde::Serialize;
 use uuid::Uuid;
@@ -91,9 +85,9 @@ pub struct SeasonMetadata {
 #[derive(Clone, Debug, Serialize, serde::Deserialize, Schema)]
 pub struct ShowDates {
     /// The day the season's first episode aired: a calendar date.
-    pub first_aired: Option<NaiveDate>,
+    pub first_aired: Option<Date>,
     /// The day the season's last episode aired: a calendar date.
-    pub last_aired: Option<NaiveDate>,
+    pub last_aired: Option<Date>,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize, Schema)]
@@ -107,7 +101,7 @@ pub struct EpisodeMetadata {
     /// Optional description of the episode
     pub description: Option<String>,
     /// The day the episode aired: a calendar date.
-    pub air_date: Option<NaiveDate>,
+    pub air_date: Option<Date>,
     /// Optional URL to the episode's thumbnail image
     pub thumbnail_url: Option<String>,
 

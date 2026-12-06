@@ -276,7 +276,7 @@ async fn titles_put_on_the_watchlist_list_newest_first_with_their_metadata() {
     assert!(!watchlist.page_info.has_previous_page);
     assert_eq!(
         watchlist.items[1].added_at,
-        watchlist.items[0].added_at - chrono::Duration::seconds(60)
+        watchlist.items[0].added_at - jiff::SignedDuration::from_secs(60)
     );
     let MediaMetadata::Movie(listed) = &watchlist.items[1].media else {
         panic!("the movie is listed as a movie");

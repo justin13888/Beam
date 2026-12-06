@@ -393,8 +393,8 @@ pub fn build_report(
 
     PlaybackTelemetryReport {
         enabled: config.enabled,
-        from,
-        to,
+        from: crate::models::time::date(from),
+        to: crate::models::time::date(to),
         retention_days: config.retention_days,
         totals,
         starts,

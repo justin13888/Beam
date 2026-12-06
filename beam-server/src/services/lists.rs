@@ -188,7 +188,7 @@ impl ListService {
             .iter()
             .filter_map(|entry| {
                 media.remove(&entry.title).map(|media| UserListItem {
-                    added_at: entry.added_at,
+                    added_at: crate::models::time::timestamp(entry.added_at),
                     media,
                 })
             })

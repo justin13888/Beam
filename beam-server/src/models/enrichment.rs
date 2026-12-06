@@ -5,11 +5,6 @@
 //!
 //! Named without `Dto`/`Response` suffixes, per the wire conventions; the
 //! domain types they mirror stay free of any web-framework derive.
-#![allow(
-    deprecated,
-    clippy::let_unit_value,
-    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
-)]
 
 use beam_domain::models::catalog;
 use beam_domain::models::enrichment as domain;
@@ -18,12 +13,13 @@ use beam_index::services::enrichment::control::{
     MatchCandidate as DomainCandidate, TitleEnrichment,
 };
 use beam_index::services::notification::EnrichmentEvent as DomainEvent;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::{ParamValue, Schema};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::search::{PageInfo, TitleKind};
+use crate::models::time;
 
 impl From<catalog::TitleKind> for TitleKind {
     fn from(kind: catalog::TitleKind) -> Self {
@@ -169,10 +165,10 @@ pub struct MediaEnrichment {
     /// Why the last attempt did not enrich the title.
     pub last_error: Option<String>,
     /// When a pending title is next attempted, after an error.
-    pub next_attempt_at: Option<DateTime<Utc>>,
-    pub enriched_at: Option<DateTime<Utc>>,
+    pub next_attempt_at: Option<Timestamp>,
+    pub enriched_at: Option<Timestamp>,
     /// When its enrichment last changed; absent for a title not queued yet.
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl From<TitleEnrichment> for MediaEnrichment {
@@ -207,9 +203,9 @@ impl From<TitleEnrichment> for MediaEnrichment {
             pin_source: pin_source.map(PinSource::from),
             locked_fields: locked_fields.iter().map(MetadataField::from).collect(),
             last_error,
-            next_attempt_at,
-            enriched_at,
-            updated_at,
+            next_attempt_at: next_attempt_at.map(time::timestamp),
+            enriched_at: enriched_at.map(time::timestamp),
+            updated_at: updated_at.map(time::timestamp),
         }
     }
 }

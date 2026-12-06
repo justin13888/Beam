@@ -3,18 +3,14 @@
 //! Moved out of `services::playback` by the Kynos migration: ADR-0010 keeps the
 //! service layer transport-independent, and a `Schema` derive is transport. The
 //! service still owns the queries and imports these from here.
-#![allow(
-    deprecated,
-    clippy::let_unit_value,
-    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
-)]
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::Schema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::search::{PageInfo, TitleKind};
+use crate::models::time;
 
 /// The viewer's state for one movie or episode.
 ///
@@ -34,7 +30,7 @@ pub struct UserTitleState {
     /// How many times the title was watched to the end or marked watched.
     pub play_count: u32,
     /// When the viewer last played or marked the title; absent if never.
-    pub last_played_at: Option<DateTime<Utc>>,
+    pub last_played_at: Option<Timestamp>,
     /// The source the viewer last played, to resume on it. Absent when none
     /// was played, or its file has since been removed.
     pub last_file_id: Option<Uuid>,
@@ -66,7 +62,7 @@ impl From<beam_domain::models::WatchState> for UserTitleState {
             position_secs,
             duration_secs,
             play_count,
-            last_played_at: Some(last_played_at),
+            last_played_at: Some(time::timestamp(last_played_at)),
             last_file_id,
             in_watchlist: None,
             in_favourites: None,
@@ -150,7 +146,7 @@ pub struct ContinueWatchingItem {
     pub position_secs: f64,
     pub duration_secs: Option<f64>,
     /// When the viewer last played anything of the title.
-    pub last_played_at: DateTime<Utc>,
+    pub last_played_at: Timestamp,
     /// The movie's or the show's title.
     pub title: String,
     /// The movie's or show's poster, else the season's.
@@ -178,7 +174,7 @@ pub struct HistoryItem {
     pub duration_secs: Option<f64>,
     pub played: bool,
     pub play_count: u32,
-    pub last_played_at: DateTime<Utc>,
+    pub last_played_at: Timestamp,
     pub title: String,
     pub poster_url: Option<String>,
     pub backdrop_url: Option<String>,
