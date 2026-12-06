@@ -414,7 +414,10 @@ and `BeamAppShell`.
 
 **Testing:** 54 hermetic tests under swift-testing, run on macOS and the iOS simulator, plus
 light-mode snapshot references on one pinned simulator. tvOS is not shipped: `aarch64-apple-tvos` is
-a Tier 3 Rust target, and tvOS has no web view to lift a cookie from.
+a Tier 3 Rust target. Sign-in is no longer what blocks it -- tvOS has no web view to lift a cookie
+from, but the server's device authorization grant
+([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) is what a tvOS client would sign in
+with.
 
 ## Docs site (`beam-docs`)
 
