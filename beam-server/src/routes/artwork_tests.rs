@@ -32,7 +32,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::routes::artwork::{get_artwork, head_artwork};
-    use crate::routes::test_support::make_app_state;
+    use crate::routes::test_support::{WithSession, make_app_state};
     use crate::services::artwork::{ArtworkCache, ArtworkCacheConfig};
     use crate::state::{AppServices, AppState};
 
@@ -156,12 +156,10 @@ mod tests {
             .set_movie_credits(last_title, &[])
             .await
             .expect("credits are cleared");
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         let response = client
             .get(&format!("/v1/artwork/person/{pictured}/profile"))
-            .cookie("beam_session", &token)
             .send()
             .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -189,11 +187,7 @@ mod tests {
                 format!("/v1/artwork/movie/{movie}/profile"),
             ),
         ] {
-            let response = client
-                .get(&path)
-                .cookie("beam_session", &token)
-                .send()
-                .await;
+            let response = client.get(&path).send().await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{case}");
         }
     }
@@ -249,12 +243,10 @@ mod tests {
             .set_movie_collection(leaver, None)
             .await
             .expect("the movie leaves");
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         let response = client
             .get(&format!("/v1/artwork/collection/{pictured}/poster"))
-            .cookie("beam_session", &token)
             .send()
             .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -282,11 +274,7 @@ mod tests {
                 format!("/v1/artwork/collection/{pictured}/thumbnail"),
             ),
         ] {
-            let response = client
-                .get(&path)
-                .cookie("beam_session", &token)
-                .send()
-                .await;
+            let response = client.get(&path).send().await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{case}");
         }
     }
@@ -303,7 +291,8 @@ mod tests {
         TestClient::new(service)
     }
 
-    async fn signed_in(fixture: &Fixture) -> String {
+    /// [`client`], signed in as a stored viewer who is not an administrator.
+    async fn signed_in(fixture: &Fixture) -> TestClient<AppState> {
         let user = fixture
             .state
             .services
@@ -319,7 +308,7 @@ mod tests {
             .await
             .expect("user is created");
 
-        fixture
+        let token = fixture
             .state
             .services
             .session_store
@@ -335,7 +324,8 @@ mod tests {
                 86400,
             )
             .await
-            .expect("session is created")
+            .expect("session is created");
+        client(fixture).with_session(&token)
     }
 
     /// A movie of its own whose enrichment left `poster_url` pointing at the
@@ -376,12 +366,10 @@ mod tests {
             POSTER_BYTES,
         ));
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         let response = client
             .get(&format!("/v1/artwork/movie/{id}/poster"))
-            .cookie("beam_session", &token)
             .send()
             .await;
 
@@ -397,7 +385,6 @@ mod tests {
         // however many viewers render the grid.
         let again = client
             .get(&format!("/v1/artwork/movie/{id}/poster"))
-            .cookie("beam_session", &token)
             .send()
             .await;
         assert_eq!(again.status(), StatusCode::OK);
@@ -412,20 +399,14 @@ mod tests {
             POSTER_BYTES,
         ));
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
         let path = format!("/v1/artwork/movie/{id}/poster");
 
-        let first = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let first = client.get(&path).send().await;
         let etag = first.header("etag").expect("a validator").to_string();
 
         let revalidated = client
             .get(&path)
-            .cookie("beam_session", &token)
             .header("if-none-match", &etag)
             .send()
             .await;
@@ -448,15 +429,10 @@ mod tests {
                 .with_image(REFRESHED, ImageFormat::Png, b"the-new-art"),
         );
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
         let path = format!("/v1/artwork/movie/{id}/poster");
 
-        let before = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let before = client.get(&path).send().await;
         let stale_etag = before.header("etag").expect("a validator").to_string();
 
         // What an enrichment sweep does.
@@ -476,7 +452,6 @@ mod tests {
 
         let after = client
             .get(&path)
-            .cookie("beam_session", &token)
             .header("if-none-match", &stale_etag)
             .send()
             .await;
@@ -536,12 +511,10 @@ mod tests {
             .await
             .expect("season enrichment applies");
 
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         let response = client
             .get(&format!("/v1/artwork/episode/{}/thumbnail", episode.id))
-            .cookie("beam_session", &token)
             .send()
             .await;
 
@@ -620,17 +593,12 @@ mod tests {
             .backdrop_url
             .expect("a backdrop path is published");
 
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
         for (path, expected) in [
             (poster_path, b"show-poster".as_slice()),
             (backdrop_path, b"show-backdrop".as_slice()),
         ] {
-            let response = client
-                .get(&path)
-                .cookie("beam_session", &token)
-                .send()
-                .await;
+            let response = client.get(&path).send().await;
             assert_eq!(response.status(), StatusCode::OK, "{path}");
             assert_eq!(response.bytes().as_ref(), expected, "{path}");
         }
@@ -647,8 +615,7 @@ mod tests {
         ));
         let un_enriched = movie_with_poster(&fixture, None).await;
         let with_art = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         for (case, path) in [
             (
@@ -668,11 +635,7 @@ mod tests {
                 format!("/v1/artwork/season/{}/backdrop", Uuid::new_v4()),
             ),
         ] {
-            let response = client
-                .get(&path)
-                .cookie("beam_session", &token)
-                .send()
-                .await;
+            let response = client.get(&path).send().await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{case}");
         }
     }
@@ -684,12 +647,10 @@ mod tests {
     #[tokio::test]
     async fn a_malformed_id_is_a_400_like_every_other_media_id_route() {
         let fixture = fixture(InMemoryArtworkFetcher::new());
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         client
             .get("/v1/artwork/movie/not-a-uuid/poster")
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST);
@@ -708,12 +669,10 @@ mod tests {
             InMemoryArtworkFetcher::new().with_error(POSTER_URL, ArtworkFetchError::NotFound),
         );
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         let response = client
             .get(&format!("/v1/artwork/movie/{id}/poster"))
-            .cookie("beam_session", &token)
             .send()
             .await;
 
@@ -730,12 +689,10 @@ mod tests {
                 .with_error(POSTER_URL, ArtworkFetchError::Upstream { status: 503 }),
         );
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         client
             .get(&format!("/v1/artwork/movie/{id}/poster"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_GATEWAY)
@@ -759,12 +716,10 @@ mod tests {
             },
         ));
         let id = movie_with_poster(&fixture, Some(PLAIN_HTTP)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         client
             .get(&format!("/v1/artwork/movie/{id}/poster"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -801,12 +756,10 @@ mod tests {
             POSTER_BYTES,
         ));
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         let response = client
             .head(&format!("/v1/artwork/movie/{id}/poster"))
-            .cookie("beam_session", &token)
             .send()
             .await;
 
@@ -841,21 +794,12 @@ mod tests {
             &original,
         ));
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
         let full_path = format!("/v1/artwork/movie/{id}/poster");
         let sized_path = format!("/v1/artwork/movie/{id}/poster?size=w185");
 
-        let full = client
-            .get(&full_path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
-        let sized = client
-            .get(&sized_path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let full = client.get(&full_path).send().await;
+        let sized = client.get(&sized_path).send().await;
 
         assert_eq!(full.status(), StatusCode::OK);
         assert_eq!(full.bytes().as_ref(), original.as_slice());
@@ -876,7 +820,6 @@ mod tests {
 
         let revalidated = client
             .get(&sized_path)
-            .cookie("beam_session", &token)
             .header("if-none-match", &sized_etag)
             .send()
             .await;
@@ -885,7 +828,6 @@ mod tests {
         // The original's validator does not stand for the rendition.
         let mismatched = client
             .get(&sized_path)
-            .cookie("beam_session", &token)
             .header("if-none-match", &full_etag)
             .send()
             .await;
@@ -901,13 +843,11 @@ mod tests {
             &jpeg(1000, 1500),
         ));
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
 
         for size in ["w200", "185", "original", ""] {
             let response = client
                 .get(&format!("/v1/artwork/movie/{id}/poster?size={size}"))
-                .cookie("beam_session", &token)
                 .send()
                 .await;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "size={size}");
@@ -923,20 +863,11 @@ mod tests {
             &jpeg(1000, 1500),
         ));
         let id = movie_with_poster(&fixture, Some(POSTER_URL)).await;
-        let client = client(&fixture);
-        let token = signed_in(&fixture).await;
+        let client = signed_in(&fixture).await;
         let path = format!("/v1/artwork/movie/{id}/poster?size=w342");
 
-        let got = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
-        let head = client
-            .head(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let got = client.get(&path).send().await;
+        let head = client.head(&path).send().await;
 
         assert_eq!(head.status(), StatusCode::OK);
         assert_eq!(head.header("etag"), got.header("etag"));

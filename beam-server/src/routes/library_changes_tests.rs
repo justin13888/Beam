@@ -11,7 +11,7 @@ use kynos::test::TestClient;
 use uuid::Uuid;
 
 use crate::models::LibraryChanges;
-use crate::routes::test_support::{make_app_state, served_client, signed_in};
+use crate::routes::test_support::{WithSession, make_app_state, served_client, signed_in_client};
 use crate::state::AppState;
 
 /// A session for a new user, and the user.
@@ -36,14 +36,13 @@ async fn viewer(state: &AppState) -> (String, Uuid) {
     (token, user_id)
 }
 
-async fn poll(client: &TestClient<AppState>, token: &str, since: Option<&str>) -> LibraryChanges {
+async fn poll(client: &TestClient<AppState>, since: Option<&str>) -> LibraryChanges {
     let path = match since {
         Some(since) => format!("/v1/libraries/changes?since={since}"),
         None => "/v1/libraries/changes".to_owned(),
     };
     client
         .get(&path)
-        .cookie("beam_session", token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -61,11 +60,10 @@ fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
 #[tokio::test]
 async fn a_poll_after_a_library_changed_names_that_library_once() {
     let state = make_app_state();
-    let client = served_client(state.clone());
-    let token = signed_in(&state).await;
+    let client = signed_in_client(state.clone()).await;
     let (films, shows) = (Uuid::from_u128(1), Uuid::from_u128(2));
 
-    let first = poll(&client, &token, None).await;
+    let first = poll(&client, None).await;
     assert!(first.reset, "no cursor yet: refetch everything");
     assert!(first.library_ids.is_empty());
 
@@ -73,12 +71,12 @@ async fn a_poll_after_a_library_changed_names_that_library_once() {
     notification.library_changed(films);
     notification.library_changed(shows);
     notification.library_changed(films);
-    let second = poll(&client, &token, Some(&first.cursor)).await;
+    let second = poll(&client, Some(&first.cursor)).await;
     assert!(!second.reset);
     assert_eq!(sorted(second.library_ids), sorted(vec![films, shows]));
     assert_ne!(second.cursor, first.cursor);
 
-    let third = poll(&client, &token, Some(&second.cursor)).await;
+    let third = poll(&client, Some(&second.cursor)).await;
     assert!(!third.reset);
     assert!(third.library_ids.is_empty(), "nothing changed since");
     assert_eq!(third.cursor, second.cursor);
@@ -89,10 +87,11 @@ async fn a_poll_after_a_library_changed_names_that_library_once() {
 #[tokio::test]
 async fn a_restricted_viewer_is_told_only_of_the_libraries_they_may_see() {
     let state = make_app_state();
-    let client = served_client(state.clone());
     let (kids, films) = (Uuid::from_u128(1), Uuid::from_u128(2));
     let (open, _) = viewer(&state).await;
     let (restricted, restricted_id) = viewer(&state).await;
+    let open = served_client(state.clone()).with_session(&open);
+    let restricted = served_client(state.clone()).with_session(&restricted);
     state
         .services
         .access
@@ -105,14 +104,14 @@ async fn a_restricted_viewer_is_told_only_of_the_libraries_they_may_see() {
         )
         .await
         .expect("store the policy");
-    let cursor = poll(&client, &open, None).await.cursor;
+    let cursor = poll(&open, None).await.cursor;
 
     state.services.notification.library_changed(kids);
     state.services.notification.library_changed(films);
 
-    let seen_open = poll(&client, &open, Some(&cursor)).await;
+    let seen_open = poll(&open, Some(&cursor)).await;
     assert_eq!(sorted(seen_open.library_ids), sorted(vec![kids, films]));
-    let seen_restricted = poll(&client, &restricted, Some(&cursor)).await;
+    let seen_restricted = poll(&restricted, Some(&cursor)).await;
     assert_eq!(seen_restricted.library_ids, vec![kids]);
     assert_eq!(
         seen_restricted.cursor, seen_open.cursor,
@@ -125,8 +124,7 @@ async fn a_restricted_viewer_is_told_only_of_the_libraries_they_may_see() {
 #[tokio::test]
 async fn an_unknown_cursor_is_a_reset() {
     let state = make_app_state();
-    let client = served_client(state.clone());
-    let token = signed_in(&state).await;
+    let client = signed_in_client(state.clone()).await;
     state
         .services
         .notification
@@ -134,10 +132,10 @@ async fn an_unknown_cursor_is_a_reset() {
 
     let before_restart = format!("{}.0", Uuid::from_u128(99));
     for since in ["garbage", before_restart.as_str()] {
-        let answer = poll(&client, &token, Some(since)).await;
+        let answer = poll(&client, Some(since)).await;
         assert!(answer.reset, "{since:?} is a reset");
         assert!(answer.library_ids.is_empty());
-        let next = poll(&client, &token, Some(&answer.cursor)).await;
+        let next = poll(&client, Some(&answer.cursor)).await;
         assert!(!next.reset, "the cursor a reset hands out is a real one");
     }
 }
