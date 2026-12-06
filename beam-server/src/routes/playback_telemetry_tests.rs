@@ -27,6 +27,7 @@ use sea_orm::DbErr;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::routes::test_support::{WithSession, served_client};
 use crate::services::playback_telemetry::{PlaybackTelemetryConfig, PlaybackTelemetryService};
 use crate::state::AppState;
 
@@ -87,8 +88,8 @@ fn fixture_over(enabled: bool, repo: Option<Arc<dyn PlaybackTelemetryRepository>
 }
 
 /// Seeds a user and a session through the stores' own traits, returning the
-/// user's id and the `beam_session` cookie value.
-async fn session(state: &AppState, is_admin: bool) -> (Uuid, String) {
+/// user's id and a client over the served router presenting that session.
+async fn session(state: &AppState, is_admin: bool) -> (Uuid, TestClient<AppState>) {
     let user = state
         .services
         .user_repo
@@ -118,7 +119,7 @@ async fn session(state: &AppState, is_admin: bool) -> (Uuid, String) {
         )
         .await
         .unwrap();
-    (user.id, token)
+    (user.id, served_client(state.clone()).with_session(&token))
 }
 
 /// A 2160p HEVC file with two audio tracks, the second flagged default.
@@ -184,24 +185,13 @@ async fn seed_hevc_file(fixture: &Fixture) -> Uuid {
     file.id
 }
 
-async fn post(fixture: &Fixture, token: &str, body: &Value) -> kynos::test::TestResponse {
-    fixture
-        .client
-        .post(INGEST)
-        .cookie("beam_session", token)
-        .json(body)
-        .send()
-        .await
+async fn post(client: &TestClient<AppState>, body: &Value) -> kynos::test::TestResponse {
+    client.post(INGEST).json(body).send().await
 }
 
 async fn report(fixture: &Fixture, query: &str) -> Value {
-    let (_, token) = session(&fixture.state, true).await;
-    let response = fixture
-        .client
-        .get(&format!("{REPORT}{query}"))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let (_, admin) = session(&fixture.state, true).await;
+    let response = admin.get(&format!("{REPORT}{query}")).send().await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json::<Value>()
 }
@@ -235,12 +225,10 @@ async fn reporting_needs_a_session() {
 async fn a_cross_origin_report_is_refused() {
     let fixture = fixture(true);
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
 
-    fixture
-        .client
+    client
         .post(INGEST)
-        .cookie("beam_session", &token)
         .header("Origin", "https://evil.example")
         .json(&json!({ "client_kind": "android", "starts": [{ "file_id": file }] }))
         .send()
@@ -257,11 +245,10 @@ async fn a_cross_origin_report_is_refused() {
 async fn while_disabled_a_report_is_a_409_and_nothing_is_counted() {
     let fixture = fixture(false);
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
 
     post(
-        &fixture,
-        &token,
+        &client,
         &json!({ "client_kind": "android", "starts": [{ "file_id": file }] }),
     )
     .await
@@ -280,11 +267,10 @@ async fn while_disabled_a_report_is_a_409_and_nothing_is_counted() {
 async fn a_reported_failure_is_counted_by_codec_and_names_no_one() {
     let fixture = fixture(true);
     let file = seed_hevc_file(&fixture).await;
-    let (user, token) = session(&fixture.state, false).await;
+    let (user, client) = session(&fixture.state, false).await;
 
     post(
-        &fixture,
-        &token,
+        &client,
         &json!({
             "client_kind": "web_firefox",
             "start_failures": [{
@@ -345,11 +331,10 @@ async fn a_reported_failure_is_counted_by_codec_and_names_no_one() {
 async fn a_start_is_counted_under_the_audio_track_that_played() {
     let fixture = fixture(true);
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
 
     post(
-        &fixture,
-        &token,
+        &client,
         &json!({
             "client_kind": "android_tv",
             "starts": [{ "file_id": file, "audio_track_index": 0 }]
@@ -375,11 +360,10 @@ async fn an_unknown_or_missing_file_is_dropped_and_the_rest_counted() {
         .mark_missing(vec![gone], fixture.clock.now())
         .await
         .unwrap();
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
 
     post(
-        &fixture,
-        &token,
+        &client,
         &json!({
             "client_kind": "android",
             "starts": [
@@ -407,12 +391,11 @@ async fn an_unknown_or_missing_file_is_dropped_and_the_rest_counted() {
 async fn more_than_fifty_events_is_a_422_at_the_list_that_broke_it() {
     let fixture = fixture(true);
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
     let starts: Vec<Value> = (0..51).map(|_| json!({ "file_id": file })).collect();
 
     let response = post(
-        &fixture,
-        &token,
+        &client,
         &json!({ "client_kind": "android", "starts": starts }),
     )
     .await;
@@ -429,11 +412,10 @@ async fn more_than_fifty_events_is_a_422_at_the_list_that_broke_it() {
 async fn a_zero_length_rebuffer_is_a_422_at_its_duration() {
     let fixture = fixture(true);
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
 
     let response = post(
-        &fixture,
-        &token,
+        &client,
         &json!({
             "client_kind": "android",
             "starts": [{ "file_id": file }],
@@ -460,15 +442,14 @@ async fn a_zero_length_rebuffer_is_a_422_at_its_duration() {
 async fn more_than_fifty_events_across_the_lists_is_a_422_at_the_batch() {
     let fixture = fixture(true);
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
     let starts: Vec<Value> = (0..26).map(|_| json!({ "file_id": file })).collect();
     let rebuffers: Vec<Value> = (0..25)
         .map(|_| json!({ "file_id": file, "duration_ms": 100 }))
         .collect();
 
     let response = post(
-        &fixture,
-        &token,
+        &client,
         &json!({ "client_kind": "android", "starts": starts, "rebuffers": rebuffers }),
     )
     .await;
@@ -493,14 +474,14 @@ async fn more_than_fifty_events_across_the_lists_is_a_422_at_the_batch() {
 async fn reports_either_side_of_midnight_count_on_their_own_days() {
     let fixture = fixture(true);
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
     let batch = json!({ "client_kind": "web_safari", "starts": [{ "file_id": file }] });
 
-    post(&fixture, &token, &batch)
+    post(&client, &batch)
         .await
         .assert_status(StatusCode::NO_CONTENT);
     fixture.clock.advance(Duration::from_secs(60 * 60));
-    post(&fixture, &token, &batch)
+    post(&client, &batch)
         .await
         .assert_status(StatusCode::NO_CONTENT);
 
@@ -520,12 +501,10 @@ async fn reports_either_side_of_midnight_count_on_their_own_days() {
 #[tokio::test]
 async fn the_report_is_admin_only() {
     let fixture = fixture(true);
-    let (_, token) = session(&fixture.state, false).await;
+    let (_, client) = session(&fixture.state, false).await;
 
-    fixture
-        .client
+    client
         .get(REPORT)
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN);
@@ -540,16 +519,14 @@ async fn the_report_is_admin_only() {
 #[tokio::test]
 async fn a_backwards_or_overlong_range_is_a_400() {
     let fixture = fixture(true);
-    let (_, token) = session(&fixture.state, true).await;
+    let (_, client) = session(&fixture.state, true).await;
 
     for query in [
         "?from=2026-09-28&to=2026-09-27",
         "?from=2025-09-26&to=2026-09-27",
     ] {
-        fixture
-            .client
+        client
             .get(&format!("{REPORT}{query}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -580,11 +557,10 @@ async fn a_store_failure_is_an_internal_error_problem() {
         .returning(|_, _| Err(DbErr::Custom("connection reset".to_string())));
     let fixture = fixture_over(true, Some(Arc::new(store)));
     let file = seed_hevc_file(&fixture).await;
-    let (_, token) = session(&fixture.state, true).await;
+    let (_, client) = session(&fixture.state, true).await;
 
     post(
-        &fixture,
-        &token,
+        &client,
         &json!({
             "client_kind": "android",
             "starts": [{ "file_id": file }, { "file_id": file }],
@@ -594,10 +570,8 @@ async fn a_store_failure_is_an_internal_error_problem() {
     .await
     .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
     .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
-    fixture
-        .client
+    client
         .get(REPORT)
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)

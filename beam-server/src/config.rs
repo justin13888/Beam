@@ -282,9 +282,10 @@ pub struct ServerConfig {
     #[config(env = "BEAM_SESSION_MAX_DAYS", default = 60)]
     pub session_max_days: u64,
 
-    /// Whether the in-process rate limiter is installed on the auth and search
-    /// endpoints (see `routes::rate_limit`, NFR-107). When false, no limiter
-    /// hoops are mounted at all.
+    /// Whether the in-process rate limiter enforces its budgets on the auth
+    /// and search endpoints (see `routes::rate_limit`, NFR-107). When false,
+    /// the limiter stays mounted -- so the documented `429` does not depend on
+    /// configuration -- and admits every request.
     #[config(env = "BEAM_RATE_LIMIT_ENABLED", default = true)]
     pub rate_limit_enabled: bool,
 
@@ -295,9 +296,10 @@ pub struct ServerConfig {
     #[config(env = "BEAM_RATE_LIMIT_AUTH_PER_MINUTE", default = 10)]
     pub rate_limit_auth_per_minute: u32,
 
-    /// Sustained request rate — and burst capacity — for the media
-    /// browse/search endpoint (`GET /v1/media`), per client key, in requests
-    /// per minute. Must be at least 1.
+    /// Sustained request rate — and burst capacity — for the search class:
+    /// the media browse/search endpoint (`GET /v1/media`) and people search
+    /// (`GET /v1/people`), per client key, in requests per minute. Must be at
+    /// least 1.
     #[config(env = "BEAM_RATE_LIMIT_SEARCH_PER_MINUTE", default = 60)]
     pub rate_limit_search_per_minute: u32,
 
@@ -366,6 +368,18 @@ pub struct ServerConfig {
     /// (1 to 3650). Pruned daily whether or not collection is enabled.
     #[config(env = "BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS", default = 365)]
     pub playback_telemetry_retention_days: u32,
+
+    /// Libraries the deployment declares (issue #455), as a JSON array of
+    /// `{"name", "path"}` objects; a path is absolute or relative to
+    /// `video_dir`. Each one not stored yet is created at boot, with the same
+    /// validation as an administrator's; a stored library is never renamed,
+    /// moved or deleted. Empty -- the default -- declares none.
+    #[config(
+        env = "BEAM_LIBRARIES",
+        parse_env = crate::bootstrap::parse_library_declarations,
+        default = []
+    )]
+    pub libraries: Vec<crate::bootstrap::LibraryDeclaration>,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -425,6 +439,7 @@ impl fmt::Debug for ServerConfig {
             telemetry_url,
             playback_telemetry_enabled,
             playback_telemetry_retention_days,
+            libraries,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -493,6 +508,7 @@ impl fmt::Debug for ServerConfig {
                 "playback_telemetry_retention_days",
                 playback_telemetry_retention_days,
             )
+            .field("libraries", libraries)
             .finish()
     }
 }

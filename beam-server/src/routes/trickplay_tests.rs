@@ -23,7 +23,7 @@ use kynos::test::TestClient;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state};
 use crate::routes::trickplay::{get_trickplay_sheet, head_trickplay_sheet};
 use crate::services::trickplay::{TrickplayDependencies, TrickplayService};
 use crate::state::{AppServices, AppState};
@@ -82,8 +82,10 @@ impl Fixture {
         TestClient::new(service)
     }
 
-    async fn session(&self) -> String {
-        self.state
+    /// [`client`](Self::client), signed in as a user nobody stored.
+    async fn signed_in(&self) -> TestClient<AppState> {
+        let token = self
+            .state
             .services
             .session_store
             .create(
@@ -98,7 +100,8 @@ impl Fixture {
                 86_400,
             )
             .await
-            .expect("the in-memory session store issues a session")
+            .expect("the in-memory session store issues a session");
+        self.client().with_session(&token)
     }
 
     /// A present video file row hashed `hash`.
@@ -152,24 +155,14 @@ fn url(file_id: Uuid, sheet: u32) -> String {
     format!("/v1/files/{file_id}/trickplay/{sheet}")
 }
 
-fn problem_type(body: &[u8]) -> String {
-    let problem: serde_json::Value = serde_json::from_slice(body).expect("a problem document");
-    problem["type"].as_str().unwrap_or_default().to_owned()
-}
-
 #[tokio::test]
 async fn a_sheet_is_served_as_a_jpeg_with_a_validator_a_revalidation_matches() {
     let f = fixture().await;
     let file = f.video(0x2a);
     f.sheets(&file, 0x2a, 2).await;
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
-    let response = f
-        .client()
-        .get(&url(file.id, 1))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(&url(file.id, 1)).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.header("content-type"), Some("image/jpeg"));
@@ -177,21 +170,14 @@ async fn a_sheet_is_served_as_a_jpeg_with_a_validator_a_revalidation_matches() {
     let etag = response.header("etag").expect("a validator").to_owned();
     assert_eq!(etag, "\"000000000000002a-1-g1\"");
 
-    let again = f
-        .client()
+    let again = client
         .get(&url(file.id, 1))
-        .cookie("beam_session", &token)
         .header("if-none-match", &etag)
         .send()
         .await;
     assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
 
-    let head = f
-        .client()
-        .head(&url(file.id, 0))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let head = client.head(&url(file.id, 0)).send().await;
     assert_eq!(head.status(), StatusCode::OK);
     assert_eq!(head.header("content-type"), Some("image/jpeg"));
     assert!(head.bytes().is_empty());
@@ -200,7 +186,7 @@ async fn a_sheet_is_served_as_a_jpeg_with_a_validator_a_revalidation_matches() {
 #[tokio::test]
 async fn a_sheet_the_file_does_not_have_is_trickplay_not_found() {
     let f = fixture().await;
-    let token = f.session().await;
+    let client = f.signed_in().await;
     // Past the last sheet.
     let made = f.video(1);
     f.sheets(&made, 1, 1).await;
@@ -220,21 +206,10 @@ async fn a_sheet_the_file_does_not_have_is_trickplay_not_found() {
         (unmade.id, 0),
         (cleared.id, 0),
     ] {
-        let response = f
-            .client()
-            .get(&url(file_id, sheet))
-            .cookie("beam_session", &token)
-            .send()
-            .await;
-        assert_eq!(
-            response.status(),
+        let response = client.get(&url(file_id, sheet)).send().await;
+        response.assert_problem(
             StatusCode::NOT_FOUND,
-            "{file_id}/{sheet}"
-        );
-        assert_eq!(
-            problem_type(response.bytes().as_ref()),
             "https://beam.justinchung.net/reference/errors/#trickplay-not-found",
-            "{file_id}/{sheet}"
         );
     }
 }
@@ -242,19 +217,16 @@ async fn a_sheet_the_file_does_not_have_is_trickplay_not_found() {
 #[tokio::test]
 async fn the_sheets_of_an_unknown_file_are_file_not_found() {
     let f = fixture().await;
-    let token = f.session().await;
-
     let response = f
-        .client()
+        .signed_in()
+        .await
         .get(&url(Uuid::new_v4(), 0))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        problem_type(response.bytes().as_ref()),
-        "https://beam.justinchung.net/reference/errors/#file-not-found"
+    response.assert_problem(
+        StatusCode::NOT_FOUND,
+        "https://beam.justinchung.net/reference/errors/#file-not-found",
     );
 }
 
@@ -303,19 +275,12 @@ async fn a_trickplay_record_store_failure_is_a_500_never_sheet_not_found() {
             )
             .build(state)
             .expect("the trickplay router describes itself"),
-    );
+    )
+    .with_session(&token);
 
     for response in [
-        client
-            .get(&url(file.id, 0))
-            .cookie("beam_session", &token)
-            .send()
-            .await,
-        client
-            .head(&url(file.id, 0))
-            .cookie("beam_session", &token)
-            .send()
-            .await,
+        client.get(&url(file.id, 0)).send().await,
+        client.head(&url(file.id, 0)).send().await,
     ] {
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }

@@ -97,7 +97,10 @@ or leave it", and the argument above weakens accordingly.
 **Positive:**
 - `beam-server` stays a byte server. No encoder pool, no segment cache, no derived artifacts, no
   invalidation story, and no request-path ffmpeg — the properties ADR-0004 bought are now permanent
-  rather than provisional.
+  rather than provisional. (Amended: "no derived artifacts" means no derived *media*. The
+  scrub-preview sheets of #265 are JPEG images the background worker decodes into
+  `BEAM_DATA_DIR/trickplay`, keyed to each file's content hash, and skip-marker detection (#332)
+  decodes audio in the background; neither is a transcode, and neither runs on a request.)
 - The five documents that called this "deferred" can state Beam's actual delivery model without a
   footnote, and the public documentation, which already stated it plainly, stops being ahead of the
   engineering record.

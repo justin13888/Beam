@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::models::enrichment::MetadataProviderStatus;
+use crate::models::time;
 use crate::models::{
     AdminEvent, AdminEventConnection, AdminLogConnection, AdminLogEntry, AdminStatus,
     AdminStatusCounts, AdminUser, AdminUserConnection, CreateLibraryRequest, EnrichmentQueueCounts,
@@ -43,6 +44,8 @@ use crate::services::paging::page_size;
 use crate::services::playback_telemetry::ReportError;
 use crate::services::telemetry::LibraryReportPreview;
 use crate::state::AppState;
+use beam_domain::models::AdminLogCategory;
+use beam_index::services::admin_log::record_admin_action;
 use beam_index::services::enrichment::control::{ControlError, RefreshScope};
 
 // The service errors are one vocabulary per service; the route errors are one
@@ -192,6 +195,30 @@ impl From<LibraryError> for LibraryScanReadError {
             | LibraryError::Db(_) => Self::Internal(ServerFault::new(err)),
         }
     }
+}
+
+/// Record an administrator's change in the process log and the admin log
+/// (NFR-403), as `System`: who made it, and what it was.
+///
+/// Called only once a change has been made, so the log never claims one that
+/// a validation failure or a missing target stopped. Enrichment changes are
+/// recorded by the enrichment control service itself, as `Enrichment`.
+/// Shared with the other admin route families (`markers`) so every admin
+/// mutation is recorded the one way.
+pub(crate) async fn record_change(
+    state: &AppState,
+    auth: &AdminAuth,
+    message: String,
+    details: serde_json::Value,
+) {
+    record_admin_action(
+        state.services.admin_log.as_ref(),
+        AdminLogCategory::System,
+        message,
+        &auth.0.user_id.to_string(),
+        details,
+    )
+    .await;
 }
 
 /// What `/v1/libraries/{id}`, `/v1/admin/libraries/{id}` and their
@@ -382,7 +409,7 @@ pub async fn get_library_files(
 /// Register a new library root.
 #[kynos::post("/admin/libraries", tag = Admin, operation_id = "createLibrary")]
 pub async fn create_library(
-    _auth: AdminAuth,
+    auth: AdminAuth,
     Inject(state): Inject<AppState>,
     Json(body): Json<CreateLibraryRequest>,
 ) -> Result<Json<Library>, LibraryCreateError> {
@@ -396,6 +423,15 @@ pub async fn create_library(
         .library
         .create_library(name, root_path)
         .await?;
+    // The root path is left out: the admin log is for who changed what, and
+    // a path belongs to the operator's filesystem, not to the log (NFR-108).
+    record_change(
+        &state,
+        &auth,
+        format!("Created library \"{}\"", library.name),
+        serde_json::json!({ "library_id": library.id, "name": library.name }),
+    )
+    .await;
     Ok(Json(library))
 }
 
@@ -438,11 +474,20 @@ fn create_library_errors(body: &CreateLibraryRequest) -> Vec<FieldError> {
     operation_id = "scanLibrary"
 )]
 pub async fn scan_library(
-    _auth: AdminAuth,
+    auth: AdminAuth,
     Path(path): Path<LibraryPath>,
     Inject(state): Inject<AppState>,
 ) -> Result<Accepted<Json<ScanJob>>, LibraryScanError> {
     let job = state.services.library.start_scan(path.id).await?;
+    // The scan's own progress and outcome are the indexer's to record; this
+    // is who asked for it.
+    record_change(
+        &state,
+        &auth,
+        format!("Started a scan of library {}", path.id),
+        serde_json::json!({ "library_id": path.id }),
+    )
+    .await;
     Ok(Accepted::new(Json(job)))
 }
 
@@ -503,11 +548,18 @@ pub async fn refresh_media_metadata(
     operation_id = "deleteLibrary"
 )]
 pub async fn delete_library(
-    _auth: AdminAuth,
+    auth: AdminAuth,
     Path(path): Path<LibraryPath>,
     Inject(state): Inject<AppState>,
 ) -> Result<NoContent, LibraryRefError> {
     if state.services.library.delete_library(path.id).await? {
+        record_change(
+            &state,
+            &auth,
+            format!("Deleted library {}", path.id),
+            serde_json::json!({ "library_id": path.id }),
+        )
+        .await;
         Ok(NoContent)
     } else {
         Err(LibraryRefError::LibraryNotFound(format!(
@@ -530,20 +582,19 @@ pub async fn get_admin_logs(
     Query(query): Query<LogsQuery>,
     Inject(state): Inject<AppState>,
 ) -> Result<Json<AdminLogConnection>, AdminListError> {
-    let internal = |e: beam_index::services::admin_log::AdminLogError| {
-        AdminListError::Internal(ServerFault::new(e))
-    };
+    let internal = |e: sea_orm::DbErr| AdminListError::Internal(ServerFault::new(e));
     let LogsQuery { first, after } = query;
     let first = page_size(first, LOGS_DEFAULT, LOGS_MAX, "items")
         .map_err(AdminListError::InvalidPagination)?;
     let offset = cursor::offset::start_after(OffsetList::AdminLogs, after.as_deref())
         .map_err(|err| AdminListError::InvalidCursor(err.to_string()))?;
-    // The log service pages by a `u32` offset; one past it has no rows.
+    // An offset past `u32::MAX` has no rows: the log is never that long, and
+    // the guard keeps an out-of-range cursor from reaching the store.
     let logs = match u32::try_from(offset) {
         Ok(offset) => state
             .services
             .admin_log
-            .get_logs(first.get(), offset)
+            .list(u64::from(first.get()), u64::from(offset))
             .await
             .map_err(internal)?,
         Err(_) => Vec::new(),
@@ -717,11 +768,28 @@ pub async fn update_admin_user(
     Json(body): Json<UpdateAdminUserRequest>,
 ) -> Result<NoContent, AdminUserError> {
     let UpdateAdminUserRequest { disabled } = body;
-    state
+    let revoked_sessions = state
         .services
         .admin_users()
         .set_disabled(auth.0.user_id, path.id, disabled)
         .await?;
+
+    record_change(
+        &state,
+        &auth,
+        format!(
+            "{} account {}",
+            if disabled { "Disabled" } else { "Enabled" },
+            path.id
+        ),
+        serde_json::json!({
+            "target_user_id": path.id,
+            "disabled": disabled,
+            "revoked_sessions": revoked_sessions,
+        }),
+    )
+    .await;
+
     Ok(NoContent)
 }
 
@@ -757,7 +825,7 @@ pub async fn get_admin_user_access(
     operation_id = "setAdminUserAccess"
 )]
 pub async fn set_admin_user_access(
-    _auth: AdminAuth,
+    auth: AdminAuth,
     Path(path): Path<UserPath>,
     Inject(state): Inject<AppState>,
     Json(body): Json<UserAccess>,
@@ -767,14 +835,25 @@ pub async fn set_admin_user_access(
         .admin_users()
         .set_access(path.id, body)
         .await?;
-    Ok(Json(UserAccess::from(policy)))
+    let stored = UserAccess::from(policy);
+    record_change(
+        &state,
+        &auth,
+        format!("Set the access of account {}", path.id),
+        serde_json::json!({
+            "target_user_id": path.id,
+            "access": &stored,
+        }),
+    )
+    .await;
+    Ok(Json(stored))
 }
 
 // ── Admin system status (admin only, issue #85) ─────────────────────────────
 
 /// How many of the newest `library_scan` admin log entries the status
 /// endpoint returns as recent scan history.
-const RECENT_SCANS_LIMIT: u32 = 10;
+const RECENT_SCANS_LIMIT: u64 = 10;
 
 /// Operational snapshot for the admin system-status tab: process uptime and
 /// version, entity counts, the metadata-enrichment queue state, recent
@@ -808,7 +887,7 @@ pub async fn get_admin_status(
     let recent_scans = state
         .services
         .admin_log
-        .get_logs_by_category(
+        .list_by_category(
             beam_domain::models::AdminLogCategory::LibraryScan,
             RECENT_SCANS_LIMIT,
             0,
@@ -878,8 +957,8 @@ pub async fn preview_library_telemetry(
     Ok(Json(LibraryTelemetryPreview {
         destination_configured: telemetry.destination_configured(),
         destination_origin,
-        last_sent_at,
-        next_send_at,
+        last_sent_at: last_sent_at.map(time::timestamp),
+        next_send_at: next_send_at.map(time::timestamp),
         report,
         content_type: content_type.to_owned(),
         // The encoder writes JSON, which is UTF-8; lossless in practice, and
@@ -894,10 +973,10 @@ pub async fn preview_library_telemetry(
 #[derive(Debug, Serialize, Deserialize, Schema, QueryParams)]
 pub struct PlaybackTelemetryQuery {
     /// First day, inclusive (default: 29 days before `to`).
-    pub from: Option<chrono::NaiveDate>,
+    pub from: Option<jiff::civil::Date>,
     /// Last day, inclusive (default: today, UTC). At most 366 days after
     /// `from`.
-    pub to: Option<chrono::NaiveDate>,
+    pub to: Option<jiff::civil::Date>,
 }
 
 impl From<ReportError> for PlaybackTelemetryReportError {
@@ -928,7 +1007,10 @@ pub async fn get_playback_telemetry(
     let report = state
         .services
         .playback_telemetry
-        .report(query.from, query.to)
+        .report(
+            query.from.map(time::naive_date),
+            query.to.map(time::naive_date),
+        )
         .await?;
     Ok(Json(report))
 }

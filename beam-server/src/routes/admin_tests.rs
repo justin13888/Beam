@@ -21,9 +21,9 @@ use beam_auth::utils::{
     repository::{UserRepository, in_memory::InMemoryUserRepository},
     session_store::{SessionData, SessionStore, in_memory::InMemorySessionStore},
 };
-use beam_domain::repositories::FileRepository;
 use beam_domain::repositories::admin_log::in_memory::InMemoryAdminLogRepository;
 use beam_domain::repositories::library::in_memory::InMemoryLibraryRepository;
+use beam_domain::repositories::{AdminLogRepository, FileRepository};
 use beam_domain::test_utils::create_media_file;
 use beam_index::probe::metadata::MetadataError as ProbeError;
 use beam_index::services::IndexService;
@@ -44,11 +44,11 @@ use crate::routes::admin::{
     list_libraries, refresh_media_metadata, scan_library, set_admin_user_access,
     stream_admin_events, update_admin_user,
 };
+use crate::routes::test_support::WithSession;
 use crate::services::library::{
     InMemoryPathValidator, LibraryService, LibraryServiceDependencies, LocalLibraryService,
 };
 use crate::state::{AppServices, AppState};
-use beam_index::services::admin_log::{AdminLogService, LocalAdminLogService};
 use beam_index::services::hash::HashService;
 use beam_index::services::notification::{InMemoryNotificationService, NotificationService};
 
@@ -192,9 +192,7 @@ fn build_fixture(
 ) -> TestFixture {
     let session_store = Arc::new(InMemorySessionStore::default());
 
-    let admin_log: Arc<dyn AdminLogService> = Arc::new(LocalAdminLogService::new(Arc::new(
-        InMemoryAdminLogRepository::default(),
-    )));
+    let admin_log: Arc<dyn AdminLogRepository> = Arc::new(InMemoryAdminLogRepository::default());
 
     // Shared between the library service and `AppServices::{library_repo,
     // file_repo}` so the status endpoint's counts reflect libraries/files
@@ -386,6 +384,16 @@ pub(super) fn build_client(fixture: &TestFixture) -> TestClient<AppState> {
     TestClient::new(service)
 }
 
+/// [`build_client`], signed in as a freshly seeded user -- an administrator
+/// when `is_admin` -- whose session it presents on every request.
+pub(super) async fn signed_in_client(
+    fixture: &TestFixture,
+    is_admin: bool,
+) -> TestClient<AppState> {
+    let token = seed_user_session(fixture, is_admin).await;
+    build_client(fixture).with_session(&token)
+}
+
 // ─── Library reads ──────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -402,14 +410,9 @@ async fn listing_libraries_requires_a_session() {
 #[tokio::test]
 async fn an_authenticated_caller_sees_an_empty_library_list() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, false).await;
+    let client = signed_in_client(&fixture, false).await;
 
-    let response = client
-        .get("/v1/libraries")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/libraries").send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let listed: LibraryConnection = response.json();
@@ -426,11 +429,9 @@ async fn an_authenticated_caller_sees_an_empty_library_list() {
 #[tokio::test]
 async fn a_negative_stored_scan_count_is_listed_as_unknown() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
     let library: Library = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -439,12 +440,7 @@ async fn a_negative_stored_scan_count_is_listed_as_unknown() {
         .await
         .json();
     let listed_count = || async {
-        let listed = client
-            .get("/v1/libraries")
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .json::<Value>();
+        let listed = client.get("/v1/libraries").send().await.json::<Value>();
         let listed = listed["items"].as_array().expect("a connection's items");
         assert_eq!(listed.len(), 1);
         listed[0]["last_scan_file_count"].clone()
@@ -468,8 +464,7 @@ async fn a_negative_stored_scan_count_is_listed_as_unknown() {
 #[tokio::test]
 async fn a_malformed_library_id_is_a_400_on_every_route_that_takes_one() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     for (case, request) in [
         ("get one library", client.get("/v1/libraries/not-a-uuid")),
@@ -479,7 +474,7 @@ async fn a_malformed_library_id_is_a_400_on_every_route_that_takes_one() {
         ),
         ("delete it", client.delete("/v1/admin/libraries/not-a-uuid")),
     ] {
-        let response = request.cookie("beam_session", &token).send().await;
+        let response = request.send().await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{case}");
     }
 }
@@ -490,14 +485,12 @@ async fn a_malformed_library_id_is_a_400_on_every_route_that_takes_one() {
 #[tokio::test]
 async fn a_regular_user_listing_library_files_never_sees_a_filesystem_path() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let admin_token = seed_user_session(&fixture, true).await;
-    let user_token = seed_user_session(&fixture, false).await;
+    let admin = signed_in_client(&fixture, true).await;
+    let user = signed_in_client(&fixture, false).await;
 
     // `InMemoryPathValidator` resolves every root to `/videos/movies`.
-    let library: Library = client
+    let library: Library = admin
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &admin_token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -515,9 +508,8 @@ async fn a_regular_user_listing_library_files_never_sees_a_filesystem_path() {
             .unwrap();
     }
 
-    let response = client
+    let response = user
         .get(&format!("/v1/libraries/{library_id}/files"))
-        .cookie("beam_session", &user_token)
         .send()
         .await;
 
@@ -552,11 +544,9 @@ async fn seed_file(fixture: &TestFixture, library_id: uuid::Uuid, path: &str) {
 #[tokio::test]
 async fn a_library_s_files_page_by_path() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
     let library: Library = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -578,7 +568,6 @@ async fn a_library_s_files_page_by_path() {
         };
         let page: Value = client
             .get(&uri)
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::OK)
@@ -612,11 +601,9 @@ async fn a_library_s_files_page_by_path() {
 #[tokio::test]
 async fn a_library_s_file_list_refuses_another_library_s_cursor() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
     let library: Library = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -635,21 +622,18 @@ async fn a_library_s_file_list_refuses_another_library_s_cursor() {
             "/v1/libraries/{}/files?after={foreign}",
             library.id
         ))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#invalid-cursor");
     client
         .get(&format!("/v1/libraries/{}/files?first=501", library.id))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST)
         .assert_problem_type("about:blank");
     client
         .get(&format!("/v1/libraries/{}/files", uuid::Uuid::new_v4()))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
@@ -664,8 +648,7 @@ async fn a_library_s_file_list_refuses_another_library_s_cursor() {
 #[tokio::test]
 async fn creating_a_library_with_a_bad_name_or_root_is_422_and_changes_nothing() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     for (case, name, root_path, pointers) in [
         ("blank name", "  ", "movies", vec!["/name"]),
@@ -675,7 +658,6 @@ async fn creating_a_library_with_a_bad_name_or_root_is_422_and_changes_nothing()
     ] {
         let problem: Value = client
             .post("/v1/admin/libraries")
-            .cookie("beam_session", &token)
             .json(&CreateLibraryRequest {
                 name: name.to_string(),
                 root_path: root_path.to_string(),
@@ -697,7 +679,6 @@ async fn creating_a_library_with_a_bad_name_or_root_is_422_and_changes_nothing()
     // 200 characters -- multi-byte ones, counted as characters -- is allowed.
     client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "é".repeat(200),
             root_path: "movies".to_string(),
@@ -707,7 +688,6 @@ async fn creating_a_library_with_a_bad_name_or_root_is_422_and_changes_nothing()
         .assert_status(StatusCode::OK);
     let listed = client
         .get("/v1/libraries")
-        .cookie("beam_session", &token)
         .send()
         .await
         .json::<LibraryConnection>()
@@ -718,13 +698,11 @@ async fn creating_a_library_with_a_bad_name_or_root_is_422_and_changes_nothing()
 #[tokio::test]
 async fn creating_a_library_as_a_regular_user_is_403_and_stores_nothing() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, false).await;
-    let admin = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, false).await;
+    let admin = signed_in_client(&fixture, true).await;
 
     let response = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -738,9 +716,8 @@ async fn creating_a_library_as_a_regular_user_is_403_and_stores_nothing() {
         .assert_status(StatusCode::FORBIDDEN)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#admin-required");
 
-    let listed = client
+    let listed = admin
         .get("/v1/libraries")
-        .cookie("beam_session", &admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -756,12 +733,10 @@ async fn creating_a_library_as_a_regular_user_is_403_and_stores_nothing() {
 #[tokio::test]
 async fn an_admin_creates_a_library_and_it_is_then_listed() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     let response = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -775,7 +750,6 @@ async fn an_admin_creates_a_library_and_it_is_then_listed() {
 
     let listed = client
         .get("/v1/libraries")
-        .cookie("beam_session", &token)
         .send()
         .await
         .json::<LibraryConnection>()
@@ -788,14 +762,15 @@ async fn an_admin_creates_a_library_and_it_is_then_listed() {
 // ─── Library scans (issue #181) ──────────────────────────────────────────────
 
 /// Create a library through the API -- the fixture's validator resolves it to
-/// the fixture's library root -- and return it with its id parsed.
+/// the fixture's library root -- and return it with its id parsed once the
+/// scan its creation started (FR-213) has finished, so the test's own scans
+/// are not refused behind it.
 async fn create_movies_library(
+    fixture: &TestFixture,
     client: &TestClient<AppState>,
-    token: &str,
 ) -> (Library, uuid::Uuid) {
     let created: Library = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -804,6 +779,16 @@ async fn create_movies_library(
         .await
         .json();
     let id = created.id;
+    let first = wait_for_scan(fixture, id, finished).await;
+    assert_eq!(
+        (first.trigger, first.state),
+        (
+            beam_index::services::ScanTrigger::Created,
+            beam_index::services::ScanState::Succeeded
+        ),
+        "{:?}",
+        first.failure
+    );
     (created, id)
 }
 
@@ -838,15 +823,13 @@ fn running(job: &Option<beam_index::services::ScanJob>) -> bool {
 #[tokio::test]
 async fn scanning_a_library_answers_202_with_a_queued_job_that_then_succeeds() {
     let fixture = make_scan_test_state(Gate::Open);
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
-    let (created, library_id) = create_movies_library(&client, &token).await;
+    let client = signed_in_client(&fixture, true).await;
+    let (created, library_id) = create_movies_library(&fixture, &client).await;
     let video = fixture.library_root().join("Heat (1995).mkv");
     std::fs::write(&video, b"not really a film").unwrap();
 
     let response = client
         .post(&format!("/v1/admin/libraries/{}/scan", created.id))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -873,7 +856,6 @@ async fn scanning_a_library_answers_202_with_a_queued_job_that_then_succeeds() {
 
     let read = client
         .get(&format!("/v1/admin/libraries/{}/scan", created.id))
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(read.status(), StatusCode::OK);
@@ -885,32 +867,78 @@ async fn scanning_a_library_answers_202_with_a_queued_job_that_then_succeeds() {
     assert!(read.finished_at.is_some());
 }
 
+/// A library created over a folder that already holds a film is scanned at
+/// once (FR-213), without an administrator's scan or the periodic rescan:
+/// the request answers with the first scan's job already registered, and
+/// that scan indexes the file. Held at the hash, the job reads as the
+/// creation's, and it holds the library: an administrator's scan meanwhile
+/// is refused.
+#[tokio::test]
+async fn creating_a_library_scans_what_its_root_already_holds() {
+    let fixture = make_scan_test_state(Gate::Closed);
+    let client = signed_in_client(&fixture, true).await;
+    let video = fixture.library_root().join("Heat (1995).mkv");
+    std::fs::write(&video, b"not really a film").unwrap();
+
+    let created = client
+        .post("/v1/admin/libraries")
+        .json(&CreateLibraryRequest {
+            name: "Movies".to_string(),
+            root_path: "movies".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let created: Library = created.json();
+
+    let read = client
+        .get(&format!("/v1/admin/libraries/{}/scan", created.id))
+        .send()
+        .await;
+    assert_eq!(read.status(), StatusCode::OK, "the job exists at once");
+    let job: ScanJob = read.json();
+    assert_eq!(job.library_id, created.id);
+    assert_eq!(job.trigger, ScanTrigger::Created);
+
+    wait_for_scan(&fixture, created.id, running).await;
+    let refused = client
+        .post(&format!("/v1/admin/libraries/{}/scan", created.id))
+        .send()
+        .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+    fixture.open_gate();
+    let done = wait_for_scan(&fixture, created.id, finished).await;
+    assert_eq!(done.id, job.id, "the creation's job is the one that ran");
+    assert_eq!(done.state, beam_index::services::ScanState::Succeeded);
+    assert_eq!(done.progress.added, 1);
+    assert!(
+        fixture
+            .file_repo
+            .find_by_path(&video.to_string_lossy())
+            .await
+            .unwrap()
+            .is_some(),
+        "the first scan indexed the file"
+    );
+}
+
 /// One scan per library at a time: asking again while one runs is a 409 with
 /// its own problem type, and starts nothing. Once it has finished, a new scan
 /// is accepted.
 #[tokio::test]
 async fn a_second_scan_while_one_runs_is_409_and_starts_nothing() {
     let fixture = make_scan_test_state(Gate::Closed);
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
-    let (created, library_id) = create_movies_library(&client, &token).await;
+    let client = signed_in_client(&fixture, true).await;
+    let (created, library_id) = create_movies_library(&fixture, &client).await;
     std::fs::write(fixture.library_root().join("Heat (1995).mkv"), b"film").unwrap();
     let scan = format!("/v1/admin/libraries/{}/scan", created.id);
 
-    let first: ScanJob = client
-        .post(&scan)
-        .cookie("beam_session", &token)
-        .send()
-        .await
-        .json();
+    let first: ScanJob = client.post(&scan).send().await.json();
     // Held on the file's hash.
     wait_for_scan(&fixture, library_id, running).await;
 
-    let second = client
-        .post(&scan)
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let second = client.post(&scan).send().await;
     assert_eq!(second.status(), StatusCode::CONFLICT);
     second.assert_problem_type(
         "https://beam.justinchung.net/reference/errors/#library-scan-in-progress",
@@ -925,11 +953,7 @@ async fn a_second_scan_while_one_runs_is_409_and_starts_nothing() {
     let done = wait_for_scan(&fixture, library_id, finished).await;
     assert_eq!(done.id, first.id);
 
-    let third = client
-        .post(&scan)
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let third = client.post(&scan).send().await;
     assert_eq!(
         third.status(),
         StatusCode::ACCEPTED,
@@ -946,16 +970,14 @@ async fn a_second_scan_while_one_runs_is_409_and_starts_nothing() {
 #[tokio::test]
 async fn deleting_a_library_mid_scan_waits_for_the_cancelled_scan() {
     let fixture = make_scan_test_state(Gate::Closed);
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
-    let (created, library_id) = create_movies_library(&client, &token).await;
+    let client = signed_in_client(&fixture, true).await;
+    let (created, library_id) = create_movies_library(&fixture, &client).await;
     for name in ["Heat (1995).mkv", "Ronin (1998).mkv"] {
         std::fs::write(fixture.library_root().join(name), b"film").unwrap();
     }
 
     let accepted = client
         .post(&format!("/v1/admin/libraries/{}/scan", created.id))
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(accepted.status(), StatusCode::ACCEPTED);
@@ -964,7 +986,6 @@ async fn deleting_a_library_mid_scan_waits_for_the_cancelled_scan() {
 
     let delete = client
         .delete(&format!("/v1/admin/libraries/{}", created.id))
-        .cookie("beam_session", &token)
         .send();
     let release = async {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1015,14 +1036,13 @@ async fn deleting_a_library_mid_scan_waits_for_the_cancelled_scan() {
 async fn scanning_a_library_whose_root_has_gone_is_400_without_a_path() {
     const REASON: &str = "Library root path does not exist or is not a directory";
     let fixture = make_scan_test_state(Gate::Open);
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
-    let (created, library_id) = create_movies_library(&client, &token).await;
+    let client = signed_in_client(&fixture, true).await;
+    let (created, library_id) = create_movies_library(&fixture, &client).await;
+    let first = fixture.index.scan_job(library_id).map(|job| job.id);
     std::fs::remove_dir(fixture.library_root()).unwrap();
 
     let response = client
         .post(&format!("/v1/admin/libraries/{}/scan", created.id))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -1045,25 +1065,38 @@ async fn scanning_a_library_whose_root_has_gone_is_400_without_a_path() {
         "no filesystem path may reach the client: {detail}"
     );
     assert_eq!(
-        fixture.index.scan_job(library_id),
-        None,
-        "no job was registered"
+        fixture.index.scan_job(library_id).map(|job| job.id),
+        first,
+        "no job was registered: the latest is still the creation's"
     );
 }
 
 /// Scan jobs live in memory: a library not scanned since the server started
 /// has none, which is its own 404 -- distinct from a library that does not
-/// exist.
+/// exist. A library whose first scan could not start -- its root gone by
+/// then -- is created all the same, and is such a library.
 #[tokio::test]
 async fn reading_the_scan_of_a_library_never_scanned_is_404_scan_not_found() {
-    let fixture = make_scan_test_state(Gate::Open);
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
-    let (created, _) = create_movies_library(&client, &token).await;
+    // The plain fixture's root does not exist, so the first scan is refused.
+    let fixture = make_test_state();
+    let client = signed_in_client(&fixture, true).await;
+    let created = client
+        .post("/v1/admin/libraries")
+        .json(&CreateLibraryRequest {
+            name: "Movies".to_string(),
+            root_path: "movies".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(
+        created.status(),
+        StatusCode::OK,
+        "a first scan that cannot start does not fail the creation"
+    );
+    let created: Library = created.json();
 
     let response = client
         .get(&format!("/v1/admin/libraries/{}/scan", created.id))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -1077,8 +1110,7 @@ async fn reading_the_scan_of_a_library_never_scanned_is_404_scan_not_found() {
 #[tokio::test]
 async fn a_scan_of_a_malformed_or_unknown_library_is_400_or_404() {
     let fixture = make_scan_test_state(Gate::Open);
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
     let unknown = uuid::Uuid::new_v4();
 
     for (method, path, status, problem) in [
@@ -1111,7 +1143,7 @@ async fn a_scan_of_a_malformed_or_unknown_library_is_400_or_404() {
             "POST" => client.post(&path),
             _ => client.get(&path),
         };
-        let response = request.cookie("beam_session", &token).send().await;
+        let response = request.send().await;
         assert_eq!(response.status(), status, "{method} {path}");
         response.assert_problem_type(problem);
     }
@@ -1121,47 +1153,36 @@ async fn a_scan_of_a_malformed_or_unknown_library_is_400_or_404() {
 #[tokio::test]
 async fn scans_are_closed_to_a_regular_user() {
     let fixture = make_scan_test_state(Gate::Open);
-    let client = build_client(&fixture);
-    let admin = seed_user_session(&fixture, true).await;
-    let (created, library_id) = create_movies_library(&client, &admin).await;
-    let token = seed_user_session(&fixture, false).await;
+    let admin = signed_in_client(&fixture, true).await;
+    let (created, library_id) = create_movies_library(&fixture, &admin).await;
+    let first = fixture.index.scan_job(library_id).map(|job| job.id);
+    let client = signed_in_client(&fixture, false).await;
     let scan = format!("/v1/admin/libraries/{}/scan", created.id);
 
     assert_eq!(
-        client
-            .post(&scan)
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .status(),
+        client.post(&scan).send().await.status(),
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        client
-            .get(&scan)
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .status(),
+        client.get(&scan).send().await.status(),
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        fixture.index.scan_job(library_id),
-        None,
-        "a refused request starts no scan"
+        fixture.index.scan_job(library_id).map(|job| job.id),
+        first,
+        "a refused request starts no scan: the latest is still the creation's"
     );
 }
 
 #[tokio::test]
 async fn deleting_a_library_is_closed_to_a_regular_user_and_keeps_it() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let admin = seed_user_session(&fixture, true).await;
-    let token = seed_user_session(&fixture, false).await;
+    let anonymous = build_client(&fixture);
+    let admin = signed_in_client(&fixture, true).await;
+    let client = signed_in_client(&fixture, false).await;
 
-    let created: Library = client
+    let created: Library = admin
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &admin)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -1175,20 +1196,18 @@ async fn deleting_a_library_is_closed_to_a_regular_user_and_keeps_it() {
 
     client
         .delete(&path)
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#admin-required");
-    client
+    anonymous
         .delete(&path)
         .send()
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 
-    let kept: Library = client
+    let kept: Library = admin
         .get(&format!("/v1/libraries/{}", created.id))
-        .cookie("beam_session", &admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -1204,12 +1223,10 @@ async fn deleting_a_library_is_closed_to_a_regular_user_and_keeps_it() {
 #[tokio::test]
 async fn deleting_a_library_returns_204_then_404_on_repeat() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     let created: Library = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -1221,22 +1238,12 @@ async fn deleting_a_library_returns_204_then_404_on_repeat() {
     let path = format!("/v1/admin/libraries/{}", created.id);
 
     assert_eq!(
-        client
-            .delete(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .status(),
+        client.delete(&path).send().await.status(),
         StatusCode::NO_CONTENT
     );
 
     assert_eq!(
-        client
-            .delete(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .status(),
+        client.delete(&path).send().await.status(),
         StatusCode::NOT_FOUND
     );
 }
@@ -1247,12 +1254,10 @@ async fn deleting_a_library_returns_204_then_404_on_repeat() {
 #[tokio::test]
 async fn a_created_library_is_watched_at_once_and_a_deleted_one_unwatched() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     let created: Library = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -1267,7 +1272,6 @@ async fn a_created_library_is_watched_at_once_and_a_deleted_one_unwatched() {
 
     let deleted = client
         .delete(&format!("/v1/admin/libraries/{}", created.id))
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
@@ -1279,12 +1283,10 @@ async fn a_created_library_is_watched_at_once_and_a_deleted_one_unwatched() {
 #[tokio::test]
 async fn registering_a_root_that_overlaps_an_existing_library_is_409_and_changes_nothing() {
     let fixture = make_test_state();
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
     let create = || {
         client
             .post("/v1/admin/libraries")
-            .cookie("beam_session", &token)
             .json(&CreateLibraryRequest {
                 name: "Movies".to_string(),
                 root_path: "movies".to_string(),
@@ -1296,20 +1298,17 @@ async fn registering_a_root_that_overlaps_an_existing_library_is_409_and_changes
     // The fixture's validator resolves every request to the same root.
     let response = create().await;
 
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let problem: serde_json::Value = response.json();
-    assert_eq!(
-        problem["type"],
-        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-library"
+    response.assert_problem(
+        StatusCode::CONFLICT,
+        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-library",
     );
-    let detail = problem["detail"].as_str().unwrap_or_default();
+    let detail = response.problem().detail.unwrap_or_default();
     assert!(
         !detail.contains('/'),
         "the detail names no path (NFR-108): {detail:?}"
     );
     let listed = client
         .get("/v1/libraries")
-        .cookie("beam_session", &token)
         .send()
         .await
         .json::<LibraryConnection>()
@@ -1324,12 +1323,10 @@ async fn registering_a_root_that_holds_the_data_directory_is_400_and_changes_not
         Arc::new(InMemoryNotificationService::new()),
         PathBuf::from("/videos/movies/.beam"),
     );
-    let client = build_client(&fixture);
-    let token = seed_user_session(&fixture, true).await;
+    let client = signed_in_client(&fixture, true).await;
 
     let response = client
         .post("/v1/admin/libraries")
-        .cookie("beam_session", &token)
         .json(&CreateLibraryRequest {
             name: "Movies".to_string(),
             root_path: "movies".to_string(),
@@ -1337,17 +1334,160 @@ async fn registering_a_root_that_holds_the_data_directory_is_400_and_changes_not
         .send()
         .await;
 
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let problem: serde_json::Value = response.json();
-    assert_eq!(
-        problem["type"],
-        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-data-dir"
+    response.assert_problem(
+        StatusCode::BAD_REQUEST,
+        "https://beam.justinchung.net/reference/errors/#library-path-overlaps-data-dir",
     );
-    let detail = problem["detail"].as_str().unwrap_or_default();
+    let detail = response.problem().detail.unwrap_or_default();
     assert!(
         !detail.contains('/'),
         "the detail names no path (NFR-108): {detail:?}"
     );
+    let listed = client
+        .get("/v1/libraries")
+        .send()
+        .await
+        .json::<LibraryConnection>()
+        .items;
+    assert!(listed.is_empty(), "the rejected library was not stored");
+}
+
+// ─── Admin change records (NFR-403) ─────────────────────────────────────────
+
+/// Every `System` entry in the fixture's admin log, oldest first, as its
+/// message and details.
+pub(super) async fn change_records(fixture: &TestFixture) -> Vec<(String, Value)> {
+    let mut entries = fixture
+        .state
+        .services
+        .admin_log
+        .list_by_category(beam_domain::models::AdminLogCategory::System, 100, 0)
+        .await
+        .unwrap();
+    entries.reverse();
+    entries
+        .into_iter()
+        .map(|entry| (entry.message, entry.details.unwrap_or(Value::Null)))
+        .collect()
+}
+
+/// The seeded admin's user id, as the records name it.
+pub(super) async fn admin_id(fixture: &TestFixture) -> String {
+    fixture
+        .user_repo
+        .find_by_oidc_identity("https://test.example", "admin-subj")
+        .await
+        .unwrap()
+        .expect("the admin was seeded")
+        .id
+        .to_string()
+}
+
+/// Registering, scanning and deleting a library each leave one record naming
+/// the administrator and the library -- and never its root path. A refused
+/// change leaves none.
+#[tokio::test]
+async fn an_admin_mutation_writes_an_admin_log_entry_for_each_library_change() {
+    let fixture = make_scan_test_state(Gate::Open);
+    let client = build_client(&fixture);
+    let admin_token = seed_user_session(&fixture, true).await;
+    let regular_token = seed_user_session(&fixture, false).await;
+    let admin = admin_id(&fixture).await;
+
+    // Refused: by validation, and by the admin gate.
+    client
+        .post("/v1/admin/libraries")
+        .cookie("beam_session", &admin_token)
+        .json(&CreateLibraryRequest {
+            name: " ".to_string(),
+            root_path: "movies".to_string(),
+        })
+        .send()
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    client
+        .post("/v1/admin/libraries")
+        .cookie("beam_session", &regular_token)
+        .json(&CreateLibraryRequest {
+            name: "Movies".to_string(),
+            root_path: "movies".to_string(),
+        })
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    assert!(change_records(&fixture).await.is_empty());
+
+    let admin_client = build_client(&fixture).with_session(&admin_token);
+    let (_, library_id) = create_movies_library(&fixture, &admin_client).await;
+    client
+        .post(&format!("/v1/admin/libraries/{library_id}/scan"))
+        .cookie("beam_session", &admin_token)
+        .send()
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    wait_for_scan(&fixture, library_id, finished).await;
+    client
+        .delete(&format!("/v1/admin/libraries/{library_id}"))
+        .cookie("beam_session", &admin_token)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    // A delete of what is already gone changes nothing, and records nothing.
+    client
+        .delete(&format!("/v1/admin/libraries/{library_id}"))
+        .cookie("beam_session", &admin_token)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+
+    let records = change_records(&fixture).await;
+    let messages: Vec<&str> = records
+        .iter()
+        .map(|(message, _)| message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        vec![
+            "Created library \"Movies\"".to_owned(),
+            format!("Started a scan of library {library_id}"),
+            format!("Deleted library {library_id}"),
+        ]
+    );
+    let root = fixture.library_root().to_string_lossy().into_owned();
+    for (message, details) in &records {
+        assert_eq!(details["admin_user_id"], admin, "{message}");
+        assert_eq!(details["library_id"], library_id.to_string(), "{message}");
+        assert!(
+            !details.to_string().contains(&root) && !message.contains(&root),
+            "{message}: the root path reached the admin log"
+        );
+    }
+}
+
+/// NFR-205: an admin log store that cannot take the row costs the change
+/// nothing. The library is created and listed, and the change still reaches
+/// the process log naming the administrator and the library, beside a warning
+/// that its admin log row was not written.
+#[tokio::test]
+async fn an_admin_change_is_made_and_logged_when_the_admin_log_store_fails() {
+    let logs = crate::routes::auth::auth_tests::tests::CapturedLogs::default();
+    let _guard = logs.install();
+    let mut fixture = make_scan_test_state(Gate::Open);
+    let mut services = fixture.state.services.clone();
+    services.admin_log = Arc::new(super::admin_logs_tests::UnavailableAdminLog);
+    fixture.state = AppState::new(
+        fixture.state.config.clone(),
+        services,
+        fixture.state.probe.clone(),
+        None,
+    );
+    let client = build_client(&fixture);
+    let token = seed_user_session(&fixture, true).await;
+    let admin = admin_id(&fixture).await;
+
+    let (_, library_id) =
+        create_movies_library(&fixture, &build_client(&fixture).with_session(&token)).await;
+
     let listed = client
         .get("/v1/libraries")
         .cookie("beam_session", &token)
@@ -1355,5 +1495,21 @@ async fn registering_a_root_that_holds_the_data_directory_is_400_and_changes_not
         .await
         .json::<LibraryConnection>()
         .items;
-    assert!(listed.is_empty(), "the rejected library was not stored");
+    assert!(
+        listed.iter().any(|library| library.id == library_id),
+        "the library was created although its record could not be stored"
+    );
+    let logged = logs.text();
+    let created = logged
+        .lines()
+        .find(|line| line.contains("Created library \"Movies\""))
+        .unwrap_or_else(|| panic!("the change is in the process log:\n{logged}"));
+    assert!(
+        created.contains(&admin) && created.contains(&library_id.to_string()),
+        "the process log names who made the change, and to what: {created}"
+    );
+    assert!(
+        logged.contains("could not write an admin log entry"),
+        "the lost row is itself logged:\n{logged}"
+    );
 }

@@ -31,6 +31,7 @@ use sea_orm::DbErr;
 use serde_json::Value;
 use tempfile::TempDir;
 
+use crate::routes::test_support::{WithSession, served_client};
 use crate::services::telemetry::LibraryReportService;
 use crate::services::telemetry::scheduler::FIRST_SEND_DELAY;
 use crate::state::AppState;
@@ -149,8 +150,8 @@ fn fixture_over(destination: Option<&str>, shape_repo: Arc<dyn LibraryShapeRepos
 }
 
 /// Seeds a user and a session through the stores' own traits and returns the
-/// `beam_session` cookie value.
-async fn session(state: &AppState, is_admin: bool) -> String {
+/// served router presenting that session.
+async fn signed_in(state: &AppState, is_admin: bool) -> TestClient<AppState> {
     let user = state
         .services
         .user_repo
@@ -164,7 +165,7 @@ async fn session(state: &AppState, is_admin: bool) -> String {
         })
         .await
         .unwrap();
-    state
+    let token = state
         .services
         .session_store
         .create(
@@ -179,23 +180,31 @@ async fn session(state: &AppState, is_admin: bool) -> String {
             86400,
         )
         .await
-        .unwrap()
+        .unwrap();
+    served_client(state.clone()).with_session(&token)
 }
 
 async fn preview(fixture: &Fixture) -> Value {
-    let token = session(&fixture.state, true).await;
-    let response = fixture
-        .client
+    let response = signed_in(&fixture.state, true)
+        .await
         .get("/v1/admin/telemetry/library")
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json::<Value>()
 }
 
+/// Yield to the spawned schedule until `condition` holds, or fail after a
+/// generous deadline.
+///
+/// The schedule reads and writes its state file through `tokio::fs`, which
+/// runs on the blocking pool, on another thread, so no fixed number of yields
+/// is enough to be sure that work has landed. The deadline only bounds a hang
+/// and never orders anything: the `TestClock` never advances on its own, so
+/// this cannot stand in for an `advance`.
 async fn until(label: &str, mut condition: impl FnMut() -> bool) {
-    for _ in 0..100_000 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         if condition() {
             return;
         }
@@ -220,12 +229,9 @@ async fn the_preview_needs_a_session() {
 #[tokio::test]
 async fn the_preview_is_admin_only() {
     let fixture = fixture(Some(COLLECTOR)).await;
-    let token = session(&fixture.state, false).await;
-
-    let response = fixture
-        .client
+    let response = signed_in(&fixture.state, false)
+        .await
         .get("/v1/admin/telemetry/library")
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -307,12 +313,9 @@ async fn a_store_failure_is_an_internal_error_problem() {
         .times(1)
         .returning(|| Err(DbErr::Custom("connection reset".to_string())));
     let fixture = fixture_over(Some(COLLECTOR), Arc::new(store));
-    let token = session(&fixture.state, true).await;
-
-    fixture
-        .client
+    signed_in(&fixture.state, true)
+        .await
         .get("/v1/admin/telemetry/library")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)

@@ -4,8 +4,8 @@ Beam exposes exactly one client-facing API: a domain-specific REST API, versione
 described by one **OpenAPI 3.2** document, with real-time admin events over SSE. There is no
 GraphQL endpoint — see [ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md) for why REST-only.
 
-The HTTP runtime is Kynos ([ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md); the gate-by-gate
-migration record is in [kynos-migration-readiness.md](kynos-migration-readiness.md)). The property
+The HTTP runtime is Kynos ([ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md), whose Outcomes
+record the status of each migration gate). The property
 that matters here is that **routing and description come from one declaration**:
 `routes::create_router` is walked once to build the dispatch table and once to emit the document,
 and the process refuses to start on a router it cannot describe. There is no second pass to keep in
@@ -18,8 +18,9 @@ with tooling that has not caught up — see "OpenAPI docs and codegen" for what 
 
 ## Surface
 
-All routes live under `/v1` and (except `/v1/health` and the OIDC login/callback pair) require the
-`beam_session` cookie (see `security.md`). Admin routes additionally require the resolved admin
+All routes live under `/v1` and (except `/v1/health`, the OIDC login/callback pair and the device
+login pair `/v1/auth/device` and `/v1/auth/device/token`) require the `beam_session` cookie (see
+`security.md`); the four stream and download operations accept a signed media grant in its place. Admin routes additionally require the resolved admin
 role.
 
 Every route that reads or delivers a title applies the caller's access policy (issue #263; see
@@ -51,10 +52,12 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/people/{id}` | GET | One person (`PersonDetail`) and their filmography: `cast` and `crew` credits in the library, newest title first; `404` `person-not-found` for an unknown id or a person no title credits any more |
 | `/v1/media/{id}/sources` | GET | Playable/downloadable source files for a movie or an episode, primary first, each with its video, audio and subtitle tracks |
 | `/v1/genres` | GET | Every genre a title the caller may see carries, for filter chips: a `GenreConnection`, never paged |
-| `/v1/artwork/{kind}/{id}/{variant}` | GET, HEAD | Poster, backdrop or thumbnail art, people's portraits and collections' art, fetched from the provider once and served from Beam's cache. `kind` is `movie`/`show`/`season`/`episode`/`person`/`collection`; `variant` is `poster`/`backdrop`/`thumbnail`/`profile` (a person has only `profile`, a collection `poster` and `backdrop`) |
+| `/v1/artwork/{kind}/{id}/{variant}` | GET, HEAD | Poster, backdrop or thumbnail art, people's portraits and collections' art, fetched from the provider once and served from Beam's cache. `kind` is `movie`/`show`/`season`/`episode`/`person`/`collection`; `variant` is `poster`/`backdrop`/`thumbnail`/`profile` (a person has only `profile`, a collection `poster` and `backdrop`); an optional `size` (`w185`-`w1280`) asks for a narrower rendition |
 | `/v1/libraries`, `/v1/libraries/{id}`, `/v1/libraries/{id}/files` | GET | Library listing (a `LibraryConnection`, never paged) and contents: a `LibraryFileConnection` paged by `first` (1-500, default 100) and `after`, by stored path then id. File paths are relative to the library root, in the listing and inside its cursor (NFR-108); another library's cursor is `400 #invalid-cursor` |
+| `/v1/libraries/changes` | GET | The library change feed (issue #454; see [Library change feed](#library-change-feed)): `LibraryChanges` -- the `library_ids` the caller may see whose contents the filesystem watcher changed since the `since` cursor, the `cursor` to pass next, and `reset: true` (no ids) when `since` is absent, malformed or from before a restart |
 | `/v1/files/{fileId}/stream` | GET, HEAD | Direct-play byte-range streaming (see `streaming.md`) |
 | `/v1/files/{fileId}/download` | GET, HEAD | Full-file download (attachment) |
+| `/v1/files/{fileId}/grant` | POST | A media grant for a client without the session cookie: `stream_url` and `download_url` carrying a signed `grant` query parameter that the four operations above accept, and only they, until `expires_at` (four hours). `404` `file-not-found` for a file the caller may not see ([ADR-0022](decisions/ADR-0022-signed-media-grants.md)) |
 | `/v1/files/{fileId}/subtitles/{subtitleId}` | GET, HEAD | A subtitle file beside the video, as stored, Range-capable; `404` `subtitle-not-found` for an id this file's sources do not list ([ADR-0020](decisions/ADR-0020-text-subtitle-delivery.md)) |
 | `/v1/files/{fileId}/subtitles/{subtitleId}/webvtt` | GET, HEAD | The same SubRip or WebVTT file as WebVTT, for a browser's `<track>`; `404` `subtitle-rendition-unavailable` for ASS, SSA or a file over 8 MiB |
 | `/v1/files/{fileId}/trickplay/{sheet}` | GET, HEAD | One scrub-preview sheet of the file (`image/jpeg`, Range-capable), from Beam's data directory ([#265](https://github.com/justin13888/beam/issues/265)); `404` `trickplay-not-found` while the file has no sheets for its current content, when it gives none, or past its last sheet. The source's `trickplay.sheet_urls` names exactly the sheets this answers |
@@ -87,6 +90,8 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/admin/media/{id}/match-candidates` | GET | The configured providers' candidates for a title, best first, scored as the worker scores them (`query`, `year` override the title's own); `409` `provider-not-configured`, `502` `enrichment-provider-error` |
 | `/v1/admin/media/{id}/match` | POST, DELETE | Fix a title's match: `{"external_ref": "tmdb:603"}` pins it as the administrator's (outranks and is never replaced by an NFO, FR-312) and queues it: `202` with the title; `422` `validation-failed`, `409` `provider-not-configured` / `external-ref-taken`. `DELETE` clears an administrator's pin back to the NFO's pin or to a search and queues the title; on a title no administrator pinned it changes nothing (`204` either way) |
 | `/v1/admin/media/{id}/enrichment/locks` | PUT | Lock exactly the listed fields, so enrichment leaves them alone; `422` for a show's `release_date`/`runtime` |
+| `/v1/admin/files/{fileId}/markers` | GET | A file's skip markers -- the `markers` its sources carry -- each with its `origin`: `admin`, `detected` or `chapter` ([#332](https://github.com/justin13888/beam/issues/332)); `404` `file-not-found` |
+| `/v1/admin/files/{fileId}/markers/{kind}` | PUT, DELETE | Set or correct one kind (`recap`, `intro`, `credits`, `preview`): `{"start_ms", "end_ms"}` replaces a detected marker, overrides the chapter's, and is never replaced by detection; `422` `validation-failed` for a span that does not end after it starts or ends past the file. `DELETE` stops Beam keeping that kind, whoever set it, so the chapters decide it again. Both answer the file's markers after |
 | `/v1/admin/media/refresh`, `/v1/admin/libraries/{id}/refresh` | POST | Queue every title, or one library's -- a title with no enrichment row yet is given one -- for another pass (FR-308), keeping each match unless `?rematch=true`: `202` `{queued_count}` |
 | `/v1/admin/logs` | GET | The operational log, newest first: an `AdminLogConnection` paged by `first` (1-200, default 50) and `after`, with `total` |
 | `/v1/admin/events` | GET | The most recent admin events, oldest first: an `AdminEventConnection` of at most `first` (1-1000, default 100), with no cursors; `has_next_page` says older events were left out |
@@ -141,9 +146,11 @@ track the file marks default -- else what `forced_only` picks. A tie within one 
 the file's default, then not SDH, then text, then list order. Each part carries its own
 `default_subtitle_track_index` into its own `subtitle_tracks`, chosen beside the source's default
 audio. The choice is `beam_domain::utils::track_selection`, a pure function. Each source and
-part also carries its file's `chapters` (`start_ms`, `end_ms`, `title`), the `markers` read from
-the chapters titled for a skippable span (`recap`, `intro`, `credits`, `preview`; at most one of
-each, by start, `beam_domain::models::chapter::markers_from_chapters`), and -- once the background
+part also carries its file's `chapters` (`start_ms`, `end_ms`, `title`), its `markers` -- the
+skippable spans (`recap`, `intro`, `credits`, `preview`; at most one of each, by start), each the
+one an administrator set or Beam detected in the audio a season's episodes share
+([#332](https://github.com/justin13888/beam/issues/332)), else the one a chapter titled for it
+names (`beam_domain::models::chapter::resolve_markers`) -- and -- once the background
 worker has made them for the file's current content -- `trickplay`, the layout of its JPEG
 scrub-preview sheets and their `sheet_urls` ([#265](https://github.com/justin13888/beam/issues/265)).
 `chapters` and `markers` are `default`ed, so a client generated from this document still reads an
@@ -165,6 +172,13 @@ exactly when a title's artwork does. Conditional requests are honoured, so a cli
 current validator gets a `304`. A title with no artwork, an id that does not exist, and a variant
 that does not apply to that kind of title (a season has no backdrop, an episode no poster) are all
 `404`; every client renders a placeholder for that.
+
+An optional `size` query parameter (`w185`, `w342`, `w500`, `w780` or `w1280`, the `ArtworkSize`
+ladder, issue #266) asks for the image scaled to that width with its aspect ratio kept. Each
+rendition is resized once and cached beside the original as its own entry, with its own strong
+`ETag`, so it is revalidated and evicted independently. An image already no wider than the rung,
+or a GIF or AVIF, is served at its original size: Beam never upscales. A ladder rather than any
+width keeps one client from filling the cache with renditions of one poster.
 
 ## Conventions
 
@@ -212,7 +226,10 @@ that does not apply to that kind of title (a season has no backdrop, an episode 
     range -- a year above 2147483647 (the `year` columns are signed) -- is `400 #invalid-filter`,
     never narrowed into a bound that matches everything; a `min_rating` outside 0-10, `NaN`
     included, is refused before the handler as `400 about:blank`. Only titles with a present
-    file are listed.
+    file are listed. `library_id` lists the titles indexed in one library by narrowing the
+    caller's access policy to it ([#465](https://github.com/justin13888/beam/issues/465)): a
+    library the caller is not granted, or one that does not exist, lists nothing, so the answer
+    never says which libraries exist.
   - One page is one catalogue statement plus a fixed number of reads by id to hydrate the page
     (titles, genres, season and episode counts), whatever the library's size (NFR-301). The
     statement is a `UNION ALL` over `movies` and `shows` in which each branch filters, seeks,
@@ -261,27 +278,25 @@ that does not apply to that kind of title (a season has no backdrop, an episode 
     and `has_next_page` alone says more existed.
 - **Errors:** every failure is an **RFC 9457 problem document** — one body shape for every status,
   on every route, including Kynos's own extractor rejections. There is no second envelope and no
-  hook to render one, which closed half of [#123](https://github.com/justin13888/beam/issues/123):
-  the Salvo implementation had four error enums rendering three shapes chosen by endpoint rather
-  than by status, plus a framework catcher whose shape was none of them.
+  hook to render one ([#123](https://github.com/justin13888/beam/issues/123)).
 
   `type` is a **stable, machine-readable URI** and it names the *condition*, not the status.
   `media-not-found`, `library-not-found`, `user-not-found`, `file-not-found` and
-  `source-file-missing` are five codes that were one `not-found`; that last one — the catalogue has
-  the file, the disk does not — is the one an operator can act on, and a client that cannot tell it
-  from the others sends a viewer looking for something they cannot fix. Codes that merely restate
-  the status were the remaining half of #123: they gave a client nothing beyond status plus
-  endpoint, which is the complaint the issue opened with.
+  `source-file-missing` are five distinct codes, not one `not-found`; that last one — the catalogue
+  has the file, the disk does not — is the one an operator can act on, and a client that cannot
+  tell it from the others sends a viewer looking for something they cannot fix. No code merely
+  restates its status: that would give a client nothing beyond status plus endpoint.
 
   Every code hangs under `ERROR_BASE` in `routes/api_error.rs`, which is **anchor-shaped** —
   `https://beam.justinchung.net/reference/errors/#` — so each `type` dereferences to the section of
   `beam-docs`' [`reference/errors`](https://beam.justinchung.net/reference/errors/) describing it.
-  It was previously a path prefix, and no such path has ever been served, so every identifier Beam
-  published resolved to a 404. Branch on `type`, or on status; `detail` stays human-facing and
-  non-contractual. On a `500 #internal`, a `502 #enrichment-provider-error` and a
-  `503 #oidc-unavailable` it is one fixed sentence per code, never the cause (NFR-108): those
-  variants hold a `ServerFault`, whose constructor records the cause as a `tracing` `error` event at
-  the failing site and which has no `Display` to put it back on the wire.
+  Branch on `type`, or on status; `detail` stays human-facing and
+  non-contractual. On a `500 #internal`, a `502 #enrichment-provider-error`, a
+  `502 #artwork-upstream-failed` and a `503 #oidc-unavailable` it is one fixed sentence per code,
+  never the cause (NFR-108): the fault-carrying variants hold a `ServerFault` as their `#[source]`
+  under a fixed `#[error]`, so the cause and the site that raised it reach the operator only in the
+  one `kynos::error` "operation failed" event Kynos emits for every 5xx it sends, beside the status
+  and `type` the client received.
 
   The URI is written out per variant rather than derived from the variant name. Kynos can compose
   one from `#[problem(base = ...)]` plus the variant's name, but then a rename silently changes the
@@ -358,7 +373,7 @@ The OpenAPI 3.2 document is served at `/api-doc/openapi.json`, with a Scalar int
    `beam-client-core/api/openapi.json`. Both copies are committed, and
    `mise run codegen:openapi:check` (part of `mise run ci`) fails when either differs from what the
    router emits, so a wire change is a reviewable diff rather than a silent regeneration.
-2. `spargen` (0.4.0, 3.2-native) generates the Rust client `beam-client-core` exposes to the native
+2. `spargen` (0.6, 3.2-native; the version is `beam-client-core/Cargo.toml`'s build dependency) generates the Rust client `beam-client-core` exposes to the native
    clients over UniFFI — see [ADR-0012](decisions/ADR-0012-native-client-rust-core.md).
 3. `openapi-typescript` converts the document to `beam-web/src/api.gen.ts`, and `openapi-fetch`
    provides the thin typed client `beam-web` consumes.
@@ -426,7 +441,7 @@ Real-time admin events (scan progress, enrichment outcomes, system events) are d
 (`EventSource` is a normal same-origin HTTP request). Each event carries a small JSON payload, and
 the operation **describes it**: the `text/event-stream` response declares an OpenAPI 3.2
 `itemSchema` for the SSE envelope and `contentMediaType`/`contentSchema` for the JSON in each
-event's `data`. Under Salvo this operation's `200` had no content type and no schema at all.
+event's `data`.
 Authentication resolves before the stream is committed — `AdminAuth` is an extractor, so a `401` or
 `403` is a normal response rather than an error arriving after a `200` is already on the wire.
 Standard `EventSource` reconnection semantics apply; the server does not replay missed events — a
@@ -448,3 +463,36 @@ library would flush the snapshot, and where every title stands is `GET /v1/admin
 title the sweep never reached -- it stopped for a provider's rate limit -- sends nothing. SSE was
 chosen over WebSockets because the channel is strictly server-to-client — see
 [ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md).
+
+## Library change feed
+
+When the filesystem watcher adds, relinks or removes files, every client showing the library is to
+refetch it (issue #454). The watch consumer coalesces its reconciles into one `library_changed {
+library_id }` per library per debounce window -- a burst of files copied in is one event, and a
+reconcile deferred or failed is none until its retry finishes -- and records it in the process's
+change log. The event names the library and nothing else: no file path, so it tells a user nothing
+about content their access policy hides.
+
+Clients read it by **polling a cursor**, `GET /v1/libraries/changes?since=CURSOR`, not from a
+user-level event stream. Decided for these reasons:
+
+- **The clients poll anyway.** `beam-client-core` is the one client for Android, Apple and web, and
+  UniFFI has no async-iterator type: even the admin SSE stream is polled through
+  `GET /v1/admin/events` there. A stream would need a callback-interface subscription built first,
+  in every platform's binding, for an event that only says "refetch".
+- **A cursor loses nothing.** A mobile client is backgrounded, suspended and reconnected as a matter
+  of course, and SSE does not replay what it missed; a cursor answers with every library changed
+  since it, however long the client was away.
+- **It costs nothing to serve.** A poll is a read of an in-memory map bounded by the number of
+  libraries, filtered by the caller's access policy -- no held connection per open screen, and no
+  new access control: it is a library read, for any signed-in user, filtered as `GET /v1/libraries`
+  is.
+
+The cursor is opaque: a per-process epoch and a sequence number. Changes live in memory, so a
+restart forgets them; a cursor from before one -- or none, or a malformed one -- answers
+`reset: true` with no ids, meaning "refetch everything you show", and a cursor to continue from.
+Latency is the client's poll interval, which it picks for the screen on show; the watcher's own
+debounce window is the floor.
+
+The feed covers the watcher's reconciles. A scan's results reach clients as before -- through the
+admin `scan_progress` events for administrators, and on the next fetch for everyone else.

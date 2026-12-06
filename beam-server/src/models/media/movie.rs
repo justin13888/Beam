@@ -1,7 +1,7 @@
 use super::{CollectionRef, ExternalIdentifiers, Ratings, Title};
 use crate::models::people::{CastCredit, CrewCredit};
 use crate::models::playback::UserTitleState;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use kynos::Schema;
 use serde::Serialize;
 use uuid::Uuid;
@@ -17,7 +17,7 @@ pub struct MovieMetadata {
     /// Year the movie was released
     pub year: Option<u32>,
     /// The day the movie was released: a calendar date, with no time or zone.
-    pub release_date: Option<NaiveDate>,
+    pub release_date: Option<Date>,
     /// Runtime of the movie in whole minutes, as its provider lists it.
     pub runtime_mins: Option<u32>,
     /// Duration of the primary source's file in seconds.

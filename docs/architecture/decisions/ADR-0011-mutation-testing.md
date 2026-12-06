@@ -9,7 +9,8 @@ Accepted.
 Beam's testing strategy ([`docs/testing.md`](../../testing.md), NFR-201..207) is built around one
 invariant: `cargo test --workspace` passes with zero infrastructure. That invariant is sound, and it
 is what keeps the suite fast enough to run on every push. But the metric guarding it -- a 65% line
-coverage floor -- measures the wrong thing, and `docs/testing.md` said so itself: *"a line-coverage
+coverage floor at the time; the current line, region and function thresholds are the
+`--fail-under-*` flags of `mise.toml`'s `rust:coverage` task -- measures the wrong thing, and `docs/testing.md` said so itself: *"a line-coverage
 percentage says a line executed; it says nothing about assertion quality."*
 
 An audit confirmed the gap was not hypothetical. With 368 tests and coverage comfortably above the

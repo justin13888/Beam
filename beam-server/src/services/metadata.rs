@@ -269,6 +269,10 @@ impl DbMetadataService {
             air_date,
             runtime: _,
             thumbnail_url,
+            // Indexing state: the API lists an episode where it now is.
+            numbering: _,
+            absolute_number: _,
+            absolute_season_number: _,
             created_at: _,
         } = ep;
         Ok(EpisodeMetadata {
@@ -276,7 +280,7 @@ impl DbMetadataService {
             episode_number,
             title,
             description,
-            air_date,
+            air_date: air_date.map(crate::models::time::date),
             thumbnail_url: thumbnail_url
                 .as_ref()
                 .map(|_| artwork_path(ArtworkKind::Episode, id, ArtworkVariant::Thumbnail)),

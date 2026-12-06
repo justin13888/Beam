@@ -82,7 +82,7 @@ use crate::routes::stream::{download_file, head_download_file, head_stream_file,
 use crate::routes::subtitle::{
     get_subtitle, get_subtitle_webvtt, head_subtitle, head_subtitle_webvtt,
 };
-use crate::routes::test_support::{access_over, make_app_state};
+use crate::routes::test_support::{WithSession, access_over, make_app_state};
 use crate::services::artwork::{ArtworkCache, ArtworkCacheConfig};
 use crate::services::collections::CollectionService;
 use crate::services::library::{LibraryError, LibraryService, LocatedFile};
@@ -147,6 +147,13 @@ impl LibraryService for FileLocator {
     ) -> Result<crate::models::Library, LibraryError> {
         unimplemented!("not called by the routes under test")
     }
+    async fn declare_library(
+        &self,
+        _name: String,
+        _root_path: String,
+    ) -> Result<crate::services::library::LibraryDeclared, LibraryError> {
+        unimplemented!("not called by the routes under test")
+    }
     async fn start_scan(&self, _library_id: Uuid) -> Result<crate::models::ScanJob, LibraryError> {
         unimplemented!("not called by the routes under test")
     }
@@ -164,6 +171,8 @@ impl LibraryService for FileLocator {
 /// The titles every test starts from: a `PG` movie in the kids' library,
 /// and an `R` movie and a `TV-MA` show in the grown-ups'.
 struct Catalogue {
+    /// The grown-ups' library; the kids' is returned beside the catalogue.
+    grown: Uuid,
     kids_movie: Uuid,
     kids_file: Uuid,
     grown_movie: Uuid,
@@ -224,6 +233,9 @@ fn fixture() -> Fixture {
                 beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default(),
             ),
             trickplay: trickplay_records.clone(),
+            markers: Arc::new(
+                beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository::default(),
+            ),
         },
     ));
     let playback = Arc::new(DbPlaybackService::new(PlaybackRepositories {
@@ -507,6 +519,7 @@ impl Fixture {
                 title: "The Target".to_string(),
                 runtime: None,
                 air_date: None,
+                numbering: beam_domain::utils::media_path::EpisodeNumbering::Standard,
             })
             .await
             .unwrap();
@@ -521,6 +534,7 @@ impl Fixture {
         (
             kids,
             Catalogue {
+                grown,
                 kids_movie,
                 kids_file,
                 grown_movie,
@@ -534,8 +548,20 @@ impl Fixture {
     }
 
     /// A session for a new user, and the user.
-    async fn viewer(&self) -> (String, Uuid) {
-        let user_id = Uuid::new_v4();
+    async fn session(&self) -> (String, Uuid) {
+        // A real user row, as the login flow provisions: a media grant reads
+        // its user's row on every use (ADR-0022).
+        let user_id = self
+            .state
+            .services
+            .user_repo
+            .create(beam_auth::utils::models::test_utils::create_user(
+                "https://idp.test",
+                &Uuid::new_v4().to_string(),
+            ))
+            .await
+            .expect("the in-memory user repository provisions a user")
+            .id;
         let token = self
             .state
             .services
@@ -556,11 +582,17 @@ impl Fixture {
         (token, user_id)
     }
 
+    /// [`client`] signed in as a new user, and the user.
+    async fn viewer(&self) -> (TestClient<AppState>, Uuid) {
+        let (token, user_id) = self.session().await;
+        (client(self).with_session(&token), user_id)
+    }
+
     /// A viewer restricted to the kids' library, at most `PG`.
-    async fn kids_viewer(&self, kids: Uuid) -> (String, Uuid) {
-        let (token, user_id) = self.viewer().await;
+    async fn kids_viewer(&self, kids: Uuid) -> (TestClient<AppState>, Uuid) {
+        let (viewer, user_id) = self.viewer().await;
         self.restrict(user_id, kids).await;
-        (token, user_id)
+        (viewer, user_id)
     }
 
     async fn restrict(&self, user_id: Uuid, kids: Uuid) {
@@ -644,58 +676,97 @@ impl Fixture {
     }
 }
 
-async fn status(client: &TestClient<AppState>, token: &str, path: &str) -> StatusCode {
-    client
+async fn status(client: &TestClient<AppState>, path: &str) -> StatusCode {
+    client.get(path).send().await.status()
+}
+
+/// The ids of the titles a browse page at `path` lists to `client`.
+async fn browsed(client: &TestClient<AppState>, path: &str) -> BTreeSet<Uuid> {
+    let page: MediaConnection = client
         .get(path)
-        .cookie("beam_session", token)
         .send()
         .await
-        .status()
+        .assert_status(StatusCode::OK)
+        .json();
+    page.items
+        .iter()
+        .map(|item| match item {
+            MediaMetadata::Movie(movie) => movie.id,
+            MediaMetadata::Show(show) => show.id,
+        })
+        .collect()
 }
 
 #[tokio::test]
 async fn browse_lists_only_what_the_viewer_may_see() {
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
     let (open, _) = fixture.viewer().await;
     let (restricted, _) = fixture.kids_viewer(kids).await;
 
-    let listed = |token: String| {
-        let client = &client;
-        async move {
-            let page: MediaConnection = client
-                .get("/v1/media")
-                .cookie("beam_session", &token)
-                .send()
-                .await
-                .assert_status(StatusCode::OK)
-                .json();
-            page.items
-                .iter()
-                .map(|item| match item {
-                    MediaMetadata::Movie(movie) => movie.id,
-                    MediaMetadata::Show(show) => show.id,
-                })
-                .collect::<BTreeSet<Uuid>>()
-        }
-    };
-
     assert_eq!(
-        listed(open).await,
+        browsed(&open, "/v1/media").await,
         BTreeSet::from([titles.kids_movie, titles.grown_movie, titles.show])
     );
     assert_eq!(
-        listed(restricted).await,
+        browsed(&restricted, "/v1/media").await,
         BTreeSet::from([titles.kids_movie])
     );
+}
+
+/// `library_id` lists one library's titles (issue #465), within what the
+/// viewer may see: a library they are not granted lists nothing, even a
+/// title they can see through another library, and so does one that does
+/// not exist.
+#[tokio::test]
+async fn browse_by_library_lists_only_that_librarys_titles_the_viewer_may_see() {
+    let fixture = fixture();
+    let (kids, titles) = fixture.catalogue().await;
+    // Paddington is in both libraries, so it is in each one's listing.
+    fixture
+        .movies
+        .ensure_library_association(titles.grown, titles.kids_movie)
+        .await
+        .unwrap();
+    let (open, _) = fixture.viewer().await;
+    let (restricted, _) = fixture.kids_viewer(kids).await;
+
+    let library = |library: Uuid| format!("/v1/media?library_id={library}");
+
+    assert_eq!(
+        browsed(&open, &library(kids)).await,
+        BTreeSet::from([titles.kids_movie])
+    );
+    assert_eq!(
+        browsed(&open, &library(titles.grown)).await,
+        BTreeSet::from([titles.kids_movie, titles.grown_movie, titles.show])
+    );
+    assert_eq!(
+        browsed(&restricted, &library(kids)).await,
+        BTreeSet::from([titles.kids_movie])
+    );
+    assert_eq!(
+        browsed(&restricted, &library(titles.grown)).await,
+        BTreeSet::new(),
+        "a library the viewer is not granted lists nothing"
+    );
+    assert_eq!(
+        browsed(&open, &library(Uuid::new_v4())).await,
+        BTreeSet::new(),
+        "an unknown library lists nothing"
+    );
+
+    // A malformed id is the query extractor's 400, never an unfiltered page.
+    open.get("/v1/media?library_id=not-a-uuid")
+        .send()
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
 async fn a_hidden_title_and_every_part_of_it_is_not_found() {
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
     let (open, _) = fixture.viewer().await;
 
@@ -709,15 +780,14 @@ async fn a_hidden_title_and_every_part_of_it_is_not_found() {
         format!("/v1/media/{}/progress", titles.grown_movie),
     ];
     for path in &hidden {
-        client
+        restricted
             .get(path)
-            .cookie("beam_session", &restricted)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND)
             .assert_problem_type(MEDIA_NOT_FOUND);
         assert_eq!(
-            status(&client, &open, path).await,
+            status(&open, path).await,
             StatusCode::OK,
             "{path} for a viewer nobody restricted"
         );
@@ -728,11 +798,7 @@ async fn a_hidden_title_and_every_part_of_it_is_not_found() {
         format!("/v1/media/{}/sources", titles.kids_movie),
         format!("/v1/media/{}/progress", titles.kids_movie),
     ] {
-        assert_eq!(
-            status(&client, &restricted, &path).await,
-            StatusCode::OK,
-            "{path}"
-        );
+        assert_eq!(status(&restricted, &path).await, StatusCode::OK, "{path}");
     }
 }
 
@@ -742,26 +808,17 @@ async fn a_hidden_title_and_every_part_of_it_is_not_found() {
 async fn a_titles_certification_is_on_its_detail_and_its_browse_row() {
     let fixture = fixture();
     let (_, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
     let (open, _) = fixture.viewer().await;
 
     let detail_path = format!("/v1/media/{}", titles.show);
-    let detail = client
-        .get(&detail_path)
-        .cookie("beam_session", &open)
-        .send()
-        .await;
+    let detail = open.get(&detail_path).send().await;
     assert_eq!(detail.status(), StatusCode::OK);
     let MediaMetadata::Show(show) = detail.json::<MediaMetadata>() else {
         panic!("a show's detail");
     };
     assert_eq!(show.content_rating.as_deref(), Some("TV-MA"));
 
-    let page = client
-        .get("/v1/media")
-        .cookie("beam_session", &open)
-        .send()
-        .await;
+    let page = open.get("/v1/media").send().await;
     let certifications: BTreeSet<Option<String>> = page
         .json::<MediaConnection>()
         .items
@@ -785,26 +842,20 @@ async fn a_titles_certification_is_on_its_detail_and_its_browse_row() {
 async fn a_hidden_title_has_no_artwork_and_art_is_never_shared_between_viewers() {
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
 
     for path in [
         format!("/v1/artwork/movie/{}/poster", titles.grown_movie),
         format!("/v1/artwork/show/{}/poster", titles.show),
     ] {
-        client
+        restricted
             .get(&path)
-            .cookie("beam_session", &restricted)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND);
     }
     let seen_path = format!("/v1/artwork/movie/{}/poster", titles.kids_movie);
-    let seen = client
-        .get(&seen_path)
-        .cookie("beam_session", &restricted)
-        .send()
-        .await;
+    let seen = restricted.get(&seen_path).send().await;
     assert_eq!(seen.status(), StatusCode::OK);
     assert_eq!(seen.header("cache-control"), Some("private, max-age=86400"));
 }
@@ -834,7 +885,6 @@ async fn a_hidden_shows_season_and_episode_artwork_is_not_found() {
         )
         .await
         .expect("the season's art is stored");
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
     let (open, _) = fixture.viewer().await;
 
@@ -842,19 +892,17 @@ async fn a_hidden_shows_season_and_episode_artwork_is_not_found() {
         format!("/v1/artwork/season/{}/poster", titles.season),
         format!("/v1/artwork/episode/{}/thumbnail", titles.episode),
     ] {
-        client
+        restricted
             .get(&path)
-            .cookie("beam_session", &restricted)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        client
+        restricted
             .head(&path)
-            .cookie("beam_session", &restricted)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        let seen = client.get(&path).cookie("beam_session", &open).send().await;
+        let seen = open.get(&path).send().await;
         seen.assert_status(StatusCode::OK);
         assert_eq!(seen.bytes().as_ref(), POSTER_BYTES, "{path}");
     }
@@ -869,7 +917,6 @@ async fn a_restricted_administrator_is_held_to_their_access() {
 
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
     let admin = fixture
         .state
         .services
@@ -902,6 +949,7 @@ async fn a_restricted_administrator_is_held_to_their_access() {
         .await
         .expect("a session");
     fixture.restrict(admin.id, kids).await;
+    let client = client(&fixture).with_session(&token);
 
     for path in [
         format!("/v1/media/{}", titles.grown_movie),
@@ -909,18 +957,17 @@ async fn a_restricted_administrator_is_held_to_their_access() {
         format!("/v1/files/{}/stream", titles.grown_file),
     ] {
         assert_eq!(
-            status(&client, &token, &path).await,
+            status(&client, &path).await,
             StatusCode::NOT_FOUND,
             "{path}"
         );
     }
     assert_eq!(
-        status(&client, &token, &format!("/v1/media/{}", titles.kids_movie)).await,
+        status(&client, &format!("/v1/media/{}", titles.kids_movie)).await,
         StatusCode::OK
     );
     let browsed: MediaConnection = client
         .get("/v1/media")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -989,18 +1036,15 @@ async fn an_access_store_failure_is_a_500_never_the_title_or_not_found() {
             )
             .build(state)
             .expect("the router describes itself"),
-    );
+    )
+    .with_session(&token);
 
     for path in [
         "/v1/media".to_owned(),
         format!("/v1/media/{}", titles.kids_movie),
         format!("/v1/files/{}/stream", titles.kids_file),
     ] {
-        let response = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&path).send().await;
         response
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
             .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
@@ -1012,7 +1056,6 @@ async fn an_access_store_failure_is_a_500_never_the_title_or_not_found() {
 async fn a_hidden_titles_files_are_not_found_to_stream_download_or_subtitle() {
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
     let (unrestricted, _) = fixture.viewer().await;
 
@@ -1031,15 +1074,11 @@ async fn a_hidden_titles_files_are_not_found_to_stream_download_or_subtitle() {
         let mut visible_lengths = Vec::new();
         for path in &paths {
             assert_eq!(
-                status(&client, &unrestricted, path).await,
+                status(&unrestricted, path).await,
                 StatusCode::OK,
                 "GET {path} for a viewer who may see it"
             );
-            let head = client
-                .head(path)
-                .cookie("beam_session", &unrestricted)
-                .send()
-                .await;
+            let head = unrestricted.head(path).send().await;
             assert_eq!(head.status(), StatusCode::OK, "HEAD {path}");
             assert!(head.header("etag").is_some(), "HEAD {path} has a validator");
             visible_lengths.push(
@@ -1049,9 +1088,8 @@ async fn a_hidden_titles_files_are_not_found_to_stream_download_or_subtitle() {
             );
         }
         for path in &paths {
-            client
+            restricted
                 .get(path)
-                .cookie("beam_session", &restricted)
                 .send()
                 .await
                 .assert_status(StatusCode::NOT_FOUND)
@@ -1060,11 +1098,7 @@ async fn a_hidden_titles_files_are_not_found_to_stream_download_or_subtitle() {
         // A HEAD answers what its GET would, and so must not tell a hidden
         // file's size or validator either.
         for (path, visible_length) in paths.iter().zip(&visible_lengths) {
-            let response = client
-                .head(path)
-                .cookie("beam_session", &restricted)
-                .send()
-                .await;
+            let response = restricted.head(path).send().await;
             response.assert_status(StatusCode::NOT_FOUND);
             assert_eq!(response.header("etag"), None, "HEAD {path}");
             assert_ne!(
@@ -1076,11 +1110,7 @@ async fn a_hidden_titles_files_are_not_found_to_stream_download_or_subtitle() {
     }
 
     let stream_path = format!("/v1/files/{}/stream", titles.kids_file);
-    let streamed = client
-        .get(&stream_path)
-        .cookie("beam_session", &restricted)
-        .send()
-        .await;
+    let streamed = restricted.get(&stream_path).send().await;
     assert_eq!(streamed.status(), StatusCode::OK);
     assert_eq!(streamed.bytes().as_ref(), FILE_BYTES);
     assert_eq!(
@@ -1093,21 +1123,77 @@ async fn a_hidden_titles_files_are_not_found_to_stream_download_or_subtitle() {
         titles.kids_file,
         Uuid::new_v4()
     );
-    client
+    restricted
         .get(&missing_subtitle)
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#subtitle-not-found");
     // Nor any trickplay sheet yet (issue #265): the file's own 404.
-    client
+    restricted
         .get(&format!("/v1/files/{}/trickplay/0", titles.kids_file))
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#trickplay-not-found");
+}
+
+/// A media grant (ADR-0022) acts for its user under their access policy, on
+/// every request: a file the user may not see cannot be granted, and a grant
+/// issued while it was visible stops working the moment the user's policy
+/// hides it -- both as the same 404 an unknown file gets.
+#[tokio::test]
+async fn a_grant_is_held_to_its_users_access_on_every_request() {
+    let fixture = fixture();
+    let (kids, titles) = fixture.catalogue().await;
+    let router = || {
+        Router::new()
+            .nest(
+                "/v1",
+                Router::new().mount(kynos::routes![
+                    stream_file,
+                    download_file,
+                    crate::routes::stream::grant_file,
+                ]),
+            )
+            .build(fixture.state.clone())
+            .map(TestClient::new)
+            .expect("the router describes itself")
+    };
+    // A grant URL is presented without the session: it carries its own.
+    let client = router();
+    let (restricted, restricted_id) = fixture.session().await;
+    fixture.restrict(restricted_id, kids).await;
+    let (viewer, viewer_id) = fixture.session().await;
+
+    router()
+        .with_session(&restricted)
+        .post(&format!("/v1/files/{}/grant", titles.grown_file))
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND)
+        .assert_problem_type(FILE_NOT_FOUND);
+
+    let granted = router()
+        .with_session(&viewer)
+        .post(&format!("/v1/files/{}/grant", titles.grown_file))
+        .send()
+        .await;
+    assert_eq!(granted.status(), StatusCode::OK);
+    let grant: crate::routes::stream::MediaGrantUrls = granted.json();
+    let streamed = client.get(&grant.stream_url).send().await;
+    assert_eq!(streamed.status(), StatusCode::OK);
+    assert_eq!(streamed.bytes().as_ref(), FILE_BYTES);
+
+    fixture.restrict(viewer_id, kids).await;
+    for url in [&grant.stream_url, &grant.download_url] {
+        client
+            .get(url)
+            .send()
+            .await
+            .assert_status(StatusCode::NOT_FOUND)
+            .assert_problem_type(FILE_NOT_FOUND);
+    }
 }
 
 /// Every URL a source carries is one of the server's own routes, and
@@ -1157,13 +1243,13 @@ async fn every_url_a_source_carries_is_served_and_delivers_what_it_names() {
         })
         .await
         .expect("record the sheets");
-    let (token, _) = fixture.viewer().await;
-    let client = crate::routes::test_support::served_client(fixture.state.clone());
+    let (token, _) = fixture.session().await;
+    let client =
+        crate::routes::test_support::served_client(fixture.state.clone()).with_session(&token);
     let get = |url: String| {
         let client = &client;
-        let token = token.clone();
         async move {
-            let response = client.get(&url).cookie("beam_session", &token).send().await;
+            let response = client.get(&url).send().await;
             assert_eq!(response.status(), StatusCode::OK, "GET {url}");
             response
         }
@@ -1225,16 +1311,13 @@ async fn every_url_a_source_carries_is_served_and_delivers_what_it_names() {
 async fn a_hidden_title_cannot_be_played_marked_or_dismissed() {
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
     let (restricted, restricted_id) = fixture.kids_viewer(kids).await;
 
     let report = |file: Uuid| {
-        let client = &client;
-        let token = restricted.clone();
+        let client = &restricted;
         async move {
             client
                 .put(&format!("/v1/files/{file}/progress"))
-                .cookie("beam_session", &token)
                 .json(&ReportProgressRequest {
                     position_secs: 10.0,
                     duration_secs: Some(100.0),
@@ -1255,27 +1338,24 @@ async fn a_hidden_title_cannot_be_played_marked_or_dismissed() {
             format!("/v1/continue-watching/{id}"),
         );
         for request in [
-            client.put(&watched),
-            client.delete(&watched),
-            client.delete(&dismissed),
+            restricted.put(&watched),
+            restricted.delete(&watched),
+            restricted.delete(&dismissed),
         ] {
             request
-                .cookie("beam_session", &restricted)
                 .send()
                 .await
                 .assert_status(StatusCode::NOT_FOUND)
                 .assert_problem_type(MEDIA_NOT_FOUND);
         }
     }
-    client
+    restricted
         .delete(&format!("/v1/media/{}/progress", titles.grown_movie))
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND);
-    client
+    restricted
         .put(&format!("/v1/media/{}/watched", titles.kids_movie))
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -1289,9 +1369,8 @@ async fn a_hidden_title_cannot_be_played_marked_or_dismissed() {
         .replace(restricted_id, &AccessPolicy::unrestricted())
         .await
         .expect("lift the restriction");
-    let history: HistoryConnection = client
+    let history: HistoryConnection = restricted
         .get("/v1/history")
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -1306,9 +1385,8 @@ async fn a_hidden_title_cannot_be_played_marked_or_dismissed() {
         "no refused report or mark reached the viewer's history"
     );
     assert_eq!(history.total, 1);
-    let shelf: ContinueWatchingConnection = client
+    let shelf: ContinueWatchingConnection = restricted
         .get("/v1/continue-watching")
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -1325,13 +1403,11 @@ async fn a_hidden_title_cannot_be_played_marked_or_dismissed() {
 async fn continue_watching_and_history_drop_what_the_viewer_may_no_longer_see() {
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
-    let (token, user_id) = fixture.viewer().await;
+    let (client, user_id) = fixture.viewer().await;
 
     for file in [titles.kids_file, titles.grown_file, titles.episode_file] {
         client
             .put(&format!("/v1/files/{file}/progress"))
-            .cookie("beam_session", &token)
             .json(&ReportProgressRequest {
                 position_secs: 10.0,
                 duration_secs: Some(100.0),
@@ -1341,19 +1417,17 @@ async fn continue_watching_and_history_drop_what_the_viewer_may_no_longer_see() 
             .assert_status(StatusCode::OK);
         fixture.clock.advance(Duration::from_secs(60));
     }
-    let shelf = |token: String| {
+    let shelf = || {
         let client = &client;
         async move {
             let shelf: ContinueWatchingConnection = client
                 .get("/v1/continue-watching")
-                .cookie("beam_session", &token)
                 .send()
                 .await
                 .assert_status(StatusCode::OK)
                 .json();
             let history: HistoryConnection = client
                 .get("/v1/history")
-                .cookie("beam_session", &token)
                 .send()
                 .await
                 .assert_status(StatusCode::OK)
@@ -1374,16 +1448,13 @@ async fn continue_watching_and_history_drop_what_the_viewer_may_no_longer_see() 
         }
     };
     let everything = BTreeSet::from([titles.kids_movie, titles.grown_movie, titles.show]);
-    assert_eq!(
-        shelf(token.clone()).await,
-        (everything.clone(), everything, 3)
-    );
+    assert_eq!(shelf().await, (everything.clone(), everything, 3));
 
     fixture.restrict(user_id, kids).await;
 
     let only_kids = BTreeSet::from([titles.kids_movie]);
     assert_eq!(
-        shelf(token).await,
+        shelf().await,
         (only_kids.clone(), only_kids, 3),
         "the history still counts what it no longer lists"
     );
@@ -1393,22 +1464,19 @@ async fn continue_watching_and_history_drop_what_the_viewer_may_no_longer_see() 
 async fn an_unknown_id_is_not_found_whatever_the_viewers_access() {
     let fixture = fixture();
     let (kids, _) = fixture.catalogue().await;
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
     let (open, _) = fixture.viewer().await;
     let unknown = Uuid::new_v4();
 
-    for token in [&restricted, &open] {
+    for client in [&restricted, &open] {
         client
             .get(&format!("/v1/media/{unknown}"))
-            .cookie("beam_session", token)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND)
             .assert_problem_type(MEDIA_NOT_FOUND);
         client
             .get(&format!("/v1/files/{unknown}/stream"))
-            .cookie("beam_session", token)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND)
@@ -1439,14 +1507,12 @@ fn listed_ids(page: &UserListConnection) -> Vec<Uuid> {
 async fn a_hidden_title_is_off_the_viewers_lists_and_cannot_be_put_on_or_taken_off() {
     let fixture = fixture();
     let (kids, titles) = fixture.catalogue().await;
-    let client = client(&fixture);
-    let (token, user_id) = fixture.viewer().await;
+    let (client, user_id) = fixture.viewer().await;
 
     for id in [titles.kids_movie, titles.grown_movie, titles.show] {
         for list in ["watchlist", "favourites"] {
             client
                 .put(&format!("/v1/{list}/{id}"))
-                .cookie("beam_session", &token)
                 .send()
                 .await
                 .assert_status(StatusCode::NO_CONTENT);
@@ -1458,7 +1524,6 @@ async fn a_hidden_title_is_off_the_viewers_lists_and_cannot_be_put_on_or_taken_o
     for list in ["watchlist", "favourites"] {
         let page: UserListConnection = client
             .get(&format!("/v1/{list}?first=1"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::OK)
@@ -1484,7 +1549,6 @@ async fn a_hidden_title_is_off_the_viewers_lists_and_cannot_be_put_on_or_taken_o
             client.delete(&format!("/v1/favourites/{id}")),
         ] {
             request
-                .cookie("beam_session", &token)
                 .send()
                 .await
                 .assert_status(StatusCode::NOT_FOUND)
@@ -1493,7 +1557,6 @@ async fn a_hidden_title_is_off_the_viewers_lists_and_cannot_be_put_on_or_taken_o
     }
     client
         .delete(&format!("/v1/watchlist/{}", titles.kids_movie))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -1565,13 +1628,11 @@ async fn a_collection_holds_only_the_movies_the_viewer_may_see() {
         }
     };
     let (mixed_id, grown_id) = (id_of(titles.kids_movie).await, id_of(sequel).await);
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
     let (open, _) = fixture.viewer().await;
 
-    let listing: CollectionConnection = client
+    let listing: CollectionConnection = restricted
         .get("/v1/collections")
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -1583,18 +1644,16 @@ async fn a_collection_holds_only_the_movies_the_viewer_may_see() {
         .collect();
     assert_eq!(listed, [(mixed_id, 1)]);
     assert_eq!(listing.total, 1);
-    let everything: CollectionConnection = client
+    let everything: CollectionConnection = open
         .get("/v1/collections")
-        .cookie("beam_session", &open)
         .send()
         .await
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(everything.total, 2);
 
-    let detail: CollectionDetail = client
+    let detail: CollectionDetail = restricted
         .get(&format!("/v1/collections/{mixed_id}"))
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -1603,24 +1662,19 @@ async fn a_collection_holds_only_the_movies_the_viewer_may_see() {
     assert_eq!(movies, [titles.kids_movie]);
 
     let grown_path = format!("/v1/collections/{grown_id}");
-    client
+    restricted
         .get(&grown_path)
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
         .assert_problem_type(COLLECTION_NOT_FOUND);
-    assert_eq!(status(&client, &open, &grown_path).await, StatusCode::OK);
+    assert_eq!(status(&open, &grown_path).await, StatusCode::OK);
 
     let grown_art = format!("/v1/artwork/collection/{grown_id}/poster");
-    assert_eq!(
-        status(&client, &restricted, &grown_art).await,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(status(&client, &open, &grown_art).await, StatusCode::OK);
-    let mixed_art = client
+    assert_eq!(status(&restricted, &grown_art).await, StatusCode::NOT_FOUND);
+    assert_eq!(status(&open, &grown_art).await, StatusCode::OK);
+    let mixed_art = restricted
         .get(&format!("/v1/artwork/collection/{mixed_id}/poster"))
-        .cookie("beam_session", &restricted)
         .send()
         .await;
     assert_eq!(mixed_art.status(), StatusCode::OK);
@@ -1686,42 +1740,36 @@ async fn people_are_found_only_through_the_titles_the_viewer_may_see() {
         person(titles.kids_movie, "Both Films").await,
         person(titles.grown_movie, "Grown Only").await,
     );
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
     let (open, _) = fixture.viewer().await;
 
-    let found = |token: String, query: &'static str| {
-        let client = &client;
-        async move {
-            let page: PersonConnection = client
-                .get(&format!("/v1/people{query}"))
-                .cookie("beam_session", &token)
-                .send()
-                .await
-                .assert_status(StatusCode::OK)
-                .json();
-            (
-                page.items
-                    .into_iter()
-                    .map(|p| p.name)
-                    .collect::<Vec<String>>(),
-                page.total,
-            )
-        }
-    };
+    async fn found(client: &TestClient<AppState>, query: &str) -> (Vec<String>, u64) {
+        let page: PersonConnection = client
+            .get(&format!("/v1/people{query}"))
+            .send()
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+        (
+            page.items
+                .into_iter()
+                .map(|p| p.name)
+                .collect::<Vec<String>>(),
+            page.total,
+        )
+    }
     assert_eq!(
-        found(restricted.clone(), "").await,
+        found(&restricted, "").await,
         (vec!["Both Films".to_string(), "Kids Only".to_string()], 2)
     );
     assert_eq!(
-        found(restricted.clone(), "?query=only").await,
+        found(&restricted, "?query=only").await,
         (vec!["Kids Only".to_string()], 1)
     );
-    assert_eq!(found(open.clone(), "").await.1, 4);
+    assert_eq!(found(&open, "").await.1, 4);
 
-    let detail: PersonDetail = client
+    let detail: PersonDetail = restricted
         .get(&format!("/v1/people/{shared}"))
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -1730,31 +1778,22 @@ async fn people_are_found_only_through_the_titles_the_viewer_may_see() {
     assert_eq!(credited, [titles.kids_movie]);
 
     let hidden_path = format!("/v1/people/{grown_only}");
-    client
+    restricted
         .get(&hidden_path)
-        .cookie("beam_session", &restricted)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
         .assert_problem_type(PERSON_NOT_FOUND);
-    assert_eq!(status(&client, &open, &hidden_path).await, StatusCode::OK);
+    assert_eq!(status(&open, &hidden_path).await, StatusCode::OK);
 
     let hidden_portrait = format!("/v1/artwork/person/{grown_only}/profile");
     assert_eq!(
-        status(&client, &restricted, &hidden_portrait).await,
+        status(&restricted, &hidden_portrait).await,
         StatusCode::NOT_FOUND
     );
+    assert_eq!(status(&open, &hidden_portrait).await, StatusCode::OK);
     assert_eq!(
-        status(&client, &open, &hidden_portrait).await,
-        StatusCode::OK
-    );
-    assert_eq!(
-        status(
-            &client,
-            &restricted,
-            &format!("/v1/artwork/person/{shared}/profile")
-        )
-        .await,
+        status(&restricted, &format!("/v1/artwork/person/{shared}/profile")).await,
         StatusCode::OK
     );
 }
@@ -1782,23 +1821,18 @@ async fn the_genres_listed_are_those_of_the_titles_the_viewer_may_see() {
         .set_show_genres(titles.show, &["Drama".to_string()])
         .await
         .unwrap();
-    let client = client(&fixture);
     let (restricted, _) = fixture.kids_viewer(kids).await;
     let (open, _) = fixture.viewer().await;
 
-    let genres = |token: String| {
-        let client = &client;
-        async move {
-            client
-                .get("/v1/genres")
-                .cookie("beam_session", &token)
-                .send()
-                .await
-                .assert_status(StatusCode::OK)
-                .json::<GenreConnection>()
-                .items
-        }
-    };
-    assert_eq!(genres(restricted).await, ["Family"]);
-    assert_eq!(genres(open).await, ["Crime", "Drama", "Family"]);
+    async fn genres(client: &TestClient<AppState>) -> Vec<String> {
+        client
+            .get("/v1/genres")
+            .send()
+            .await
+            .assert_status(StatusCode::OK)
+            .json::<GenreConnection>()
+            .items
+    }
+    assert_eq!(genres(&restricted).await, ["Family"]);
+    assert_eq!(genres(&open).await, ["Crime", "Drama", "Family"]);
 }

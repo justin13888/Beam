@@ -17,7 +17,15 @@ use super::media_tests::{
 };
 use crate::models::MediaMetadata;
 use crate::models::search::MediaConnection;
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state};
+use crate::services::metadata::MetadataService;
+use crate::state::AppState;
+
+/// [`signed_in_to`]'s client, presenting its session on every request.
+async fn browsing(service: Arc<dyn MetadataService>) -> TestClient<AppState> {
+    let (client, token) = signed_in_to(service).await;
+    client.with_session(&token)
+}
 
 // ── GET /v1/media ────────────────────────────────────────────────────────────
 
@@ -47,17 +55,12 @@ async fn sort_parameters_reach_the_browse_order() {
     let contact = indexed_movie_of(&library.movies, &library.files, "Contact", Some(1997))
         .await
         .0;
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = browsing(real_service(library)).await;
 
     let order = |query: &'static str| {
         let client = &client;
-        let token = token.clone();
         async move {
-            let response = client
-                .get(&format!("/v1/media{query}"))
-                .cookie("beam_session", &token)
-                .send()
-                .await;
+            let response = client.get(&format!("/v1/media{query}")).send().await;
             assert_eq!(response.status(), StatusCode::OK, "{query}");
             response
                 .json::<MediaConnection>()
@@ -113,27 +116,20 @@ async fn browse_omits_a_title_whose_only_file_is_missing_but_its_detail_still_re
         streams: Arc::default(),
         sidecars: Arc::default(),
         chapters: Arc::default(),
+        markers: Arc::default(),
         trickplay: Arc::default(),
         files: files.clone(),
     }));
     let token = seed_session(&state).await;
-    let client = client(state);
+    let client = client(state).with_session(&token);
 
-    let response = client
-        .get("/v1/media")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/media").send().await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: MediaConnection = response.json();
     let listed: Vec<uuid::Uuid> = body.items.iter().map(item_id).collect();
     assert_eq!(listed, vec![present]);
 
-    let detail = client
-        .get(&format!("/v1/media/{away}"))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let detail = client.get(&format!("/v1/media/{away}")).send().await;
     assert_eq!(
         detail.status(),
         StatusCode::OK,
@@ -142,12 +138,7 @@ async fn browse_omits_a_title_whose_only_file_is_missing_but_its_detail_still_re
 
     // The file coming back puts the title back in the listing.
     files.restore(away_file).await.unwrap();
-    let again: MediaConnection = client
-        .get("/v1/media")
-        .cookie("beam_session", &token)
-        .send()
-        .await
-        .json();
+    let again: MediaConnection = client.get("/v1/media").send().await.json();
     assert_eq!(again.items.len(), 2);
 }
 
@@ -172,7 +163,7 @@ async fn following_end_cursor_visits_every_title_once_in_order() {
         );
     }
     expected.push(library.indexed_show("Dark").await);
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = browsing(real_service(library)).await;
 
     let mut seen = Vec::new();
     let mut after: Option<String> = None;
@@ -181,7 +172,7 @@ async fn following_end_cursor_visits_every_title_once_in_order() {
             Some(cursor) => format!("/v1/media?first=3&after={cursor}"),
             None => "/v1/media?first=3".to_string(),
         };
-        let response = client.get(&url).cookie("beam_session", &token).send().await;
+        let response = client.get(&url).send().await;
         assert_eq!(response.status(), StatusCode::OK);
         let page: MediaConnection = response.json();
         assert_eq!(page.page_info.has_previous_page, after.is_some());
@@ -208,7 +199,7 @@ async fn a_relevance_sort_lists_the_best_match_first_and_pages_by_cursor() {
         );
     }
     indexed_movie(&library.movies, &library.files, "Arrival").await;
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = browsing(real_service(library)).await;
 
     let mut seen = Vec::new();
     let mut after: Option<String> = None;
@@ -217,7 +208,7 @@ async fn a_relevance_sort_lists_the_best_match_first_and_pages_by_cursor() {
         if let Some(cursor) = &after {
             url.push_str(&format!("&after={cursor}"));
         }
-        let response = client.get(&url).cookie("beam_session", &token).send().await;
+        let response = client.get(&url).send().await;
         assert_eq!(response.status(), StatusCode::OK);
         let page: MediaConnection = response.json();
         seen.extend(page.items.iter().map(item_id));
@@ -234,7 +225,6 @@ async fn a_relevance_sort_lists_the_best_match_first_and_pages_by_cursor() {
             "/v1/media?query=matrix&sort_by=title&after={}",
             after.expect("a cursor past the first page")
         ))
-        .cookie("beam_session", &token)
         .send()
         .await;
     response
@@ -248,11 +238,10 @@ async fn a_relevance_sort_lists_the_best_match_first_and_pages_by_cursor() {
 async fn a_relevance_sort_without_a_query_is_a_400_invalid_search_query() {
     let library = Library::new();
     indexed_movie(&library.movies, &library.files, "Matrix").await;
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = browsing(real_service(library)).await;
 
     client
         .get("/v1/media?sort_by=relevance")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST)
@@ -261,11 +250,10 @@ async fn a_relevance_sort_without_a_query_is_a_400_invalid_search_query() {
 
 #[tokio::test]
 async fn a_cursor_the_server_did_not_issue_is_a_400_invalid_cursor() {
-    let (client, token) = signed_in_to(real_service(Library::new())).await;
+    let client = browsing(real_service(Library::new())).await;
 
     client
         .get("/v1/media?after=bm90LWEtY3Vyc29y")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST)
@@ -276,12 +264,11 @@ async fn a_cursor_the_server_did_not_issue_is_a_400_invalid_cursor() {
 /// text: it used to fail the catalogue statement and answer 500 `#internal`.
 #[tokio::test]
 async fn a_search_text_holding_nul_is_a_400_invalid_search_query() {
-    let (client, token) = signed_in_to(real_service(Library::new())).await;
+    let client = browsing(real_service(Library::new())).await;
 
     for query in ["query=%00", "query=a%00b"] {
         client
             .get(&format!("/v1/media?{query}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -293,12 +280,11 @@ async fn a_search_text_holding_nul_is_a_400_invalid_search_query() {
 
 #[tokio::test]
 async fn a_page_the_server_does_not_answer_is_a_400_invalid_pagination() {
-    let (client, token) = signed_in_to(real_service(Library::new())).await;
+    let client = browsing(real_service(Library::new())).await;
 
     for query in ["first=2&last=2", "after=a&before=b"] {
         client
             .get(&format!("/v1/media?{query}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -312,18 +298,14 @@ async fn a_page_the_server_does_not_answer_is_a_400_invalid_pagination() {
 /// `QueryParams` check before the handler runs, naming the parameter.
 #[tokio::test]
 async fn a_page_size_outside_its_published_bounds_is_refused_at_the_edge() {
-    let (client, token) = signed_in_to(real_service(Library::new())).await;
+    let client = browsing(real_service(Library::new())).await;
 
     for (query, parameter) in [
         ("first=101", "first"),
         ("first=0", "first"),
         ("last=101", "last"),
     ] {
-        let response = client
-            .get(&format!("/v1/media?{query}"))
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&format!("/v1/media?{query}")).send().await;
         response
             .assert_status(StatusCode::BAD_REQUEST)
             .assert_problem_type("about:blank");
@@ -346,12 +328,10 @@ async fn a_database_failure_while_browsing_is_a_500_not_an_empty_page() {
         .expect_browse()
         .returning(|_| Err(sea_orm::DbErr::Custom("connection reset".to_string())));
     let movies = library.movies.clone();
-    let (client, token) =
-        signed_in_to(real_service_over(&library, Arc::new(catalog), movies)).await;
+    let client = browsing(real_service_over(&library, Arc::new(catalog), movies)).await;
 
     client
         .get("/v1/media")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -368,12 +348,10 @@ async fn a_database_failure_reading_a_title_is_a_500_not_a_404() {
         .expect_find_by_id()
         .returning(|_| Err(sea_orm::DbErr::Custom("connection reset".to_string())));
     let catalog = Arc::new(beam_domain::repositories::catalog::MockCatalogRepository::new());
-    let (client, token) =
-        signed_in_to(real_service_over(&library, catalog, Arc::new(movies))).await;
+    let client = browsing(real_service_over(&library, catalog, Arc::new(movies))).await;
 
     client
         .get(&format!("/v1/media/{MOVIE_ID}"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -393,7 +371,7 @@ async fn an_internal_failure_never_echoes_its_cause() {
     let library = Library::new();
     let mut catalog = beam_domain::repositories::catalog::MockCatalogRepository::new();
     catalog.expect_browse().returning(|_| failing());
-    let browse = signed_in_to(real_service_over(
+    let browse = browsing(real_service_over(
         &library,
         Arc::new(catalog),
         library.movies.clone(),
@@ -403,34 +381,21 @@ async fn an_internal_failure_never_echoes_its_cause() {
     let library = Library::new();
     let mut movies = beam_domain::repositories::movie::MockMovieRepository::new();
     movies.expect_find_by_id().returning(|_| failing());
-    let read = signed_in_to(real_service_over(
+    let read = browsing(real_service_over(
         &library,
         Arc::new(beam_domain::repositories::catalog::MockCatalogRepository::new()),
         Arc::new(movies),
     ))
     .await;
 
-    let logs: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer({
-                let logs = logs.clone();
-                move || LogWriter(logs.clone())
-            })
-            .finish(),
-    );
+    let (logs, _subscriber) = crate::routes::log_capture::capture();
 
-    for (route, (client, token), path) in [
+    for (route, client, path) in [
         ("browse", browse, "/v1/media".to_owned()),
         ("title", read, format!("/v1/media/{MOVIE_ID}")),
     ] {
-        logs.lock().unwrap().clear();
-        let response = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        logs.clear();
+        let response = client.get(&path).send().await;
         response
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
             .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
@@ -444,7 +409,7 @@ async fn an_internal_failure_never_echoes_its_cause() {
             !body.to_string().contains("10.0.0.7"),
             "{route}: the cause reached the wire: {body}"
         );
-        let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+        let logged = logs.text();
         assert!(
             logged.contains(CAUSE),
             "{route}: the cause is logged for the operator: {logged}"
@@ -479,9 +444,10 @@ impl beam_domain::repositories::AccessPolicyRepository for FailingPolicies {
 /// NFR-108 across every route module that reads the caller's access policy:
 /// genres, media, people, collections, artwork, stream, subtitle, trickplay,
 /// playback, lists and the library reads. Each answers the fixed `detail`,
-/// keeps the cause off the wire, and logs it exactly once -- a second
-/// `ServerFault` wrapped around the one the access lookup built would log a
-/// second event carrying only the fixed sentence.
+/// keeps the cause off the wire, and emits exactly one `ERROR` event: Kynos's
+/// report of the 5xx, carrying the cause and where it was raised. A second
+/// event -- a `ServerFault` logging itself, or one wrapped around the fault the
+/// access lookup built -- would make two, or carry only the fixed sentence.
 #[tokio::test]
 async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
     let library = Library::new();
@@ -500,18 +466,10 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
             .nest("/v1", crate::routes::rest_routes())
             .build(state)
             .expect("the REST router describes itself"),
-    );
+    )
+    .with_session(&token);
 
-    let logs: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer({
-                let logs = logs.clone();
-                move || LogWriter(logs.clone())
-            })
-            .finish(),
-    );
+    let (logs, _subscriber) = crate::routes::log_capture::capture();
 
     let id = uuid::Uuid::new_v4();
     for path in [
@@ -539,12 +497,8 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
         format!("/v1/libraries/{id}"),
         format!("/v1/libraries/{id}/files"),
     ] {
-        logs.lock().unwrap().clear();
-        let response = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        logs.clear();
+        let response = client.get(&path).send().await;
         response
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
             .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
@@ -558,30 +512,28 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
             !body.to_string().contains("10.0.0.9"),
             "{path}: the cause reached the wire: {body}"
         );
-        let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
-        assert_eq!(
-            logged.matches(POLICY_CAUSE).count(),
-            1,
-            "{path}: the cause is logged once for the operator: {logged}"
-        );
-        assert!(
-            !logged.contains(crate::routes::api_error::INTERNAL_DETAIL),
-            "{path}: an event recorded only the fixed sentence: {logged}"
-        );
-    }
-}
-
-/// A `tracing` writer appending to a shared buffer.
-struct LogWriter(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        let errors = logs.errors();
+        let [event] = errors.as_slice() else {
+            panic!(
+                "{path}: one ERROR event per fault, not {}: {}",
+                errors.len(),
+                logs.text()
+            );
+        };
+        // Kynos's report of the 5xx it sent (getkono/kynos#1179): the status
+        // and `type` the client received, and the `ServerFault` as the
+        // error's source -- the cause, then the handler that raised it.
+        for expected in [
+            "status=500",
+            "/reference/errors/#internal",
+            POLICY_CAUSE,
+            "src/routes/",
+        ] {
+            assert!(
+                event.contains(expected),
+                "{path}: the event lacks {expected:?}: {event}"
+            );
+        }
     }
 }
 
@@ -592,11 +544,10 @@ impl std::io::Write for LogWriter {
 async fn a_browsed_show_carries_its_genres_rating_identifiers_and_counts_on_the_wire() {
     let library = Library::new();
     let id = library.indexed_show("Severance").await;
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = browsing(real_service(library)).await;
 
     let response = client
         .get("/v1/media?media_type=show&genre=thriller")
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -622,7 +573,7 @@ async fn a_browsed_show_carries_its_genres_rating_identifiers_and_counts_on_the_
 async fn min_rating_filters_on_the_scale_the_rating_is_shown_on() {
     let library = Library::new();
     let id = library.indexed_show("Severance").await;
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = browsing(real_service(library)).await;
 
     for (query, expected) in [
         ("min_rating=8.4", vec![id]),
@@ -631,7 +582,6 @@ async fn min_rating_filters_on_the_scale_the_rating_is_shown_on() {
     ] {
         let body: MediaConnection = client
             .get(&format!("/v1/media?{query}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::OK)
@@ -649,7 +599,7 @@ async fn min_rating_filters_on_the_scale_the_rating_is_shown_on() {
 async fn an_out_of_range_numeric_filter_is_a_400_invalid_filter() {
     let library = Library::new();
     library.indexed_show("Severance").await;
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = browsing(real_service(library)).await;
 
     for query in [
         "year=4294967295",
@@ -658,7 +608,6 @@ async fn an_out_of_range_numeric_filter_is_a_400_invalid_filter() {
     ] {
         client
             .get(&format!("/v1/media?{query}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -676,7 +625,6 @@ async fn an_out_of_range_numeric_filter_is_a_400_invalid_filter() {
     ] {
         client
             .get(&format!("/v1/media?{query}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -687,7 +635,6 @@ async fn an_out_of_range_numeric_filter_is_a_400_invalid_filter() {
     for query in ["year_from=2147483647", "min_rating=10"] {
         client
             .get(&format!("/v1/media?{query}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::OK);

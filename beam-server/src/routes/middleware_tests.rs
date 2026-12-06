@@ -10,8 +10,8 @@ use kynos::prelude::*;
 use kynos::response::status::NoContent;
 use kynos::test::TestClient;
 
-use crate::routes::middleware::EnforceSameOrigin;
 use crate::routes::test_support::make_app_state_with;
+use crate::routes::v1_group;
 use crate::state::AppState;
 
 /// A route that does nothing, so the only thing under test is the interceptor.
@@ -33,9 +33,10 @@ fn client(extra_allowed_origins: Option<&str>) -> TestClient<AppState> {
         config.extra_allowed_origins = extra_allowed_origins.map(str::to_owned);
     });
 
+    // Mounted the way every `/v1` operation is, so the safe-method case below
+    // tests the scoping the served router uses rather than a copy of it.
     let service = Router::new()
-        .mount(kynos::routes![probe, probe_safe])
-        .intercept(EnforceSameOrigin)
+        .group(v1_group().mount(kynos::routes![probe, probe_safe]))
         .build(state)
         .expect("the probe router describes itself");
 
