@@ -605,6 +605,13 @@ impl<C> WithSession for kynos::test::TestClient<C> {
     }
 }
 
+/// The served router over `state`, signed in through [`signed_in`]: the
+/// client every route needing only a signed-in caller is driven through.
+pub(crate) async fn signed_in_client(state: AppState) -> kynos::test::TestClient<AppState> {
+    let token = signed_in(&state).await;
+    served_client(state).with_session(&token)
+}
+
 /// What a store reports when the database is unreachable.
 pub(crate) fn outage() -> sea_orm::DbErr {
     sea_orm::DbErr::Custom("store unavailable".to_owned())
