@@ -16,6 +16,7 @@ mod enrichment;
 mod library;
 mod library_report;
 mod media;
+mod preferences;
 mod watching;
 
 pub use admin::{
@@ -40,6 +41,7 @@ pub use media::{
     BrowseQuery, EpisodeSummary, MediaDetail, MediaKind, MediaPage, MediaSortField, MediaSummary,
     MediaTypeFilter, SeasonSummary, SortOrder, browse_params,
 };
+pub use preferences::{LanguagePreferences, SubtitleMode};
 pub use watching::{
     ContinueWatchingEntry, HistoryEntry, HistoryPage, progress_fraction, start_position_secs,
 };
