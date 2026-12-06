@@ -17,29 +17,35 @@
 mod tests {
     use std::collections::BTreeSet;
 
-    use kynos::openapi::{SpecError, SpecVersion};
+    use kynos::openapi::{Document, Method, Operation, SpecError, SpecVersion};
     use kynos::router::error::RouterError;
 
     use crate::bootstrap::AllowedOrigins;
     use crate::config::ServerConfig;
     use crate::routes::create_router;
 
-    /// Every method the OpenAPI Path Item Object can carry.
-    const METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head", "options"];
+    /// Every operation a document describes, with its path and method.
+    ///
+    /// Walks each Path Item through `PathItem::operations`, which visits every
+    /// method the model has a field for -- `query` and `trace` included -- so
+    /// a method this file never names cannot be skipped. The 3.2
+    /// `additionalOperations` carry no [`Method`] and that walk omits them, so
+    /// a path declaring one fails here rather than going unchecked.
+    fn operations(document: &Document) -> impl Iterator<Item = (&str, Method, &Operation)> {
+        document.paths.items.iter().flat_map(|(path, item)| {
+            assert!(
+                item.additional_operations.is_empty(),
+                "{path} declares additionalOperations, which these contract tests do not walk"
+            );
+            item.operations()
+                .map(move |(method, operation)| (path.as_str(), method, operation))
+        })
+    }
 
     /// The `(path, method)` pairs a document describes.
-    fn operations(document: &serde_json::Value) -> BTreeSet<(String, String)> {
-        document["paths"]
-            .as_object()
-            .expect("paths is an object")
-            .iter()
-            .flat_map(|(path, item)| {
-                item.as_object()
-                    .expect("a path item is an object")
-                    .keys()
-                    .filter(|method| METHODS.contains(&method.as_str()))
-                    .map(move |method| (path.clone(), method.clone()))
-            })
+    fn operation_set(document: &Document) -> BTreeSet<(String, Method)> {
+        operations(document)
+            .map(|(path, method, _)| (path.to_owned(), method))
             .collect()
     }
 
@@ -102,12 +108,9 @@ mod tests {
     #[test]
     fn the_document_does_not_depend_on_the_allowed_origins() {
         let document = |origins: &AllowedOrigins| {
-            serde_json::to_value(
-                create_router(origins)
-                    .openapi_as(SpecVersion::V3_2)
-                    .expect("the contract exports"),
-            )
-            .expect("the document serializes")
+            create_router(origins)
+                .openapi_as(SpecVersion::V3_2)
+                .expect("the contract exports")
         };
 
         let configured = AllowedOrigins::from_config(&ServerConfig {
@@ -131,6 +134,7 @@ mod tests {
     #[test]
     fn no_operation_describes_a_transport_header() {
         use kynos::extract::params::header::HeaderParams;
+        use kynos::openapi::ParameterIn;
 
         use crate::routes::auth::ClientHeaders;
         use crate::routes::middleware::OriginHeaders;
@@ -142,29 +146,16 @@ mod tests {
             .map(|name| name.to_ascii_lowercase())
             .collect();
 
-        let exported = create_router(&AllowedOrigins::none())
-            .openapi_as(SpecVersion::V3_2)
-            .expect("the contract exports");
-        let exported = serde_json::to_value(&exported).expect("the document serializes");
+        let exported = exported_document();
 
-        let described: BTreeSet<(String, String, String)> = exported["paths"]
-            .as_object()
-            .expect("paths is an object")
-            .iter()
-            .flat_map(|(path, item)| {
-                item.as_object()
-                    .expect("a path item is an object")
+        let described: BTreeSet<(String, Method, String)> = operations(&exported)
+            .flat_map(|(path, method, operation)| {
+                operation
+                    .parameters
                     .iter()
-                    .filter(|(method, _)| METHODS.contains(&method.as_str()))
-                    .flat_map(move |(method, operation)| {
-                        operation["parameters"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter(|parameter| parameter["in"] == "header")
-                            .filter_map(|parameter| parameter["name"].as_str())
-                            .map(move |name| (path.clone(), method.clone(), name.to_owned()))
-                    })
+                    .filter_map(|parameter| parameter.as_item())
+                    .filter(|parameter| parameter.location == ParameterIn::Header)
+                    .map(move |parameter| (path.to_owned(), method, parameter.name.clone()))
             })
             .filter(|(_, _, name)| transport.contains(&name.to_ascii_lowercase()))
             .collect();
@@ -175,12 +166,11 @@ mod tests {
         );
     }
 
-    /// The served document, as JSON.
-    fn exported_document() -> serde_json::Value {
-        let exported = create_router(&AllowedOrigins::none())
+    /// The served document.
+    fn exported_document() -> Document {
+        create_router(&AllowedOrigins::none())
             .openapi_as(SpecVersion::V3_2)
-            .expect("the contract exports");
-        serde_json::to_value(&exported).expect("the document serializes")
+            .expect("the contract exports")
     }
 
     /// Whether an operation's 403 names a refusal of
@@ -190,15 +180,18 @@ mod tests {
     /// declaration of it, and each variant's title is its `Display`. The
     /// description is what to read: where a 403 has several problem types the
     /// schema is the bare `Problem`, so the title is the only trace of each.
-    fn declares_cross_origin_rejection(operation: &serde_json::Value) -> bool {
+    fn declares_cross_origin_rejection(operation: &Operation) -> bool {
         use crate::routes::middleware::CrossOriginRejected;
 
         let titles = [
             CrossOriginRejected::NotAllowed.to_string(),
             CrossOriginRejected::Malformed.to_string(),
         ];
-        operation["responses"]["403"]["description"]
-            .as_str()
+        operation
+            .responses
+            .get(403)
+            .and_then(|response| response.as_item())
+            .and_then(|response| response.description.as_deref())
             .is_some_and(|description| {
                 description
                     .split("; ")
@@ -217,28 +210,26 @@ mod tests {
     /// `v1_group` fails here however it was added.
     #[test]
     fn the_same_origin_check_is_declared_on_every_write_and_no_read() {
-        use kynos::openapi::Method;
         use kynos::router::group::{MethodSet, SafeMethods};
 
         let document = exported_document();
         let (mut reads, mut writes) = (0_usize, 0_usize);
         let mut violations = Vec::new();
 
-        for (path, method) in operations(&document) {
-            let wire = method.to_ascii_uppercase();
-            let parsed = Method::from_wire_str(&wire)
-                .unwrap_or_else(|| panic!("{method} {path}: not a method Kynos knows"));
-            let declared = declares_cross_origin_rejection(&document["paths"][&path][&method]);
+        for (path, method, operation) in operations(&document) {
+            let declared = declares_cross_origin_rejection(operation);
 
-            if SafeMethods::METHODS.contains(parsed) {
+            if SafeMethods::METHODS.contains(method) {
                 reads += 1;
                 if declared {
-                    violations.push(format!("{wire} {path} declares a cross-origin 403"));
+                    violations.push(format!("{method} {path} declares a cross-origin 403"));
                 }
             } else {
                 writes += 1;
                 if !declared {
-                    violations.push(format!("{wire} {path} does not declare a cross-origin 403"));
+                    violations.push(format!(
+                        "{method} {path} does not declare a cross-origin 403"
+                    ));
                 }
             }
         }
@@ -252,10 +243,9 @@ mod tests {
     }
 
     /// Every `(path, method)` the document lists under `/v1/admin`.
-    fn admin_operations(document: &serde_json::Value) -> Vec<(String, String)> {
+    fn admin_operations(document: &Document) -> Vec<(&str, Method, &Operation)> {
         operations(document)
-            .into_iter()
-            .filter(|(path, _)| path.starts_with("/v1/admin/") || path == "/v1/admin")
+            .filter(|(path, _, _)| path.starts_with("/v1/admin/") || *path == "/v1/admin")
             .collect()
     }
 
@@ -265,16 +255,17 @@ mod tests {
     /// fails here however it was added.
     #[test]
     fn every_admin_path_demands_the_admin_scope() {
+        use kynos::openapi::SecurityRequirement;
+
         let document = exported_document();
         let admin = admin_operations(&document);
         assert!(!admin.is_empty(), "the document lists admin operations");
 
+        let admin_only = Some(vec![SecurityRequirement::scoped("BeamSession", ["admin"])]);
         let weaker: Vec<_> = admin
             .iter()
-            .filter(|(path, method)| {
-                document["paths"][path][method]["security"]
-                    != serde_json::json!([{ "BeamSession": ["admin"] }])
-            })
+            .filter(|(_, _, operation)| operation.security != admin_only)
+            .map(|(path, method, _)| format!("{method} {path}"))
             .collect();
         assert!(
             weaker.is_empty(),
@@ -293,6 +284,8 @@ mod tests {
         use kynos::http::Method as HttpMethod;
         use kynos::http::StatusCode;
         use kynos::test::TestClient;
+
+        use crate::routes::test_support::WithSession;
 
         let state = crate::routes::test_support::make_app_state();
         let user = state
@@ -328,12 +321,13 @@ mod tests {
             create_router(&AllowedOrigins::none())
                 .build(state)
                 .expect("the router describes itself"),
-        );
+        )
+        .with_session(&token);
 
         let document = exported_document();
         let admin = admin_operations(&document);
         assert!(!admin.is_empty(), "the document lists admin operations");
-        for (template, method) in admin {
+        for (template, method, _) in admin {
             // Every path parameter Beam declares is an id.
             let path = template
                 .split('/')
@@ -346,17 +340,14 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
                 .join("/");
-            let method: HttpMethod = method
-                .to_ascii_uppercase()
-                .parse()
-                .unwrap_or_else(|_| panic!("{method} is an HTTP method"));
             client
-                .method(method, &path)
-                .cookie("beam_session", &token)
+                .method(HttpMethod::from(method), &path)
                 .send()
                 .await
-                .assert_status(StatusCode::FORBIDDEN)
-                .assert_problem_type(crate::routes::session_auth::ADMIN_REQUIRED);
+                .assert_problem(
+                    StatusCode::FORBIDDEN,
+                    crate::routes::session_auth::ADMIN_REQUIRED,
+                );
         }
     }
 
@@ -372,16 +363,14 @@ mod tests {
     /// same assertion that drifts on its own schedule.
     #[test]
     fn the_exported_operation_set_matches_the_committed_contract() {
-        let exported = create_router(&AllowedOrigins::none())
-            .openapi_as(SpecVersion::V3_2)
-            .expect("the contract exports");
-        let exported = serde_json::to_value(&exported).expect("the document serializes");
-
-        let committed: serde_json::Value =
+        let committed: Document =
             serde_json::from_str(include_str!("../../../beam-web/openapi.json"))
-                .expect("the committed contract parses");
+                .expect("the committed contract parses as an OpenAPI document");
 
-        let (exported, committed) = (operations(&exported), operations(&committed));
+        let (exported, committed) = (
+            operation_set(&exported_document()),
+            operation_set(&committed),
+        );
 
         assert_eq!(
             exported,

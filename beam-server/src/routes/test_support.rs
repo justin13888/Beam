@@ -580,6 +580,31 @@ pub(crate) async fn signed_in(state: &AppState) -> String {
         .expect("the in-memory session store issues a session")
 }
 
+/// Presents a session on every request a [`TestClient`](kynos::test::TestClient)
+/// sends.
+///
+/// The cookie travels as the client's default `Cookie` field, so a test names
+/// the session once rather than on every request. A request that sets its own
+/// cookie with `.cookie(..)` replaces that field whole -- the session is not
+/// sent alongside it -- so a test that needs a second identity, or none,
+/// builds its own client instead.
+///
+/// The cookie's name is spelled out rather than read from
+/// [`SESSION_COOKIE`](crate::routes::session_auth::SESSION_COOKIE): the name
+/// is part of the wire contract, and a test that followed the constant would
+/// not notice it change.
+pub(crate) trait WithSession: Sized {
+    /// This client, presenting `token` as the `beam_session` cookie.
+    #[must_use]
+    fn with_session(self, token: &str) -> Self;
+}
+
+impl<C> WithSession for kynos::test::TestClient<C> {
+    fn with_session(self, token: &str) -> Self {
+        self.with_default_header("cookie", &format!("beam_session={token}"))
+    }
+}
+
 /// What a store reports when the database is unreachable.
 pub(crate) fn outage() -> sea_orm::DbErr {
     sea_orm::DbErr::Custom("store unavailable".to_owned())
