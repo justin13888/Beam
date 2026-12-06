@@ -116,8 +116,8 @@ fn key_from(sort: MediaSortField, value: serde_json::Value) -> Option<SortKey> {
 pub fn encode(sort: MediaSortField, order: SortOrder, position: &CatalogPosition) -> String {
     let body = CursorBody {
         v: VERSION,
-        sort: sort.as_str().to_owned(),
-        order: order.as_str().to_owned(),
+        sort: sort.to_string(),
+        order: order.to_string(),
         kind: position.kind.as_str().to_owned(),
         id: position.id,
         key: key_value(&position.key),
@@ -143,7 +143,7 @@ pub fn decode(
     if v != VERSION {
         return Err(CursorError::WrongVersion);
     }
-    if cursor_sort != sort.as_str() || cursor_order != order.as_str() {
+    if cursor_sort != sort.to_string() || cursor_order != order.to_string() {
         return Err(CursorError::SortMismatch {
             sort: cursor_sort,
             order: cursor_order,
