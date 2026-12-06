@@ -977,7 +977,144 @@ async fn stream_file_rejects_a_start_bound_past_the_file() {
         .assert_header("content-type", "application/problem+json");
 }
 
+/// A `Range` header the server cannot use is ignored, as RFC 9110 section 14.2
+/// requires, and the whole representation is sent: never a `400`, which would
+/// leave a player with nothing to play for a header it need not have sent.
+#[tokio::test]
+async fn an_unusable_range_is_ignored_and_the_whole_representation_sent() {
+    let contents: Vec<u8> = (0u8..200).collect();
+    let served = serve("video.mkv", &contents).await;
+    // Nine specs: one more than the server will consider.
+    let too_many = (0..9)
+        .map(|index| format!("{}-{}", index * 10, index * 10 + 4))
+        .collect::<Vec<_>>()
+        .join(",");
+
+    for range in [
+        "bytes=abc".to_owned(),
+        "bytes=9-3".to_owned(),
+        "items=0-9".to_owned(),
+        format!("bytes={too_many}"),
+    ] {
+        let response = served
+            .client
+            .get(STREAM)
+            .header("Range", &range)
+            .send()
+            .await;
+
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "`Range: {range}` must be ignored, not rejected"
+        );
+        assert!(
+            response.header("content-range").is_none(),
+            "`Range: {range}` produced a part"
+        );
+        assert!(
+            response.bytes().as_ref() == &contents[..],
+            "`Range: {range}` must send the whole file"
+        );
+    }
+}
+
+/// A range set is answered with its first satisfiable spec as one `206` --
+/// never a `multipart/byteranges` body, which no player Beam serves reads.
+#[tokio::test]
+async fn a_range_set_is_answered_with_its_first_satisfiable_spec() {
+    let contents: Vec<u8> = (0u8..200).collect();
+    let served = serve("video.mkv", &contents).await;
+
+    for (range, first, last) in [
+        ("bytes=10-19,50-59", 10, 19),
+        ("bytes=500-600,30-39", 30, 39),
+    ] {
+        let response = served
+            .client
+            .get(STREAM)
+            .header("Range", range)
+            .send()
+            .await;
+
+        response.assert_part(first, last, 200);
+        let (first, last) = (first as usize, last as usize);
+        assert!(
+            response.bytes().as_ref() == &contents[first..=last],
+            "`Range: {range}` must carry bytes {first}-{last}"
+        );
+        assert!(
+            !response
+                .header("content-type")
+                .is_some_and(|value| value.starts_with("multipart/")),
+            "`Range: {range}` must not be answered as multipart"
+        );
+    }
+}
+
 // ─── Conditional requests ──────────────────────────────────────────────────
+
+/// A client that only wants the representation it already validated is refused
+/// with `412` once the file has changed, rather than sent different bytes.
+#[tokio::test]
+async fn a_failing_if_match_is_answered_412() {
+    let served = serve("video.mkv", &[0u8; 200]).await;
+
+    let response = served
+        .client
+        .get(STREAM)
+        .header("If-Match", "\"a-validator-from-another-file\"")
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+    assert!(
+        response.header("content-range").is_none(),
+        "a refused precondition sends no part of the file"
+    );
+}
+
+/// The date form of the same precondition: a file modified after the date the
+/// client names is refused with `412`.
+#[tokio::test]
+async fn a_failing_if_unmodified_since_is_answered_412() {
+    let served = serve("video.mkv", &[0u8; 200]).await;
+
+    let response = served
+        .client
+        .get(STREAM)
+        .header("If-Unmodified-Since", "Thu, 01 Jan 1998 00:00:00 GMT")
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+}
+
+/// The matching validator passes the precondition, so the `412` above is the
+/// validator's doing and not a refusal of every `If-Match`.
+#[tokio::test]
+async fn a_matching_if_match_is_served() {
+    let served = serve("video.mkv", &[0u8; 200]).await;
+
+    let etag = served
+        .client
+        .get(STREAM)
+        .send()
+        .await
+        .header("etag")
+        .expect("a delivery carries a validator")
+        .to_owned();
+
+    let response = served
+        .client
+        .get(STREAM)
+        .header("If-Match", &etag)
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().len(), 200);
+}
 
 /// A client that already holds the representation is told so rather than being
 /// sent the bytes again. None of this existed before the Kynos migration, so a
