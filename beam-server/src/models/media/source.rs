@@ -410,3 +410,25 @@ pub struct Trickplay {
     /// Where to fetch each sheet, in order (`image/jpeg`).
     pub sheet_urls: Vec<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::PlaybackMarkerKind;
+    use crate::models::param_value_contract::{assert_param_value_round_trips, schema_values};
+
+    #[test]
+    fn every_marker_kind_the_schema_lists_round_trips_as_a_path_segment() {
+        assert_param_value_round_trips::<PlaybackMarkerKind>();
+    }
+
+    /// `ALL` is every kind the schema lists, so a kind added to the type is
+    /// one the marker code iterates over too.
+    #[test]
+    fn all_holds_every_described_kind() {
+        let all: Vec<String> = PlaybackMarkerKind::ALL
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(all, schema_values::<PlaybackMarkerKind>());
+    }
+}

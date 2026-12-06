@@ -439,21 +439,20 @@ impl From<DomainEvent> for EnrichmentEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
 
     #[test]
-    fn every_documented_status_parses_as_a_query_value() {
+    fn every_status_the_schema_lists_round_trips_as_a_query_value() {
+        crate::models::param_value_contract::assert_param_value_round_trips::<EnrichmentStatus>();
+    }
+
+    #[test]
+    fn every_status_survives_the_domain_round_trip() {
         for status in domain::EnrichmentStatus::ALL.map(EnrichmentStatus::from) {
-            let json = serde_json::to_string(&status).expect("serializes");
-            let wire = json.trim_matches('"');
-            assert_eq!(EnrichmentStatus::from_str(wire).unwrap(), status);
-            assert_eq!(status.to_string(), wire);
             assert_eq!(
                 EnrichmentStatus::from(domain::EnrichmentStatus::from(status)),
                 status
             );
         }
-        assert!(EnrichmentStatus::from_str("Pending").is_err());
     }
 
     #[test]

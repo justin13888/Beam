@@ -4,6 +4,8 @@ pub mod enrichment;
 mod library;
 pub mod lists;
 pub mod media;
+#[cfg(test)]
+mod param_value_contract;
 pub mod people;
 pub mod playback;
 pub mod playback_telemetry;

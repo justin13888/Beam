@@ -237,75 +237,20 @@ impl kynos::schema::ParamValue for TitleKind {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
+    use crate::models::param_value_contract::assert_param_value_round_trips;
 
-    /// The values the served document lists for the component schema `name`,
-    /// read from the router's own export -- the list a client is generated
-    /// from -- rather than restated here.
-    fn documented_values(name: &str) -> Vec<String> {
-        use kynos::openapi::SpecVersion;
-
-        let document = crate::routes::create_router(&crate::bootstrap::AllowedOrigins::none())
-            .openapi_as(SpecVersion::V3_2)
-            .expect("the contract exports");
-        let document = serde_json::to_value(&document).expect("the document serializes");
-        let values: Vec<String> = document["components"]["schemas"][name]["enum"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{name} is documented as an enumeration"))
-            .iter()
-            .map(|value| value.as_str().expect("a string value").to_owned())
-            .collect();
-        assert!(!values.is_empty(), "{name} documents no values");
-        values
-    }
-
-    /// Every value the document lists for `T` is one `FromStr` accepts, and it
-    /// reads back through serde and `Display` spelled identically. The values
-    /// come from the document, so a variant added to the enum (and hence to
-    /// the derived schema) without teaching `FromStr` about it fails here
-    /// instead of silently rejecting a documented value at run time.
-    fn assert_every_documented_value_round_trips<T>(name: &str)
-    where
-        T: std::str::FromStr<Err = UnknownVariant>
-            + std::fmt::Display
-            + Serialize
-            + PartialEq
-            + std::fmt::Debug,
-    {
-        for wire in documented_values(name) {
-            let parsed =
-                T::from_str(&wire).unwrap_or_else(|err| panic!("{name}: {wire} is refused: {err}"));
-            assert_eq!(
-                serde_json::to_value(&parsed).expect("serializes"),
-                serde_json::Value::String(wire.clone()),
-                "{name}: {wire} is spelled differently by serde"
-            );
-            // `Display` is what builds a query string a client sends back,
-            // so it has to agree too -- otherwise a value read out of the
-            // document could not be written into a request.
-            assert_eq!(parsed.to_string(), wire, "{name}: Display disagrees");
-        }
+    #[test]
+    fn every_sort_field_the_schema_lists_round_trips() {
+        assert_param_value_round_trips::<MediaSortField>();
     }
 
     #[test]
-    fn every_documented_sort_field_parses() {
-        assert_every_documented_value_round_trips::<MediaSortField>("MediaSortField");
+    fn every_sort_order_the_schema_lists_round_trips() {
+        assert_param_value_round_trips::<SortOrder>();
     }
 
     #[test]
-    fn every_documented_sort_order_parses() {
-        assert_every_documented_value_round_trips::<SortOrder>("SortOrder");
-    }
-
-    #[test]
-    fn every_documented_media_type_parses() {
-        assert_every_documented_value_round_trips::<TitleKind>("TitleKind");
-    }
-
-    #[test]
-    fn an_unknown_variant_is_rejected_rather_than_defaulted() {
-        assert!(MediaSortField::from_str("popularity").is_err());
-        assert!(SortOrder::from_str("ascending").is_err());
-        assert!(TitleKind::from_str("episode").is_err());
+    fn every_title_kind_the_schema_lists_round_trips() {
+        assert_param_value_round_trips::<TitleKind>();
     }
 }
