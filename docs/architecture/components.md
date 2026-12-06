@@ -6,8 +6,8 @@ boundaries it must respect, and how it is tested. System-level context lives in
 the [ADRs](decisions/).
 
 This page describes deployed components. The HTTP edge is Kynos, which replaced Salvo under
-[ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md); the gate-by-gate record is in
-[kynos-migration-readiness.md](kynos-migration-readiness.md). It is a `beam-server` dependency and
+[ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md), whose Outcomes record each migration gate's
+status. It is a `beam-server` dependency and
 no other crate's.
 
 ## Server (`beam-server`)

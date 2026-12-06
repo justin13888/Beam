@@ -8,8 +8,8 @@ enrichment queue — in a single Postgres database. See `docs/requirements/produ
 product-level framing this architecture serves.
 
 The HTTP edge is Kynos, which replaced Salvo under
-[ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md); the gate-by-gate record of that migration is in
-[kynos-migration-readiness.md](kynos-migration-readiness.md). It is confined to `beam-server`.
+[ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md), whose Outcomes record each migration gate's
+status. It is confined to `beam-server`.
 
 ## System context
 
