@@ -411,22 +411,13 @@ async fn an_internal_failure_never_echoes_its_cause() {
     ))
     .await;
 
-    let logs: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer({
-                let logs = logs.clone();
-                move || LogWriter(logs.clone())
-            })
-            .finish(),
-    );
+    let (logs, _subscriber) = crate::routes::log_capture::capture();
 
     for (route, (client, token), path) in [
         ("browse", browse, "/v1/media".to_owned()),
         ("title", read, format!("/v1/media/{MOVIE_ID}")),
     ] {
-        logs.lock().unwrap().clear();
+        logs.clear();
         let response = client
             .get(&path)
             .cookie("beam_session", &token)
@@ -445,7 +436,7 @@ async fn an_internal_failure_never_echoes_its_cause() {
             !body.to_string().contains("10.0.0.7"),
             "{route}: the cause reached the wire: {body}"
         );
-        let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+        let logged = logs.text();
         assert!(
             logged.contains(CAUSE),
             "{route}: the cause is logged for the operator: {logged}"
@@ -504,16 +495,7 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
             .expect("the REST router describes itself"),
     );
 
-    let logs: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer({
-                let logs = logs.clone();
-                move || LogWriter(logs.clone())
-            })
-            .finish(),
-    );
+    let (logs, _subscriber) = crate::routes::log_capture::capture();
 
     let id = uuid::Uuid::new_v4();
     for path in [
@@ -541,7 +523,7 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
         format!("/v1/libraries/{id}"),
         format!("/v1/libraries/{id}/files"),
     ] {
-        logs.lock().unwrap().clear();
+        logs.clear();
         let response = client
             .get(&path)
             .cookie("beam_session", &token)
@@ -560,15 +542,12 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
             !body.to_string().contains("10.0.0.9"),
             "{path}: the cause reached the wire: {body}"
         );
-        let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
-        let errors: Vec<&str> = logged
-            .lines()
-            .filter(|line| line.contains(" ERROR "))
-            .collect();
+        let errors = logs.errors();
         let [event] = errors.as_slice() else {
             panic!(
-                "{path}: one ERROR event per fault, not {}: {logged}",
-                errors.len()
+                "{path}: one ERROR event per fault, not {}: {}",
+                errors.len(),
+                logs.text()
             );
         };
         // Kynos's report of the 5xx it sent (getkono/kynos#1179): the status
@@ -585,20 +564,6 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
                 "{path}: the event lacks {expected:?}: {event}"
             );
         }
-    }
-}
-
-/// A `tracing` writer appending to a shared buffer.
-struct LogWriter(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 
