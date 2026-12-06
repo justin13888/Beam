@@ -565,8 +565,19 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
             1,
             "{path}: the cause is logged once for the operator: {logged}"
         );
+        // Kynos records every derived 5xx it sends as one `kynos::error`
+        // event (getkono/kynos#1179), whose `error` is the variant's
+        // `Display` -- the fixed sentence, beside the status and `type`. That
+        // event is the response's record, not a second fault: what must never
+        // appear is a Beam event carrying only the sentence.
+        let beam_events: Vec<&str> = logged
+            .lines()
+            .filter(|line| !line.contains(" kynos::error: "))
+            .collect();
         assert!(
-            !logged.contains(crate::routes::api_error::INTERNAL_DETAIL),
+            !beam_events
+                .iter()
+                .any(|line| line.contains(crate::routes::api_error::INTERNAL_DETAIL)),
             "{path}: an event recorded only the fixed sentence: {logged}"
         );
     }

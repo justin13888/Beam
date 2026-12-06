@@ -1,3 +1,9 @@
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
+
 use chrono::{DateTime, Utc};
 use kynos::prelude::*;
 use serde::{Deserialize, Serialize};

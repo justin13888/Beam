@@ -1,4 +1,9 @@
 //! Wire shapes for the watchlist and favourites (issue #262).
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
 
 use chrono::{DateTime, Utc};
 use kynos::Schema;

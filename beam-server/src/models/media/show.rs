@@ -1,3 +1,9 @@
+#![allow(
+    deprecated,
+    clippy::let_unit_value,
+    reason = "kynos's chrono deprecation marker (getkono/kynos#1538); #509 removes this"
+)]
+
 use super::{ExternalIdentifiers, Ratings};
 
 use super::Title;
