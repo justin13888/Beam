@@ -287,10 +287,12 @@ that does not apply to that kind of title (a season has no backdrop, an episode 
   `beam-docs`' [`reference/errors`](https://beam.justinchung.net/reference/errors/) describing it.
   It was previously a path prefix, and no such path has ever been served, so every identifier Beam
   published resolved to a 404. Branch on `type`, or on status; `detail` stays human-facing and
-  non-contractual. On a `500 #internal`, a `502 #enrichment-provider-error` and a
-  `503 #oidc-unavailable` it is one fixed sentence per code, never the cause (NFR-108): those
-  variants hold a `ServerFault`, whose constructor records the cause as a `tracing` `error` event at
-  the failing site and which has no `Display` to put it back on the wire.
+  non-contractual. On a `500 #internal`, a `502 #enrichment-provider-error`, a
+  `502 #artwork-upstream-failed` and a `503 #oidc-unavailable` it is one fixed sentence per code,
+  never the cause (NFR-108): the fault-carrying variants hold a `ServerFault` as their `#[source]`
+  under a fixed `#[error]`, so the cause and the site that raised it reach the operator only in the
+  one `kynos::error` "operation failed" event Kynos emits for every 5xx it sends, beside the status
+  and `type` the client received.
 
   The URI is written out per variant rather than derived from the variant name. Kynos can compose
   one from `#[problem(base = ...)]` plus the variant's name, but then a rename silently changes the

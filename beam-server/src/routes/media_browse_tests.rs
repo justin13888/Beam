@@ -480,9 +480,10 @@ impl beam_domain::repositories::AccessPolicyRepository for FailingPolicies {
 /// NFR-108 across every route module that reads the caller's access policy:
 /// genres, media, people, collections, artwork, stream, subtitle, trickplay,
 /// playback, lists and the library reads. Each answers the fixed `detail`,
-/// keeps the cause off the wire, and logs it exactly once -- a second
-/// `ServerFault` wrapped around the one the access lookup built would log a
-/// second event carrying only the fixed sentence.
+/// keeps the cause off the wire, and emits exactly one `ERROR` event: Kynos's
+/// report of the 5xx, carrying the cause and where it was raised. A second
+/// event -- a `ServerFault` logging itself, or one wrapped around the fault the
+/// access lookup built -- would make two, or carry only the fixed sentence.
 #[tokio::test]
 async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
     let library = Library::new();
@@ -560,26 +561,30 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
             "{path}: the cause reached the wire: {body}"
         );
         let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
-        assert_eq!(
-            logged.matches(POLICY_CAUSE).count(),
-            1,
-            "{path}: the cause is logged once for the operator: {logged}"
-        );
-        // Kynos records every derived 5xx it sends as one `kynos::error`
-        // event (getkono/kynos#1179), whose `error` is the variant's
-        // `Display` -- the fixed sentence, beside the status and `type`. That
-        // event is the response's record, not a second fault: what must never
-        // appear is a Beam event carrying only the sentence.
-        let beam_events: Vec<&str> = logged
+        let errors: Vec<&str> = logged
             .lines()
-            .filter(|line| !line.contains(" kynos::error: "))
+            .filter(|line| line.contains(" ERROR "))
             .collect();
-        assert!(
-            !beam_events
-                .iter()
-                .any(|line| line.contains(crate::routes::api_error::INTERNAL_DETAIL)),
-            "{path}: an event recorded only the fixed sentence: {logged}"
-        );
+        let [event] = errors.as_slice() else {
+            panic!(
+                "{path}: one ERROR event per fault, not {}: {logged}",
+                errors.len()
+            );
+        };
+        // Kynos's report of the 5xx it sent (getkono/kynos#1179): the status
+        // and `type` the client received, and the `ServerFault` as the
+        // error's source -- the cause, then the handler that raised it.
+        for expected in [
+            "status=500",
+            "/reference/errors/#internal",
+            POLICY_CAUSE,
+            "src/routes/",
+        ] {
+            assert!(
+                event.contains(expected),
+                "{path}: the event lacks {expected:?}: {event}"
+            );
+        }
     }
 }
 

@@ -733,15 +733,61 @@ mod tests {
         let client = client(&fixture);
         let token = signed_in(&fixture).await;
 
-        client
+        let logs: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer({
+                    let logs = logs.clone();
+                    move || LogWriter(logs.clone())
+                })
+                .finish(),
+        );
+
+        let response = client
             .get(&format!("/v1/artwork/movie/{id}/poster"))
             .cookie("beam_session", &token)
             .send()
-            .await
+            .await;
+        response
             .assert_status(StatusCode::BAD_GATEWAY)
             .assert_problem_type(
                 "https://beam.justinchung.net/reference/errors/#artwork-upstream-failed",
             );
+        let body = response.json::<serde_json::Value>();
+        assert_eq!(
+            body["detail"],
+            crate::routes::api_error::ARTWORK_UPSTREAM_FAILED_DETAIL
+        );
+
+        // One event for the operator, Kynos's report of the 502, naming the
+        // URL and what the provider answered -- neither of which is sent.
+        let logged = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+        let errors: Vec<&str> = logged
+            .lines()
+            .filter(|line| line.contains(" ERROR "))
+            .collect();
+        let [event] = errors.as_slice() else {
+            panic!("one ERROR event per fault, not {}: {logged}", errors.len());
+        };
+        for expected in ["status=502", POSTER_URL, "status 503"] {
+            assert!(event.contains(expected), "lacks {expected:?}: {event}");
+        }
+        assert!(!body.to_string().contains(POSTER_URL), "{body}");
+    }
+
+    /// A `tracing` writer appending to a shared buffer.
+    struct LogWriter(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     /// A stored URL the fetcher refuses never produced a request, so nothing

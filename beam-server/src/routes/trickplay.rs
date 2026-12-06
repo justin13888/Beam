@@ -11,7 +11,7 @@ use kynos::http::etag::ETag;
 use kynos::http::media::MediaRanges;
 use kynos::prelude::*;
 use kynos::response::range::served::{Conditions, Delivery, Served};
-use tracing::{error, warn};
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::routes::api_error::{ServerFault, TrickplayDeliveryError};
@@ -88,15 +88,12 @@ async fn deliver(
     path: &TrickplayPath,
     conditions: &Conditions,
 ) -> Result<Delivery<JpegRanges>, TrickplayDeliveryError> {
-    // Every caller logs its cause first (`hides_file` inside itself), so the
-    // fault only summarises.
-    let internal = |what: &'static str| TrickplayDeliveryError::Internal(ServerFault::logged(what));
     // The sheets of a file the caller may not see answer as those of a file
     // that does not exist (issue #263).
     match hides_file(state, auth, path.file_id).await {
         Ok(false) => {}
         Ok(true) => return Err(file_not_found()),
-        Err(_) => return Err(internal("look up file")),
+        Err(fault) => return Err(TrickplayDeliveryError::Internal(fault)),
     }
     let file = state
         .services
@@ -104,8 +101,9 @@ async fn deliver(
         .find_by_id(path.file_id)
         .await
         .map_err(|err| {
-            error!(?err, "trickplay file lookup failed");
-            internal("look up file")
+            TrickplayDeliveryError::Internal(ServerFault::new(format_args!(
+                "trickplay file lookup failed: {err:?}"
+            )))
         })?
         .ok_or_else(file_not_found)?;
     let LocatedSheet {
@@ -119,10 +117,9 @@ async fn deliver(
         .await
         .map_err(|err| match err {
             SheetLookupError::NotFound => sheet_not_found(),
-            SheetLookupError::Db(err) => {
-                error!(?err, "trickplay record lookup failed");
-                internal("look up trickplay")
-            }
+            SheetLookupError::Db(err) => TrickplayDeliveryError::Internal(ServerFault::new(
+                format_args!("trickplay record lookup failed: {err:?}"),
+            )),
         })?;
     // Recorded but not on disk: the data directory was cleared, or a sweep
     // removed a version this request had just looked up. Either way there is
@@ -142,8 +139,9 @@ async fn deliver(
         .deliver(conditions)
         .await
         .map_err(|err| {
-            error!(?err, "failed to read a trickplay sheet");
-            internal("read trickplay sheet")
+            TrickplayDeliveryError::Internal(ServerFault::new(format_args!(
+                "failed to read a trickplay sheet: {err:?}"
+            )))
         })
 }
 
