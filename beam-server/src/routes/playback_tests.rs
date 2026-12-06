@@ -379,7 +379,7 @@ pub(super) async fn set_watched(
 async fn a_watch_state_store_failure_is_a_500_never_an_empty_shelf_or_history() {
     use beam_domain::repositories::watch_state::MockWatchStateRepository;
 
-    use crate::routes::test_support::{outage, signed_in, state_with};
+    use crate::routes::test_support::{WithSession, outage, signed_in, state_with};
 
     let files = Arc::new(InMemoryFileRepository::default());
     let movies = Arc::new(InMemoryMovieRepository::with_files(files.clone()));
@@ -430,10 +430,11 @@ async fn a_watch_state_store_failure_is_a_500_never_an_empty_shelf_or_history() 
             )
             .build(state)
             .expect("the playback router describes itself"),
-    );
+    )
+    .with_session(&token);
 
     for path in ["/v1/continue-watching", "/v1/history"] {
-        let response = client.get(path).cookie("beam_session", &token).send().await;
+        let response = client.get(path).send().await;
         response
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
             .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");

@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::routes::subtitle::{
     get_subtitle, get_subtitle_webvtt, head_subtitle, head_subtitle_webvtt,
 };
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state};
 use crate::services::sources::SUBTITLE_CONVERT_MAX_BYTES;
 use crate::services::subtitle::DbSubtitleService;
 use crate::state::{AppServices, AppState};
@@ -97,8 +97,10 @@ impl Fixture {
         TestClient::new(service)
     }
 
-    async fn session(&self) -> String {
-        self.state
+    /// [`client`](Self::client), signed in as a user nobody stored.
+    async fn signed_in(&self) -> TestClient<AppState> {
+        let token = self
+            .state
             .services
             .session_store
             .create(
@@ -113,7 +115,8 @@ impl Fixture {
                 86_400,
             )
             .await
-            .expect("the in-memory session store issues a session")
+            .expect("the in-memory session store issues a session");
+        self.client().with_session(&token)
     }
 
     /// A present video file row.
@@ -173,14 +176,9 @@ async fn a_subrip_file_is_served_as_stored_with_its_own_type() {
     let f = fixture().await;
     let video = f.video();
     let srt = f.sidecar(video, "Movie.en.srt", SRT).await;
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
-    let response = f
-        .client()
-        .get(&url(video, srt))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(&url(video, srt)).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -194,19 +192,14 @@ async fn a_subrip_file_is_served_as_stored_with_its_own_type() {
 async fn each_format_is_served_as_stored_with_its_type() {
     let f = fixture().await;
     let video = f.video();
-    let token = f.session().await;
+    let client = f.signed_in().await;
     for (name, content_type) in [
         ("Movie.en.vtt", "text/vtt"),
         ("Movie.en.ass", "text/x-ass"),
         ("Movie.en.ssa", "text/x-ssa"),
     ] {
         let id = f.sidecar(video, name, b"[Script Info]\n").await;
-        let response = f
-            .client()
-            .get(&url(video, id))
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&url(video, id)).send().await;
         assert_eq!(response.status(), StatusCode::OK, "{name}");
         assert_eq!(
             response.header("content-type"),
@@ -221,12 +214,10 @@ async fn a_range_of_a_subtitle_is_served_as_a_part() {
     let f = fixture().await;
     let video = f.video();
     let srt = f.sidecar(video, "Movie.en.srt", SRT).await;
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
-    let response = f
-        .client()
+    let response = client
         .get(&url(video, srt))
-        .cookie("beam_session", &token)
         .header("range", "bytes=3-12")
         .send()
         .await;
@@ -244,12 +235,10 @@ async fn a_subrip_file_is_served_as_webvtt_and_revalidates() {
     let f = fixture().await;
     let video = f.video();
     let srt = f.sidecar(video, "Movie.en.srt", SRT).await;
-    let token = f.session().await;
-    let client = f.client();
+    let client = f.signed_in().await;
 
     let response = client
         .get(&format!("{}/webvtt", url(video, srt)))
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -260,11 +249,7 @@ async fn a_subrip_file_is_served_as_webvtt_and_revalidates() {
     assert_eq!(response.text(), SRT_AS_WEBVTT);
     let etag = response.header("etag").expect("a validator").to_owned();
 
-    let stored = client
-        .get(&url(video, srt))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let stored = client.get(&url(video, srt)).send().await;
     assert_ne!(
         stored.header("etag"),
         Some(etag.as_str()),
@@ -273,7 +258,6 @@ async fn a_subrip_file_is_served_as_webvtt_and_revalidates() {
 
     let again = client
         .get(&format!("{}/webvtt", url(video, srt)))
-        .cookie("beam_session", &token)
         .header("if-none-match", &etag)
         .send()
         .await;
@@ -291,12 +275,10 @@ async fn a_webvtt_file_is_normalised_to_utf8_with_lf_line_ends() {
             b"\xEF\xBB\xBFWEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\nHi",
         )
         .await;
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
-    let response = f
-        .client()
+    let response = client
         .get(&format!("{}/webvtt", url(video, vtt)))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -317,13 +299,11 @@ async fn ass_and_an_oversized_file_have_no_webvtt_rendition() {
         vec![b'a'; SUBTITLE_CONVERT_MAX_BYTES as usize + 1],
     )
     .expect("grow the subtitle");
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
     for id in [ass, grown] {
-        let response = f
-            .client()
+        let response = client
             .get(&format!("{}/webvtt", url(video, id)))
-            .cookie("beam_session", &token)
             .send()
             .await;
         response.assert_problem(
@@ -346,7 +326,7 @@ async fn a_subtitle_is_found_only_beside_its_own_present_video() {
         .mark_missing(vec![gone], chrono::Utc::now())
         .await
         .unwrap();
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
     let cases = [
         (
@@ -376,12 +356,7 @@ async fn a_subtitle_is_found_only_beside_its_own_present_video() {
         ),
     ];
     for (path, code, why) in cases {
-        let response = f
-            .client()
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&path).send().await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{why}");
         response.assert_problem(
             StatusCode::NOT_FOUND,
@@ -396,15 +371,10 @@ async fn a_subtitle_deleted_from_disk_is_source_file_missing() {
     let video = f.video();
     let srt = f.sidecar(video, "Movie.en.srt", SRT).await;
     std::fs::remove_file(f.path("Movie.en.srt")).expect("delete the subtitle");
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
     for path in [url(video, srt), format!("{}/webvtt", url(video, srt))] {
-        let response = f
-            .client()
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&path).send().await;
         response.assert_problem(
             StatusCode::NOT_FOUND,
             "https://beam.justinchung.net/reference/errors/#source-file-missing",
@@ -444,16 +414,14 @@ async fn a_subtitle_replaced_by_a_link_or_a_fifo_is_source_file_missing() {
         .expect("make a FIFO");
         replaced.push(("Movie.de.srt", id));
     }
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
     for (name, id) in replaced {
         for path in [url(video, id), format!("{}/webvtt", url(video, id))] {
-            let response = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                f.client().get(&path).cookie("beam_session", &token).send(),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("{name}: {path} waited on the file"));
+            let response =
+                tokio::time::timeout(std::time::Duration::from_secs(10), client.get(&path).send())
+                    .await
+                    .unwrap_or_else(|_| panic!("{name}: {path} waited on the file"));
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{name}: {path}");
             response.assert_problem(
                 StatusCode::NOT_FOUND,
@@ -473,17 +441,12 @@ async fn a_folder_above_a_subtitle_replaced_by_a_link_is_source_file_missing() {
     let video = f.video();
     std::fs::create_dir(f.path("Subs")).expect("make the subtitle folder");
     let srt = f.sidecar(video, "Subs/Movie.en.srt", SRT).await;
-    let token = f.session().await;
+    let client = f.signed_in().await;
     let paths = [url(video, srt), format!("{}/webvtt", url(video, srt))];
 
     // Served while the folder is a folder: the file is reached through it.
     for path in &paths {
-        let response = f
-            .client()
-            .get(path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(path).send().await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
     }
 
@@ -494,12 +457,7 @@ async fn a_folder_above_a_subtitle_replaced_by_a_link_is_source_file_missing() {
     std::os::unix::fs::symlink(outside.path(), f.path("Subs")).expect("link it out");
 
     for path in &paths {
-        let response = f
-            .client()
-            .get(path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(path).send().await;
         response.assert_problem(
             StatusCode::NOT_FOUND,
             "https://beam.justinchung.net/reference/errors/#source-file-missing",
@@ -511,18 +469,13 @@ async fn a_folder_above_a_subtitle_replaced_by_a_link_is_source_file_missing() {
 async fn a_malformed_id_is_refused_before_any_lookup() {
     let f = fixture().await;
     let video = f.video();
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
     for path in [
         format!("/v1/files/not-a-uuid/subtitles/{}", Uuid::new_v4()),
         format!("/v1/files/{video}/subtitles/not-a-uuid/webvtt"),
     ] {
-        let response = f
-            .client()
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&path).send().await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
     }
 }
@@ -550,19 +503,10 @@ async fn head_of_a_stored_subtitle_reports_its_get_without_the_body() {
     let f = fixture().await;
     let video = f.video();
     let srt = f.sidecar(video, "Movie.en.srt", SRT).await;
-    let token = f.session().await;
-    let client = f.client();
+    let client = f.signed_in().await;
 
-    let got = client
-        .get(&url(video, srt))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
-    let head = client
-        .head(&url(video, srt))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let got = client.get(&url(video, srt)).send().await;
+    let head = client.head(&url(video, srt)).send().await;
 
     assert_eq!(head.status(), StatusCode::OK);
     assert_eq!(head.header("content-type"), Some("application/x-subrip"));
@@ -583,20 +527,11 @@ async fn head_of_a_webvtt_rendition_reports_its_get_without_the_body() {
     let f = fixture().await;
     let video = f.video();
     let srt = f.sidecar(video, "Movie.en.srt", SRT).await;
-    let token = f.session().await;
-    let client = f.client();
+    let client = f.signed_in().await;
     let rendition = format!("{}/webvtt", url(video, srt));
 
-    let got = client
-        .get(&rendition)
-        .cookie("beam_session", &token)
-        .send()
-        .await;
-    let head = client
-        .head(&rendition)
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let got = client.get(&rendition).send().await;
+    let head = client.head(&rendition).send().await;
 
     assert_eq!(head.status(), StatusCode::OK);
     assert_eq!(head.header("content-type"), Some("text/vtt; charset=utf-8"));
@@ -610,7 +545,6 @@ async fn head_of_a_webvtt_rendition_reports_its_get_without_the_body() {
 
     let again = client
         .head(&rendition)
-        .cookie("beam_session", &token)
         .header("if-none-match", &etag)
         .send()
         .await;
@@ -624,18 +558,13 @@ async fn head_fails_where_its_get_fails() {
     let f = fixture().await;
     let video = f.video();
     let ass = f.sidecar(video, "Movie.en.ass", b"[Script Info]\n").await;
-    let token = f.session().await;
+    let client = f.signed_in().await;
 
     for path in [
         url(video, Uuid::new_v4()),
         format!("{}/webvtt", url(video, ass)),
     ] {
-        let response = f
-            .client()
-            .head(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.head(&path).send().await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         assert!(response.bytes().is_empty(), "a HEAD sends no content");
     }
@@ -759,8 +688,7 @@ async fn a_webvtt_rendition_leaves_the_library_tree_unchanged() {
             b"WEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\nSalut\r\n",
         )
         .await;
-    let token = f.session().await;
-    let client = f.client();
+    let client = f.signed_in().await;
     let before = library_tree(f.dir.path());
 
     for path in [
@@ -768,15 +696,9 @@ async fn a_webvtt_rendition_leaves_the_library_tree_unchanged() {
         format!("{}/webvtt", url(video, vtt)),
         url(video, srt),
     ] {
-        client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await
-            .assert_status(StatusCode::OK);
+        client.get(&path).send().await.assert_status(StatusCode::OK);
         client
             .head(&path)
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::OK);
@@ -835,18 +757,15 @@ async fn a_subtitle_store_failure_is_a_500_never_subtitle_not_found() {
             )
             .build(state)
             .expect("the subtitle router describes itself"),
-    );
+    )
+    .with_session(&token);
 
     let subtitle = Uuid::new_v4();
     for path in [
         url(video.id, subtitle),
         format!("{}/webvtt", url(video.id, subtitle)),
     ] {
-        let response = client
-            .get(&path)
-            .cookie("beam_session", &token)
-            .send()
-            .await;
+        let response = client.get(&path).send().await;
         response.assert_problem(
             StatusCode::INTERNAL_SERVER_ERROR,
             "https://beam.justinchung.net/reference/errors/#internal",
