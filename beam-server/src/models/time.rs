@@ -65,8 +65,14 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// The seconds RFC 3339 can spell: years 0000 through 9999.
-    const RFC3339_SECONDS: std::ops::RangeInclusive<i64> = -62_167_219_200..=253_402_300_799;
+    /// The seconds both RFC 3339 and jiff can hold: from 0000-01-01 up to
+    /// jiff's `Timestamp::MAX`, which stops about a day short of the end of
+    /// 9999 (9999-12-30T22:00:00Z) and is below RFC 3339's own ceiling. An
+    /// instant past it saturates, which is the saturation test's subject,
+    /// not this one's.
+    fn rfc3339_seconds() -> std::ops::RangeInclusive<i64> {
+        -62_167_219_200..=Timestamp::MAX.as_second()
+    }
 
     fn chrono_instant(second: i64, nanosecond: u32) -> DateTime<Utc> {
         DateTime::from_timestamp(second, nanosecond).expect("within chrono's range")
@@ -96,7 +102,7 @@ mod tests {
         /// zeros. A client that parsed the old format parses the new one.
         #[test]
         fn timestamps_round_trip_through_both_representations(
-            second in RFC3339_SECONDS,
+            second in rfc3339_seconds(),
             nanosecond in 0..=LAST_NANOSECOND,
         ) {
             let domain = chrono_instant(second, nanosecond);
@@ -171,6 +177,14 @@ mod tests {
             serde_json::to_value(timestamp(domain)).expect("serializes"),
             "2023-11-14T22:13:20.12Z"
         );
+    }
+
+    /// The round trip's upper bound is jiff's last instant, and that instant
+    /// converts exactly rather than saturating.
+    #[test]
+    fn jiffs_last_instant_converts_exactly() {
+        let last = chrono_instant(*rfc3339_seconds().end(), LAST_NANOSECOND);
+        assert_eq!(timestamp(last), Timestamp::MAX);
     }
 
     #[test]
