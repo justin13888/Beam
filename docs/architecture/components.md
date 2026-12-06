@@ -78,7 +78,7 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   color info), plus the two decoders: `trickplay.rs` decodes keyframes into scrub-preview sheets
   under `BEAM_DATA_DIR/trickplay`, and `markers.rs` decodes the opening and ending of an
   episode's audio for skip-marker fingerprints. This is the only place in the workspace that
-  calls FFmpeg, and all of it runs as background index-time work, never to answer a request
+  calls FFmpeg, and all of it runs as background work, never to answer a request
   ([ADR-0004](decisions/ADR-0004-never-transcode.md)). The
   `vendored-ffmpeg` Cargo feature statically compiles FFmpeg for local dev
   ([ADR-0007](decisions/ADR-0007-vendored-ffmpeg-local-dev.md)).
@@ -91,8 +91,8 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   watcher no longer finds and purging them after the grace period, through the pure
   `plan_missing` (the rules are FR-211's); relinking a row to its content's new path, through the
   pure `content_matches` and `plan_content_moves` on a scan and `choose_relink_candidate` on a
-  watcher event (the pairing rules are FR-221's, the state they leave is
-  [`files`](data-model.md#files)'); reconciling a directory event's subtree, reading only the rows
+  watcher event (the pairing rules are FR-221's, the state they leave is in
+  [`files`](data-model.md#files)); reconciling a directory event's subtree, reading only the rows
   beneath it; and a non-fatal admin warning when two renditions of the same movie/episode have
   runtimes that diverge past `DivergencePolicy`'s relative+absolute thresholds, a likely
   misnamed/mismatched file);
