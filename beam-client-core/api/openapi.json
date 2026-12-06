@@ -19288,7 +19288,7 @@
             "description": "the request succeeded and there is no content to send",
             "headers": {
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -19447,7 +19447,7 @@
             "description": "the request succeeded and there is no content to send",
             "headers": {
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -19800,7 +19800,7 @@
             "description": "the request succeeded and there is no content to send",
             "headers": {
               "Set-Cookie": {
-                "required": false,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -20359,7 +20359,7 @@
                 }
               },
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
@@ -20609,7 +20609,7 @@
                 }
               },
               "Set-Cookie": {
-                "required": true,
+                "description": "A cookie this response sets. The field may appear more than once, which this document has no way to say: OpenAPI keys response headers by name.",
                 "schema": {
                   "type": "string"
                 }
