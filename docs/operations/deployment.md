@@ -193,8 +193,10 @@ Migrations run in one of two modes:
   server's database Secret and the same non-root, read-only pod and container security settings.
   Helm waits for it (up to `--timeout`) before creating or rolling the Deployment; if it fails,
   the batch is rolled back, the release fails, and the old server keeps running on the schema it
-  expects. A successful Job is deleted; a failed one stays for `kubectl logs job/<release>-migrate`
-  (`beam-migrate` for `helm install beam`) until the next attempt replaces it. The Job requires
+  expects. A successful Job is deleted; a failed one stays for
+  `kubectl -n <namespace> logs job/<full name>-migrate` -- the chart's full name plus `-migrate`, so
+  `beam-migrate` for `helm install beam` and `prod-beam-migrate` for `helm install prod` -- until
+  the next attempt replaces it. The Job requires
   `database.existingSecret`: a pre-install hook runs before the Secret the chart creates for an
   inline `database.url` exists, so the chart refuses that combination. On upgrade the migration
   runs while the old server is still serving, so this mode suits releases whose migrations the
