@@ -32,6 +32,7 @@ use tempfile::TempDir;
 use crate::routes::stream::{
     MediaGrantUrls, download_file, grant_file, head_download_file, head_stream_file, stream_file,
 };
+use crate::routes::test_support::WithSession;
 use crate::services::library::{LibraryError, LibraryService, LocatedFile};
 use crate::state::{AppServices, AppState};
 
@@ -220,6 +221,12 @@ async fn seed_session_token(fixture: &TestFixture) -> String {
         .expect("seed session should succeed")
 }
 
+/// [`build_client`], presenting a session [`seed_session_token`] seeds.
+async fn signed_in_client(fixture: &TestFixture) -> TestClient<AppState> {
+    let token = seed_session_token(fixture).await;
+    build_client(fixture).with_session(&token)
+}
+
 /// The four delivery operations and the grant that opens them, alone, so
 /// nothing else can answer.
 fn build_client(fixture: &TestFixture) -> TestClient<AppState> {
@@ -272,8 +279,8 @@ fn make_located_file_in(id: &str, root: PathBuf, path: PathBuf) -> LocatedFile {
 /// handler reads on disk for the life of the test.
 struct ServedFile {
     _dir: TempDir,
+    /// Signed in: every request presents the fixture's session.
     client: TestClient<AppState>,
-    token: String,
 }
 
 async fn serve(name: &str, contents: &[u8]) -> ServedFile {
@@ -285,14 +292,9 @@ async fn serve(name: &str, contents: &[u8]) -> ServedFile {
         TEST_FILE_ID,
         path.to_str().unwrap(),
     )]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
-    ServedFile {
-        _dir: dir,
-        client,
-        token,
-    }
+    ServedFile { _dir: dir, client }
 }
 
 const STREAM: &str = "/v1/files/11111111-1111-1111-1111-111111111111/stream";
@@ -314,14 +316,9 @@ async fn stream_file_serves_the_source_bytes_as_indexed() {
     let mut file = make_located_file(TEST_FILE_ID, path.to_str().unwrap());
     file.mime_type = Some("video/x-matroska".to_string());
     let fixture = make_test_state(vec![file]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
-    let response = client
-        .get(STREAM)
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(STREAM).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -351,14 +348,9 @@ async fn stream_file_falls_back_to_octet_stream_without_a_mime_type() {
     let mut file = make_located_file(TEST_FILE_ID, path.to_str().unwrap());
     file.mime_type = None;
     let fixture = make_test_state(vec![file]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
-    let response = client
-        .get(STREAM)
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(STREAM).send().await;
 
     assert_eq!(
         response.header("content-type"),
@@ -374,12 +366,10 @@ async fn stream_file_missing_from_disk_is_404() {
         TEST_FILE_ID,
         "/tmp/__nonexistent_source_video_xyz_beam_test__.mkv",
     )]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
     client
         .get(STREAM)
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND);
@@ -401,17 +391,12 @@ async fn a_video_replaced_by_a_link_is_not_followed() {
         TEST_FILE_ID,
         path.to_str().unwrap(),
     )]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
     for url in [STREAM, DOWNLOAD] {
-        let response = client.get(url).cookie("beam_session", &token).send().await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{url}");
-        let problem: serde_json::Value =
-            serde_json::from_slice(response.bytes()).expect("a problem document");
-        assert_eq!(
-            problem["type"], "https://beam.justinchung.net/reference/errors/#source-file-missing",
-            "{url}"
+        client.get(url).send().await.assert_problem(
+            StatusCode::NOT_FOUND,
+            "https://beam.justinchung.net/reference/errors/#source-file-missing",
         );
     }
 }
@@ -434,14 +419,9 @@ async fn a_folder_above_a_video_replaced_by_a_link_is_not_followed() {
         root.path().to_owned(),
         path,
     )]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
     // Served while the folder is a folder: the file is reached through it.
-    let response = client
-        .get(STREAM)
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(STREAM).send().await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.bytes().as_ref(), b"indexed video");
 
@@ -449,13 +429,9 @@ async fn a_folder_above_a_video_replaced_by_a_link_is_not_followed() {
     std::os::unix::fs::symlink(outside.path(), root.path().join("Film")).unwrap();
 
     for url in [STREAM, DOWNLOAD] {
-        let response = client.get(url).cookie("beam_session", &token).send().await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{url}");
-        let problem: serde_json::Value =
-            serde_json::from_slice(response.bytes()).expect("a problem document");
-        assert_eq!(
-            problem["type"], "https://beam.justinchung.net/reference/errors/#source-file-missing",
-            "{url}"
+        client.get(url).send().await.assert_problem(
+            StatusCode::NOT_FOUND,
+            "https://beam.justinchung.net/reference/errors/#source-file-missing",
         );
     }
 }
@@ -464,12 +440,10 @@ async fn a_folder_above_a_video_replaced_by_a_link_is_not_followed() {
 #[tokio::test]
 async fn stream_file_unknown_to_the_library_is_404() {
     let fixture = make_test_state(vec![]); // empty library
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
     client
         .get(STREAM)
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND);
@@ -487,12 +461,10 @@ async fn stream_file_unknown_to_the_library_is_404() {
 #[tokio::test]
 async fn stream_file_with_a_malformed_id_is_400_not_500() {
     let fixture = make_test_state(vec![]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
     client
         .get("/v1/files/not-a-uuid/stream")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);
@@ -502,12 +474,10 @@ async fn stream_file_with_a_malformed_id_is_400_not_500() {
 #[tokio::test]
 async fn download_file_with_a_malformed_id_is_400_not_500() {
     let fixture = make_test_state(vec![]);
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
     client
         .get("/v1/files/not-a-uuid/download")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);
@@ -551,8 +521,10 @@ const OTHER_FILE_ID: &str = "22222222-2222-2222-2222-222222222222";
 struct GrantFixture {
     _dir: TempDir,
     fixture: TestFixture,
+    /// Presents no credential: what a grant's holder fetches through.
     client: TestClient<AppState>,
-    session: String,
+    /// Presents the fixture's session.
+    session: TestClient<AppState>,
 }
 
 const GRANTED_BYTES: &[u8] = b"THE GRANTED FILE'S BYTES";
@@ -572,7 +544,7 @@ async fn grant_fixture(clock: Arc<dyn beam_domain::services::Clock>) -> GrantFix
         clock,
     );
     let client = build_client(&fixture);
-    let session = seed_session_token(&fixture).await;
+    let session = signed_in_client(&fixture).await;
     GrantFixture {
         _dir: dir,
         fixture,
@@ -584,12 +556,7 @@ async fn grant_fixture(clock: Arc<dyn beam_domain::services::Clock>) -> GrantFix
 impl GrantFixture {
     /// A grant of `path`'s file, issued to the signed-in session.
     async fn grant(&self, path: &str) -> MediaGrantUrls {
-        let response = self
-            .client
-            .post(path)
-            .cookie("beam_session", &self.session)
-            .send()
-            .await;
+        let response = self.session.post(path).send().await;
         assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
         response.json()
     }
@@ -750,9 +717,8 @@ async fn a_grant_of_a_file_the_index_does_not_have_is_404() {
     let granted = grant_fixture(Arc::new(beam_domain::services::RealClock)).await;
 
     granted
-        .client
+        .session
         .post("/v1/files/33333333-3333-3333-3333-333333333333/grant")
-        .cookie("beam_session", &granted.session)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND);
@@ -884,12 +850,7 @@ async fn a_request_with_both_a_cookie_and_a_grant_is_the_sessions() {
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND);
-    let both = granted
-        .client
-        .get(&other)
-        .cookie("beam_session", &granted.session)
-        .send()
-        .await;
+    let both = granted.session.get(&other).send().await;
     assert_eq!(both.status(), StatusCode::OK);
     assert_eq!(both.bytes().as_ref(), b"ANOTHER FILE");
 }
@@ -901,12 +862,7 @@ async fn stream_file_without_a_range_returns_the_whole_representation() {
     let contents = b"FAKE SOURCE DATA FOR RANGE TEST";
     let served = serve("video.mkv", contents).await;
 
-    let response = served
-        .client
-        .get(STREAM)
-        .cookie("beam_session", &served.token)
-        .send()
-        .await;
+    let response = served.client.get(STREAM).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -926,7 +882,6 @@ async fn stream_file_serves_the_requested_span() {
     served
         .client
         .get(STREAM)
-        .cookie("beam_session", &served.token)
         .header("Range", "bytes=0-99")
         .send()
         .await
@@ -951,7 +906,6 @@ async fn a_range_spanning_several_reads_encloses_each_octet_at_its_offset() {
         let response = served
             .client
             .get(STREAM)
-            .cookie("beam_session", &served.token)
             .header("Range", &format!("bytes={first}-{last}"))
             .send()
             .await;
@@ -976,7 +930,6 @@ async fn stream_file_serves_a_suffix_range_from_the_end() {
     let response = served
         .client
         .get(STREAM)
-        .cookie("beam_session", &served.token)
         .header("Range", "bytes=-50")
         .send()
         .await;
@@ -997,7 +950,6 @@ async fn stream_file_clamps_an_end_bound_past_the_file() {
     served
         .client
         .get(STREAM)
-        .cookie("beam_session", &served.token)
         .header("Range", "bytes=100-99999")
         .send()
         .await
@@ -1013,7 +965,6 @@ async fn stream_file_rejects_a_start_bound_past_the_file() {
     served
         .client
         .get(STREAM)
-        .cookie("beam_session", &served.token)
         .header("Range", "bytes=500-")
         .send()
         .await
@@ -1035,12 +986,7 @@ async fn stream_file_rejects_a_start_bound_past_the_file() {
 async fn a_matching_if_none_match_is_answered_304_without_a_body() {
     let served = serve("video.mkv", &[0u8; 200]).await;
 
-    let first = served
-        .client
-        .get(STREAM)
-        .cookie("beam_session", &served.token)
-        .send()
-        .await;
+    let first = served.client.get(STREAM).send().await;
     let etag = first
         .header("etag")
         .expect("a delivery carries a validator")
@@ -1049,7 +995,6 @@ async fn a_matching_if_none_match_is_answered_304_without_a_body() {
     let second = served
         .client
         .get(STREAM)
-        .cookie("beam_session", &served.token)
         .header("If-None-Match", &etag)
         .send()
         .await;
@@ -1068,12 +1013,7 @@ async fn a_matching_if_none_match_is_answered_304_without_a_body() {
 async fn a_current_if_modified_since_is_answered_304() {
     let served = serve("video.mkv", &[0u8; 200]).await;
 
-    let first = served
-        .client
-        .get(STREAM)
-        .cookie("beam_session", &served.token)
-        .send()
-        .await;
+    let first = served.client.get(STREAM).send().await;
     let modified = first
         .header("last-modified")
         .expect("a delivery states when it last changed")
@@ -1082,7 +1022,6 @@ async fn a_current_if_modified_since_is_answered_304() {
     let second = served
         .client
         .get(STREAM)
-        .cookie("beam_session", &served.token)
         .header("If-Modified-Since", &modified)
         .send()
         .await;
@@ -1102,7 +1041,6 @@ async fn a_stale_if_range_is_answered_with_the_whole_representation() {
     let response = served
         .client
         .get(STREAM)
-        .cookie("beam_session", &served.token)
         .header("If-Range", "\"a-validator-from-another-file\"")
         .header("Range", "bytes=100-199")
         .send()
@@ -1125,12 +1063,7 @@ async fn a_stale_if_range_is_answered_with_the_whole_representation() {
 async fn head_stream_reports_the_length_without_the_body() {
     let served = serve("video.mkv", &[0u8; 200]).await;
 
-    let response = served
-        .client
-        .head(STREAM)
-        .cookie("beam_session", &served.token)
-        .send()
-        .await;
+    let response = served.client.head(STREAM).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.header("content-length"), Some("200"));
@@ -1144,12 +1077,7 @@ async fn head_stream_reports_the_length_without_the_body() {
 async fn head_download_reports_the_attachment_without_the_body() {
     let served = serve("My Movie (2024).mkv", &[0u8; 200]).await;
 
-    let response = served
-        .client
-        .head(DOWNLOAD)
-        .cookie("beam_session", &served.token)
-        .send()
-        .await;
+    let response = served.client.head(DOWNLOAD).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.header("content-length"), Some("200"));
@@ -1171,12 +1099,7 @@ async fn download_file_sets_an_attachment_disposition_with_the_filename() {
     let source_bytes = b"REAL SOURCE FILE BYTES";
     let served = serve("My Movie (2024).mkv", source_bytes).await;
 
-    let response = served
-        .client
-        .get(DOWNLOAD)
-        .cookie("beam_session", &served.token)
-        .send()
-        .await;
+    let response = served.client.get(DOWNLOAD).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -1197,7 +1120,6 @@ async fn download_file_supports_range_requests() {
     let response = served
         .client
         .get(DOWNLOAD)
-        .cookie("beam_session", &served.token)
         .header("Range", "bytes=100-199")
         .send()
         .await;
@@ -1231,8 +1153,7 @@ async fn a_file_index_failure_is_a_500_never_file_not_found() {
         files: vec![],
         outage: true,
     });
-    let client = build_client(&fixture);
-    let token = seed_session_token(&fixture).await;
+    let client = signed_in_client(&fixture).await;
 
     for (method, path) in [
         ("GET", STREAM),
@@ -1244,7 +1165,7 @@ async fn a_file_index_failure_is_a_500_never_file_not_found() {
             "GET" => client.get(path),
             _ => client.head(path),
         };
-        let response = request.cookie("beam_session", &token).send().await;
+        let response = request.send().await;
         assert_eq!(
             response.status(),
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1293,8 +1214,7 @@ proptest::proptest! {
             let response = served
                 .client
                 .get(STREAM)
-                .cookie("beam_session", &served.token)
-                .header("Range", &format!("bytes={first}-{last}"))
+                        .header("Range", &format!("bytes={first}-{last}"))
                 .send()
                 .await;
 
@@ -1339,6 +1259,7 @@ mod metered {
         head_stream_file, stream_file,
     };
     use crate::routes::test_support::Recorded;
+    use crate::routes::test_support::WithSession;
     use crate::state::AppState;
 
     const BYTES: &str = "beam_stream_bytes_total";
@@ -1375,7 +1296,6 @@ mod metered {
         served
             .client
             .get(STREAM)
-            .cookie("beam_session", &served.token)
             .header("Range", "bytes=10-109")
             .send()
             .await
@@ -1403,12 +1323,7 @@ mod metered {
         let _local = metrics::set_default_local_recorder(&recorder);
 
         let served = serve("video.mkv", &[3u8; 300]).await;
-        let response = served
-            .client
-            .get(DOWNLOAD)
-            .cookie("beam_session", &served.token)
-            .send()
-            .await;
+        let response = served.client.get(DOWNLOAD).send().await;
         assert_eq!(response.status(), StatusCode::OK);
 
         let recorded = Recorded::of(&snapshotter);
@@ -1428,12 +1343,7 @@ mod metered {
         let _local = metrics::set_default_local_recorder(&recorder);
 
         let served = serve("video.mkv", &[1u8; 64]).await;
-        let head = served
-            .client
-            .head(STREAM)
-            .cookie("beam_session", &served.token)
-            .send()
-            .await;
+        let head = served.client.head(STREAM).send().await;
         assert_eq!(head.status(), StatusCode::OK);
         let etag = head
             .header("etag")
@@ -1442,7 +1352,6 @@ mod metered {
         served
             .client
             .get(STREAM)
-            .cookie("beam_session", &served.token)
             .header("If-None-Match", &etag)
             .send()
             .await
@@ -1471,8 +1380,8 @@ mod metered {
         let token = seed_session_token(&fixture).await;
 
         let delivered = kynos::test::TestClient::new(observed_service(&fixture))
+            .with_session(&token)
             .get(STREAM)
-            .cookie("beam_session", &token)
             .send()
             .await;
         assert_eq!(delivered.bytes().len(), 500);

@@ -11,7 +11,7 @@ use kynos::test::TestClient;
 use uuid::Uuid;
 
 use super::playback_tests::{
-    Fixture, client, continue_watching, fixture, progress, session, set_watched, watch,
+    Fixture, continue_watching, fixture, progress, set_watched, viewer, watch,
 };
 use crate::models::TitleKind;
 use crate::models::playback::{ContinueWatchingConnection, ContinueWatchingReason};
@@ -28,12 +28,11 @@ async fn a_finished_episode_offers_the_next_with_what_the_row_displays() {
     let e2_primary = fixture
         .file(MediaFileContent::episode(e2), 9_000, 100)
         .await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    watch(&client, &token, f1, 99.0).await;
+    watch(&client, f1, 99.0).await;
 
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     assert_eq!(shelf.items.len(), 1);
     let item = &shelf.items[0];
     assert_eq!(item.reason, ContinueWatchingReason::NextUp);
@@ -62,16 +61,15 @@ async fn a_show_is_one_row_however_many_episodes_are_started() {
     let movie_file = fixture.movie_file(movie, 1_000).await;
     let (_, f1) = fixture.episode(show, 1, 1).await;
     let (e2, f2) = fixture.episode(show, 1, 2).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    watch(&client, &token, f1, 30.0).await;
+    watch(&client, f1, 30.0).await;
     fixture.later();
-    watch(&client, &token, movie_file, 30.0).await;
+    watch(&client, movie_file, 30.0).await;
     fixture.later();
-    watch(&client, &token, f2, 50.0).await;
+    watch(&client, f2, 50.0).await;
 
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     let rows: Vec<(Uuid, Option<Uuid>, f64)> = shelf
         .items
         .iter()
@@ -91,18 +89,17 @@ async fn next_up_steps_over_an_episode_with_no_file_and_ends_with_the_show() {
     let (_, f1) = fixture.episode(show, 1, 1).await;
     fixture.bare_episode(show, 1, 2).await;
     let (e3, f3) = fixture.episode(show, 1, 3).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    watch(&client, &token, f1, 99.0).await;
+    watch(&client, f1, 99.0).await;
     assert_eq!(
-        continue_watching(&client, &token).await.items[0].episode_id,
+        continue_watching(&client).await.items[0].episode_id,
         Some(e3)
     );
 
     fixture.later();
-    watch(&client, &token, f3, 99.0).await;
-    assert!(continue_watching(&client, &token).await.items.is_empty());
+    watch(&client, f3, 99.0).await;
+    assert!(continue_watching(&client).await.items.is_empty());
 }
 
 #[tokio::test]
@@ -111,9 +108,8 @@ async fn a_missing_last_file_falls_back_to_the_primary() {
     let movie = fixture.movie("Heat").await;
     let small = fixture.movie_file(movie, 1_000).await;
     let large = fixture.movie_file(movie, 4_000).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
-    watch(&client, &token, small, 30.0).await;
+    let client = viewer(&fixture).await;
+    watch(&client, small, 30.0).await;
 
     fixture
         .files
@@ -121,7 +117,7 @@ async fn a_missing_last_file_falls_back_to_the_primary() {
         .await
         .unwrap();
 
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     assert_eq!(shelf.items[0].file_id, large);
     assert_eq!(shelf.items[0].position_secs, 30.0);
 
@@ -131,7 +127,7 @@ async fn a_missing_last_file_falls_back_to_the_primary() {
         .await
         .unwrap();
     assert!(
-        continue_watching(&client, &token).await.items.is_empty(),
+        continue_watching(&client).await.items.is_empty(),
         "nothing left to play it from"
     );
 }
@@ -142,31 +138,28 @@ async fn a_dismissed_title_stays_away_until_it_is_played_again() {
     let show = fixture.show("Dark").await;
     let (e1, f1) = fixture.episode(show, 1, 1).await;
     let (_, f2) = fixture.episode(show, 1, 2).await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
-    watch(&client, &token, f1, 30.0).await;
+    let client = viewer(&fixture).await;
+    watch(&client, f1, 30.0).await;
 
     // An episode id dismisses its show.
     let response = client
         .delete(&format!("/v1/continue-watching/{e1}"))
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert!(continue_watching(&client, &token).await.items.is_empty());
+    assert!(continue_watching(&client).await.items.is_empty());
     assert_eq!(
-        progress(&client, &token, e1).await.position_secs,
+        progress(&client, e1).await.position_secs,
         30.0,
         "dismissing keeps the resume point"
     );
 
     fixture.later();
-    watch(&client, &token, f2, 10.0).await;
-    assert_eq!(continue_watching(&client, &token).await.items.len(), 1);
+    watch(&client, f2, 10.0).await;
+    assert_eq!(continue_watching(&client).await.items.len(), 1);
 
     let unknown = client
         .delete(&format!("/v1/continue-watching/{}", Uuid::new_v4()))
-        .cookie("beam_session", &token)
         .send()
         .await;
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
@@ -190,17 +183,16 @@ async fn a_multi_episode_file_watched_to_its_end_plays_its_whole_run() {
             100,
         )
         .await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    watch(&client, &token, run, 98.0).await;
+    watch(&client, run, 98.0).await;
 
     for episode in [e1, e2, e3] {
-        assert!(progress(&client, &token, episode).await.played, "{episode}");
+        assert!(progress(&client, episode).await.played, "{episode}");
     }
-    assert!(!progress(&client, &token, e4).await.played);
+    assert!(!progress(&client, e4).await.played);
     assert_eq!(
-        continue_watching(&client, &token).await.items[0].episode_id,
+        continue_watching(&client).await.items[0].episode_id,
         Some(e4),
         "next up is after the run"
     );
@@ -220,15 +212,14 @@ async fn next_up_onto_an_episode_under_way_resumes_it_from_its_source() {
     let e2_primary = fixture
         .file(MediaFileContent::episode(e2), 9_000, 100)
         .await;
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
 
-    watch(&client, &token, f2, 60.0).await;
+    watch(&client, f2, 60.0).await;
     fixture.later();
     // Back to E1, watched to its end: the anchor, and E2 is next.
-    watch(&client, &token, f1, 99.0).await;
+    watch(&client, f1, 99.0).await;
 
-    let shelf = continue_watching(&client, &token).await;
+    let shelf = continue_watching(&client).await;
     assert_eq!(shelf.items.len(), 1);
     let item = &shelf.items[0];
     assert_eq!(item.episode_id, Some(e2));
@@ -241,9 +232,9 @@ async fn next_up_onto_an_episode_under_way_resumes_it_from_its_source() {
     );
 
     // With no position to resume, the same episode is offered from the start.
-    let fresh = session(&fixture).await;
-    watch(&client, &fresh, f1, 99.0).await;
-    let item = &continue_watching(&client, &fresh).await.items[0];
+    let fresh = viewer(&fixture).await;
+    watch(&fresh, f1, 99.0).await;
+    let item = &continue_watching(&fresh).await.items[0];
     assert_eq!(
         (
             item.reason,
@@ -258,33 +249,27 @@ async fn next_up_onto_an_episode_under_way_resumes_it_from_its_source() {
 #[tokio::test]
 async fn continue_watching_is_bounded_by_first() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
     for title in ["A", "B", "C"] {
         let movie = fixture.movie(title).await;
         let file = fixture.movie_file(movie, 1_000).await;
-        watch(&client, &token, file, 10.0).await;
+        watch(&client, file, 10.0).await;
         fixture.later();
     }
 
-    let response = client
-        .get("/v1/continue-watching?first=2")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get("/v1/continue-watching?first=2").send().await;
     let shelf: ContinueWatchingConnection = response.json();
     assert_eq!(shelf.items.len(), 2);
     assert!(
         shelf.page_info.has_next_page,
         "a title past a full shelf may offer a row"
     );
-    let whole = continue_watching(&client, &token).await;
+    let whole = continue_watching(&client).await;
     assert_eq!(whole.items.len(), 3);
     assert!(!whole.page_info.has_next_page, "every candidate was read");
     for first in ["0", "51"] {
         let response = client
             .get(&format!("/v1/continue-watching?first={first}"))
-            .cookie("beam_session", &token)
             .send()
             .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "first={first}");
@@ -293,12 +278,7 @@ async fn continue_watching_is_bounded_by_first() {
 
 /// Mark `count` new shows of one episode each watched, all after everything
 /// played so far.
-async fn caught_up_shows(
-    fixture: &Fixture,
-    client: &TestClient<AppState>,
-    token: &str,
-    count: u64,
-) {
+async fn caught_up_shows(fixture: &Fixture, client: &TestClient<AppState>, count: u64) {
     fixture.later();
     for n in 0..count {
         let show = fixture
@@ -306,7 +286,7 @@ async fn caught_up_shows(
             .await;
         fixture.episode(show, 1, 1).await;
         assert_eq!(
-            set_watched(client, token, show, true).await,
+            set_watched(client, show, true).await,
             StatusCode::NO_CONTENT
         );
     }
@@ -318,18 +298,16 @@ async fn caught_up_shows(
 #[tokio::test]
 async fn caught_up_shows_newer_than_an_unfinished_title_never_crowd_it_out() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
     let movie = fixture.movie("Heat").await;
     let file = fixture.movie_file(movie, 1_000).await;
-    watch(&client, &token, file, 30.0).await;
+    watch(&client, file, 30.0).await;
     // More than one page of candidates, so the movie is found by reading on.
-    caught_up_shows(&fixture, &client, &token, 250).await;
+    caught_up_shows(&fixture, &client, 250).await;
 
     for first in [1, 2] {
         let response = client
             .get(&format!("/v1/continue-watching?first={first}"))
-            .cookie("beam_session", &token)
             .send()
             .await;
         assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
@@ -346,27 +324,26 @@ async fn caught_up_shows_newer_than_an_unfinished_title_never_crowd_it_out() {
 #[tokio::test]
 async fn a_load_examines_candidates_up_to_the_ceiling_and_says_when_more_may_exist() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = viewer(&fixture).await;
     let movie = fixture.movie("Heat").await;
     let file = fixture.movie_file(movie, 1_000).await;
-    watch(&client, &token, file, 30.0).await;
-    caught_up_shows(&fixture, &client, &token, CANDIDATE_CEILING - 1).await;
+    watch(&client, file, 30.0).await;
+    caught_up_shows(&fixture, &client, CANDIDATE_CEILING - 1).await;
 
-    let inside = continue_watching(&client, &token).await;
+    let inside = continue_watching(&client).await;
     let rows: Vec<Uuid> = inside.items.iter().map(|i| i.media_id).collect();
     assert_eq!(rows, vec![movie], "the last title the ceiling reaches");
     assert!(!inside.page_info.has_next_page);
 
-    caught_up_shows(&fixture, &client, &token, 1).await;
-    let past = continue_watching(&client, &token).await;
+    caught_up_shows(&fixture, &client, 1).await;
+    let past = continue_watching(&client).await;
     assert!(past.items.is_empty(), "the movie is past the ceiling");
     assert!(
         past.page_info.has_next_page,
         "a title past the ceiling may offer a row"
     );
     assert_eq!(
-        progress(&client, &token, movie).await.position_secs,
+        progress(&client, movie).await.position_secs,
         30.0,
         "past the ceiling, the title keeps its place"
     );

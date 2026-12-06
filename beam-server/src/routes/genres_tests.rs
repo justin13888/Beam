@@ -4,13 +4,12 @@
 //! real handler through Kynos's in-process `TestClient` over a state built by
 //! `test_support` -- no Redis, no PostgreSQL, no listener.
 
-use beam_auth::utils::session_store::SessionData;
 use kynos::http::StatusCode;
 use kynos::prelude::*;
 use kynos::test::TestClient;
 
 use crate::routes::genres::{GenreConnection, list_genres};
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state, signed_in};
 use crate::state::AppState;
 
 /// The genres endpoint alone, plus the state its seeding goes through.
@@ -23,29 +22,15 @@ fn client(state: AppState) -> TestClient<AppState> {
     TestClient::new(service)
 }
 
-/// Issues a session directly, bypassing the OIDC login flow -- which is not
-/// what these tests are about.
+/// [`client`], presenting a session issued directly, bypassing the OIDC
+/// login flow -- which is not what these tests are about.
 ///
 /// No user row: `SessionAuth` carries no scope, so nothing resolves the id
 /// against `user_repo`. A seeded user would only assert that the fixture
 /// seeded a user.
-async fn seed_session(state: &AppState) -> String {
-    state
-        .services
-        .session_store
-        .create(
-            &SessionData {
-                user_id: uuid::Uuid::new_v4().to_string(),
-                device_hash: "test-device".to_owned(),
-                ip: "127.0.0.1".to_owned(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
-            },
-            86_400,
-            86_400,
-        )
-        .await
-        .expect("the in-memory session store issues a session")
+async fn signed_in_client(state: AppState) -> TestClient<AppState> {
+    let token = signed_in(&state).await;
+    client(state).with_session(&token)
 }
 
 #[tokio::test]
@@ -59,19 +44,14 @@ async fn listing_genres_requires_a_session() {
 /// that tells a client the library has no genres.
 #[tokio::test]
 async fn a_genre_store_failure_is_a_500_never_an_empty_catalogue() {
-    use crate::routes::test_support::{outage, signed_in, state_with};
+    use crate::routes::test_support::{outage, state_with};
     use beam_domain::repositories::genre::MockGenreRepository;
 
     let mut genres = MockGenreRepository::new();
     genres.expect_find_carried().returning(|_| Err(outage()));
     let state = state_with(|services| services.genre_repo = std::sync::Arc::new(genres));
-    let token = signed_in(&state).await;
 
-    let response = client(state)
-        .get("/v1/genres")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = signed_in_client(state).await.get("/v1/genres").send().await;
     response
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
@@ -111,12 +91,7 @@ async fn the_catalog_is_deduplicated_and_sorted_case_insensitively() {
         .await
         .expect("seeding show genres");
 
-    let token = seed_session(&state).await;
-    let response = client(state)
-        .get("/v1/genres")
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = signed_in_client(state).await.get("/v1/genres").send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let body: GenreConnection = response.json();
