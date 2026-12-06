@@ -87,30 +87,20 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   key — never its enriched display title — with a once-per-process backfill of keys for titles
   that predate them and re-derivation of keys older rules derived, which every reclassifying path
   waits on, and retirement of titles left with no file row at the end of a healthy scan
-  ([data model](data-model.md#title-identity-and-lifetime)); files the walk or the
-  watcher no longer finds are soft-deleted with `missing_since`, restored under the same id when
-  they reappear, and purged only after `BEAM_MISSING_FILE_GRACE_DAYS` by a scan whose walk hit no
-  error above them (a listed entry the walk cannot stat, other than "not found", counts as an error
-  at that path) — the pure `plan_missing` makes that decision (FR-211); a row follows its
-  content: before a scan reconciles its walk it hashes the paths whose content may have moved, and
-  the pure `content_matches` and `plan_content_moves` pair each with a row whose content has left
-  its own path — a move, a rename, a swap, a rotation — relinking them all in one
-  `FileRepository::relink` and keeping aside, as missing, a row whose path is taken — unless the
-  row is a played one and the incoming row never played, a replace-by-rename, when the path keeps
-  its row and its new content is a change; a watcher event
-  relinks a new file through the pure `choose_relink_candidate`, from the library's rows with that
-  hash, and leaves one whose content matches a row that may have moved to the next scan (FR-221); a
-  watcher event for a directory reconciles its subtree, reading only the rows beneath it; it also
-  emits a
-  non-fatal admin warning when two renditions of the same movie/episode have runtimes that diverge
-  past `DivergencePolicy`'s relative+absolute thresholds, a likely misnamed/mismatched file);
-  `index_hints.rs` (reads the NFOs beside a video -- read-only opens of regular files, at most
-  1 MiB -- finds or creates a title by the provider id they pin before its identity key, and
-  re-pins the titles an NFO describes when a scan or the watcher finds its content changed since
-  it was last applied, per `applied_nfos` -- the watcher leaving to the scan a changed NFO that
-  may have moved with a video --, and carries the NFO records of the videos one scan or
-  event relinks to their new paths, the whole batch judged at once so a swap or rotation carries
-  each NFO as a move does, `carry_nfos_on_relink`) and `index_sidecars.rs` (records the
+  ([data model](data-model.md#title-identity-and-lifetime)); soft-deleting files the walk or the
+  watcher no longer finds and purging them after the grace period, through the pure
+  `plan_missing` (the rules are FR-211's); relinking a row to its content's new path, through the
+  pure `content_matches` and `plan_content_moves` on a scan and `choose_relink_candidate` on a
+  watcher event (the pairing rules are FR-221's, the state they leave is
+  [`files`](data-model.md#files)'); reconciling a directory event's subtree, reading only the rows
+  beneath it; and a non-fatal admin warning when two renditions of the same movie/episode have
+  runtimes that diverge past `DivergencePolicy`'s relative+absolute thresholds, a likely
+  misnamed/mismatched file);
+  `index_hints.rs` (reads the NFOs beside a video, finds or creates a title by the provider id
+  they pin, re-pins the titles an NFO describes when its content changed since it was last
+  applied, and carries NFO records across a relink, `carry_nfos_on_relink`; the rules are FR-219's,
+  the limits on reading a hostile NFO are in [security.md](security.md), and the state is
+  [`applied_nfos`](data-model.md#applied_nfos)) and `index_sidecars.rs` (records the
   text subtitles beside indexed videos as `sidecar_subtitles`, from the scan's walk and from
   watcher events), both child modules of `index.rs` (FR-219, FR-220). Both run inside the
   library's lock: a scan re-pins and reconciles subtitles as a phase of its job, after every file

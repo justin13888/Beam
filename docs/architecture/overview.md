@@ -167,13 +167,7 @@ without a rewrite — see [ADR-0001](decisions/ADR-0001-modular-monolith.md) for
   `charts/beam`, but with the same single server process as Compose
   ([ADR-0018](decisions/ADR-0018-kubernetes-helm-chart.md)); more than one replica needs leader
   election for the in-process indexer first.
-- Remaining native clients: Android TV [#65](https://github.com/justin13888/beam/issues/65) and
-  tvOS (the remainder of [#66](https://github.com/justin13888/beam/issues/66)) are deferred under
-  [#78](https://github.com/justin13888/beam/issues/78); both inherit `beam-client-core`. Neither
-  platform has a web view to lift a session cookie from, and neither needs one any more: the server
-  mints a session through the OAuth 2.0 device authorization grant wherever the IdP offers it
-  (FR-111, [ADR-0017](decisions/ADR-0017-device-authorization-grant.md)). Android mobile
-  [#67](https://github.com/justin13888/beam/issues/67) and Apple iOS/macOS
-  [#66](https://github.com/justin13888/beam/issues/66) have shipped.
+- Remaining native clients (Android TV and tvOS) and the rest of what is out of scope are stated
+  once, in [product.md](../requirements/product.md#out-of-scope-tracked-in-issues).
 - Adaptive-bitrate streaming (HLS/DASH): rejected, not deferred — see
   [ADR-0014](decisions/ADR-0014-adaptive-streaming-rejected.md) and `streaming.md`.
