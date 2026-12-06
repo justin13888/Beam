@@ -12,6 +12,7 @@ pub mod playback_telemetry;
 pub mod preferences;
 pub mod search;
 pub mod telemetry;
+pub(crate) mod time;
 
 pub use admin::*;
 pub use auth::*;
