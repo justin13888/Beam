@@ -6,8 +6,8 @@ boundaries it must respect, and how it is tested. System-level context lives in
 the [ADRs](decisions/).
 
 This page describes deployed components. The HTTP edge is Kynos, which replaced Salvo under
-[ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md); the gate-by-gate record is in
-[kynos-migration-readiness.md](kynos-migration-readiness.md). It is a `beam-server` dependency and
+[ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md), whose Outcomes record each migration gate's
+status. It is a `beam-server` dependency and
 no other crate's.
 
 ## Server (`beam-server`)
@@ -37,18 +37,17 @@ hard (e.g. a cookie-Secure misconfiguration is a startup error) and logs redact 
 
 ### Module layout
 
-- `routes/` — the HTTP layer (`health.rs`, `media.rs`, `stream.rs`, `playback.rs`, `admin.rs`,
-  `auth.rs`, `genres.rs`, `middleware.rs`, `metrics_mw.rs`, `rate_limit.rs`, `api_error.rs`,
-  `session_auth.rs`, `tags.rs`, and `mod.rs`, which is the whole route table as one value). Thin: parse the request,
-  call a service trait, render the response. Kynos `Request`/`Response`/extractor types never leak
-  past this layer. State arrives through `Inject<T>` rather than a run-time lookup, so a missing
-  dependency is a compile error and the "handler returns 500 on missing state" arm no longer exists.
+- `routes/` — the HTTP layer, one module per resource plus the middleware, rate limiter and error
+  family; `routes/mod.rs` lists the modules and is the whole route table as one value. Thin: parse
+  the request, call a service trait, render the response. Kynos `Request`/`Response`/extractor
+  types never leak past this layer. State arrives through `Inject<T>` rather than a run-time lookup,
+  so a missing dependency is a compile error.
   `api_error.rs` holds the one RFC 9457 error family every operation renders through;
   `session_auth.rs` holds the `beam_session` cookie scheme (`SessionAuth`, `AdminAuth`) that both
   enforces and documents authentication.
-- `services/` — business logic behind traits (`library.rs`, `metadata.rs`, `playback.rs`,
-  `admin_log.rs`, `notification.rs`, `hash.rs`, `media_info.rs`), each with a production
-  implementation and an in-memory fake for tests. `telemetry/` builds, encodes (OTLP/HTTP JSON) and
+- `services/` — the request-side business logic (`services/mod.rs` lists the modules), behind
+  traits where a test needs a second implementation, over `beam-domain`'s repository traits
+  otherwise. `telemetry/` builds, encodes (OTLP/HTTP JSON) and
   schedules the opt-in anonymous library report
   ([ADR-0019](decisions/ADR-0019-telemetry-posture.md)); it is concrete, its two boundaries -- the
   library shape and the outbound request -- being traits already. `playback_telemetry.rs` counts
@@ -62,7 +61,7 @@ hard (e.g. a cookie-Secure misconfiguration is a startup error) and logs redact 
 
 **Testing:** subcutaneous end-to-end slices — build the real Kynos router with `AppServices` wired
 to in-memory fakes and drive it with `kynos::test::TestClient` (`*_tests.rs` beside each route),
-which dispatches in process without binding a port; error paths (missing files, malformed Range
+which dispatches in process without binding a port; error paths (missing files, unsatisfiable Range
 headers, non-admin sessions) are codified by configuring fakes to fail. Zero external
 infrastructure.
 
@@ -76,8 +75,11 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
 ### Module layout
 
 - `probe/` — ffmpeg-next-based technical metadata extraction (resolution, codecs, duration, HDR/
-  color info). This is the only place in the workspace that links FFmpeg — probing happens at
-  index time, never at stream time ([ADR-0004](decisions/ADR-0004-never-transcode.md)). The
+  color info), plus the two decoders: `trickplay.rs` decodes keyframes into scrub-preview sheets
+  under `BEAM_DATA_DIR/trickplay`, and `markers.rs` decodes the opening and ending of an
+  episode's audio for skip-marker fingerprints. This is the only place in the workspace that
+  calls FFmpeg, and all of it runs as background work, never to answer a request
+  ([ADR-0004](decisions/ADR-0004-never-transcode.md)). The
   `vendored-ffmpeg` Cargo feature statically compiles FFmpeg for local dev
   ([ADR-0007](decisions/ADR-0007-vendored-ffmpeg-local-dev.md)).
 - `services/` — `index.rs` (scan loop: WalkDir traversal, mtime/size/hash change detection,
@@ -85,30 +87,20 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   key — never its enriched display title — with a once-per-process backfill of keys for titles
   that predate them and re-derivation of keys older rules derived, which every reclassifying path
   waits on, and retirement of titles left with no file row at the end of a healthy scan
-  ([data model](data-model.md#title-identity-and-lifetime)); files the walk or the
-  watcher no longer finds are soft-deleted with `missing_since`, restored under the same id when
-  they reappear, and purged only after `BEAM_MISSING_FILE_GRACE_DAYS` by a scan whose walk hit no
-  error above them (a listed entry the walk cannot stat, other than "not found", counts as an error
-  at that path) — the pure `plan_missing` makes that decision (FR-211); a row follows its
-  content: before a scan reconciles its walk it hashes the paths whose content may have moved, and
-  the pure `content_matches` and `plan_content_moves` pair each with a row whose content has left
-  its own path — a move, a rename, a swap, a rotation — relinking them all in one
-  `FileRepository::relink` and keeping aside, as missing, a row whose path is taken — unless the
-  row is a played one and the incoming row never played, a replace-by-rename, when the path keeps
-  its row and its new content is a change; a watcher event
-  relinks a new file through the pure `choose_relink_candidate`, from the library's rows with that
-  hash, and leaves one whose content matches a row that may have moved to the next scan (FR-221); a
-  watcher event for a directory reconciles its subtree, reading only the rows beneath it; it also
-  emits a
-  non-fatal admin warning when two renditions of the same movie/episode have runtimes that diverge
-  past `DivergencePolicy`'s relative+absolute thresholds, a likely misnamed/mismatched file);
-  `index_hints.rs` (reads the NFOs beside a video -- read-only opens of regular files, at most
-  1 MiB -- finds or creates a title by the provider id they pin before its identity key, and
-  re-pins the titles an NFO describes when a scan or the watcher finds its content changed since
-  it was last applied, per `applied_nfos` -- the watcher leaving to the scan a changed NFO that
-  may have moved with a video --, and carries the NFO records of the videos one scan or
-  event relinks to their new paths, the whole batch judged at once so a swap or rotation carries
-  each NFO as a move does, `carry_nfos_on_relink`) and `index_sidecars.rs` (records the
+  ([data model](data-model.md#title-identity-and-lifetime)); soft-deleting files the walk or the
+  watcher no longer finds and purging them after the grace period, through the pure
+  `plan_missing` (the rules are FR-211's); relinking a row to its content's new path, through the
+  pure `content_matches` and `plan_content_moves` on a scan and `choose_relink_candidate` on a
+  watcher event (the pairing rules are FR-221's, the state they leave is in
+  [`files`](data-model.md#files)); reconciling a directory event's subtree, reading only the rows
+  beneath it; and a non-fatal admin warning when two renditions of the same movie/episode have
+  runtimes that diverge past `DivergencePolicy`'s relative+absolute thresholds, a likely
+  misnamed/mismatched file);
+  `index_hints.rs` (reads the NFOs beside a video, finds or creates a title by the provider id
+  they pin, re-pins the titles an NFO describes when its content changed since it was last
+  applied, and carries NFO records across a relink, `carry_nfos_on_relink`; the rules are FR-219's,
+  the limits on reading a hostile NFO are in [security.md](security.md), and the state is
+  [`applied_nfos`](data-model.md#applied_nfos)) and `index_sidecars.rs` (records the
   text subtitles beside indexed videos as `sidecar_subtitles`, from the scan's walk and from
   watcher events), both child modules of `index.rs` (FR-219, FR-220). Both run inside the
   library's lock: a scan re-pins and reconciles subtitles as a phase of its job, after every file
@@ -145,8 +137,9 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   `BEAM_SCAN_SETTLE_SECS` without a write; issue #181); `enrichment/` (queue-driven async worker with retry/backoff and
   candidate matching/scoring, honouring field locks and announcing each outcome; `control.rs` is
   the administrator's control of it -- the list by status, candidates, fix-match as an
-  administrator's pin, locks and refreshes, issue #185); `media_info.rs`, `hash.rs`, `clock.rs`, `admin_log.rs`,
-  `notification.rs` (the latter two back the admin log and SSE progress events).
+  administrator's pin, locks and refreshes, issue #185); `media_info.rs`, `hash.rs`, `admin_log.rs`,
+  `notification.rs` (the latter two back the admin log and SSE progress events). The clock and id
+  seams are `beam-domain`'s (`beam_domain::services::Clock`, `IdGenerator`), not this crate's.
 - `disc.rs` — reads a DVD or Blu-ray folder rip for its main title (FR-222, issue #234): the
   title set whose `VTS_nn_0.IFO` lasts longest, else the largest, and the longest `*.mpls` playlist
   whose clips are all present, else the largest clip, listing only `VIDEO_TS/` or a Blu-ray's
@@ -160,12 +153,13 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   (`disc_fixtures.rs`), with properties that the parsers stay in bounds on pointers near and past
   the end of their bytes.
 - `providers/cameo.rs` — the `cameo`-backed `EnrichmentProvider` implementation hitting TMDB and
-  AniList ([ADR-0006](decisions/ADR-0006-cameo-enrichment.md)). `providers/artwork.rs` and
+  AniList ([ADR-0006](decisions/ADR-0006-cameo-enrichment.md)); `providers/tvdb.rs` is TheTVDB's,
+  and `providers/composite.rs` combines them behind the one `EnrichmentProvider` the worker
+  holds. `providers/artwork.rs` and
   `providers/telemetry.rs` are the `reqwest` adapters for artwork fetching and for delivering the
   library report, each with its outbound request built by a pure, tested function.
-- `repositories/` — the SeaORM-backed implementations of every `beam-domain` repository trait
-  (library, file, movie, show, stream, genre, enrichment, playback-progress, admin-log, and the
-  read-only library-shape aggregate the library report counts from).
+- `repositories/` — the SeaORM-backed implementations of the `beam-domain` repository traits;
+  `repositories/mod.rs` lists them.
 
 **Testing:** FFmpeg is confined to `probe/`; every other module is tested with synthetic
 metadata/filenames, `InMemory*` repositories, and `InMemoryFsWatcher::emit` — no real video files,
@@ -176,7 +170,8 @@ filesystem watches, or database.
 Library crate owning authentication: the OIDC Authorization Code + PKCE flow (BFF pattern — see
 [ADR-0003](decisions/ADR-0003-oidc-bff-auth.md) and [security.md](security.md)), the
 Postgres-backed session store, the single-use pending-auth store for in-flight logins, and the
-admin allowlist. Users are provisioned JIT from the IdP on first login; there is no self-service
+admin check, which reads the verified ID token's configured claim (`admin_claim.rs`) -- there is
+no server-side allowlist. Users are provisioned JIT from the IdP on first login; there is no self-service
 registration.
 
 Feature-gated so consumers pull only what they need: `utils` (stores, models, repository traits),
@@ -202,13 +197,17 @@ This crate is what lets services be tested purely against in-memory fakes.
 
 ### Module layout
 
-- `models/` — plain domain structs (`movie.rs`, `show.rs`, `file.rs`, `library.rs`, `stream.rs`,
-  `genre.rs`, `enrichment.rs`, `watch_state.rs`, `search.rs`, `admin_log.rs`) with
+- `models/` — plain domain structs (`models/mod.rs` lists them) with
   `#[cfg(feature = "entity")] impl From<beam_entity::X::Model>` conversions — the `entity` feature
-  is optional so the crate compiles and tests without `sea-orm`.
-- `repositories/` — one trait per aggregate (movie, show, file, library, stream, sidecar subtitle,
-  genre, enrichment, watch-state, admin-log, library-shape), each with an `InMemory*` fake and, behind
-  `test-utils`, a `mockall` mock for strict contract tests.
+  is optional so the crate compiles and tests without `beam-entity`. `sea-orm` itself is a
+  non-optional dependency: the repository traits return its `DbErr`, and a few model conversions
+  fail with it.
+- `repositories/` — one trait per aggregate (`repositories/mod.rs` lists them), each with an
+  `InMemory*` fake and a shared behavioural contract (`contract/`) the fake and the SQL
+  implementation both bind; some also carry, behind `test-utils`, a `mockall` mock for strict
+  contract tests.
+- `services/` — the injected seams every crate shares: `Clock` (`RealClock`, `TestClock`) and
+  `IdGenerator` (`UuidGenerator`, `SequentialIdGenerator`).
 - `providers/` — `EnrichmentProvider`: search/get movie and show metadata by external ID, resolve
   image URLs. Ships `InMemoryEnrichmentProvider` (test-utils) and `NoopEnrichmentProvider` (a
   production-safe "not found" default). Concrete provider SDKs live in `beam-index`, never here.
@@ -243,13 +242,16 @@ Conventions:
   order in `Migrator::migrations()`. Additive and ordered — never edit a landed migration. Every
   `up()` has a reversing `down()`, including custom Postgres ENUM types. Identifiers are
   `#[derive(DeriveIden)]` enums local to each migration file. `main.rs` is the standard
-  `sea-orm-migration` CLI (`migrate up`/`down`/`status`); in normal operation `beam-server`
+  `sea-orm-migration` CLI (`beam-migration up`/`down`/`status`, over `AllOrNothing<Migrator>`); in normal operation `beam-server`
   auto-applies migrations at startup. Both apply a pending batch through
   `beam_migration::up_all_or_nothing`, which runs it in one transaction so a failing migration
   commits none of the batch.
 - Entities: one file per table, a `Model` with `DeriveEntityModel`, a `Relation` enum, and an
   `ActiveModelBehavior` impl; `src/lib.rs` re-exports each `Entity` under a short name. UUID
-  primary keys are application-generated (`Uuid::new_v4()` in repository `create()`), and Postgres
+  primary keys are application-generated (a migration's own data backfill aside): most repositories call
+  `Uuid::new_v4()` as they insert, and the paths whose ids a test asserts take an injected
+  `beam_domain::services::IdGenerator` instead (the enrichment repository's rows, the indexer's
+  scan jobs, the notification service's events). Postgres
   ENUM columns map to `DeriveActiveEnum` Rust enums. `beam-domain` converts from `beam-entity`
   models, never the reverse — `beam-entity` has no dependency on `beam-domain`.
 
@@ -298,7 +300,7 @@ Kotlin and Swift over UniFFI 0.32 —
 dependency and would drag a Postgres driver into an Android `.so`, and `beam-index` links FFmpeg,
 which does not cross-compile to Android.
 
-- **Generated REST client** (`api/openapi.json` → `$OUT_DIR` via spargen 0.4.0 in `build.rs`):
+- **Generated REST client** (`api/openapi.json` → `$OUT_DIR` via the `spargen` build dependency in `build.rs`, 0.6 at the time of writing):
   every operation in the document, never hand-written. spargen reads OpenAPI 3.2 natively, so this
   side of the contract needed no work when the server moved to Kynos. The document is exported from
   `beam-server`'s own declarations by `mise run codegen:openapi` (which writes both copies) or
@@ -379,7 +381,7 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
   invalid flow ends it. See NFR-605 and
   [ADR-0017](decisions/ADR-0017-device-authorization-grant.md).
 
-**Testing:** 129 JVM tests plus Roborazzi screenshot references, run under Robolectric. No emulator
+**Testing:** JVM tests plus Roborazzi screenshot references, run under Robolectric. No emulator
 runs in CI.
 
 ## Apple client (`beam-apple`)
@@ -412,9 +414,12 @@ and `BeamAppShell`.
   checked against the server's host, so a cookie set by an identity provider in the redirect chain
   is never mistaken for the server's.
 
-**Testing:** 54 hermetic tests under swift-testing, run on macOS and the iOS simulator, plus
+**Testing:** hermetic tests under swift-testing, run on macOS and the iOS simulator, plus
 light-mode snapshot references on one pinned simulator. tvOS is not shipped: `aarch64-apple-tvos` is
-a Tier 3 Rust target, and tvOS has no web view to lift a cookie from.
+a Tier 3 Rust target. Sign-in is no longer what blocks it -- tvOS has no web view to lift a cookie
+from, but the server's device authorization grant
+([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) is what a tvOS client would sign in
+with.
 
 ## Docs site (`beam-docs`)
 

@@ -49,6 +49,12 @@ strength. Each requirement is independently testable. See `product.md` for narra
   server, and only a hash of the handle MUST be stored. When the IdP's discovery document names no
   `device_authorization_endpoint`, `POST /v1/auth/device` MUST answer `501` so a client can fall
   back to the browser flow. See [ADR-0017](../architecture/decisions/ADR-0017-device-authorization-grant.md).
+- **FR-112**: The server MUST let a signed-in user manage their own sessions: `GET /v1/sessions`
+  lists every active session of theirs (an opaque row id, a device hash, the IP, when it was signed
+  in and when it was last used, to the hour), never the session credential; `DELETE
+  /v1/sessions/{id}` revokes one of them, answering `404` alike for a session that does not exist
+  and for one of another user's; and `POST /v1/logout-all` deletes every session of theirs and
+  clears the session cookie.
 
 ## FR-2xx — Library & Indexing
 
@@ -489,6 +495,25 @@ strength. Each requirement is independently testable. See `product.md` for narra
   the client to render a result list and navigate directly to the corresponding detail page.
 - **FR-407**: The client-facing API MUST expose only domain identifiers (e.g., title id, file id) in
   browse/search/detail responses, and MUST NOT expose raw filesystem paths (see NFR-601).
+- **FR-408**: The server MUST expose the people credited on the library's titles -- the cast and key
+  crew enrichment recorded for each matched title: `GET /v1/people` searches them by name, ordered
+  by name ignoring case, a page at a time, under the search rate-limit class; `GET /v1/people/{id}`
+  answers one person with their filmography, cast and crew credits each newest first by the title's
+  year. A person credited only on titles the caller's access policy (FR-610) hides MUST NOT be
+  listed, and MUST answer `404` as an unknown id does.
+- **FR-409**: The server MUST expose the provider collections the library's movies are in (a TMDB
+  franchise grouping): `GET /v1/collections` lists, by name ignoring case, every collection holding
+  at least one movie the caller may see, with a count of those movies; `GET /v1/collections/{id}`
+  answers one collection with those movies in release order, each with the caller's state; and a
+  movie's detail MUST name the collection it is in. A collection whose every movie the caller's
+  access policy hides MUST be left out of the listing and answer `404` as an unknown id does.
+- **FR-410**: The server MUST keep a watchlist and a favourites list per user, each holding movies
+  and shows: `PUT /v1/watchlist/{id}` and `PUT /v1/favourites/{id}` add a title, an already-listed
+  one keeping its place; `DELETE` on the same paths removes it, an unlisted one changing nothing;
+  and `GET /v1/watchlist` and `GET /v1/favourites` list each most recently added first, a page at a
+  time. A season or an episode MUST be refused, and a title the caller's access policy hides MUST
+  answer `404` as an unknown id does. A listed title the policy hides MUST be left out of every
+  page and of the total, and kept on the list, so it appears again once the policy admits it.
 
 ## FR-5xx — Playback, Streaming & Download
 
@@ -590,6 +615,35 @@ strength. Each requirement is independently testable. See `product.md` for narra
   and play count for a movie and each episode, and how many episodes are played for each season and
   show. It MUST expose an episode's detail (with its season, its show and the episodes either side
   of it) and a season's detail by id.
+- **FR-515**: The server MUST expose the current user's watch history at `GET /v1/history`: every
+  movie and episode they have played or marked watched, most recently played first, a page at a
+  time, each row with its position, played state, play count, when it was last played, what a row
+  displays, and the file to play (the one last played while present, else the primary, FR-513).
+  The total MUST count every title in the history; a title whose files are all gone, or that the
+  caller may no longer see (FR-610), is counted but not listed.
+- **FR-516**: The server MUST keep each user's audio and subtitle language preferences -- audio
+  languages and subtitle languages, each most preferred first and at most 16, and a subtitle mode
+  (`off`, `forced_only`, `on`) -- at `GET`/`PUT /v1/me/language-preferences`, a `PUT` replacing
+  them whole and answering each language as its ISO 639-2/B code; a user who never set any has
+  none and `forced_only`. Every source `GET /v1/media/{id}/sources` lists MUST name the audio and
+  subtitle track to start on for the caller from those preferences: the first preferred audio
+  language the source carries, else the file's default track, else its first; for subtitles, none
+  under `off`, the forced track in the chosen audio language under `forced_only`, and under `on` a
+  full track in the first preferred subtitle language the source carries (with none listed, the
+  file's default full track), else what `forced_only` picks. A change MUST take effect on the
+  caller's next sources request, on every device.
+- **FR-517**: The server MUST make scrub-preview (trickplay) sheets for indexed files in the
+  background, into `BEAM_DATA_DIR/trickplay` and never beside the library's files (FR-202, FR-203):
+  JPEG grids of tiles, tile `n` the keyframe at or before `n` times the interval. A source part
+  MUST describe its sheets' layout and URLs once they are made, and the server MUST serve each sheet
+  at `GET`/`HEAD /v1/files/{file_id}/trickplay/{sheet}` to a signed-in user, Range-capable and with
+  validators as a stream is; a file the caller's access policy hides MUST answer as one that does
+  not exist.
+- **FR-518**: Each source part MUST carry its file's chapters, in order, and its skippable spans
+  (recap, intro, credits, preview), at most one of each kind: the one an administrator set, else
+  the one Beam detected from the audio a season's episodes share, else the one read from the
+  file's chapter titled for it. Detection MUST decode only the opening and ending of the file's
+  main audio track, in the background, writing nothing beside the library's files.
 
 ## FR-6xx — Administration
 
@@ -618,6 +672,20 @@ strength. Each requirement is independently testable. See `product.md` for narra
   counts (FR-511) summed over a caller-chosen range of UTC days (default the last 30, at most 366),
   whether or not collection is currently enabled, and MUST prune counts older than the configured
   retention (`BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS`) daily.
+- **FR-610**: The server MUST let an administrator set, per user, which libraries the user sees
+  (every library, those created later included, or a listed set) and the highest content-rating
+  band (`all_ages` through `adult`), at `GET`/`PUT /v1/admin/users/{id}/access`; a `PUT` replaces
+  the policy whole, answers what is stored, and refuses (422) a library that does not exist. A user
+  nobody restricted sees every library with no maximum. Under a maximum, a title whose
+  certification falls in no band, or that has none, MUST be hidden. A title the user may not see
+  MUST answer every route as one that does not exist and MUST never be listed. The policy holds
+  for an administrator as for any user, except on the `/v1/admin` operations, and MUST take effect
+  on the user's next request.
+- **FR-611**: The server MUST let an administrator manage a file's skip markers (FR-518) at
+  `/v1/admin/files/{file_id}/markers`: list them with where each comes from (chapter, detected,
+  administrator); set one kind, which replaces a detected marker of that kind, overrides a
+  chapter's and is never replaced by detection, refusing (422) a span whose end is not after its
+  start or lies past the file's end; and clear one kind, so the file's chapters decide it again.
 
 ## FR-7xx — Client Behavior (Resume, Search, Player)
 

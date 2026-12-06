@@ -282,9 +282,10 @@ pub struct ServerConfig {
     #[config(env = "BEAM_SESSION_MAX_DAYS", default = 60)]
     pub session_max_days: u64,
 
-    /// Whether the in-process rate limiter is installed on the auth and search
-    /// endpoints (see `routes::rate_limit`, NFR-107). When false, no limiter
-    /// hoops are mounted at all.
+    /// Whether the in-process rate limiter enforces its budgets on the auth
+    /// and search endpoints (see `routes::rate_limit`, NFR-107). When false,
+    /// the limiter stays mounted -- so the documented `429` does not depend on
+    /// configuration -- and admits every request.
     #[config(env = "BEAM_RATE_LIMIT_ENABLED", default = true)]
     pub rate_limit_enabled: bool,
 
@@ -295,9 +296,10 @@ pub struct ServerConfig {
     #[config(env = "BEAM_RATE_LIMIT_AUTH_PER_MINUTE", default = 10)]
     pub rate_limit_auth_per_minute: u32,
 
-    /// Sustained request rate — and burst capacity — for the media
-    /// browse/search endpoint (`GET /v1/media`), per client key, in requests
-    /// per minute. Must be at least 1.
+    /// Sustained request rate — and burst capacity — for the search class:
+    /// the media browse/search endpoint (`GET /v1/media`) and people search
+    /// (`GET /v1/people`), per client key, in requests per minute. Must be at
+    /// least 1.
     #[config(env = "BEAM_RATE_LIMIT_SEARCH_PER_MINUTE", default = 60)]
     pub rate_limit_search_per_minute: u32,
 

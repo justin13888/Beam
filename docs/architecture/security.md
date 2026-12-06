@@ -28,7 +28,7 @@ against the IdP itself, and holds the same opaque credential (see
    system trust store, and requests are bounded (10 s to connect, 30 s in total) so an IdP that
    stops answering cannot stall startup discovery or a login.
 4. **JIT provisioning.** A `users` row is looked up (or created) by `(oidc_issuer, oidc_subject)` —
-   there is no separate registration step. `is_admin` is recomputed here from the allowlist (below).
+   there is no separate registration step. `is_admin` is recomputed here from the verified ID token's admin claim (below).
 5. **Session creation.** An opaque, high-entropy token is generated; only its SHA-256 hash is stored
    in `sessions`; the cookie is set `HttpOnly`, `SameSite=Lax`, `Secure` per the resolution rules
    below. The IdP tokens are discarded — `beam-server` never talks to the IdP again mid-session.
@@ -211,9 +211,9 @@ carry each file's path relative to its library root, for display only — never 
 and never something a request resolves. The absolute path the delivery routes open stays in a
 server-internal type (`LocatedFile`) that cannot be serialized into a response.
 
-The indexer also *parses* files it did not write: the Kodi `.nfo` files beside the media (FR-219).
-Anyone who can drop a file into a library can hand Beam one, so an NFO is treated as hostile
-input. It is opened read-only, only when it is a regular file (a symbolic link is never followed:
+The indexer also *parses* files it did not write: the Kodi `.nfo` files beside the media. What an
+NFO decides is FR-219's; this section is the hostile-input handling. Anyone who can drop a file
+into a library can hand Beam one, so an NFO is treated as hostile input. It is opened read-only, only when it is a regular file (a symbolic link is never followed:
 it is refused at the stat, which follows no link beneath the library root, and the open itself
 follows none either, so a link swapped in between the two -- for the NFO or for a folder above it
 -- fails to open; it also
@@ -224,9 +224,9 @@ document type declaration is refused before parsing, so no entity is ever expand
 laughs); and the XML parser (`roxmltree`, which resolves no external resources) is capped at
 10 000 nodes. A rejected NFO is logged and ignored: the file is classified by its path. Subtitle
 files are only stat-ed and their names read; their contents are never opened by the indexer.
-The walk never follows a link, and every read of a library file resolves it beneath the root with
-no link followed at any component (issue #238): NFO reads, all file delivery, the indexer's hash
-and probe of a video, and every stat Beam records or compares with a row. A file that is only
+The rules for symbolic links -- which reads and stats must resolve beneath the root with no link
+followed, and what a path that meets one becomes -- are FR-212's (issue #238); what follows is how
+they are enforced. A file that is only
 stat'ed -- each entry the walk lists (a video's size, modification time and identity, a subtitle's
 size and modification time, an NFO's change stamp), each walked video a scan compares with its row,
 a subtitle on a watcher event -- is not opened: `beam_index::library_file::StatCursor` opens each
@@ -275,11 +275,9 @@ longer than an honest file of the same size.
 - Startup logs redact secrets: `ServerConfig` has a hand-written `Debug` impl that redacts
   credential fields, and destructures all fields so adding a config field without classifying it is
   a compile error.
-- Request handlers return `500` instead of panicking when expected injected state is missing —
-  a wiring bug degrades one request, not the process.
 - Rate limiting: in-process token buckets (see `beam-server/src/routes/rate_limit.rs`) guard the auth
   endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`), device-login polls
-  (`/v1/auth/device/token`, their own class) and the browse/search endpoint (`GET /v1/media`),
+  (`/v1/auth/device/token`, their own class) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
   keyed per client IP, returning `429` with a `Retry-After` header when exceeded. Streaming/download
   paths are excluded on purpose. Enforced since [#69](https://github.com/justin13888/beam/issues/69);
   tunable via `BEAM_RATE_LIMIT_*` (see [configuration](../operations/configuration.md)).

@@ -5,9 +5,8 @@
 `AGENTS.md` (checked into the repo root, symlinked as `CLAUDE.md`) states the project's testing
 mandate directly:
 
-> Unit tests must verify essential services end-to-end without spinning up external dependencies
-> (e.g., Postgres, Docker Compose)... All tests must pass immediately using `cargo test --workspace`.
-> They must NEVER require the services in `compose.dependencies.yaml` to be running.
+> The whole strategy rests on one invariant: **`cargo test --workspace` passes with zero
+> infrastructure** -- no Postgres, no Docker Compose, no network (NFR-201).
 
 This is restated as a normative requirement in `docs/requirements/non-functional.md` (NFR-201): the
 full Rust workspace suite passes with zero external infrastructure running — no Postgres, Docker
@@ -327,11 +326,7 @@ loop, serially, against the composed Postgres, Dex and beam-server stack:
 4. **Direct play** -- the player fetches the original file from the stream endpoint and the
    `<video>` element's clock advances, which only a decoded stream does.
 
-Steps 3 and 4 are written but held as `test.fixme` until
-[#297](https://github.com/justin13888/beam/issues/297). They were written while the SPA still read
-the pre-#190 response shapes; [#146](https://github.com/justin13888/beam/issues/146) brought
-Explore and the media page onto the `/v1` connections, and turning the two steps on is #297's.
-Steps 1 and 2 run today.
+All four steps run (`beam-web/e2e/core-loop.e2e.ts`).
 
 The fixture is generated per run, not committed: ten seconds of H.264/AAC in an MP4, written into
 the library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
@@ -438,35 +433,30 @@ Two gaps are deliberate:
 ## Contract testing
 
 Clients are generated from the server's OpenAPI document, so the generator's output is what checks
-that call sites match the spec. Three gaps used to remain around that; the migration to Kynos closed
-the first one by construction rather than by test:
+that call sites match the spec. Around that, each way the contract could drift has its own guard:
 
-- **The router and the spec can no longer disagree.** Under Salvo they were two passes — a route
-  table and a document merged from annotations — so a route could be registered and never
-  documented, or the reverse, and `routes/contract_tests.rs` existed to catch it by parsing the
-  router's own `Debug` tree. Kynos derives dispatch and description from one walk of
-  `create_router`, and `Router::build` refuses a router it cannot describe, so the process fails at
-  startup rather than serving an undescribed operation. A test asserting the two agree could no
-  longer fail, which is the correct end state for it: the readiness contract asked for the guarantee
-  (`docs/architecture/kynos-migration-readiness.md`), not for the test.
+- **The router and the spec cannot disagree.** Kynos derives dispatch and description from one
+  walk of `create_router`, and `Router::build` refuses a router it cannot describe, so the process
+  fails at startup rather than serving an undescribed operation. `routes/contract_tests.rs` asserts
+  what that construction does not: that the router describes itself with no violations, and that
+  the set of operations it describes equals the set in the committed `beam-web/openapi.json`, so a
+  route added or removed without regenerating the clients fails a test rather than silently
+  changing the contract ([ADR-0010](architecture/decisions/ADR-0010-openapi-3-2-kynos.md)).
 
-  The metrics-label contract went the same way. `classify_route` was a hand-maintained mirror of the
-  `/v1` route table, needed only because Salvo did not expose the matched pattern to middleware.
-  Kynos hands the matched `paths` key to the observer, so the label is bounded by the number of
-  declared operations and there is no second copy of the route table left to drift.
+  The metrics label is the matched operation's `paths` key, which Kynos hands to the observer, so
+  it is bounded by the number of declared operations and there is no second copy of the route table
+  to drift.
 - **Test doubles can drift from the spec.** Mocked responses written as bare object literals are
   checked by nothing. The web suite's MSW handlers and factories are typed against
   `components["schemas"]` from the generated client, so a response shape that no longer matches the
   spec fails type-checking. This caught a stale field the first time it was applied. A status code
   is not a type, so `tsc` cannot check it: the default handlers' statuses are read off the
   document instead.
-- **The spec itself can change without anyone noticing.** `beam-web/openapi.json` was gitignored
-  and regenerated on every CI run, so a breaking wire change left no trace in review. Both committed
-  copies — `beam-web/openapi.json` and `beam-client-core/api/openapi.json` — are diffed by
+- **The spec itself could change without anyone noticing.** Both committed copies —
+  `beam-web/openapi.json` and `beam-client-core/api/openapi.json` — are diffed by
   `mise run codegen:openapi:check` (part of `mise run ci`), which fails when either differs from
-  what the router emits. Drift is a reviewable diff. The two copies had previously been identical by
-  habit rather than by construction, and only the `beam-web` one was checked, so
-  `beam-client-core` could have kept generating a client for a server that no longer existed.
+  what the router emits, so a wire change is a reviewable diff and `beam-client-core` cannot keep
+  generating a client for a server that no longer exists.
 - **A consistent spec is not the same as an unchanged one.** `codegen:openapi:check` proves the
   committed document is the one the router emits, not that the document is coherent.
   `routes/conventions_tests.rs` walks it for the `/v1` wire conventions (`docs/architecture/api.md`)
@@ -529,7 +519,7 @@ behaves the way our fakes assume."
 | Suite | Tool | Threshold | Enforced by |
 |---|---|---|---|
 | Rust workspace | `cargo-llvm-cov` | lines 81%, regions 81%, functions 73% | the `rust:coverage` task in `mise.toml`, run by the `rust-test` job in `.github/workflows/ci.yml` |
-| Web (`beam-web`) | `@vitest/coverage-v8` | lines 79%, functions 72%, branches 70%, statements 76% | `coverage.thresholds` in `beam-web/vitest.config.ts` — **not currently enforced**, see "Web test stack" |
+| Web (`beam-web`) | `@vitest/coverage-v8` | lines 79%, functions 72%, branches 70%, statements 76% | `coverage.thresholds` in `beam-web/vitest.config.ts`, through the `ts:coverage` task the `ts-test` job runs (see "Web test stack") |
 | Android (`beam-android`) | JUnit + Robolectric | no percentage gate; the suite must pass | the `android:test` task in `mise.toml`, run by the `android-test` job |
 | Android screenshots | Roborazzi | every reference must match | the `android:screenshot` task, run by the `android-screenshot` job |
 | Apple (`beam-apple`) | swift-testing | no percentage gate; the suite must pass on macOS and the iOS simulator | the `apple:test` task in `mise.toml`, run by the `apple-test` job |

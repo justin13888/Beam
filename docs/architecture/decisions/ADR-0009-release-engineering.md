@@ -52,7 +52,7 @@ that title as the commit release-please parses. `convco` does not generate the c
 release-please does, from the same commits.
 
 **Beam has one product version.** `[workspace.package].version` in the root `Cargo.toml` is
-inherited by all six crates; the three `package.json` versions, `version.txt`, and the Helm chart's
+inherited by every workspace crate (six when this was written, eight now); the three `package.json` versions, `version.txt`, and the Helm chart's
 `version` and `appVersion` (`charts/beam/Chart.yaml`) move in lockstep.
 One tag, `vX.Y.Z`; one GitHub Release; one `CHANGELOG.md`. This is honest about what Beam is: a
 server binary and a web image built from the same commit. No crate is published to crates.io, so
@@ -87,7 +87,7 @@ image previously compiled FFmpeg and the entire Rust workspace across four stage
 building. The cost is that a bare `podman compose build web` requires that task first; the image
 fails with an explicit message when the spec is absent.
 
-Bumping `[workspace.package].version` invalidates the six `beam-*` entries in `Cargo.lock`, and
+Bumping `[workspace.package].version` invalidates every `beam-*` entry in `Cargo.lock`, and
 release-please's `simple` strategy has no Cargo updater. `release.yml` therefore refreshes the
 lockfile on the release branch, and the `rust-lockfile` CI job is the tripwire if that ever
 regresses. The alternative — release-please's `cargo-workspace` plugin — updates `Cargo.lock` for

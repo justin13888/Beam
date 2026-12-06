@@ -4,8 +4,8 @@ Beam exposes exactly one client-facing API: a domain-specific REST API, versione
 described by one **OpenAPI 3.2** document, with real-time admin events over SSE. There is no
 GraphQL endpoint — see [ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md) for why REST-only.
 
-The HTTP runtime is Kynos ([ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md); the gate-by-gate
-migration record is in [kynos-migration-readiness.md](kynos-migration-readiness.md)). The property
+The HTTP runtime is Kynos ([ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md), whose Outcomes
+record the status of each migration gate). The property
 that matters here is that **routing and description come from one declaration**:
 `routes::create_router` is walked once to build the dispatch table and once to emit the document,
 and the process refuses to start on a router it cannot describe. There is no second pass to keep in
@@ -18,8 +18,9 @@ with tooling that has not caught up — see "OpenAPI docs and codegen" for what 
 
 ## Surface
 
-All routes live under `/v1` and (except `/v1/health` and the OIDC login/callback pair) require the
-`beam_session` cookie (see `security.md`). Admin routes additionally require the resolved admin
+All routes live under `/v1` and (except `/v1/health`, the OIDC login/callback pair and the device
+login pair `/v1/auth/device` and `/v1/auth/device/token`) require the `beam_session` cookie (see
+`security.md`); the four stream and download operations accept a signed media grant in its place. Admin routes additionally require the resolved admin
 role.
 
 Every route that reads or delivers a title applies the caller's access policy (issue #263; see
@@ -51,7 +52,7 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/people/{id}` | GET | One person (`PersonDetail`) and their filmography: `cast` and `crew` credits in the library, newest title first; `404` `person-not-found` for an unknown id or a person no title credits any more |
 | `/v1/media/{id}/sources` | GET | Playable/downloadable source files for a movie or an episode, primary first, each with its video, audio and subtitle tracks |
 | `/v1/genres` | GET | Every genre a title the caller may see carries, for filter chips: a `GenreConnection`, never paged |
-| `/v1/artwork/{kind}/{id}/{variant}` | GET, HEAD | Poster, backdrop or thumbnail art, people's portraits and collections' art, fetched from the provider once and served from Beam's cache. `kind` is `movie`/`show`/`season`/`episode`/`person`/`collection`; `variant` is `poster`/`backdrop`/`thumbnail`/`profile` (a person has only `profile`, a collection `poster` and `backdrop`) |
+| `/v1/artwork/{kind}/{id}/{variant}` | GET, HEAD | Poster, backdrop or thumbnail art, people's portraits and collections' art, fetched from the provider once and served from Beam's cache. `kind` is `movie`/`show`/`season`/`episode`/`person`/`collection`; `variant` is `poster`/`backdrop`/`thumbnail`/`profile` (a person has only `profile`, a collection `poster` and `backdrop`); an optional `size` (`w185`-`w1280`) asks for a narrower rendition |
 | `/v1/libraries`, `/v1/libraries/{id}`, `/v1/libraries/{id}/files` | GET | Library listing (a `LibraryConnection`, never paged) and contents: a `LibraryFileConnection` paged by `first` (1-500, default 100) and `after`, by stored path then id. File paths are relative to the library root, in the listing and inside its cursor (NFR-108); another library's cursor is `400 #invalid-cursor` |
 | `/v1/libraries/changes` | GET | The library change feed (issue #454; see [Library change feed](#library-change-feed)): `LibraryChanges` -- the `library_ids` the caller may see whose contents the filesystem watcher changed since the `since` cursor, the `cursor` to pass next, and `reset: true` (no ids) when `since` is absent, malformed or from before a restart |
 | `/v1/files/{fileId}/stream` | GET, HEAD | Direct-play byte-range streaming (see `streaming.md`) |
@@ -172,6 +173,13 @@ current validator gets a `304`. A title with no artwork, an id that does not exi
 that does not apply to that kind of title (a season has no backdrop, an episode no poster) are all
 `404`; every client renders a placeholder for that.
 
+An optional `size` query parameter (`w185`, `w342`, `w500`, `w780` or `w1280`, the `ArtworkSize`
+ladder, issue #266) asks for the image scaled to that width with its aspect ratio kept. Each
+rendition is resized once and cached beside the original as its own entry, with its own strong
+`ETag`, so it is revalidated and evicted independently. An image already no wider than the rung,
+or a GIF or AVIF, is served at its original size: Beam never upscales. A ladder rather than any
+width keeps one client from filling the cache with renditions of one poster.
+
 ## Conventions
 
 - **Versioning:** all routes are prefixed `/v1`, and `/v1` is frozen: a breaking change gets a
@@ -270,23 +278,19 @@ that does not apply to that kind of title (a season has no backdrop, an episode 
     and `has_next_page` alone says more existed.
 - **Errors:** every failure is an **RFC 9457 problem document** — one body shape for every status,
   on every route, including Kynos's own extractor rejections. There is no second envelope and no
-  hook to render one, which closed half of [#123](https://github.com/justin13888/beam/issues/123):
-  the Salvo implementation had four error enums rendering three shapes chosen by endpoint rather
-  than by status, plus a framework catcher whose shape was none of them.
+  hook to render one ([#123](https://github.com/justin13888/beam/issues/123)).
 
   `type` is a **stable, machine-readable URI** and it names the *condition*, not the status.
   `media-not-found`, `library-not-found`, `user-not-found`, `file-not-found` and
-  `source-file-missing` are five codes that were one `not-found`; that last one — the catalogue has
-  the file, the disk does not — is the one an operator can act on, and a client that cannot tell it
-  from the others sends a viewer looking for something they cannot fix. Codes that merely restate
-  the status were the remaining half of #123: they gave a client nothing beyond status plus
-  endpoint, which is the complaint the issue opened with.
+  `source-file-missing` are five distinct codes, not one `not-found`; that last one — the catalogue
+  has the file, the disk does not — is the one an operator can act on, and a client that cannot
+  tell it from the others sends a viewer looking for something they cannot fix. No code merely
+  restates its status: that would give a client nothing beyond status plus endpoint.
 
   Every code hangs under `ERROR_BASE` in `routes/api_error.rs`, which is **anchor-shaped** —
   `https://beam.justinchung.net/reference/errors/#` — so each `type` dereferences to the section of
   `beam-docs`' [`reference/errors`](https://beam.justinchung.net/reference/errors/) describing it.
-  It was previously a path prefix, and no such path has ever been served, so every identifier Beam
-  published resolved to a 404. Branch on `type`, or on status; `detail` stays human-facing and
+  Branch on `type`, or on status; `detail` stays human-facing and
   non-contractual. On a `500 #internal`, a `502 #enrichment-provider-error`, a
   `502 #artwork-upstream-failed` and a `503 #oidc-unavailable` it is one fixed sentence per code,
   never the cause (NFR-108): the fault-carrying variants hold a `ServerFault` as their `#[source]`
@@ -369,7 +373,7 @@ The OpenAPI 3.2 document is served at `/api-doc/openapi.json`, with a Scalar int
    `beam-client-core/api/openapi.json`. Both copies are committed, and
    `mise run codegen:openapi:check` (part of `mise run ci`) fails when either differs from what the
    router emits, so a wire change is a reviewable diff rather than a silent regeneration.
-2. `spargen` (0.4.0, 3.2-native) generates the Rust client `beam-client-core` exposes to the native
+2. `spargen` (0.6, 3.2-native; the version is `beam-client-core/Cargo.toml`'s build dependency) generates the Rust client `beam-client-core` exposes to the native
    clients over UniFFI — see [ADR-0012](decisions/ADR-0012-native-client-rust-core.md).
 3. `openapi-typescript` converts the document to `beam-web/src/api.gen.ts`, and `openapi-fetch`
    provides the thin typed client `beam-web` consumes.
@@ -437,7 +441,7 @@ Real-time admin events (scan progress, enrichment outcomes, system events) are d
 (`EventSource` is a normal same-origin HTTP request). Each event carries a small JSON payload, and
 the operation **describes it**: the `text/event-stream` response declares an OpenAPI 3.2
 `itemSchema` for the SSE envelope and `contentMediaType`/`contentSchema` for the JSON in each
-event's `data`. Under Salvo this operation's `200` had no content type and no schema at all.
+event's `data`.
 Authentication resolves before the stream is committed — `AdminAuth` is an extractor, so a `401` or
 `403` is a normal response rather than an error arriving after a `200` is already on the wire.
 Standard `EventSource` reconnection semantics apply; the server does not replay missed events — a
