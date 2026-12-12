@@ -34,9 +34,12 @@ deps() {
 
 # The compose file's defaults, which `--env-file /dev/null` leaves in force.
 user=beam
+# The role the restore runs as: it owns the fresh database and nothing more.
+restorer=beam_restorer
 # Over the container's Unix socket, where the image trusts local connections.
+# As $2 when given, else as compose's superuser.
 socket_url() {
-    printf 'postgresql://%s@/%s?host=/var/run/postgresql' "$user" "$1"
+    printf 'postgresql://%s@/%s?host=/var/run/postgresql' "${2:-$user}" "$1"
 }
 
 # The script the chart's backup CronJob runs, rendered from the chart.
@@ -61,20 +64,33 @@ dump() {
     # /backups stands in for the CronJob's claim: owned by the image's
     # postgres user, as the pod's fsGroup makes the claim. Two dumps older
     # than any this run writes are already there; with BEAM_BACKUP_KEEP=2 the
-    # run must delete the older and keep the other beside its own.
+    # run must delete the older and keep the other beside its own. Two
+    # partials are there too: one written just now, as an overlapping run's
+    # in-flight dump is, which the run must leave alone, and one idle for
+    # longer than the deadline, a killed run's, which it must remove.
     deps exec -T postgres sh -c 'rm -rf /backups && mkdir /backups && chown postgres:postgres /backups'
     deps exec -T -u postgres postgres \
-        touch /backups/beam-20000101T000000Z.dump /backups/beam-20000102T000000Z.dump
+        touch /backups/beam-20000101T000000Z.dump /backups/beam-20000102T000000Z.dump \
+        /backups/beam-20000103T000000Z.dump.partial
+    deps exec -T -u postgres postgres \
+        touch -d '2000-01-01 00:00:00' /backups/beam-20000101T000000Z.dump.partial
     deps exec -T -u postgres -e "DATABASE_URL=$(socket_url "$db")" -e BEAM_BACKUP_KEEP=2 \
-        postgres sh -c "$script"
+        -e BEAM_BACKUP_DEADLINE_SECONDS=3600 postgres sh -c "$script"
     kept=$(deps exec -T postgres sh -c 'ls -1 /backups')
-    echo "dumps kept: $(printf '%s' "$kept" | tr '\n' ' ')"
-    count=$(printf '%s\n' "$kept" | grep -c .)
-    if [ "$count" -ne 2 ] ||
+    echo "files kept: $(printf '%s' "$kept" | tr '\n' ' ')"
+    dumps=$(printf '%s\n' "$kept" | grep -c '\.dump$' || true)
+    if [ "$dumps" -ne 2 ] ||
         ! printf '%s\n' "$kept" | grep -qx 'beam-20000102T000000Z.dump' ||
-        printf '%s\n' "$kept" | grep -qx 'beam-20000101T000000Z.dump' ||
-        printf '%s\n' "$kept" | grep -q 'partial'; then
+        printf '%s\n' "$kept" | grep -qx 'beam-20000101T000000Z.dump'; then
         echo "FAIL  the backup script's retention did not keep exactly the newest 2 dumps" >&2
+        exit 1
+    fi
+    if ! printf '%s\n' "$kept" | grep -qx 'beam-20000103T000000Z.dump.partial'; then
+        echo "FAIL  the backup script removed another run's in-flight partial" >&2
+        exit 1
+    fi
+    if [ "$(printf '%s\n' "$kept" | grep -c 'partial' || true)" -ne 1 ]; then
+        echo "FAIL  the backup script left a dead run's partial, or its own, behind" >&2
         exit 1
     fi
 }
@@ -82,11 +98,29 @@ dump() {
 restore() {
     db=$1
     newest=$(deps exec -T postgres sh -c 'ls -1 /backups/beam-*.dump | sort -r | head -n 1')
-    echo "restoring $newest into $db"
+    # Compose's `beam` is a superuser (POSTGRES_USER makes it one), which would
+    # restore anything. The runbook promises less is enough: a role that only
+    # owns the fresh database. So the restore runs as one that is no more.
+    deps exec -T postgres psql --no-psqlrc --quiet -v ON_ERROR_STOP=1 \
+        --dbname="$(socket_url postgres)" \
+        -c "DO \$\$ BEGIN
+              IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$restorer') THEN
+                CREATE ROLE $restorer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+              END IF;
+            END \$\$" \
+        -c "ALTER DATABASE \"$db\" OWNER TO $restorer"
+    superuser=$(deps exec -T postgres psql --no-psqlrc --tuples-only --no-align \
+        --dbname="$(socket_url "$db" "$restorer")" \
+        -c "SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+    if [ "$superuser" != f ]; then
+        echo "FAIL  the restoring role $restorer is a superuser ($superuser)" >&2
+        exit 1
+    fi
+    echo "restoring $newest into $db as $restorer, its owner and no superuser"
     # The runbook's command (docs/operations/backup-restore.md).
     deps exec -T -u postgres postgres \
         pg_restore --no-owner --no-privileges --exit-on-error --single-transaction \
-        --dbname="$(socket_url "$db")" "$newest"
+        --dbname="$(socket_url "$db" "$restorer")" "$newest"
 }
 
 drill() {
