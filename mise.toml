@@ -2327,9 +2327,11 @@ description = "Assert the rendered Helm chart keeps one Recreate replica, read-o
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
 #
-#   1. The server Deployment has exactly one replica and the Recreate
-#      strategy. The indexer and enrichment worker are not leader-elected, and
-#      rate limits and the admin event stream are in memory (ADR-0018).
+#   1. The server Deployment has the scenario's replicaCount (default 1),
+#      never more than one, and the Recreate strategy; the chart refuses
+#      replicaCount: 2 with a message naming ADR-0018. The indexer, enrichment
+#      worker and watcher are not leader-elected, and rate limits, the admin
+#      event stream and the media-grant key are in memory (ADR-0018).
 #   2. Every mount under /videos is readOnly, every library the scenario lists
 #      is mounted there, and the volume source behind one is readOnly too
 #      unless it is a hostPath or image source, which have no readOnly field
@@ -2406,15 +2408,35 @@ else
   echo "ok    the chart refuses to render with its default values"
 fi
 
-# 2, refusal half: a library on a source that is neither read-only-capable nor
-# read-only by nature (a generated or empty volume, or an in-tree kind with no
-# readOnly field) must not render. Each is layered over a scenario that
-# renders, so the refusal is the library's doing.
+# The refusal checks below each layer one change over a scenario that renders,
+# so the refusal is that change's doing.
 base="$chart/ci/minimal-values.yaml"
 if ! helm template beam "$chart" -f "$base" > /dev/null 2>&1; then
-  echo "FAIL  $base must render for the library refusal checks to mean anything"
+  echo "FAIL  $base must render for the refusal checks to mean anything"
   status=1
 fi
+
+# 1, refusal half: a second replica must not render, and the refusal must say
+# why by pointing at ADR-0018; 0 (a stopped server) must render.
+if refusal="$(helm template beam "$chart" -f "$base" --set replicaCount=2 2>&1 > /dev/null)"; then
+  echo "FAIL  the chart renders replicaCount: 2"
+  status=1
+elif ! printf '%s' "$refusal" | grep -q 'ADR-0018'; then
+  echo "FAIL  the chart refuses replicaCount: 2 without pointing at ADR-0018: $refusal"
+  status=1
+else
+  echo "ok    the chart refuses replicaCount: 2, pointing at ADR-0018"
+fi
+if helm template beam "$chart" -f "$base" --set replicaCount=0 > /dev/null 2>&1; then
+  echo "ok    the chart renders replicaCount: 0"
+else
+  echo "FAIL  the chart refuses replicaCount: 0, a stopped server"
+  status=1
+fi
+
+# 2, refusal half: a library on a source that is neither read-only-capable nor
+# read-only by nature (a generated or empty volume, or an in-tree kind with no
+# readOnly field) must not render.
 for source in '{"emptyDir":{}}' '{"ephemeral":{"volumeClaimTemplate":{"spec":{}}}}' \
   '{"gitRepo":{"repository":"https://example.test/media.git"}}' \
   '{"vsphereVolume":{"volumePath":"[ds] media"}}' '{"configMap":{"name":"media"}}' \
@@ -2503,7 +2525,11 @@ for (const scenario of scenarios.sort()) {
   check(servers.length === 1, `${tag} exactly one server Deployment (found ${servers.length})`);
   const server = servers[0];
   if (!server) continue;
-  check(server.spec?.replicas === 1, `${tag} server replicas is 1 (got ${JSON.stringify(server.spec?.replicas)})`);
+  const wantReplicas = values.replicaCount ?? defaults.replicaCount;
+  check(
+    (wantReplicas === 0 || wantReplicas === 1) && server.spec?.replicas === wantReplicas,
+    `${tag} server replicas is replicaCount, 0 or 1 (want ${JSON.stringify(wantReplicas)}, got ${JSON.stringify(server.spec?.replicas)})`,
+  );
   check(server.spec?.strategy?.type === "Recreate", `${tag} server strategy is Recreate (got ${JSON.stringify(server.spec?.strategy?.type)})`);
   const statefulSets = rendered.filter((d) => d.kind === "StatefulSet" || d.kind === "HorizontalPodAutoscaler");
   check(statefulSets.length === 0, `${tag} no StatefulSet or HorizontalPodAutoscaler scales the server`);

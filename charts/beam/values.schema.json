@@ -35,6 +35,11 @@
   "properties": {
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
+    "replicaCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "0 or 1. Values above 1 pass the schema so the chart can refuse them with the reason (ADR-0018) rather than a bare bound."
+    },
     "image": {
       "type": "object",
       "additionalProperties": false,

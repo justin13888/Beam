@@ -2,15 +2,20 @@
 # rejects unknown ones, so a misspelt key fails `helm install` instead of being
 # silently ignored.
 #
-# Deliberately absent: a replica count. Beam runs exactly one server pod --
-# the background indexer and enrichment worker run in-process with no leader
-# election, and sessions' rate limits and admin event streams are in memory --
-# so the Deployment is pinned to one replica with the Recreate strategy. See
-# docs/architecture/decisions (the Kubernetes ADR) and
-# docs/operations/deployment.md.
-
 nameOverride: ""
 fullnameOverride: ""
+
+# The server Deployment's replicas: 1, or 0 to stop the server (for a
+# server-stopped migration command) without pausing GitOps self-heal. Anything
+# above 1 is refused at render time. Beam is a single-process server, not an
+# untested multi-replica one: the indexer, enrichment worker and filesystem
+# watcher run in-process with no leader election, rate limits and the admin
+# event stream are in memory, and the media-grant signing key is generated per
+# process, so a second replica would double the background work, split that
+# state and reject grants the other replica signed. The Deployment uses the
+# Recreate strategy for the same reason. See ADR-0018
+# (docs/architecture/decisions/ADR-0018-kubernetes-helm-chart.md).
+replicaCount: 1
 
 image:
   repository: ghcr.io/justin13888/beam-server

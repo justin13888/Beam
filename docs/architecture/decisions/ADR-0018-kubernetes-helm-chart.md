@@ -40,11 +40,28 @@ database. Only `up` and `status` are safe beside a running server: `down`, `fres
 `reset` keep sea-orm's per-migration transactions and take no lock, so they are documented as
 server-stopped operations (on Kubernetes, scale the Deployment to zero and pause GitOps self-heal).
 
-**The chart runs exactly one server replica, with the Recreate strategy.** There is no
-`replicaCount` value at all -- the schema rejects one. Recreate means the old pod is gone before the
-new one starts, so two indexers never overlap and a `ReadWriteOnce` data volume is never wanted by
-two pods. Horizontal scaling waits for leader election of the background work (after #181's scan
-serialisation) and for shared rate-limit and event state; it is not a chart setting.
+**The chart runs at most one server replica, with the Recreate strategy.** Scaling out is
+unsupported, not merely untested: Beam is one process by design, and each of these breaks with a
+second one --
+
+- *In-process rate limits.* The limiter's buckets live in the process's memory, so two replicas
+  each grant the full budget and a client gets twice the limit by being load-balanced.
+- *A per-process grant key.* The media-grant signing key is generated at startup and never leaves
+  the process ([ADR-0022](ADR-0022-signed-media-grants.md)): a grant one replica signs is rejected
+  by the other, so playback fails whenever a stream's requests land on a different pod.
+- *The filesystem watcher, indexer and enrichment worker.* All run in-process with no leader
+  election, so a second replica watches, scans and enriches every library again, racing the first
+  on the same rows. The admin event stream is in memory too, so an admin sees only one replica's
+  events.
+
+`replicaCount` accepts 1 (the default) and 0 -- a stopped server, for the server-stopped migration
+commands below, without pausing GitOps self-heal. The chart refuses anything above 1 at render time
+with a message pointing here; the schema admits the larger integers only so that the refusal can
+carry the reason rather than a bare bound. Recreate means the old pod is gone before the new one
+starts, so two indexers never overlap and a `ReadWriteOnce` data volume is never wanted by two
+pods. Horizontal scaling waits for leader election of the background work (after #181's scan
+serialisation), a shared grant key, and shared rate-limit and event state; it is not a chart
+setting.
 
 **Postgres is external.** The chart takes `database.url` (stored in a Secret it creates) or
 `database.existingSecret`, and refuses to render with neither. Running a database well is the job of
