@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    What Android 12+ may copy out of the app: nothing (#530).
+
+    `android:allowBackup="false"` stops cloud backup on every API level, but on
+    Android 12 and later it does not stop a device-to-device transfer. These
+    rules close that path, and repeat the exclusions for cloud backup so the
+    two stay one decision.
+
+    Everything is excluded rather than a list of sensitive files, because the
+    sensitive data does not sit in files of its own: the one DataStore file
+    (files/datastore/beam.preferences_pb) holds the session secret, the
+    trusted certificate fingerprints and the server list beside the viewer's
+    preferences. The rest is either media the viewer downloaded
+    (files/downloads, files/download-artwork) or the download index that
+    describes it (databases/), which on its own would restore downloads with
+    no media behind them.
+
+    Each domain is excluded as a whole with path ".", so a file the app adds
+    later is excluded without anyone remembering to list it here.
+    BackupRulesTest asserts both sections cover every domain.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>
