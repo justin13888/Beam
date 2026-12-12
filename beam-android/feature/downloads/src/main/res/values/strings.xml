@@ -5,9 +5,11 @@
     <string name="downloads_section_in_progress">In progress</string>
     <string name="downloads_section_failed">Failed</string>
     <string name="downloads_section_downloaded">Downloaded</string>
-    <string name="downloads_pause">Pause</string>
-    <string name="downloads_resume">Resume</string>
-    <string name="downloads_delete">Delete</string>
+    <!-- Each row's action, named for its title so a screen reader moving
+         between them hears which download each one acts on: "Pause Arrival". -->
+    <string name="downloads_pause">Pause %1$s</string>
+    <string name="downloads_resume">Resume %1$s</string>
+    <string name="downloads_delete">Delete %1$s</string>
     <!-- A failed download with no reason recorded: retrying picks up where it stopped. -->
     <string name="downloads_status_failed">The download stopped. It will resume when you retry it.</string>
     <string name="downloads_status_waiting_for_wifi">Waiting for Wi-Fi</string>
