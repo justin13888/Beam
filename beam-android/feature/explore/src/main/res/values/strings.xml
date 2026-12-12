@@ -10,6 +10,9 @@
     <string name="explore_filter_films">Films</string>
     <string name="explore_filter_series">Series</string>
     <string name="explore_filter_clear">Clear</string>
+    <!-- What a screen reader says for the sort chip, which shows only the
+         field: "Sort by Title". -->
+    <string name="explore_sort_by">Sort by %1$s</string>
     <string name="explore_sort_title">Title</string>
     <string name="explore_sort_year">Year</string>
     <string name="explore_sort_rating">Rating</string>

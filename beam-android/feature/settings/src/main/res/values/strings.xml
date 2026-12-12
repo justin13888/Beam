@@ -62,6 +62,9 @@
     <string name="settings_signed_in_devices">Signed-in devices</string>
     <string name="settings_last_active">Last active %1$s</string>
     <string name="settings_revoke">Revoke</string>
+    <!-- What a screen reader says for a device's revoke button, naming the
+         device by its address: "Revoke 192.168.1.24". -->
+    <string name="settings_revoke_session">Revoke %1$s</string>
     <string name="settings_trusted_certificates">Trusted certificates</string>
     <string name="settings_forget_certificates">Forget these certificates</string>
     <string name="settings_forget_certificates_description">You will be asked again the next time this server connects.</string>

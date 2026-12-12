@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
@@ -228,12 +230,15 @@ private fun SortChip(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
+    // The chip shows only the field; a screen reader is told what it is for.
+    val sortBy = stringResource(R.string.explore_sort_by, stringResource(state.sortBy.label()))
     Box {
         FilterChip(
             selected = false,
             onClick = { expanded = true },
             label = { Text(stringResource(state.sortBy.label())) },
             leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
+            modifier = Modifier.semantics { contentDescription = sortBy },
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             MediaSortField.entries.forEach { field ->
