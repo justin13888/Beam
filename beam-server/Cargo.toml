@@ -90,3 +90,8 @@ prebuilt-ffmpeg = ["beam-index/prebuilt-ffmpeg"]
 # No `test-utils`: no crate depends on beam-server, so its doubles are plain
 # `#[cfg(test)]` and the dev-dependencies already enable the sibling crates'.
 mutation-testing = ["vendored-ffmpeg"]
+# The same set for a host that links the FFmpeg `deps:ffmpeg-build` compiled
+# once (`prebuilt-ffmpeg`), which BEAM_MUTANTS_FEATURES picks there. Every
+# mutated crate declares both names, because cargo-mutants passes one
+# unqualified name to every package.
+mutation-testing-prebuilt = ["prebuilt-ffmpeg"]

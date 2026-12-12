@@ -59,4 +59,7 @@ entity = ["dep:beam-entity"]
 # every `cfg`-gated production path, or mutants in code that was never built are
 # reported MISSED for a reason that has nothing to do with the tests.
 mutation-testing = ["entity", "test-utils"]
+# Identical: only beam-index and beam-server link FFmpeg, which is what the
+# `-prebuilt` variant changes. See beam-index/Cargo.toml.
+mutation-testing-prebuilt = ["mutation-testing"]
 test-utils = ["dep:mockall", "dep:parking_lot"]
