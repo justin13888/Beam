@@ -24,9 +24,12 @@ cargo-fuzz = true
 beam-domain = { path = "../beam-domain" }
 beam-index = { path = "../beam-index" }
 # Only the range engine: `Range::parse` and `select` are what the stream route
-# reads a `Range` field with. The version is the workspace's pin; `openapi31`
-# is the object model every build of Kynos needs.
-kynos = { version = "0.6.2", default-features = false, features = ["openapi31"] }
+# reads a `Range` field with; `openapi31` is the object model every build of
+# Kynos needs. The version is deliberately `*`: this crate is never published,
+# and `rust:fuzz` seeds fuzz/Cargo.lock from the workspace's, so cargo keeps
+# the Kynos the server locks rather than a copy of its pin that a workspace
+# bump would leave behind. `rust:fuzz` refuses to run if the two locks differ.
+kynos = { version = "*", default-features = false, features = ["openapi31"] }
 libfuzzer-sys = "0.4.13"
 
 [features]

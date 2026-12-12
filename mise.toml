@@ -915,7 +915,8 @@ cargo mutants --workspace \
 # does not pin, so the targets are their own workspace under fuzz/ and run on
 # BEAM_FUZZ_TOOLCHAIN (`nightly` unless set). fuzz/Cargo.lock is seeded from the
 # workspace's on every run, so the targets build against the versions the
-# server ships.
+# server ships; Kynos, which fuzz/ asks for at any version, is checked to have
+# resolved to the workspace's before anything runs.
 # ---------------------------------------------------------------------------
 
 [tasks."rust:fuzz"]
@@ -933,6 +934,20 @@ case "${BEAM_CARGO_FEATURES:-}" in
     *prebuilt-ffmpeg*) features="--features prebuilt-ffmpeg" ;;
 esac
 cp Cargo.lock fuzz/Cargo.lock
+# fuzz/Cargo.toml asks for any Kynos, so resolving against the seeded lock
+# keeps the server's. Prove it before fuzzing: a range target built on another
+# Kynos would fuzz an engine the stream route does not run.
+cargo "+$toolchain" metadata --manifest-path fuzz/Cargo.toml --format-version 1 >/dev/null
+kynos_of() {
+    awk '$0 == "name = \"kynos\"" { seen = 1; next }
+        seen && /^version = / { gsub(/"/, "", $3); print $3; exit }' "$1"
+}
+want="$(kynos_of Cargo.lock)"
+got="$(kynos_of fuzz/Cargo.lock)"
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    echo "rust:fuzz: fuzz/ resolved kynos '$got', the workspace locks '$want'" >&2
+    exit 1
+fi
 # The prebuilt Linux cargo-fuzz is a musl binary, and it builds for the triple
 # it was built for unless told otherwise: name the host's.
 host="$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')"
