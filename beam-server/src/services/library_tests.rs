@@ -274,11 +274,7 @@ pub(super) mod tests {
             ReconcileOutcome::Done
         );
         assert!(
-            files
-                .find_by_path(&film.to_string_lossy())
-                .await
-                .unwrap()
-                .is_some(),
+            files.find_by_path(&film).await.unwrap().is_some(),
             "the watcher event indexed the file"
         );
         let ticket = index

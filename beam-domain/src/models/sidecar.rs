@@ -154,7 +154,7 @@ impl TryFrom<beam_entity::sidecar_subtitle::Model> for SidecarSubtitle {
             id,
             file_id,
             library_id,
-            path: PathBuf::from(path),
+            path: crate::utils::path_text::from_text(&path),
             info: SidecarInfo {
                 format,
                 language,

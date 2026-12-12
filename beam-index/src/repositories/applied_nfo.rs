@@ -22,8 +22,10 @@ impl SqlAppliedNfoRepository {
     }
 }
 
+/// The stored text of `path`: lossless, whatever bytes it holds (issue
+/// #541).
 fn path_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    beam_domain::utils::path_text::to_text(path)
 }
 
 #[async_trait]

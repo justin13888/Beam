@@ -257,7 +257,7 @@ impl FileRepository for FaultableFiles {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<MediaFile>, DbErr> {
         self.inner.find_by_id(id).await
     }
-    async fn find_by_path(&self, path: &str) -> Result<Option<MediaFile>, DbErr> {
+    async fn find_by_path(&self, path: &Path) -> Result<Option<MediaFile>, DbErr> {
         self.inner.find_by_path(path).await
     }
     async fn find_by_hash(&self, hash: u64) -> Result<Vec<MediaFile>, DbErr> {
@@ -463,10 +463,7 @@ impl Harness {
 
     /// The row as the reconcile reads see it, missing or not.
     async fn stored(&self, row: &MediaFile) -> Option<MediaFile> {
-        self.file_repo
-            .find_by_path(&row.path.to_string_lossy())
-            .await
-            .unwrap()
+        self.file_repo.find_by_path(&row.path).await.unwrap()
     }
 
     async fn visible_ids(&self) -> Vec<Uuid> {
