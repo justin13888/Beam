@@ -95,3 +95,8 @@ mutation-testing-prebuilt = ["prebuilt-ffmpeg", "test-utils"]
 [dependencies.mockall]
 version = "0.15.0"
 optional = true
+
+# `cargo fuzz` builds with `--cfg fuzzing`, which gates the disc parsers'
+# entry points for the `fuzz/` targets (#522).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
