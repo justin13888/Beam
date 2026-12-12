@@ -60,8 +60,8 @@ export const options = {
       rate: 8,
       timeUnit: "1s",
       duration: DURATION,
-      preAllocatedVUs: 4,
-      maxVUs: 40,
+      preAllocatedVUs: 20,
+      maxVUs: 20,
     },
     auth: {
       executor: "constant-arrival-rate",
@@ -69,8 +69,8 @@ export const options = {
       rate: 10,
       timeUnit: "1m",
       duration: DURATION,
-      preAllocatedVUs: 1,
-      maxVUs: 6,
+      preAllocatedVUs: 4,
+      maxVUs: 4,
     },
     progress: {
       executor: "constant-arrival-rate",
@@ -78,8 +78,8 @@ export const options = {
       rate: 8,
       timeUnit: "1s",
       duration: DURATION,
-      preAllocatedVUs: 4,
-      maxVUs: 40,
+      preAllocatedVUs: 20,
+      maxVUs: 20,
     },
     // A rescan of the corpus every five minutes, as a scheduled scan would.
     rescan: {

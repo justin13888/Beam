@@ -25,6 +25,9 @@ export const options = {
   setupTimeout: "10m",
   // Every request carries its own body back; none is summarised by value.
   discardResponseBodies: false,
+  // Every arrival-rate scenario allocates all its VUs up front: a VU started
+  // mid-run is initialised while the clock runs, and on a busy host the
+  // arrivals that wait for it are dropped -- load the run then never offered.
   scenarios: {
     // Viewers scrubbing through the same film at once.
     stream: { executor: "constant-vus", exec: "streamSeekStorm", vus: 16, duration: DURATION },
@@ -35,8 +38,8 @@ export const options = {
       rate: 20,
       timeUnit: "1s",
       duration: DURATION,
-      preAllocatedVUs: 10,
-      maxVUs: 60,
+      preAllocatedVUs: 40,
+      maxVUs: 40,
     },
     rescan: {
       executor: "per-vu-iterations",
@@ -52,8 +55,8 @@ export const options = {
       rate: 30,
       timeUnit: "1m",
       duration: DURATION,
-      preAllocatedVUs: 2,
-      maxVUs: 10,
+      preAllocatedVUs: 8,
+      maxVUs: 8,
     },
     // Players reporting where they are.
     progress: {
@@ -62,8 +65,8 @@ export const options = {
       rate: 20,
       timeUnit: "1s",
       duration: DURATION,
-      preAllocatedVUs: 10,
-      maxVUs: 60,
+      preAllocatedVUs: 40,
+      maxVUs: 40,
     },
   },
   thresholds: {

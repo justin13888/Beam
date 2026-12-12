@@ -24,9 +24,10 @@
 # The library is two roots under target/perf/media, built once and reused:
 # `corpus`, the ~13,000-entry tree scripts/gen-media-corpus.sh builds for
 # `scan_at_scale`, and `stream`, one two-minute 720p film the stream scenario
-# seeks through. Before the load profile every corpus file's modification
-# time is moved, so the rescan the scenarios run under reprocesses the whole
-# library rather than skipping it as unchanged (NFR-306).
+# seeks through. While the load profile runs, every corpus file's
+# modification time is moved every 20 s, so each rescan the scenarios run
+# under rereads the whole library rather than skipping it as unchanged
+# (NFR-306).
 #
 # Environment:
 #   BEAM_PERF_PORT            the server's port (default 8080)
@@ -129,6 +130,7 @@ stop_stall() {
 }
 
 cleanup() {
+    [ -z "${toucher_pid:-}" ] || kill "$toucher_pid" 2>/dev/null || true
     stop_stall
     if [ -n "$server_pid" ]; then
         kill "$server_pid" 2>/dev/null || true
@@ -221,9 +223,13 @@ k6_run() {
     conditions "after $script"
     if [ "$status" -ne 0 ]; then
         echo "FAIL  $script missed a bound NFR-308 records, or could not run (k6 exit $status)" >&2
-        exit 1
+        failed="$failed $script"
     fi
 }
+
+# A profile that misses a bound does not stop the next: the run reports
+# every bound it missed, and fails at the end.
+failed=""
 
 # Setup sends no load, so it is never stalled.
 conditions "before setup.js"
@@ -231,9 +237,18 @@ BEAM_PERF_BASE_URL="$base_url" k6 run --quiet scripts/perf/setup.js
 
 if [ "$profile" != soak ]; then
     # Every corpus video is a hard link to one of the files in .sources, so
-    # moving theirs moves every video's: the next scan reprocesses them all.
-    find "$media/corpus/.sources" -type f -exec touch {} +
+    # moving theirs moves every video's: the next scan rereads them all
+    # rather than skipping them as unchanged. Moved again every 20 s while
+    # the load runs, so each rescan the scenario starts is a full one too.
+    touch_sources() { find "$media/corpus/.sources" -type f -exec touch {} +; }
+    touch_sources
+    (
+        while sleep 20; do touch_sources; done
+    ) &
+    toucher_pid=$!
     k6_run load.js
+    kill "$toucher_pid" 2>/dev/null || true
+    wait "$toucher_pid" 2>/dev/null || true
 fi
 if [ "$profile" != load ]; then
     k6_run soak.js
@@ -242,6 +257,10 @@ fi
 if grep -q 'panicked' "$run_dir/beam-server.log"; then
     echo "FAIL  beam-server panicked during the run; see $run_dir/beam-server.log" >&2
     grep -n -A5 'panicked' "$run_dir/beam-server.log" | head -n 40 >&2
+    exit 1
+fi
+if [ -n "$failed" ]; then
+    echo "FAIL  perf:server $profile missed NFR-308 in:$failed" >&2
     exit 1
 fi
 echo "ok    perf:server $profile held every bound NFR-308 records"
