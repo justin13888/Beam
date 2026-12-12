@@ -39,6 +39,13 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                         // being used to compare them.
                         applicationIdSuffix = ".debug"
                         versionNameSuffix = "-debug"
+                        // The en-XA (accented, ~30% longer) and ar-XB
+                        // (mirrored, right-to-left) pseudo-locales, selectable
+                        // in a debug build's language settings, so truncation
+                        // and RTL layout are exercised without a translation.
+                        // Release builds leave them out: they are not
+                        // languages anyone reads.
+                        isPseudoLocalesEnabled = true
                     }
                 }
 

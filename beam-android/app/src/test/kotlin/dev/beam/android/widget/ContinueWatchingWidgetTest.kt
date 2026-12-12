@@ -8,6 +8,7 @@ import dev.beam.android.core.testing.Fixtures
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -36,6 +37,7 @@ class ContinueWatchingWidgetTest {
                     Fixtures.continueWatching(mediaId = "gone", media = null),
                 )
 
+            setContext(RuntimeEnvironment.getApplication())
             provideComposable { ContinueWatchingWidget().WidgetContent(rows) }
 
             // Every text node, in the order the widget lays them out: the
@@ -52,6 +54,7 @@ class ContinueWatchingWidgetTest {
     @Test
     fun `an empty list says so rather than leaving the widget blank`() =
         runGlanceAppWidgetUnitTest {
+            setContext(RuntimeEnvironment.getApplication())
             provideComposable { ContinueWatchingWidget().WidgetContent(emptyList()) }
 
             onNode(hasText("Nothing in progress")).assertExists()

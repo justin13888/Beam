@@ -10,8 +10,10 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.test.utils.TestExoPlayerBuilder
+import dev.beam.android.core.media.R
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import dev.beam.android.core.testing.Fixtures
@@ -151,7 +153,7 @@ class ExoBeamPlayerTest {
             assertNotNull(error)
             assertFalse("nothing will send the viewer to sign in", error!!.requiresSignIn)
             assertTrue("the refusal came from in front of the server", error.isRetryable)
-            assertEquals("The server refused to send this file.", error.message)
+            assertEquals(uiText(R.string.media_playback_server_refused), error.message)
             player.stop()
         }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="libraries_empty_title">No libraries yet</string>
+    <string name="libraries_empty_description">An administrator needs to add a library before there is anything to watch.</string>
+    <string name="libraries_summary_scanning">Scanning</string>
+    <string name="libraries_summary_empty">Empty</string>
+    <plurals name="libraries_summary_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+</resources>

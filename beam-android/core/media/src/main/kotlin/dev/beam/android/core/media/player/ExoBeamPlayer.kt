@@ -23,11 +23,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
 import dev.beam.android.core.ffi.toFailure
+import dev.beam.android.core.media.R
 import dev.beam.android.core.media.download.CompletedDownload
 import dev.beam.android.core.media.download.CompletedDownloads
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.http.beamDataSourceFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.ui.resolve
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -427,18 +429,22 @@ internal class ExoBeamPlayer(
     ): MediaItem {
         // The lock screen says which part is playing, so "Part 2 of 2" is not
         // mistaken for the film restarting.
+        val requested = request.subtitle?.resolve(context.resources)
         val subtitle =
             if (count > 1) {
-                listOfNotNull(request.subtitle, "Part ${index + 1} of $count").joinToString(" · ")
+                listOfNotNull(
+                    requested,
+                    context.getString(R.string.media_part_of, index + 1, count),
+                ).joinToString(" · ")
             } else {
-                request.subtitle
+                requested
             }
         return MediaItem
             .Builder()
             .setUri(part.url)
             .setMediaId(part.fileId)
             .setSubtitleConfigurations(
-                part.sidecarSubtitles.mapNotNull(::sidecarSubtitle).map { sidecar ->
+                part.sidecarSubtitles.mapNotNull { sidecarSubtitle(it, context.resources) }.map { sidecar ->
                     MediaItem.SubtitleConfiguration
                         .Builder(sidecar.url.toUri())
                         .setId(sidecar.id)
@@ -755,8 +761,8 @@ internal class ExoBeamPlayer(
     private fun publishTracks(tracks: Tracks) {
         mutableState.update {
             it.copy(
-                audioTracks = tracks.optionsOfType(C.TRACK_TYPE_AUDIO),
-                subtitleTracks = tracks.optionsOfType(C.TRACK_TYPE_TEXT),
+                audioTracks = tracks.optionsOfType(C.TRACK_TYPE_AUDIO, context.resources),
+                subtitleTracks = tracks.optionsOfType(C.TRACK_TYPE_TEXT, context.resources),
             )
         }
     }

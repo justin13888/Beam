@@ -1,5 +1,6 @@
 package dev.beam.android.feature.admin
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,10 +16,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.AdminEvent
 import uniffi.beam_client_core.AdminLogEntry
 import uniffi.beam_client_core.EventCategory
@@ -40,10 +43,10 @@ internal fun LogsScreen(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
-        PageHeader(title = "Logs", onBack = onBack, onRefresh = onRefresh)
+        PageHeader(title = stringResource(R.string.admin_page_logs), onBack = onBack, onRefresh = onRefresh)
         PagedList(
             state = state,
-            empty = "The server has logged nothing yet.",
+            empty = stringResource(R.string.admin_logs_empty),
             key = AdminLogEntry::id,
             onRetry = onRefresh,
             onLoadMore = onLoadMore,
@@ -51,7 +54,11 @@ internal fun LogsScreen(
             ListItem(
                 overlineContent = {
                     Text(
-                        "${levelLabel(entry.level)} · ${entry.category} · ${loggedAt(entry.createdAt)}",
+                        listOf(
+                            stringResource(levelLabel(entry.level)),
+                            entry.category,
+                            loggedAt(entry.createdAt),
+                        ).joinToString(" · "),
                     )
                 },
                 headlineContent = { Text(entry.message) },
@@ -73,20 +80,25 @@ internal fun EventsScreen(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
-        PageHeader(title = "Events", onBack = onBack, onRefresh = onRefresh)
+        PageHeader(title = stringResource(R.string.admin_page_events), onBack = onBack, onRefresh = onRefresh)
         if (state.isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         when {
             state.events.isEmpty() && state.error != null -> {
-                BeamErrorState(message = state.error, onRetry = onRefresh)
+                BeamErrorState(message = state.error.asString(), onRetry = onRefresh)
             }
 
             state.events.isEmpty() && !state.isLoading -> {
-                BeamEmptyState(title = "No events", description = "Scans and enrichment report here as they happen.")
+                BeamEmptyState(
+                    title = stringResource(R.string.admin_events_empty_title),
+                    description = stringResource(R.string.admin_events_empty_body),
+                )
             }
 
             else -> {
                 LazyColumn(contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge)) {
-                    state.error?.let { error -> item(key = "error") { ListItem(headlineContent = { Text(error) }) } }
+                    state.error?.let { error ->
+                        item(key = "error") { ListItem(headlineContent = { Text(error.asString()) }) }
+                    }
                     items(state.events, key = { it.id }) { event -> EventRow(event) }
                 }
             }
@@ -98,11 +110,16 @@ internal fun EventsScreen(
 private fun EventRow(event: AdminEvent) {
     val source =
         when (event.category) {
-            EventCategory.LIBRARY_SCAN -> event.libraryName ?: "Library scan"
-            EventCategory.SYSTEM -> "Server"
+            EventCategory.LIBRARY_SCAN -> event.libraryName ?: stringResource(R.string.admin_event_source_library_scan)
+            EventCategory.SYSTEM -> stringResource(R.string.admin_event_source_server)
         }
     ListItem(
-        overlineContent = { Text("${levelLabel(event.level)} · $source · ${formatUnix(event.timestampUnix)}") },
+        overlineContent = {
+            Text(
+                listOf(stringResource(levelLabel(event.level)), source, formatUnix(event.timestampUnix))
+                    .joinToString(" · "),
+            )
+        },
         headlineContent = { Text(event.message) },
     )
 }
@@ -128,13 +145,15 @@ internal fun <T> PagedList(
         if (state.isLoading) item(key = "loading") { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
         if (state.items.isEmpty() && !state.isLoading) {
             item(key = "empty") {
-                state.error?.let { BeamErrorState(message = it, onRetry = onRetry) }
-                    ?: BeamEmptyState(title = "Nothing here", description = empty)
+                state.error?.let { BeamErrorState(message = it.asString(), onRetry = onRetry) }
+                    ?: BeamEmptyState(title = stringResource(R.string.admin_list_empty_title), description = empty)
             }
         }
         items(state.items, key = key) { row(it) }
         if (state.items.isNotEmpty()) {
-            state.error?.let { error -> item(key = "error") { ListItem(headlineContent = { Text(error) }) } }
+            state.error?.let { error ->
+                item(key = "error") { ListItem(headlineContent = { Text(error.asString()) }) }
+            }
             if (state.hasNextPage) {
                 item(key = "more") {
                     TextButton(
@@ -142,8 +161,13 @@ internal fun <T> PagedList(
                         enabled = !state.isLoadingMore,
                         modifier = Modifier.fillMaxWidth().padding(BeamSpacing.Small),
                     ) {
-                        val shown = "${state.items.size} of ${state.total}"
-                        Text(if (state.isLoadingMore) "Loading more" else "Load more ($shown)")
+                        Text(
+                            if (state.isLoadingMore) {
+                                stringResource(R.string.admin_list_loading_more)
+                            } else {
+                                stringResource(R.string.admin_list_load_more, state.items.size, state.total.toLong())
+                            },
+                        )
                     }
                 }
             }
@@ -152,11 +176,12 @@ internal fun <T> PagedList(
 }
 
 /** A severity as the log and the feed spell it. */
-internal fun levelLabel(level: LogLevel): String =
+@StringRes
+internal fun levelLabel(level: LogLevel): Int =
     when (level) {
-        LogLevel.INFO -> "Info"
-        LogLevel.WARNING -> "Warning"
-        LogLevel.ERROR -> "Error"
+        LogLevel.INFO -> R.string.admin_level_info
+        LogLevel.WARNING -> R.string.admin_level_warning
+        LogLevel.ERROR -> R.string.admin_level_error
     }
 
 private val instantFormat: DateTimeFormatter =

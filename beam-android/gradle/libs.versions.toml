@@ -18,6 +18,11 @@
 # `ksp` is a bare version, not the `<kotlin>-<ksp>` form: KSP 2 has its own
 # version line and does not track Kotlin's, so this pin need not trail `kotlin`.
 agp = "9.3.2"
+# Lint's own artifacts, for Beam's custom checks in :lint. Lint is versioned
+# as AGP plus 23 in the major (AGP 9.3.2 runs lint 32.3.2), so this moves with
+# `agp` and with nothing else: a check compiled against another lint API is
+# skipped by the lint that runs it, with only a warning to say so.
+lint = "32.3.2"
 kotlin = "2.4.10"
 ksp = "2.3.11"
 
@@ -154,6 +159,12 @@ androidx-media3-test-utils = { group = "androidx.media3", name = "media3-test-ut
 androidx-media3-test-utils-robolectric = { group = "androidx.media3", name = "media3-test-utils-robolectric", version.ref = "media3" }
 # Glance's unit-test host, on the glance pin for the same reason.
 androidx-glance-appwidget-testing = { group = "androidx.glance", name = "glance-appwidget-testing", version.ref = "glance" }
+
+# Android Lint, for the custom checks in :lint and their tests.
+lint-api = { group = "com.android.tools.lint", name = "lint-api", version.ref = "lint" }
+lint-checks = { group = "com.android.tools.lint", name = "lint-checks", version.ref = "lint" }
+lint-cli = { group = "com.android.tools.lint", name = "lint", version.ref = "lint" }
+lint-tests = { group = "com.android.tools.lint", name = "lint-tests", version.ref = "lint" }
 
 # Referenced by the convention plugins, which need the plugin artifacts on
 # their own compile classpath in order to apply them by type.

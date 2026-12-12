@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.download.DownloadRepository
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -194,7 +195,7 @@ public class AuthViewModel
             mutableState.update {
                 it.copy(
                     pendingTrust = null,
-                    error = "The server's certificate was not accepted, so it was not added.",
+                    error = uiText(R.string.auth_certificate_not_accepted),
                 )
             }
         }

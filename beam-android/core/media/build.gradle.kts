@@ -24,6 +24,9 @@ configure<com.android.build.api.dsl.LibraryExtension> {
 dependencies {
     api(projects.core.model)
     implementation(projects.core.ffi)
+    // `UiText.resolve`: the lock screen shows the request's subtitle, which
+    // the screen that started playback phrased as a `UiText`.
+    implementation(projects.core.ui)
 
     api(libs.androidx.media3.exoplayer)
     api(libs.androidx.media3.session)

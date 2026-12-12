@@ -1,25 +1,29 @@
 package dev.beam.android.feature.settings
 
+import androidx.annotation.StringRes
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
 
-internal fun ThemeMode.label(): String =
+@StringRes
+internal fun ThemeMode.label(): Int =
     when (this) {
-        ThemeMode.System -> "Follow the system"
-        ThemeMode.Light -> "Light"
-        ThemeMode.Dark -> "Dark"
+        ThemeMode.System -> R.string.settings_theme_system
+        ThemeMode.Light -> R.string.settings_theme_light
+        ThemeMode.Dark -> R.string.settings_theme_dark
     }
 
-internal fun PaletteSource.label(): String =
+@StringRes
+internal fun PaletteSource.label(): Int =
     when (this) {
-        PaletteSource.Dynamic -> "From your wallpaper"
-        PaletteSource.Brand -> "Beam's own colours"
+        PaletteSource.Dynamic -> R.string.settings_palette_dynamic
+        PaletteSource.Brand -> R.string.settings_palette_brand
     }
 
-internal fun QualityPreference.label(): String =
+@StringRes
+internal fun QualityPreference.label(): Int =
     when (this) {
-        QualityPreference.Best -> "Best this device can play"
-        QualityPreference.MatchScreen -> "Match this screen"
-        QualityPreference.Smallest -> "Smallest file"
+        QualityPreference.Best -> R.string.settings_quality_best
+        QualityPreference.MatchScreen -> R.string.settings_quality_match_screen
+        QualityPreference.Smallest -> R.string.settings_quality_smallest
     }

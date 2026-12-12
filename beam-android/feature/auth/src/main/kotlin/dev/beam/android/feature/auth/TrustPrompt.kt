@@ -1,5 +1,6 @@
 package dev.beam.android.feature.auth
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import dev.beam.android.core.designsystem.BeamSpacing
 import java.text.DateFormat
@@ -39,32 +41,29 @@ internal fun TrustPrompt(
     AlertDialog(
         modifier = modifier,
         onDismissRequest = onDecline,
-        title = { Text("Check this server's certificate") },
+        title = { Text(stringResource(R.string.auth_trust_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(BeamSpacing.Compact)) {
                 Text(
                     text =
                         if (details.isSelfSigned) {
-                            "${trust.host} identified itself with a certificate it signed " +
-                                "itself. That is normal for a server on your own network, and " +
-                                "also what an impostor would do."
+                            stringResource(R.string.auth_trust_self_signed, trust.host)
                         } else {
-                            "${trust.host} presented a certificate your device does not " +
-                                "recognise."
+                            stringResource(R.string.auth_trust_unrecognised, trust.host)
                         },
                     style = MaterialTheme.typography.bodyMedium,
                 )
 
                 if (details.isExpired) {
                     Text(
-                        text = "This certificate has expired.",
+                        text = stringResource(R.string.auth_trust_expired),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
 
                 Text(
-                    text = "Compare this with the fingerprint your server reports:",
+                    text = stringResource(R.string.auth_trust_compare),
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(top = BeamSpacing.Small),
                 )
@@ -77,10 +76,10 @@ internal fun TrustPrompt(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                CertificateField("Issued to", details.subject)
-                CertificateField("Issued by", details.issuer)
+                CertificateField(R.string.auth_trust_issued_to, details.subject)
+                CertificateField(R.string.auth_trust_issued_by, details.issuer)
                 CertificateField(
-                    label = "Valid until",
+                    label = R.string.auth_trust_valid_until,
                     value =
                         DateFormat
                             .getDateInstance()
@@ -88,29 +87,29 @@ internal fun TrustPrompt(
                 )
                 if (details.subjectAltNames.isNotEmpty()) {
                     CertificateField(
-                        label = "Valid for",
+                        label = R.string.auth_trust_valid_for,
                         value = details.subjectAltNames.joinToString(", "),
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDecline) { Text("Don't connect") }
+            TextButton(onClick = onDecline) { Text(stringResource(R.string.auth_trust_decline)) }
         },
         dismissButton = {
-            TextButton(onClick = onAccept) { Text("Trust this certificate") }
+            TextButton(onClick = onAccept) { Text(stringResource(R.string.auth_trust_accept)) }
         },
     )
 }
 
 @Composable
 private fun CertificateField(
-    label: String,
+    @StringRes label: Int,
     value: String,
 ) {
     Column {
         Text(
-            text = label,
+            text = stringResource(label),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

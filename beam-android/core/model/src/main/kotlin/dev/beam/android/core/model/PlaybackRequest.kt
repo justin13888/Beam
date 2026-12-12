@@ -16,8 +16,11 @@ public data class PlaybackRequest(
     val fileId: String,
     /** Title shown in the player and on the lock screen. */
     val title: String,
-    /** Second line, such as "S2 E4 - Return". */
-    val subtitle: String? = null,
+    /**
+     * Second line, such as "S2 E4 - Return": a [UiText], so the player and
+     * the lock screen phrase it in the viewer's language.
+     */
+    val subtitle: UiText? = null,
     /** Artwork for the media session. */
     val artworkUrl: String? = null,
     /** Where to resume from. */

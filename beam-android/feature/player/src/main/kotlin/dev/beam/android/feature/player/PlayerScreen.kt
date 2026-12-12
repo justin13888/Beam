@@ -32,10 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.asString
 
 /**
  * The transport controls, over whatever surface is rendering the video.
@@ -78,11 +80,11 @@ internal fun PlayerControls(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
             ) {
-                Text(text = failure.message, style = MaterialTheme.typography.bodyLarge)
+                Text(text = failure.message.asString(), style = MaterialTheme.typography.bodyLarge)
                 if (failure.suggestsAnotherSource) {
                     // The only useful action for a decoder failure: Beam never
                     // transcodes, so retrying the same file fails identically.
-                    Button(onClick = onOpenSettings) { Text("Choose another source") }
+                    Button(onClick = onOpenSettings) { Text(stringResource(R.string.player_choose_another_source)) }
                 }
             }
         }
@@ -95,7 +97,7 @@ internal fun PlayerControls(
                         .align(Alignment.TopStart)
                         .safeDrawingPadding(),
             ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close the player")
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.player_close))
             }
 
             IconButton(
@@ -105,14 +107,14 @@ internal fun PlayerControls(
                         .align(Alignment.TopEnd)
                         .safeDrawingPadding(),
             ) {
-                Icon(Icons.Rounded.Tune, contentDescription = "Playback settings")
+                Icon(Icons.Rounded.Tune, contentDescription = stringResource(R.string.player_settings))
             }
 
             // Position and duration are the part's, so the viewer is told
             // which part they are in rather than seeing the film "restart".
             if (playback.partCount > 1) {
                 Text(
-                    text = "Part ${playback.partIndex + 1} of ${playback.partCount}",
+                    text = stringResource(R.string.player_part_of, playback.partIndex + 1, playback.partCount),
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                     modifier =
@@ -129,7 +131,7 @@ internal fun PlayerControls(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onRewind) {
-                    Icon(Icons.Rounded.Replay10, contentDescription = "Back 10 seconds")
+                    Icon(Icons.Rounded.Replay10, contentDescription = stringResource(R.string.player_rewind))
                 }
                 IconButton(onClick = onTogglePlayPause) {
                     Icon(
@@ -139,11 +141,12 @@ internal fun PlayerControls(
                             } else {
                                 Icons.Rounded.PlayArrow
                             },
-                        contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                        contentDescription =
+                            stringResource(if (playback.isPlaying) R.string.player_pause else R.string.player_play),
                     )
                 }
                 IconButton(onClick = onFastForward) {
-                    Icon(Icons.Rounded.Forward30, contentDescription = "Forward 30 seconds")
+                    Icon(Icons.Rounded.Forward30, contentDescription = stringResource(R.string.player_fast_forward))
                 }
             }
 
@@ -175,11 +178,11 @@ internal fun PlayerControls(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = downgrade.message,
+                    text = downgrade.message.asString(),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                TextButton(onClick = onUndoDowngrade) { Text("Undo") }
+                TextButton(onClick = onUndoDowngrade) { Text(stringResource(R.string.player_undo)) }
             }
         }
 
@@ -197,11 +200,11 @@ internal fun PlayerControls(
                             ).padding(BeamSpacing.Medium),
                     verticalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
                 ) {
-                    Text("Up next", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.player_up_next), style = MaterialTheme.typography.labelMedium)
                     Text(next.title, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small)) {
-                        TextButton(onClick = onDismissNext) { Text("Not now") }
-                        Button(onClick = onPlayNext) { Text("Play") }
+                        TextButton(onClick = onDismissNext) { Text(stringResource(R.string.player_not_now)) }
+                        Button(onClick = onPlayNext) { Text(stringResource(R.string.player_play)) }
                     }
                 }
             }

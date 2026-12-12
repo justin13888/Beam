@@ -6,7 +6,9 @@ import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
+import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.getByType
+import org.gradle.kotlin.dsl.project
 import org.gradle.process.CommandLineArgumentProvider
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
@@ -57,6 +59,16 @@ internal fun Project.configureKotlinAndroid(extension: CommonExtension) {
     // Dependency freshness is dependabot's job, not the build's: a lint
     // failure on a day-old release would block unrelated work.
     extension.lint.disable += setOf("GradleDependency", "AndroidGradlePluginVersion")
+    // Every user-visible string lives in resources (#529). `HardcodedText` and
+    // `SetTextI18n` are lint's own rules for XML layouts and `TextView`, and
+    // `ComposeHardcodedText` (`:lint`) is the same rule for composables, which
+    // is where nearly all of this app's text is. Errors outright rather than
+    // warnings that `warningsAsErrors` happens to promote, so a module that
+    // ever relaxed that flag would still refuse a hard-coded string.
+    extension.lint.error += setOf("HardcodedText", "SetTextI18n", "ComposeHardcodedText")
+    dependencies {
+        add("lintChecks", project(":lint"))
+    }
 
     extensions.configure(KotlinAndroidProjectExtension::class.java) {
         compilerOptions {

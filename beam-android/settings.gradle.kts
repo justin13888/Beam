@@ -56,3 +56,6 @@ include(":feature:downloads")
 include(":feature:history")
 include(":feature:settings")
 include(":feature:admin")
+
+// Beam's own Android Lint checks, run by every Android module's lint.
+include(":lint")

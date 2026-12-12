@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Why playback stopped. See PlaybackFailures.kt. -->
+    <string name="media_playback_cannot_decode">This device cannot decode this file.</string>
+    <string name="media_playback_connection_lost">Lost the connection to the server.</string>
+    <string name="media_playback_access_lost">This file is no longer available to you.</string>
+    <string name="media_playback_server_refused">The server refused to send this file.</string>
+    <string name="media_playback_stopped_unexpectedly">Playback stopped unexpectedly.</string>
+
+    <!-- A track the file gives no name or language for, numbered from one. -->
+    <string name="media_track_numbered">Track %d</string>
+    <!-- Subtitle qualifiers, said aloud rather than left to a flag. -->
+    <string name="media_subtitle_forced">Forced</string>
+    <string name="media_subtitle_sdh">SDH</string>
+    <!-- A subtitle's name with its qualifiers: "Signs (Forced, SDH)". -->
+    <string name="media_subtitle_with_qualifiers">%1$s (%2$s)</string>
+
+    <!-- The lock screen's subtitle for a title split across files: "Part 2 of 3". -->
+    <string name="media_part_of">Part %1$d of %2$d</string>
+</resources>

@@ -17,4 +17,15 @@ dependencies {
     api(projects.core.ffi)
 
     testImplementation(libs.junit)
+    // The labels made of words are string resources, so their tests read
+    // them through real Android resources.
+    testImplementation(libs.robolectric)
+}
+
+// The API level Robolectric can run is pinned once for every module, in this
+// shared file. Configured through the typed DSL, as in core/media.
+configure<com.android.build.api.dsl.LibraryExtension> {
+    sourceSets.getByName("test").resources.srcDir(
+        rootProject.layout.projectDirectory.dir("gradle/robolectric"),
+    )
 }

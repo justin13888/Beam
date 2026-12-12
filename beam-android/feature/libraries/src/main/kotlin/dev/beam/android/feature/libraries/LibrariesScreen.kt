@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,7 +25,11 @@ import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.model.LoadState
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.pluralText
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.LibrarySummary
 
 /** Libraries, wired to its view model. */
@@ -62,7 +67,7 @@ internal fun LibrariesScreen(
                 items(libraries, key = { it.id }) { library ->
                     ListItem(
                         headlineContent = { Text(library.name) },
-                        supportingContent = { Text(library.summaryLine()) },
+                        supportingContent = { Text(library.summaryLine().asString()) },
                         leadingContent = {
                             Icon(Icons.Rounded.LibraryBooks, contentDescription = null)
                         },
@@ -88,7 +93,7 @@ internal fun LibrariesScreen(
 
         state is LoadState.Failure -> {
             BeamErrorState(
-                message = state.message,
+                message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
                 modifier = modifier,
             )
@@ -100,10 +105,8 @@ internal fun LibrariesScreen(
 
         else -> {
             BeamEmptyState(
-                title = "No libraries yet",
-                description =
-                    "An administrator needs to add a library before there is " +
-                        "anything to watch.",
+                title = stringResource(R.string.libraries_empty_title),
+                description = stringResource(R.string.libraries_empty_description),
                 modifier = modifier,
             )
         }
@@ -115,12 +118,14 @@ internal val LibrarySummary.isScanning: Boolean
     get() = lastScanStartedAtUnix != null && lastScanFinishedAtUnix == null
 
 /** "128 files", or an explicit statement that there are none. */
-internal fun LibrarySummary.summaryLine(): String =
+internal fun LibrarySummary.summaryLine(): UiText =
     when {
-        isScanning -> "Scanning"
-        size == 0u -> "Empty"
-        size == 1u -> "1 file"
-        else -> "$size files"
+        isScanning -> uiText(R.string.libraries_summary_scanning)
+
+        size == 0u -> uiText(R.string.libraries_summary_empty)
+
+        // Saturated: a count past Int.MAX_VALUE still reads as many files.
+        else -> pluralText(R.plurals.libraries_summary_files, size.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt())
     }
 
 private val SCAN_INDICATOR = 20.dp

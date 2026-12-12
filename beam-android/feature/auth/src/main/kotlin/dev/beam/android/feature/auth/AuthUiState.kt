@@ -1,5 +1,6 @@
 package dev.beam.android.feature.auth
 
+import dev.beam.android.core.model.UiText
 import uniffi.beam_client_core.CertificateDetails
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.ServerSummary
@@ -13,7 +14,7 @@ public data class AuthUiState(
     /** Whether a connection attempt is in flight. */
     val isConnecting: Boolean = false,
     /** Why the last attempt failed, phrased for a person. */
-    val error: String? = null,
+    val error: UiText? = null,
     /**
      * The certificate to ask about, when the server presented one the platform
      * would not accept.
