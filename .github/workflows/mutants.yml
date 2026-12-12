@@ -13,9 +13,12 @@ on:
   pull_request:
     branches: [master]
   schedule:
-    # 03:00 UTC daily. GitHub disables `schedule` after 60 days without repo
-    # activity, which is why workflow_dispatch is also wired up below.
-    - cron: "0 3 * * *"
+    # 03:00 UTC every Sunday. Weekly rather than nightly (issue #527): the full
+    # run is ~70 runner-hours over ~7,200 mutants, and the per-pull-request
+    # `diff` job carries the day-to-day signal -- the downgrade ADR-0011 names.
+    # GitHub disables `schedule` after 60 days without repo activity, which is
+    # why workflow_dispatch is also wired up below.
+    - cron: "0 3 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -30,6 +33,16 @@ env:
   # jobs do. Vendoring would compile all of FFmpeg from source into every
   # scratch build directory cargo-mutants creates.
   BEAM_CARGO_FEATURES: ""
+  # How many slices the scheduled run is cut into. The one place it is named:
+  # `gate` turns it into the `full` matrix and `report` counts shards by it.
+  #
+  # Sized from the run that failed (issue #527): ~7,200 mutants, and the shards
+  # that finished took ~66 s per mutant per job, so 12 shards were ~5.5 h each
+  # and every heavier one hit GitHub's 6 h cap and was cancelled. 32 slices are
+  # ~225 mutants, ~2 h at that rate, leaving room for the beam-index and
+  # beam-server slices, whose rebuilds are the slowest. Raise it when
+  # `rust:mutants:list` grows; there is nothing else to change.
+  MUTANTS_SHARDS: "32"
 
 jobs:
   # ---------------------------------------------------------------------
@@ -107,7 +120,12 @@ jobs:
     name: Baseline is green
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      # `[0, 1, ..., MUTANTS_SHARDS - 1]`, 0-based as cargo-mutants expects.
+      shards: ${{ steps.shards.outputs.list }}
     steps:
+      - id: shards
+        run: echo "list=$(jq -nc --argjson n "$MUTANTS_SHARDS" '[range(0; $n)]')" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -118,21 +136,24 @@ jobs:
       - run: mise run rust:test
 
   full:
-    name: Mutants ${{ matrix.shard }}/12
+    name: Mutants ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: gate
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # 0-based, as cargo-mutants expects. ~1,320 mutants over 12 shards is
-        # ~110 each; at roughly a minute apiece that is a ~2h shard, well inside
-        # GitHub's 6h job cap even if the estimate is badly off.
-        #
-        # If the runner-hours become unwelcome, the cheap downgrade is to move
-        # this job to `- cron: "0 3 * * 0"` (weekly) and leave the PR diff job
-        # carrying the day-to-day signal.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: ${{ fromJSON(needs.gate.outputs.shards) }}
     steps:
+      # Shard 4 lost its runner ~5 h in on three nights (issue #527), the way
+      # the Android job did when its runner reported "No space left on
+      # device": each scratch build directory carries a full target/ whose
+      # incremental cache grows with every rebuild. The preinstalled SDKs
+      # below are ~25 GB this job never uses.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -143,7 +164,11 @@ jobs:
 
       - name: Mutate shard
         continue-on-error: true
-        run: mise run rust:mutants:shard ${{ matrix.shard }}/12
+        # Below the job's 6 h cap, so a slow shard stops here, keeps the
+        # outcomes it recorded, and still uploads them -- instead of the whole
+        # job being cancelled under it.
+        timeout-minutes: 320
+        run: mise run rust:mutants:shard "${{ matrix.shard }}/$MUTANTS_SHARDS"
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -165,6 +190,14 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      # The same disk exhaustion as the shards' (issue #527): this job died
+      # with "No space left on device" before PIT reported anything. The
+      # Android SDK stays -- this job builds against it.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
       # The Gradle build generates the UniFFI bindings from beam-client-core,
@@ -229,7 +262,7 @@ jobs:
           set -eu
           missing=0
           caught=0; missed=0; timeout=0; unviable=0
-          for i in $(seq 0 11); do
+          for i in $(seq 0 $(( MUTANTS_SHARDS - 1 ))); do
             dir="shards/mutants-shard-$i"
             if [ ! -f "$dir/outcomes.json" ]; then
               echo "::error::shard $i produced no outcomes.json -- it crashed or the baseline was red"
@@ -239,7 +272,12 @@ jobs:
             for f in caught missed timeout unviable; do
               n=0
               [ -f "$dir/$f.txt" ] && n=$(wc -l < "$dir/$f.txt")
-              eval "$f=\$(( \$$f + n ))"
+              case "$f" in
+                caught) caught=$(( caught + n )) ;;
+                missed) missed=$(( missed + n )) ;;
+                timeout) timeout=$(( timeout + n )) ;;
+                unviable) unviable=$(( unviable + n )) ;;
+              esac
             done
           done
 

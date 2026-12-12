@@ -167,7 +167,7 @@ the same set linking the per-host FFmpeg (ADR-0007). It is the default wherever
 that says nothing about the tests.
 
 **It is advisory and never a merge gate.** `.github/workflows/mutants.yml` runs it over the changed
-code on every pull request and over the whole workspace on a schedule, both `continue-on-error`;
+code on every pull request and over the whole workspace weekly, in `MUTANTS_SHARDS` slices, both `continue-on-error`;
 `ci-ok` does not depend on either. A surviving mutant is a prompt to improve the code, not a broken
 build.
 
@@ -239,7 +239,7 @@ normal and not a signal about the tests.
 mise run rust:mutants:list                     # free: how many mutants, and where
 mise run rust:mutants:crate beam-domain        # the loop; --iterate for later passes
 mise run rust:mutants:diff                     # just what this branch changed
-mise run rust:mutants:shard 0/12               # one slice of the full run
+mise run rust:mutants:shard 0/32               # one slice of the full run
 ```
 
 `mutants.out/` holds the results: `missed.txt` is the work queue, `caught.txt` the wins,

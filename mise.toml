@@ -883,8 +883,13 @@ depends = ["deps:ffmpeg-source --mutants", "deps:ffmpeg-build"]
 # --baseline=skip drops one clean build+test per shard, which the nightly
 # workflow can afford only because a separate job proves the tree green first.
 # It also removes the measured test duration the timeout would be derived from
-# -- cargo-mutants falls back to a 300s constant -- so --timeout must be given
-# explicitly alongside it.
+# -- so --timeout must be given explicitly alongside it.
+#
+# 300s, not the 60s it once was (issue #527). The workspace suite grew to ~2,950
+# tests that take ~60s to run in full on a hosted runner, so a 60s limit killed
+# every mutant the suite did not catch before it finished: ~600 of them were
+# reported TIMEOUT, not MISSED, which hid the survivors and spent a minute each
+# doing it. A genuinely unbounded loop still stops at 300s.
 usage = '''
 arg "<shard>" help="Shard as k/n with k 0-based, e.g. 3/16"
 '''
@@ -893,7 +898,7 @@ set -eu
 cargo mutants --workspace \
     --shard "$usage_shard" \
     --baseline=skip \
-    --timeout 60 \
+    --timeout 300 \
     ${BEAM_MUTANTS_FEATURES:+--features "$BEAM_MUTANTS_FEATURES"} \
     --jobs "${BEAM_MUTANTS_JOBS:-2}"
 '''
