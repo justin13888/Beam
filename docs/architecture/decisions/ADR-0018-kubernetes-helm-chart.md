@@ -118,11 +118,10 @@ image's uid 1000), read-only root filesystem with an `emptyDir` at `/tmp` for sc
 capability dropped, no privilege escalation, `RuntimeDefault` seccomp, and no service-account token
 -- Beam never calls the Kubernetes API. The migration Job's pod is the same. With the defaults, both
 pass a namespace enforcing `restricted`, and `check:chart-invariants` evaluates the profile over
-every rendered pod. The optional web client is the one exception: its Caddy runs as root and keeps
-`NET_BIND_SERVICE` alone, to bind port 80, because the image's `caddy` binary carries that
-capability as a file capability, which a non-root exec under `no_new_privs` refuses. Making it
-non-root is an image change (#538); until then the invariant holds it to every rule but
-`runAsNonRoot`. Every credential -- the database URL, the OIDC client secret, the TMDB token, the
+every rendered pod. The optional web client's pod meets it too, with no exception: the `beam-web`
+image runs Caddy as uid 1000 on port 8080 with every capability dropped, its `caddy` binary
+stripped of the file capability the official image gives it, which a non-root exec under
+`no_new_privs` would refuse (#538). Every credential -- the database URL, the OIDC client secret, the TMDB token, the
 TheTVDB key and PIN, the telemetry URL -- can come from an `existingSecret` instead of a value, and
 the chart creates no Secret when all of them do. Requests and limits are set for every container.
 The server's termination grace period is

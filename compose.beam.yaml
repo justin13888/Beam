@@ -202,7 +202,7 @@ services:
       # app through Traefik's TLS router (`beam.localhost`) below; on every
       # interface this port would be a plain-HTTP path around the proxy.
       # `check:compose-invariants` fails if the address is dropped.
-      - "127.0.0.1:${WEB_HOST_PORT:-8080}:80"
+      - "127.0.0.1:${WEB_HOST_PORT:-8080}:8080"
     depends_on:
       server:
         condition: service_healthy
@@ -214,7 +214,7 @@ services:
       traefik.http.routers.web.rule: "Host(`beam.localhost`)"
       traefik.http.routers.web.entrypoints: websecure
       traefik.http.routers.web.tls: "true"
-      traefik.http.services.web.loadbalancer.server.port: "80"
+      traefik.http.services.web.loadbalancer.server.port: "8080"
 
 # Named volumes for video and server data (used when HOST_*_DIR is not set)
 volumes:
