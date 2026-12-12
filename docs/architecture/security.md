@@ -32,6 +32,8 @@ against the IdP itself, and holds the same opaque credential (see
 5. **Session creation.** An opaque, high-entropy token is generated; only its SHA-256 hash is stored
    in `sessions`; the cookie is set `HttpOnly`, `SameSite=Lax`, `Secure` per the resolution rules
    below. The IdP tokens are discarded — `beam-server` never talks to the IdP again mid-session.
+   A session the browser already presented is deleted first, so the sign-in replaces it rather
+   than leaving it alive beside the new one (issue #526).
 6. **Subsequent requests.** Middleware hashes the presented cookie value, looks it up by
    `token_hash`, checks expiry, slides the idle expiry forward, and attaches the resolved user to
    the request. No session token ever appears in a URL, query string, or `<video>` `src`.
