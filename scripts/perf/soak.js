@@ -18,7 +18,7 @@
 
 import http from "k6/http";
 import { check, sleep } from "k6";
-import { Counter, Gauge } from "k6/metrics";
+import { Counter, Gauge, Trend } from "k6/metrics";
 import { bound } from "./lib/bounds.js";
 import { BASE_URL, HOSTS, prepare, settleScan, startScan } from "./lib/beam.js";
 import { sample } from "./lib/prom.js";
@@ -43,7 +43,11 @@ const rssMib = new Gauge("soak_rss_mib");
 const openFds = new Gauge("soak_open_fds");
 const rssGrowth = new Gauge("soak_rss_growth_mib");
 const fdGrowth = new Gauge("soak_fd_growth");
-const poolInUsePeak = new Gauge("soak_db_pool_in_use_pct");
+// A trend, not a gauge: its threshold is on the highest sample, and a k6
+// gauge offers only its last.
+const poolInUse = new Trend("soak_db_pool_in_use_pct");
+// Acquires that timed out since the soak began: a counter's rise, so its
+// last value is the soak's total.
 const acquireTimeouts = new Gauge("soak_db_acquire_timeouts");
 // How many times growth was measured: zero means the soak ended before it
 // was warm, and so proved nothing.
@@ -104,7 +108,7 @@ export const options = {
     soak_rss_growth_mib: [`value<=${bound("soak_rss_growth_mib")}`],
     soak_fd_growth: [`value<=${bound("soak_fd_growth")}`],
     soak_db_pool_in_use_pct: [`max<=${bound("soak_db_pool_in_use_peak_pct")}`],
-    soak_db_acquire_timeouts: [`max<=${bound("soak_db_acquire_timeouts")}`],
+    soak_db_acquire_timeouts: [`value<=${bound("soak_db_acquire_timeouts")}`],
     soak_growth_measured: ["count>=1"],
   },
 };
@@ -150,7 +154,7 @@ export function sampleMetrics() {
     if (rss !== null && fds !== null && inUse !== null && max) {
       rssMib.add(rss / MIB);
       openFds.add(fds);
-      poolInUsePeak.add((100 * inUse) / max);
+      poolInUse.add((100 * inUse) / max);
       if (timeoutsAtStart === null) timeoutsAtStart = timeouts;
       acquireTimeouts.add(timeouts - timeoutsAtStart);
 
