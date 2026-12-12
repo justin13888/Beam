@@ -478,6 +478,89 @@ pub(crate) mod tests {
         }
     }
 
+    /// `GET /v1/auth/callback` for `harness`'s latest login, presenting
+    /// `state_cookie` and, as a browser that already holds one would, the
+    /// session cookie `held`.
+    async fn do_callback_holding(
+        harness: &Harness,
+        state_cookie: &str,
+        held: &str,
+    ) -> TestResponse {
+        let begin = harness.oidc_client.last_begin().unwrap();
+        harness
+            .client
+            .get(&format!(
+                "/v1/auth/callback?state={}&code=fake-code",
+                begin.state
+            ))
+            .cookie(STATE_COOKIE, state_cookie)
+            .cookie(SESSION_COOKIE, held)
+            .send()
+            .await
+    }
+
+    /// Session fixation (issue #526). A browser that signs in while holding a
+    /// session -- one an attacker planted, here a live session of the
+    /// attacker's own account -- comes out with a freshly minted token, never
+    /// the one it presented, signed in as the account that just authenticated.
+    /// And the session it presented is ended: it signs nobody in afterwards.
+    #[tokio::test]
+    async fn signing_in_mints_a_fresh_session_and_ends_the_one_the_browser_held() {
+        let users = Arc::new(InMemoryUserRepository::default());
+        let sessions: Arc<dyn SessionStore> = Arc::new(InMemorySessionStore::default());
+        let attacker = make_harness_sharing_store(
+            FakeOidcClient::with_identity(identity_with(
+                "https://dex.test",
+                "attacker",
+                Some("attacker@example.com"),
+                None,
+            )),
+            users.clone(),
+            sessions.clone(),
+            test_config(),
+        );
+        let victim = make_harness_sharing_store(
+            FakeOidcClient::with_identity(identity("victim@example.com", true)),
+            users,
+            sessions,
+            test_config(),
+        );
+        let planted = login_and_get_session_cookie(&attacker, "attacker@example.com").await;
+
+        let (state_cookie, _) = do_login(&victim, None).await;
+        let response = do_callback_holding(&victim, &state_cookie, &planted).await;
+        response.assert_status(StatusCode::FOUND);
+        let minted = live_cookie(&response, SESSION_COOKIE)
+            .expect("the sign-in mints a session")
+            .to_owned();
+
+        assert_ne!(minted, planted, "the presented value is never adopted");
+        let me: Value = get_me(&victim, &minted)
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+        assert_eq!(me["email"], "victim@example.com");
+        get_me(&victim, &planted)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+
+    /// The session a browser held is ended before the new one is minted, so a
+    /// store that cannot end it fails the sign-in with nothing orphaned: no
+    /// new cookie is sent and the browser's session is still the one it had.
+    #[tokio::test]
+    async fn a_sign_in_whose_held_session_cannot_be_ended_is_500_and_mints_nothing() {
+        let harness = harness_failing("user@example.com", SessionStoreOperation::Delete);
+        let held = login_and_get_session_cookie(&harness, "user@example.com").await;
+
+        let (state_cookie, _) = do_login(&harness, None).await;
+        let response = do_callback_holding(&harness, &state_cookie, &held).await;
+
+        response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(live_cookie(&response, SESSION_COOKIE), None);
+        get_me(&harness, &held).await.assert_status(StatusCode::OK);
+    }
+
     /// With no identity provider configured, login is a 503 -- the server is
     /// up, sign-in is not -- and no login attempt is started. Driven through
     /// the served router, whose default state carries the

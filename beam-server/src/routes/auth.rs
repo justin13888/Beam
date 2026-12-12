@@ -776,6 +776,23 @@ pub async fn oidc_callback(
             }
         };
 
+        // A browser signing in again ends the session it already holds before
+        // a new one is minted (issue #526). The new token is always freshly
+        // generated, so a value planted in the cookie is never adopted; this
+        // revokes it as well, so a session someone else planted -- or the one a
+        // previous user of a shared browser left -- does not outlive the sign-in
+        // that replaced it. Done before minting, so a store failure here is a
+        // 500 that leaves nothing orphaned: the browser keeps its old cookie
+        // and can try again.
+        if let Some(previous) = cookies.beam_session.as_deref() {
+            session_store.delete(previous).await.map_err(|e| {
+                session_store_failed();
+                LoginCallbackError::Internal(ServerFault::new(format_args!(
+                    "Failed to end the session this browser held before signing in: {e}"
+                )))
+            })?;
+        }
+
         let minted = complete_login(
             &identity,
             &client,
