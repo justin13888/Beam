@@ -2334,7 +2334,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, and an explicit image tag"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an explicit image tag, chart and app versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2425,6 +2425,15 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      docs/operations/deployment.md, and renders the server from exactly the
 #      repository and tag it is given (issue #447): no release is published,
 #      so the `v<appVersion>` default would name an image that does not exist.
+#  20. The chart's version and appVersion are version.txt (issue #519):
+#      release.yml publishes the chart at its own version, and release-please
+#      is the one version source (ADR-0009), writing all three.
+#  21. The FluxCD HelmRepository and HelmRelease in
+#      docs/operations/deployment.md install the beam chart from
+#      oci://ghcr.io/justin13888/charts with exactly ci/flux-values.yaml as
+#      values -- a scenario every gate here renders -- pin the image tag of
+#      the chart version they install, and leave Helm hooks enabled, so the
+#      migration Job still runs under Flux.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2547,6 +2556,60 @@ else
   echo "FAIL  the chart does not render the server from the image.repository and image.tag it is given"
   status=1
 fi
+
+# 20: the chart is published at its own version, so that version and the
+# appVersion the release's images are tagged from must both be version.txt.
+bun -e '
+const [chartFile, versionFile] = process.argv.slice(1);
+const chart = Bun.YAML.parse(await Bun.file(chartFile).text()) ?? {};
+const want = (await Bun.file(versionFile).text()).trim();
+let status = 0;
+for (const field of ["version", "appVersion"]) {
+  const ok = chart[field] === want;
+  console.log(`${ok ? "ok   " : "FAIL "} ${chartFile} ${field} is ${versionFile} (want ${JSON.stringify(want)}, got ${JSON.stringify(chart[field])})`);
+  if (!ok) status = 1;
+}
+process.exit(status);
+' "$chart/Chart.yaml" version.txt || status=1
+
+# 21: the FluxCD example in the deployment docs installs the published chart
+# with exactly the values of ci/flux-values.yaml, which every gate above
+# renders, and leaves Helm hooks (the migration Job) enabled.
+bun -e '
+const [docFile, valuesFile] = process.argv.slice(1);
+const doc = await Bun.file(docFile).text();
+const want = Bun.YAML.parse(await Bun.file(valuesFile).text()) ?? {};
+const objects = [...doc.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)]
+  .flatMap((m) => [Bun.YAML.parse(m[1])].flat())
+  .filter((o) => o && typeof o === "object");
+const repos = objects.filter((o) => o.kind === "HelmRepository");
+const releases = objects.filter((o) => o.kind === "HelmRelease");
+let status = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? "ok   " : "FAIL "} ${what}`);
+  if (!ok) status = 1;
+};
+check(repos.length === 1 && releases.length === 1, `${docFile} shows one HelmRepository and one HelmRelease (found ${repos.length} and ${releases.length})`);
+const repo = repos[0]?.spec ?? {};
+const release = releases[0]?.spec ?? {};
+const chart = release.chart?.spec ?? {};
+check(
+  repo.type === "oci" && repo.url === "oci://ghcr.io/justin13888/charts",
+  `the HelmRepository is the OCI registry release.yml pushes to (got ${JSON.stringify(repo.type)} ${JSON.stringify(repo.url)})`,
+);
+check(
+  chart.chart === "beam" && chart.sourceRef?.kind === "HelmRepository" && chart.sourceRef?.name === repos[0]?.metadata?.name,
+  "the HelmRelease installs the beam chart from that HelmRepository",
+);
+check(Bun.deepEquals(release.values ?? {}, want, true), `the HelmRelease values are ${valuesFile}`);
+check(
+  `v${chart.version}` === release.values?.image?.tag,
+  `the HelmRelease pins the image tag of the chart version it installs (chart ${JSON.stringify(chart.version)}, image.tag ${JSON.stringify(release.values?.image?.tag)})`,
+);
+for (const phase of ["install", "upgrade"])
+  check(release[phase]?.disableHooks !== true, `the HelmRelease leaves ${phase}.disableHooks off, so the migration hook Job runs`);
+process.exit(status);
+' docs/operations/deployment.md "$chart/ci/flux-values.yaml" || status=1
 
 cp "$chart/values.yaml" "$out/chart-defaults.yaml"
 for values in "$chart"/ci/*-values.yaml; do
