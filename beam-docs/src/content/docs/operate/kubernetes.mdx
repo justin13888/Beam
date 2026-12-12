@@ -9,9 +9,9 @@ Beam ships a Helm chart in [`charts/beam`](https://github.com/justin13888/beam/t
 It runs the same single server as Compose, on Kubernetes 1.29 or later.
 
 <Aside type="caution">
-Beam is pre-alpha with no released version, so the chart's default image tag does not exist yet.
-Build and push `beam-server/Containerfile` yourself and set `image.repository` and `image.tag`, and
-read [Backups and upgrades](/operate/backup-and-upgrade/) before you depend on an instance.
+Beam is pre-alpha with no released version, so the chart has no default image tag: it requires
+`image.tag` and refuses to install without one. Build and push `beam-server/Containerfile` yourself
+and set `image.repository` and `image.tag` to that image, and read [Backups and upgrades](/operate/backup-and-upgrade/) before you depend on an instance.
 </Aside>
 
 ## What you get
@@ -60,6 +60,9 @@ You need:
 Write a values file. Keep secrets in Kubernetes Secrets rather than in it:
 
 ```yaml title="beam-values.yaml"
+image: # the server image you built and pushed; required until a release is published
+  repository: registry.example.com/beam-server
+  tag: v0.1.0
 server:
   publicUrl: https://beam.example.com
 database:
@@ -209,6 +212,9 @@ spec:
     path: charts/beam
     helm:
       valuesObject:
+        image: # required until a release is published
+          repository: registry.example.com/beam-server
+          tag: v0.1.0
         server:
           publicUrl: https://beam.example.com
         database:

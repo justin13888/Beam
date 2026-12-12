@@ -155,7 +155,12 @@ bakes its API origin in at build time as `http://localhost:8000`, which cannot s
 `web.enabled` therefore requires `web.image.repository` and `web.image.tag`, with no default.
 
 **The chart is versioned with the product.** `charts/beam/Chart.yaml`'s `version` and `appVersion`
-are release-please extra-files, and the image tag defaults to `v<appVersion>`.
+are release-please extra-files. Until a release is published, `image.tag` has no default and is
+required: `beam.image` refuses to render with it empty, pointing at
+`docs/operations/deployment.md`, because the `v<appVersion>` image a release would publish does not
+exist yet and defaulting to it would leave the pod in `ImagePullBackOff` (#447). The refusal is
+unconditional -- release-please bumps `appVersion` but not the template -- so the first release
+pull request removes it and restores `v<appVersion>` as the default tag.
 
 **Three gates, over rendered output.** `helm:lint` (strict, schema included), `helm:template`
 (kubeconform `-strict` against the oldest supported and a current Kubernetes), and
@@ -172,8 +177,9 @@ pre-push hook.
   would not exclude each other during an upgrade.
 - An upgrade has a short outage while the old pod stops and the new one starts. That is the price of
   Recreate, and the same outage a Compose `up -d` has.
-- No release has been cut yet, so the default image tag does not exist until one is. Until then an
-  operator builds and pushes the image and sets `image.tag`.
+- No release has been cut yet, so the chart has no default image tag and refuses to render without
+  `image.tag`. Until the first release pull request restores the `v<appVersion>` default, an
+  operator builds and pushes the image and sets `image.repository` and `image.tag`.
 - The chart is not yet published to a repository; it installs from a checkout.
 
 Deferred, each a follow-up rather than part of this decision: publishing the chart as an OCI
