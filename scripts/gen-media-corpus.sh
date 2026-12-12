@@ -22,7 +22,7 @@
 # Every video is a hard link to one of a handful of tiny FFmpeg-rendered
 # sources (or broken variants of them) kept in the hidden `OUT/.sources/`,
 # which the indexer never reads; the one sparse file is a hole. So the default
-# scale's roughly 11,000 entries cost a few megabytes of disk.
+# scale's roughly 13,000 entries cost a few megabytes of disk.
 #
 # SEED (default 1) chooses every title, year and container; the same SEED and
 # SCALE produce the same tree, byte for byte, on every run. SCALE (default 1)
