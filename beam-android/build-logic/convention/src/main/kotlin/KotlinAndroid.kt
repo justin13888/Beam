@@ -54,7 +54,15 @@ internal fun Project.configureKotlinAndroid(extension: CommonExtension) {
     extension.testOptions.unitTests.isIncludeAndroidResources = true
     configureRobolectricOffline(extension)
 
+    // Any Lint warning fails the build, with no baseline file anywhere: a
+    // baseline is a list of warnings the build has agreed to stop reporting,
+    // and a release-quality app has none (#530). `abortOnError` and
+    // `checkReleaseBuilds` are AGP's defaults today, set here so a default
+    // that ever changes cannot quietly turn `android:lint` advisory or drop
+    // the fatal-issue pass `assembleRelease` runs (`lintVitalRelease`).
     extension.lint.warningsAsErrors = true
+    extension.lint.abortOnError = true
+    extension.lint.checkReleaseBuilds = true
     extension.lint.checkDependencies = true
     // Dependency freshness is dependabot's job, not the build's: a lint
     // failure on a day-old release would block unrelated work.
