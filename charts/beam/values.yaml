@@ -340,6 +340,10 @@ backup:
   # How many dumps to keep, newest first. Each run deletes the rest after its
   # own dump has been written in full, so a failed run never costs a good one.
   keep: 7
+  # The longest a run may take before Kubernetes kills it. A run removes a
+  # dump left half-written only once nothing has written it for this long,
+  # so it never removes the one an overlapping run is still writing.
+  activeDeadlineSeconds: 21600
   # The image pg_dump runs from. Its major version must be at least the
   # server's: pg_dump refuses a newer server. 18 is what compose and CI run.
   # It runs as the image's postgres user, uid and gid 999.

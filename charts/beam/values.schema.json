@@ -485,6 +485,11 @@
           "minimum": 1,
           "description": "How many dumps to keep, newest first; at least the one just written."
         },
+        "activeDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "description": "The longest a run may take; a half-written dump idle for longer is a dead run's, and is removed."
+        },
         "image": {
           "type": "object",
           "additionalProperties": false,

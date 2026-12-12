@@ -2521,11 +2521,12 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      and then exactly one (issue #525): on the scenario's schedule and time
 #      zone, never two runs at once, `pg_dump --format=custom` from
 #      backup.image, reading the server's database secretKeyRef, keeping
-#      backup.keep dumps, and writing to /backups on a claim that is either
+#      backup.keep dumps, removing a stale .partial only past the job's own
+#      activeDeadlineSeconds, and writing to /backups on a claim that is either
 #      backup.persistence.existingClaim or one the chart renders and Helm
 #      keeps on uninstall. Its pod mounts no service-account token, and 4, 16
-#      and 18 hold for it like every other pod. The schema refuses keep 0 and
-#      an empty schedule.
+#      and 18 hold for it like every other pod. The schema refuses keep 0, an
+#      empty schedule, and a deadline under a minute.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2629,9 +2630,9 @@ else
   echo "ok    the chart refuses the migration Job with an inline database.url"
 fi
 
-# 22, refusal half: a backup that keeps nothing, or has no schedule, must not
+# 22, refusal half: a backup that keeps nothing, has no schedule, or no deadline, must not
 # render; an existing claim replaces the one the chart would create.
-for setting in backup.keep=0 backup.schedule=; do
+for setting in backup.keep=0 backup.schedule= backup.activeDeadlineSeconds=0; do
   if helm template beam "$chart" -f "$base" --set backup.enabled=true --set "$setting" > /dev/null 2>&1; then
     echo "FAIL  the chart renders the backup CronJob with $setting"
     status=1
@@ -3230,6 +3231,14 @@ for (const scenario of scenarios.sort()) {
     );
     const keep = (dump?.env ?? []).find((e) => e.name === "BEAM_BACKUP_KEEP")?.value;
     check(keep === String(backupSetting("keep")), `${tag} CronJob ${name} keeps backup.keep dumps (want ${backupSetting("keep")}, got ${JSON.stringify(keep)})`);
+    // The stale-partial sweep is safe only while the age it removes at is the
+    // deadline Kubernetes kills a run at.
+    const deadline = backupSetting("activeDeadlineSeconds");
+    const sweepAge = (dump?.env ?? []).find((e) => e.name === "BEAM_BACKUP_DEADLINE_SECONDS")?.value;
+    check(
+      cron.spec?.jobTemplate?.spec?.activeDeadlineSeconds === deadline && sweepAge === String(deadline),
+      `${tag} CronJob ${name} sweeps only partials idle past the deadline it kills a run at (backup.activeDeadlineSeconds ${deadline}, job ${JSON.stringify(cron.spec?.jobTemplate?.spec?.activeDeadlineSeconds)}, sweep ${JSON.stringify(sweepAge)})`,
+    );
     check(cronPod.automountServiceAccountToken === false, `${tag} CronJob ${name} mounts no service-account token`);
     const mount = (dump?.volumeMounts ?? []).find((m) => m.mountPath === "/backups");
     const claimName = (cronPod.volumes ?? []).find((v) => v.name === mount?.name)?.persistentVolumeClaim?.claimName;

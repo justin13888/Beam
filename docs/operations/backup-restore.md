@@ -25,7 +25,9 @@ database on `backup.schedule` (default `0 3 * * *`, in `backup.timeZone` when se
 the newest `backup.keep` (default 7). It reads the database URL from the same Secret the server
 does, runs `pg_dump` from `backup.image` (default `docker.io/postgres:18.6`) as that image's
 `postgres` user, and writes each dump under a `.partial` name until it is complete, so a run cut
-short never replaces a good dump. The claim is kept when the release is uninstalled; name your own
+short never replaces a good dump. A run removes only its own `.partial`, or one nothing has written
+for longer than `backup.activeDeadlineSeconds` (default 6 hours, after which Kubernetes kills the
+run), so a manual run overlapping a scheduled one leaves the other's dump alone. The claim is kept when the release is uninstalled; name your own
 with `backup.persistence.existingClaim`. See `charts/beam/values.yaml` for every value. To take one
 now:
 
@@ -118,8 +120,10 @@ default 55432) and then:
    through Dex, two libraries scanned, progress reported by both users, a title marked watched;
 2. dumps it while the server runs, with the script the Helm chart renders into its backup
    `CronJob`, run inside the Postgres container as the `postgres` user -- and checks that script's
-   retention kept exactly the newest dumps;
-3. restores the dump into a fresh database with the `pg_restore` command in step 3 above;
+   retention kept exactly the newest dumps, left an overlapping run's in-flight `.partial` alone and
+   removed a dead run's;
+3. restores the dump into a fresh database with the `pg_restore` command in step 3 above, as a role
+   that owns that database and is not a superuser, as step 2 says is enough;
 4. runs `beam-migration up` on it and checks no migration is left pending;
 5. restarts the server on the restored database and reads the catalogue, the user list, each
    user's watch progress and Continue Watching back through the API, comparing them with what it
