@@ -44,6 +44,8 @@ mod playback;
 mod preferences;
 #[path = "e2e_server/reconciliation.rs"]
 mod reconciliation;
+#[path = "e2e_server/scale.rs"]
+mod scale;
 #[path = "e2e_server/scan.rs"]
 mod scan;
 #[path = "e2e_server/sign_in.rs"]
