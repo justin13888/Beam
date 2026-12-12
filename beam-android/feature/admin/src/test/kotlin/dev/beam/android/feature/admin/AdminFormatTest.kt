@@ -1,14 +1,28 @@
 package dev.beam.android.feature.admin
 
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.testing.AdminFixtures
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.ui.resolve
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import uniffi.beam_client_core.MetadataField
+import uniffi.beam_client_core.PinSource
 import uniffi.beam_client_core.ScanJobState
 import java.time.LocalDate
 
-/** The admin screen's pure formatting: ranges, rates and scan lines. */
+/**
+ * The admin screen's pure formatting: ranges, rates and scan lines, read in
+ * the default (English) resources the way the screen shows them.
+ */
+@RunWith(RobolectricTestRunner::class)
 class AdminFormatTest {
+    private fun UiText.read(): String = resolve(RuntimeEnvironment.getApplication().resources)
+
     @Test
     fun `a range is the days ending today, today included`() {
         val today = LocalDate.of(2026, 10, 23)
@@ -18,29 +32,61 @@ class AdminFormatTest {
 
     @Test
     fun `a failure rate with nothing attempted is zero, not a division by zero`() {
-        assertEquals("0%", percent(failureRate(started = 0uL, failed = 0uL)))
-        assertEquals("25%", percent(failureRate(started = 3uL, failed = 1uL)))
+        assertEquals("0%", percent(failureRate(started = 0uL, failed = 0uL)).read())
+        assertEquals("25%", percent(failureRate(started = 3uL, failed = 1uL)).read())
     }
 
     @Test
     fun `a scan reads as where it is and what it changed`() {
-        assertEquals("Scan queued", scanSummary(Fixtures.scanJob(state = ScanJobState.QUEUED)))
+        assertEquals("Scan queued", scanSummary(Fixtures.scanJob(state = ScanJobState.QUEUED)).read())
         assertEquals(
             "Scanning 30 of 120",
-            scanSummary(Fixtures.scanJob(state = ScanJobState.RUNNING, processed = 30uL, total = 120uL)),
+            scanSummary(Fixtures.scanJob(state = ScanJobState.RUNNING, processed = 30uL, total = 120uL)).read(),
         )
         assertEquals(
             "Scanning, 30 so far",
-            scanSummary(Fixtures.scanJob(state = ScanJobState.RUNNING, processed = 30uL, total = null)),
+            scanSummary(Fixtures.scanJob(state = ScanJobState.RUNNING, processed = 30uL, total = null)).read(),
         )
         assertEquals(
             "Scanned · 12 added, 3 changed, 1 missing",
-            scanSummary(Fixtures.scanJob(state = ScanJobState.SUCCEEDED)),
+            scanSummary(Fixtures.scanJob(state = ScanJobState.SUCCEEDED)).read(),
         )
         assertEquals(
             "Scan failed: the library folder is gone",
-            scanSummary(Fixtures.scanJob(state = ScanJobState.FAILED, failure = "the library folder is gone")),
+            scanSummary(Fixtures.scanJob(state = ScanJobState.FAILED, failure = "the library folder is gone")).read(),
         )
+    }
+
+    @Test
+    fun `a range is labelled in days, and a year as a year`() {
+        assertEquals("7 days", TelemetryRange.LAST_7_DAYS.label.read())
+        assertEquals("1 year", TelemetryRange.LAST_365_DAYS.label.read())
+    }
+
+    @Test
+    fun `a title's detail says why it is unmatched, what pins it and what is locked`() {
+        val detail =
+            enrichmentDetail(
+                AdminFixtures.enrichment(
+                    pinnedRef = "tmdb:1",
+                    pinSource = PinSource.NFO,
+                    lockedFields = listOf(MetadataField.ORIGINAL_TITLE, MetadataField.POSTER),
+                    lastError = "no candidate",
+                ),
+            )
+        assertEquals("no candidate\nPinned to tmdb:1 by an NFO file\nLocked: Original title, Poster", detail?.read())
+        assertNull(enrichmentDetail(AdminFixtures.enrichment(lastError = null)))
+    }
+
+    @Test
+    fun `a preview with no collector says nothing is sent`() {
+        val off = AdminFixtures.libraryTelemetryPreview(destinationConfigured = false)
+        assertEquals(
+            "Not sending. Set BEAM_TELEMETRY_URL on the server to opt in; this is what it would send.",
+            off.destinationSummary().read(),
+        )
+        val on = AdminFixtures.libraryTelemetryPreview(destinationConfigured = true)
+        assertEquals("Sending to https://collector.example.", on.destinationSummary().read())
     }
 
     @Test

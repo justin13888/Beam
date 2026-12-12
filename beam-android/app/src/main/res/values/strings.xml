@@ -2,4 +2,15 @@
 <resources>
     <string name="app_name">Beam</string>
     <string name="widget_description">Pick up what you were watching.</string>
+    <string name="widget_heading">Continue watching</string>
+    <string name="widget_empty">Nothing in progress</string>
+    <!-- A row whose title is not known to the device. -->
+    <string name="widget_unknown_title">Unknown title</string>
+
+    <!-- The top-level destinations, in the navigation bar or rail. -->
+    <string name="nav_home">Home</string>
+    <string name="nav_libraries">Libraries</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_settings">Settings</string>
 </resources>

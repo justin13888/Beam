@@ -130,12 +130,4 @@ class ActivityTest {
             assertEquals(admin.libraryPreview, (state as LoadState.Failure).previous)
             assertTrue(state.retryable)
         }
-
-    @Test
-    fun `a preview with no collector says nothing is sent`() {
-        val off = AdminFixtures.libraryTelemetryPreview(destinationConfigured = false)
-        assertTrue(off.destinationSummary().startsWith("Not sending"))
-        val on = AdminFixtures.libraryTelemetryPreview(destinationConfigured = true)
-        assertTrue(on.destinationSummary().contains("https://collector.example"))
-    }
 }

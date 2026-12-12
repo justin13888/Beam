@@ -1,8 +1,10 @@
 package dev.beam.android.feature.downloads
 
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.downloadRecord
+import dev.beam.android.core.ui.resolve
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,6 +18,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.DownloadState
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -141,7 +146,11 @@ class DownloadsTest {
 
             assertTrue(viewModel.state.value.isEmpty)
         }
+}
 
+/** The status line as the English resources phrase it. */
+@RunWith(RobolectricTestRunner::class)
+class DownloadStatusLineTest {
     @Test
     fun `the status line shows progress against the total once it is known`() {
         val record =
@@ -151,7 +160,7 @@ class DownloadsTest {
                 totalBytes = 4uL * 1024uL * 1024uL * 1024uL,
             )
 
-        assertTrue(record.statusLine().contains(" of "))
+        assertTrue(read(record.statusLine()).contains(" of "))
     }
 
     @Test
@@ -163,17 +172,30 @@ class DownloadsTest {
                 totalBytes = null,
             )
 
-        assertTrue(!record.statusLine().contains(" of "))
+        assertTrue(!read(record.statusLine()).contains(" of "))
     }
 
     @Test
     fun `a failed download explains that retrying resumes rather than restarts`() {
-        val record =
-            downloadRecord(
-                state = DownloadState.FAILED,
-                failureMessage = "The download stopped. It will resume when you retry it.",
-            )
+        // The platform reports no reason of its own, so the screen words it.
+        val record = downloadRecord(state = DownloadState.FAILED, failureMessage = null)
 
-        assertTrue(record.statusLine().contains("resume"))
+        assertTrue(read(record.statusLine()).contains("resume"))
     }
+
+    @Test
+    fun `a failure the core recorded a reason for shows that reason`() {
+        val record = downloadRecord(state = DownloadState.FAILED, failureMessage = "The server refused the file.")
+
+        assertEquals("The server refused the file.", read(record.statusLine()))
+    }
+
+    @Test
+    fun `a paused download says so beside what it already holds`() {
+        val record = downloadRecord(state = DownloadState.PAUSED, downloadedBytes = 1_000uL)
+
+        assertEquals("Paused · 1.0 kB", read(record.statusLine()))
+    }
+
+    private fun read(text: UiText): String = text.resolve(RuntimeEnvironment.getApplication().resources)
 }

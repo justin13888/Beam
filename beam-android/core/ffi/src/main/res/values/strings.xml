@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a viewer is told when a call to the server fails. See BeamErrors.kt. -->
+    <string name="error_no_active_server">No server selected. Add a Beam server to get started.</string>
+    <string name="error_unknown_server">That server is no longer set up on this device.</string>
+    <string name="error_invalid_server_url">That address does not look like a Beam server.</string>
+    <string name="error_unauthenticated">Sign in to continue.</string>
+    <string name="error_session_expired">Your session expired. Sign in again to continue.</string>
+    <string name="error_forbidden">You do not have permission to do that.</string>
+    <plurals name="error_rate_limited">
+        <item quantity="one">The server is busy. Try again in %d second.</item>
+        <item quantity="other">The server is busy. Try again in %d seconds.</item>
+    </plurals>
+    <string name="error_server">The server had a problem handling that.</string>
+    <string name="error_network">Could not reach the server. Check your connection.</string>
+    <string name="error_untrusted_certificate">This server\'s security certificate is not trusted.</string>
+    <string name="error_protocol">The server replied in a way this app did not understand.</string>
+    <string name="error_storage">This device could not save that.</string>
+</resources>

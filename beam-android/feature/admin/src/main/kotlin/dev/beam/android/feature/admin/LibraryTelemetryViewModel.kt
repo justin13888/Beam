@@ -1,11 +1,14 @@
 package dev.beam.android.feature.admin
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.repository.AdminRepository
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.model.LoadState
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,44 +54,50 @@ public class LibraryTelemetryViewModel
     }
 
 /** A count range as a person reads it. The report never holds an exact count. */
-internal fun CountRange.label(): String =
+@StringRes
+internal fun CountRange.label(): Int =
     when (this) {
-        CountRange.NONE -> "None"
-        CountRange.FROM1_TO9 -> "1 to 9"
-        CountRange.FROM10_TO99 -> "10 to 99"
-        CountRange.FROM100_TO999 -> "100 to 999"
-        CountRange.FROM1000_TO9999 -> "1,000 to 9,999"
-        CountRange.AT_LEAST10000 -> "10,000 or more"
+        CountRange.NONE -> R.string.admin_count_none
+        CountRange.FROM1_TO9 -> R.string.admin_count_1_to_9
+        CountRange.FROM10_TO99 -> R.string.admin_count_10_to_99
+        CountRange.FROM100_TO999 -> R.string.admin_count_100_to_999
+        CountRange.FROM1000_TO9999 -> R.string.admin_count_1000_to_9999
+        CountRange.AT_LEAST10000 -> R.string.admin_count_at_least_10000
     }
 
 /** A file size range as a person reads it. */
-internal fun FileSizeRange.label(): String =
+@StringRes
+internal fun FileSizeRange.label(): Int =
     when (this) {
-        FileSizeRange.UNDER1_GIB -> "Under 1 GiB"
-        FileSizeRange.FROM1_TO4_GIB -> "1 to 4 GiB"
-        FileSizeRange.FROM4_TO10_GIB -> "4 to 10 GiB"
-        FileSizeRange.FROM10_TO25_GIB -> "10 to 25 GiB"
-        FileSizeRange.FROM25_TO50_GIB -> "25 to 50 GiB"
-        FileSizeRange.AT_LEAST50_GIB -> "50 GiB or more"
+        FileSizeRange.UNDER1_GIB -> R.string.admin_file_size_under_1_gib
+        FileSizeRange.FROM1_TO4_GIB -> R.string.admin_file_size_1_to_4_gib
+        FileSizeRange.FROM4_TO10_GIB -> R.string.admin_file_size_4_to_10_gib
+        FileSizeRange.FROM10_TO25_GIB -> R.string.admin_file_size_10_to_25_gib
+        FileSizeRange.FROM25_TO50_GIB -> R.string.admin_file_size_25_to_50_gib
+        FileSizeRange.AT_LEAST50_GIB -> R.string.admin_file_size_at_least_50_gib
     }
 
 /** The library's total size range as a person reads it. */
-internal fun TotalSizeRange.label(): String =
+@StringRes
+internal fun TotalSizeRange.label(): Int =
     when (this) {
-        TotalSizeRange.UNDER100_GIB -> "Under 100 GiB"
-        TotalSizeRange.FROM100_GIB_TO1_TIB -> "100 GiB to 1 TiB"
-        TotalSizeRange.FROM1_TO10_TIB -> "1 to 10 TiB"
-        TotalSizeRange.FROM10_TO50_TIB -> "10 to 50 TiB"
-        TotalSizeRange.AT_LEAST50_TIB -> "50 TiB or more"
+        TotalSizeRange.UNDER100_GIB -> R.string.admin_total_size_under_100_gib
+        TotalSizeRange.FROM100_GIB_TO1_TIB -> R.string.admin_total_size_100_gib_to_1_tib
+        TotalSizeRange.FROM1_TO10_TIB -> R.string.admin_total_size_1_to_10_tib
+        TotalSizeRange.FROM10_TO50_TIB -> R.string.admin_total_size_10_to_50_tib
+        TotalSizeRange.AT_LEAST50_TIB -> R.string.admin_total_size_at_least_50_tib
     }
 
 /**
  * Where the report goes, for the operator deciding whether to opt in: a
  * server with no collector configured sends nothing at all.
  */
-internal fun LibraryTelemetryPreview.destinationSummary(): String =
+internal fun LibraryTelemetryPreview.destinationSummary(): UiText =
     if (!destinationConfigured) {
-        "Not sending. Set BEAM_TELEMETRY_URL on the server to opt in; this is what it would send."
+        uiText(R.string.admin_library_telemetry_not_sending)
     } else {
-        "Sending to ${destinationOrigin ?: "the configured collector"}."
+        uiText(
+            R.string.admin_library_telemetry_sending_to,
+            destinationOrigin ?: uiText(R.string.admin_library_telemetry_configured_collector),
+        )
     }

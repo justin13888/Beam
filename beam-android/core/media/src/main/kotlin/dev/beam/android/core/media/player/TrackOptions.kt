@@ -1,6 +1,8 @@
 package dev.beam.android.core.media.player
 
+import android.content.res.Resources
 import androidx.media3.common.Tracks
+import dev.beam.android.core.media.R
 
 /** Stable identity for one track within a group. */
 internal fun trackId(
@@ -13,7 +15,14 @@ internal fun trackId(
     return format.id ?: "${group.type}:$index"
 }
 
-internal fun Tracks.optionsOfType(trackType: Int): List<TrackOption> =
+/**
+ * The tracks of [trackType], labelled for the picker in the language of
+ * [resources].
+ */
+internal fun Tracks.optionsOfType(
+    trackType: Int,
+    resources: Resources,
+): List<TrackOption> =
     groups.filter { it.type == trackType }.flatMap { group ->
         (0 until group.length).map { index ->
             val format = group.getTrackFormat(index)
@@ -22,7 +31,7 @@ internal fun Tracks.optionsOfType(trackType: Int): List<TrackOption> =
                 label =
                     format.label
                         ?: format.language?.let(::languageName)
-                        ?: "Track ${index + 1}",
+                        ?: resources.getString(R.string.media_track_numbered, index + 1),
                 language = format.language,
                 isSelected = group.isTrackSelected(index),
                 isSupported = group.isTrackSupported(index),

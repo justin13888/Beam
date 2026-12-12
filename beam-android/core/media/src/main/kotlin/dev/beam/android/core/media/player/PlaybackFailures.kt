@@ -3,6 +3,9 @@ package dev.beam.android.core.media.player
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.HttpDataSource
 import dev.beam.android.core.ffi.BeamFailure
+import dev.beam.android.core.media.R
+import dev.beam.android.core.model.uiText
+import dev.beam.android.core.model.verbatim
 
 internal fun BeamFailure.asPlaybackFailure(): PlaybackFailure =
     PlaybackFailure(message = message, isRetryable = retryable, requiresSignIn = requiresSignIn)
@@ -23,30 +26,30 @@ internal fun PlaybackException.asPlaybackFailure(): PlaybackFailure {
         message =
             when {
                 decoderProblem -> {
-                    "This device cannot decode this file."
+                    uiText(R.string.media_playback_cannot_decode)
                 }
 
                 errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> {
-                    "Lost the connection to the server."
+                    uiText(R.string.media_playback_connection_lost)
                 }
 
-                // Worded as the API's own expiry is (`BeamErrors.kt`): it is the
+                // The API's own expiry message (`BeamErrors.kt`): it is the
                 // same event, reached through the player's own connection
                 // rather than through the core.
                 sessionRefused -> {
-                    "Your session expired. Sign in again to continue."
+                    uiText(dev.beam.android.core.ffi.R.string.error_session_expired)
                 }
 
                 accessLost -> {
-                    "This file is no longer available to you."
+                    uiText(R.string.media_playback_access_lost)
                 }
 
                 errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
-                    SERVER_REFUSED_MESSAGE
+                    uiText(R.string.media_playback_server_refused)
                 }
 
                 else -> {
-                    localizedMessage ?: "Playback stopped unexpectedly."
+                    localizedMessage?.verbatim() ?: uiText(R.string.media_playback_stopped_unexpectedly)
                 }
             },
         // Neither a refused session nor a withdrawn file answers differently
@@ -63,9 +66,7 @@ internal fun PlaybackException.asPlaybackFailure(): PlaybackFailure {
  * a proxy, so it is the generic refusal a retry may get past, not an expiry.
  */
 internal fun streamRefusedWithSessionHonoured(): PlaybackFailure =
-    PlaybackFailure(message = SERVER_REFUSED_MESSAGE, isRetryable = true)
-
-private const val SERVER_REFUSED_MESSAGE = "The server refused to send this file."
+    PlaybackFailure(message = uiText(R.string.media_playback_server_refused), isRetryable = true)
 
 /**
  * The HTTP status behind this failure, if a server answered with one.

@@ -1,5 +1,6 @@
 package dev.beam.android.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -21,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.ViewModelProvider
@@ -36,6 +38,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.encodeToSavedState
+import dev.beam.android.R
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.feature.admin.AdminRoute
 import dev.beam.android.feature.auth.AuthRoute
@@ -112,7 +115,7 @@ public fun BeamApp(
                         backStack.add(destination)
                     },
                     icon = { Icon(destination.icon(), contentDescription = null) },
-                    label = { Text(destination.label()) },
+                    label = { Text(stringResource(destination.label())) },
                 )
             }
         },
@@ -302,13 +305,14 @@ private fun <T : Any> ProvideArguments(
     CompositionLocalProvider(LocalViewModelStoreOwner provides withArguments, content = content)
 }
 
-internal fun TopLevel.label(): String =
+@StringRes
+internal fun TopLevel.label(): Int =
     when (this) {
-        TopLevel.Home -> "Home"
-        TopLevel.Libraries -> "Libraries"
-        TopLevel.Explore -> "Explore"
-        TopLevel.Downloads -> "Downloads"
-        TopLevel.Settings -> "Settings"
+        TopLevel.Home -> R.string.nav_home
+        TopLevel.Libraries -> R.string.nav_libraries
+        TopLevel.Explore -> R.string.nav_explore
+        TopLevel.Downloads -> R.string.nav_downloads
+        TopLevel.Settings -> R.string.nav_settings
     }
 
 internal fun TopLevel.icon(): ImageVector =

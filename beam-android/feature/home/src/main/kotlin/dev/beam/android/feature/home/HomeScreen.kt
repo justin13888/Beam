@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSizes
@@ -25,6 +26,7 @@ import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.ContinueWatchingCard
 import dev.beam.android.core.ui.MediaRow
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.MediaSummary
 
@@ -72,7 +74,7 @@ internal fun HomeScreen(
 
         state is LoadState.Failure -> {
             BeamErrorState(
-                message = state.message,
+                message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
                 modifier = modifier,
             )
@@ -84,10 +86,8 @@ internal fun HomeScreen(
 
         else -> {
             BeamEmptyState(
-                title = "Nothing here yet",
-                description =
-                    "Once your libraries have been scanned, what you can watch " +
-                        "will appear here.",
+                title = stringResource(R.string.home_empty_title),
+                description = stringResource(R.string.home_empty_description),
                 modifier = modifier,
             )
         }
@@ -101,6 +101,9 @@ private fun HomeContent(
     onResume: (ContinueWatchingEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val continueWatchingTitle = stringResource(R.string.home_continue_watching)
+    val recentlyAddedTitle = stringResource(R.string.home_recently_added)
+    val topRatedTitle = stringResource(R.string.home_top_rated)
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = BeamSpacing.Medium),
@@ -108,7 +111,7 @@ private fun HomeContent(
     ) {
         if (state.continueWatching.isNotEmpty()) {
             item(key = "continue-header") {
-                SectionHeader(title = "Continue watching")
+                SectionHeader(title = continueWatchingTitle)
             }
             item(key = "continue-row") {
                 LazyRow(
@@ -129,19 +132,20 @@ private fun HomeContent(
             }
         }
 
-        mediaRow("Recently added", state.recentlyAdded, onOpenMedia)
-        mediaRow("Top rated", state.topRated, onOpenMedia)
+        mediaRow("recently-added", recentlyAddedTitle, state.recentlyAdded, onOpenMedia)
+        mediaRow("top-rated", topRatedTitle, state.topRated, onOpenMedia)
     }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
+    key: String,
     title: String,
     items: List<MediaSummary>,
     onOpenMedia: (String) -> Unit,
 ) {
     if (items.isEmpty()) return
-    item(key = "$title-header") { SectionHeader(title = title) }
-    item(key = "$title-row") {
+    item(key = "$key-header") { SectionHeader(title = title) }
+    item(key = "$key-row") {
         MediaRow(items = items, onItemClick = { onOpenMedia(it.id) })
     }
 }

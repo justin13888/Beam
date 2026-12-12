@@ -7,6 +7,7 @@ import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.verbatim
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -128,7 +129,8 @@ public class DownloadsViewModel
                             episodeId = record.episodeId,
                             fileId = record.fileId,
                             title = record.title,
-                            subtitle = record.subtitle,
+                            // Stored with the download as it was worded when queued.
+                            subtitle = record.subtitle?.verbatim(),
                             artworkUrl = record.artworkUri(),
                             startPositionSecs =
                                 detail?.startPositionFor(record.episodeId) ?: localStartPosition(record.fileId),

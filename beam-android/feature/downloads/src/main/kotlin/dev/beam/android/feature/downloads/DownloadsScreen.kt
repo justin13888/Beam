@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSizes
@@ -30,7 +31,11 @@ import dev.beam.android.core.designsystem.component.Artwork
 import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
+import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.DownloadRecord
 import uniffi.beam_client_core.DownloadState
 import java.io.File
@@ -65,26 +70,28 @@ internal fun DownloadsScreen(
 ) {
     if (state.isEmpty) {
         BeamEmptyState(
-            title = "No downloads",
-            description =
-                "Download a film or an episode and it will play here with " +
-                    "no connection at all.",
+            title = stringResource(R.string.downloads_empty_title),
+            description = stringResource(R.string.downloads_empty_description),
             modifier = modifier,
         )
         return
     }
 
+    val inProgressTitle = stringResource(R.string.downloads_section_in_progress)
+    val failedTitle = stringResource(R.string.downloads_section_failed)
+    val downloadedTitle = stringResource(R.string.downloads_section_downloaded)
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = BeamSpacing.Small),
     ) {
-        section("In progress", state.inProgress, onPlay, onPause, onResume, onRemove)
-        section("Failed", state.failed, onPlay, onPause, onResume, onRemove)
-        section("Downloaded", state.completed, onPlay, onPause, onResume, onRemove)
+        section("in-progress", inProgressTitle, state.inProgress, onPlay, onPause, onResume, onRemove)
+        section("failed", failedTitle, state.failed, onPlay, onPause, onResume, onRemove)
+        section("downloaded", downloadedTitle, state.completed, onPlay, onPause, onResume, onRemove)
     }
 }
 
 private fun LazyListScope.section(
+    key: String,
     title: String,
     records: List<DownloadRecord>,
     onPlay: (DownloadRecord) -> Unit,
@@ -93,7 +100,7 @@ private fun LazyListScope.section(
     onRemove: (String) -> Unit,
 ) {
     if (records.isEmpty()) return
-    item(key = "$title-header") { SectionHeader(title = title) }
+    item(key = "$key-header") { SectionHeader(title = title) }
     items(records, key = { it.fileId }) { record ->
         DownloadRow(
             record = record,
@@ -121,7 +128,7 @@ private fun DownloadRow(
         },
         headlineContent = { Text(record.title) },
         supportingContent = {
-            Text(record.statusLine())
+            Text(record.statusLine().asString())
             val progress = record.progress
             if (record.state == DownloadState.DOWNLOADING) {
                 if (progress != null) {
@@ -148,19 +155,19 @@ private fun DownloadRow(
             when (record.state) {
                 DownloadState.DOWNLOADING, DownloadState.QUEUED -> {
                     IconButton(onClick = onPause) {
-                        Icon(Icons.Rounded.Pause, contentDescription = "Pause")
+                        Icon(Icons.Rounded.Pause, contentDescription = stringResource(R.string.downloads_pause))
                     }
                 }
 
                 DownloadState.PAUSED, DownloadState.FAILED, DownloadState.WAITING_FOR_NETWORK -> {
                     IconButton(onClick = onResume) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume")
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.downloads_resume))
                     }
                 }
 
                 DownloadState.COMPLETED -> {
                     IconButton(onClick = onRemove) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Delete")
+                        Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.downloads_delete))
                     }
                 }
             }
@@ -175,34 +182,36 @@ private fun DownloadRow(
 }
 
 /** "1.2 GB of 4.0 GB", or why it stopped. */
-internal fun DownloadRecord.statusLine(): String =
+internal fun DownloadRecord.statusLine(): UiText =
     when (state) {
         DownloadState.COMPLETED -> {
-            Format.fileSize(totalBytes ?: downloadedBytes)
+            Format.fileSize(totalBytes ?: downloadedBytes).verbatim()
         }
 
         DownloadState.FAILED -> {
-            failureMessage ?: "Stopped"
+            // The recorded reason is already phrased for the viewer where it
+            // was written; only its absence is this screen's to word.
+            failureMessage?.verbatim() ?: uiText(R.string.downloads_status_failed)
         }
 
         DownloadState.WAITING_FOR_NETWORK -> {
-            "Waiting for Wi-Fi"
+            uiText(R.string.downloads_status_waiting_for_wifi)
         }
 
         DownloadState.PAUSED -> {
-            "Paused · ${Format.fileSize(downloadedBytes)}"
+            uiText(R.string.downloads_status_paused, Format.fileSize(downloadedBytes))
         }
 
         DownloadState.QUEUED -> {
-            "Waiting to start"
+            uiText(R.string.downloads_status_queued)
         }
 
         DownloadState.DOWNLOADING -> {
             val total = totalBytes
             if (total != null) {
-                "${Format.fileSize(downloadedBytes)} of ${Format.fileSize(total)}"
+                uiText(R.string.downloads_status_progress, Format.fileSize(downloadedBytes), Format.fileSize(total))
             } else {
-                Format.fileSize(downloadedBytes)
+                Format.fileSize(downloadedBytes).verbatim()
             }
         }
     }

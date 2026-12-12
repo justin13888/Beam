@@ -1,5 +1,7 @@
 package dev.beam.android.core.ui
 
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import uniffi.beam_client_core.resolutionLabel
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -7,18 +9,23 @@ import kotlin.math.roundToLong
 /**
  * Formatting shared by every screen, so a runtime reads the same way in the
  * catalog, on a detail page, and on the lock screen.
+ *
+ * A label made of words -- a runtime, an episode code, the time left -- is a
+ * [UiText], so it is phrased in the viewer's language where it is drawn. The
+ * rest are numbers with SI unit symbols (`GB`, `Mbps`) or a clock reading,
+ * which read the same in every language this app could be translated into.
  */
 public object Format {
     /** `1h 45m`, or `45m` under an hour. Blank for an unknown duration. */
-    public fun runtime(minutes: UInt?): String {
-        val total = minutes?.toInt() ?: return ""
-        if (total <= 0) return ""
+    public fun runtime(minutes: UInt?): UiText {
+        val total = minutes?.toInt() ?: return blank
+        if (total <= 0) return blank
         val hours = total / 60
         val remaining = total % 60
         return when {
-            hours > 0 && remaining > 0 -> "${hours}h ${remaining}m"
-            hours > 0 -> "${hours}h"
-            else -> "${remaining}m"
+            hours > 0 && remaining > 0 -> uiText(R.string.format_runtime_hours_minutes, hours, remaining)
+            hours > 0 -> uiText(R.string.format_runtime_hours, hours)
+            else -> uiText(R.string.format_runtime_minutes, remaining)
         }
     }
 
@@ -81,16 +88,23 @@ public object Format {
     public fun episodeCode(
         season: UInt,
         episode: UInt,
-    ): String = "S$season E$episode"
+    ): UiText = uiText(R.string.format_episode_code, season.toLong(), episode.toLong())
 
     /** `24m left`, shown on a partially-watched tile. */
     public fun remaining(
         positionSecs: Double,
         durationSecs: Double?,
-    ): String {
-        val duration = durationSecs ?: return ""
+    ): UiText {
+        val duration = durationSecs ?: return blank
         val left = (duration - positionSecs).coerceAtLeast(0.0)
         val minutes = (left / 60).roundToLong()
-        return if (minutes <= 0) "Nearly finished" else "${minutes}m left"
+        return if (minutes <= 0) {
+            uiText(R.string.format_nearly_finished)
+        } else {
+            uiText(R.string.format_remaining_minutes, minutes)
+        }
     }
+
+    /** What a label with nothing to say resolves to. */
+    private val blank: UiText = UiText.Verbatim("")
 }

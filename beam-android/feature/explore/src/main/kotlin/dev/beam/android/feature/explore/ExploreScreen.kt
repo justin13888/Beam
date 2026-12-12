@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
@@ -35,6 +36,7 @@ import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.ui.MediaGrid
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaTypeFilter
 import uniffi.beam_client_core.SortOrder
@@ -80,12 +82,12 @@ internal fun ExploreScreen(
             value = state.query,
             onValueChange = onQueryChange,
             singleLine = true,
-            placeholder = { Text("Search titles") },
+            placeholder = { Text(stringResource(R.string.explore_search_placeholder)) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 if (state.query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.explore_clear_search))
                     }
                 }
             },
@@ -126,26 +128,24 @@ internal fun ExploreScreen(
 
                 state.error != null -> {
                     BeamErrorState(
-                        message = state.error,
+                        message = state.error.asString(),
                         onRetry = onRetry,
                     )
                 }
 
                 state.hasFilters -> {
                     BeamEmptyState(
-                        title = "No matches",
-                        description = "Nothing in your libraries matches these filters.",
-                        actionLabel = "Clear filters",
+                        title = stringResource(R.string.explore_no_matches_title),
+                        description = stringResource(R.string.explore_no_matches_description),
+                        actionLabel = stringResource(R.string.explore_clear_filters),
                         onAction = onClearFilters,
                     )
                 }
 
                 else -> {
                     BeamEmptyState(
-                        title = "Nothing to explore yet",
-                        description =
-                            "Once your libraries have been scanned, everything " +
-                                "you can watch will be here.",
+                        title = stringResource(R.string.explore_empty_title),
+                        description = stringResource(R.string.explore_empty_description),
                     )
                 }
             }
@@ -187,7 +187,7 @@ private fun FilterBar(
                         MediaTypeFilter.MOVIE.takeIf { state.mediaType != it },
                     )
                 },
-                label = { Text("Films") },
+                label = { Text(stringResource(R.string.explore_filter_films)) },
             )
         }
         item(key = "type-show") {
@@ -198,7 +198,7 @@ private fun FilterBar(
                         MediaTypeFilter.SHOW.takeIf { state.mediaType != it },
                     )
                 },
-                label = { Text("Series") },
+                label = { Text(stringResource(R.string.explore_filter_series)) },
             )
         }
         items(state.genres, key = { "genre-$it" }) { genre ->
@@ -213,7 +213,7 @@ private fun FilterBar(
                 FilterChip(
                     selected = false,
                     onClick = onClearFilters,
-                    label = { Text("Clear") },
+                    label = { Text(stringResource(R.string.explore_filter_clear)) },
                     leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                 )
             }
@@ -232,13 +232,13 @@ private fun SortChip(
         FilterChip(
             selected = false,
             onClick = { expanded = true },
-            label = { Text(state.sortBy.label()) },
+            label = { Text(stringResource(state.sortBy.label())) },
             leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             MediaSortField.entries.forEach { field ->
                 DropdownMenuItem(
-                    text = { Text(field.label()) },
+                    text = { Text(stringResource(field.label())) },
                     onClick = {
                         // Selecting the field already in use reverses it,
                         // which is what a viewer expects from a sort control
@@ -253,13 +253,14 @@ private fun SortChip(
     }
 }
 
-internal fun MediaSortField.label(): String =
+/** The string resource naming this field in the sort menu. */
+internal fun MediaSortField.label(): Int =
     when (this) {
-        MediaSortField.TITLE -> "Title"
-        MediaSortField.YEAR -> "Year"
-        MediaSortField.RATING -> "Rating"
-        MediaSortField.DATE_ADDED -> "Recently added"
-        MediaSortField.RUNTIME -> "Runtime"
+        MediaSortField.TITLE -> R.string.explore_sort_title
+        MediaSortField.YEAR -> R.string.explore_sort_year
+        MediaSortField.RATING -> R.string.explore_sort_rating
+        MediaSortField.DATE_ADDED -> R.string.explore_sort_date_added
+        MediaSortField.RUNTIME -> R.string.explore_sort_runtime
     }
 
 /**

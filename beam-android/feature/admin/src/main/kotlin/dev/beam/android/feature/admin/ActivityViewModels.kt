@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.newIn
 import dev.beam.android.core.ffi.repository.AdminRepository
 import dev.beam.android.core.ffi.toFailure
+import dev.beam.android.core.model.UiText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +32,7 @@ public data class PagedUiState<T>(
     /** Whether a further page is in flight. */
     val isLoadingMore: Boolean = false,
     /** Why the last attempt failed. */
-    val error: String? = null,
+    val error: UiText? = null,
 )
 
 /**
@@ -137,7 +138,7 @@ public data class AdminEventsUiState(
     /** Whether a read is in flight. */
     val isLoading: Boolean = false,
     /** Why the last read failed. */
-    val error: String? = null,
+    val error: UiText? = null,
 )
 
 /**

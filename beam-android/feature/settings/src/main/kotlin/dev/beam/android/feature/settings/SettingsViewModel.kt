@@ -11,7 +11,9 @@ import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.UserPreferences
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +50,7 @@ public data class SettingsUiState(
      */
     val hasSwitchedServer: Boolean = false,
     /** Why the last action the viewer asked for did not happen, until dismissed. */
-    val error: String? = null,
+    val error: UiText? = null,
     /**
      * The audio and subtitle languages the viewer prefers, as the server
      * stores them; null until they have been read, and the section hidden.
@@ -176,7 +178,7 @@ public class SettingsViewModel
                     mutableState.update { it.copy(languages = stored) }
                 } catch (failure: BeamException) {
                     mutableState.update {
-                        it.copy(error = "Could not save your languages. ${failure.toFailure().message}")
+                        it.copy(error = uiText(R.string.settings_save_languages_failed, failure.toFailure().message))
                     }
                 }
             }
@@ -229,7 +231,9 @@ public class SettingsViewModel
                     mutableState.update { it.copy(isSignedOut = true) }
                 } catch (failure: BeamException) {
                     mutableState.update {
-                        it.copy(error = "Could not sign out everywhere. ${failure.toFailure().message}")
+                        it.copy(
+                            error = uiText(R.string.settings_sign_out_everywhere_failed, failure.toFailure().message),
+                        )
                     }
                 }
             }

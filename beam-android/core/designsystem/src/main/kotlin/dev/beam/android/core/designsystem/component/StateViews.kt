@@ -18,12 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.BeamTextStyles
+import dev.beam.android.core.designsystem.R
 
 /** A centred spinner for a screen with nothing to show yet. */
 @Composable
@@ -76,10 +78,10 @@ public fun BeamErrorState(
 ) {
     StateScaffold(
         icon = Icons.Rounded.CloudOff,
-        title = "Something went wrong",
+        title = stringResource(R.string.error_state_title),
         description = message,
         modifier = modifier,
-        actionLabel = if (onRetry != null) "Try again" else null,
+        actionLabel = if (onRetry != null) stringResource(R.string.error_state_retry) else null,
         onAction = onRetry,
         // Announced when it replaces content, so a screen reader user learns
         // the load failed instead of hearing silence.

@@ -1,5 +1,6 @@
 package dev.beam.android.feature.admin
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamErrorState
@@ -22,6 +24,7 @@ import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.valueOrNull
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.LibraryTelemetryPreview
 import uniffi.beam_client_core.NamedCount
 
@@ -37,21 +40,25 @@ internal fun LibraryTelemetryScreen(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
-        PageHeader(title = "Library telemetry", onBack = onBack, onRefresh = onRefresh)
+        PageHeader(
+            title = stringResource(R.string.admin_page_library_telemetry),
+            onBack = onBack,
+            onRefresh = onRefresh,
+        )
         val preview = state.valueOrNull
         when {
             preview != null -> {
                 if (state is LoadState.Loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 LazyColumn(contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge)) {
                     if (state is LoadState.Failure) {
-                        item(key = "error") { ListItem(headlineContent = { Text(state.message) }) }
+                        item(key = "error") { ListItem(headlineContent = { Text(state.message.asString()) }) }
                     }
                     previewSections(preview)
                 }
             }
 
             state is LoadState.Failure -> {
-                BeamErrorState(message = state.message, onRetry = onRefresh.takeIf { state.retryable })
+                BeamErrorState(message = state.message.asString(), onRetry = onRefresh.takeIf { state.retryable })
             }
 
             else -> {
@@ -65,41 +72,60 @@ private fun LazyListScope.previewSections(preview: LibraryTelemetryPreview) {
     val report = preview.report
     item(key = "destination") {
         ListItem(
-            headlineContent = { Text(preview.destinationSummary()) },
+            headlineContent = { Text(preview.destinationSummary().asString()) },
             supportingContent = {
                 Text(
                     listOfNotNull(
-                        "Every number is a range; no title, path or account is included.",
-                        preview.lastSentAtUnix?.let { "Last sent ${formatUnix(it)}." },
-                        preview.nextSendAtUnix?.let { "Next due ${formatUnix(it)}." },
+                        stringResource(R.string.admin_library_telemetry_ranges_note),
+                        preview.lastSentAtUnix?.let {
+                            stringResource(R.string.admin_library_telemetry_last_sent, formatUnix(it))
+                        },
+                        preview.nextSendAtUnix?.let {
+                            stringResource(R.string.admin_library_telemetry_next_due, formatUnix(it))
+                        },
                     ).joinToString(" "),
                 )
             },
         )
     }
 
-    item(key = "report-header") { SectionHeader(title = "Report for ${report.generatedOn}") }
-    rangeRow("Libraries", report.libraries.label())
-    rangeRow("Movies", report.movies.label())
-    rangeRow("Shows", report.shows.label())
-    rangeRow("Seasons", report.seasons.label())
-    rangeRow("Episodes", report.episodes.label())
-    rangeRow("Movie files", report.movieFiles.label())
-    rangeRow("Episode files", report.episodeFiles.label())
-    rangeRow("Unclassified files", report.unclassifiedFiles.label())
-    rangeRow("Total size", report.totalSize.label())
-    namedCounts("Containers", report.containers)
-    namedCounts("Video codecs", report.videoCodecs)
-    namedCounts("Audio codecs", report.audioCodecs)
-    namedCounts("Subtitle codecs", report.subtitleCodecs)
+    item(key = "report-header") {
+        SectionHeader(title = stringResource(R.string.admin_library_telemetry_report_for, report.generatedOn))
+    }
+    rangeRow("libraries", R.string.admin_library_telemetry_libraries, report.libraries.label())
+    rangeRow("movies", R.string.admin_library_telemetry_movies, report.movies.label())
+    rangeRow("shows", R.string.admin_library_telemetry_shows, report.shows.label())
+    rangeRow("seasons", R.string.admin_library_telemetry_seasons, report.seasons.label())
+    rangeRow("episodes", R.string.admin_library_telemetry_episodes, report.episodes.label())
+    rangeRow("movie-files", R.string.admin_library_telemetry_movie_files, report.movieFiles.label())
+    rangeRow("episode-files", R.string.admin_library_telemetry_episode_files, report.episodeFiles.label())
+    rangeRow(
+        "unclassified-files",
+        R.string.admin_library_telemetry_unclassified_files,
+        report.unclassifiedFiles.label(),
+    )
+    rangeRow("total-size", R.string.admin_library_telemetry_total_size, report.totalSize.label())
+    namedCounts("containers", R.string.admin_library_telemetry_containers, report.containers)
+    namedCounts("video-codecs", R.string.admin_library_telemetry_video_codecs, report.videoCodecs)
+    namedCounts("audio-codecs", R.string.admin_library_telemetry_audio_codecs, report.audioCodecs)
+    namedCounts("subtitle-codecs", R.string.admin_library_telemetry_subtitle_codecs, report.subtitleCodecs)
     if (report.fileSizes.isNotEmpty()) {
-        item(key = "sizes-header") { SectionHeader(title = "File sizes") }
+        item(key = "sizes-header") {
+            SectionHeader(title = stringResource(R.string.admin_library_telemetry_file_sizes))
+        }
         report.fileSizes.forEach { size ->
-            rangeRow(size.range.label(), size.count.label(), key = "size-${size.range.name}")
+            item(key = "size-${size.range.name}") {
+                ListItem(
+                    headlineContent = { Text(stringResource(size.range.label())) },
+                    trailingContent = { Text(stringResource(size.count.label())) },
+                )
+            }
         }
     }
 
-    item(key = "payload-header") { SectionHeader(title = "Exactly what is sent (${preview.contentType})") }
+    item(key = "payload-header") {
+        SectionHeader(title = stringResource(R.string.admin_library_telemetry_payload, preview.contentType))
+    }
     item(key = "payload") {
         Card(modifier = Modifier.fillMaxWidth().padding(horizontal = BeamSpacing.Medium)) {
             SelectionContainer {
@@ -114,19 +140,34 @@ private fun LazyListScope.previewSections(preview: LibraryTelemetryPreview) {
     }
 }
 
+/** One measure of the report and the range it falls in. */
 private fun LazyListScope.rangeRow(
-    label: String,
-    range: String,
-    key: String = "range-$label",
+    key: String,
+    @StringRes label: Int,
+    @StringRes range: Int,
 ) {
-    item(key = key) { ListItem(headlineContent = { Text(label) }, trailingContent = { Text(range) }) }
+    item(key = "range-$key") {
+        ListItem(
+            headlineContent = { Text(stringResource(label)) },
+            trailingContent = { Text(stringResource(range)) },
+        )
+    }
 }
 
+/** A titled list of names -- codecs, containers -- each with the range of its count. */
 private fun LazyListScope.namedCounts(
-    title: String,
+    key: String,
+    @StringRes title: Int,
     counts: List<NamedCount>,
 ) {
     if (counts.isEmpty()) return
-    item(key = "$title-header") { SectionHeader(title = title) }
-    counts.forEach { count -> rangeRow(count.name, count.count.label(), key = "$title-${count.name}") }
+    item(key = "$key-header") { SectionHeader(title = stringResource(title)) }
+    counts.forEach { count ->
+        item(key = "$key-${count.name}") {
+            ListItem(
+                headlineContent = { Text(count.name) },
+                trailingContent = { Text(stringResource(count.count.label())) },
+            )
+        }
+    }
 }
