@@ -774,3 +774,7 @@ fn tracks(file_id: Uuid, streams: Vec<MediaStream>, mut sidecars: Vec<SidecarSub
         subtitle: subtitle_tracks,
     }
 }
+
+#[cfg(test)]
+#[path = "sources_unit_tests.rs"]
+mod sources_unit_tests;

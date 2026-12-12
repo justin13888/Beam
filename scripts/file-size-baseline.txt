@@ -30,7 +30,6 @@ beam-android/feature/player/src/main/kotlin/dev/beam/android/feature/player/Play
 beam-android/feature/player/src/test/kotlin/dev/beam/android/feature/player/PlayerSourceSwitchTest.kt
 beam-android/feature/settings/src/main/kotlin/dev/beam/android/feature/settings/SettingsScreen.kt
 beam-auth/src/utils/oidc/discovered.rs
-beam-auth/src/utils/sql_shape_tests.rs
 beam-client-core/src/capability/select.rs
 beam-client-core/src/demux/mkv.rs
 beam-client-core/src/ffi/mod.rs

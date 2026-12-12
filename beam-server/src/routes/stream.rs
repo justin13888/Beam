@@ -506,3 +506,31 @@ pub async fn grant_file(
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod stream_tests;
+
+#[cfg(test)]
+mod validator_tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::validator_tag;
+
+    /// `If-Range` resumes a download only while the validator still names
+    /// the same bytes, so any change to the file -- a rewrite that moves
+    /// its mtime by a nanosecond, or a different length -- must change it,
+    /// and an unchanged file must keep it.
+    #[test]
+    fn the_validator_changes_with_the_mtime_or_the_length_and_only_then() {
+        let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let tag = validator_tag(modified, 4096);
+
+        assert_eq!(tag, validator_tag(modified, 4096));
+        for (other_modified, other_length) in
+            [(modified + Duration::from_nanos(1), 4096), (modified, 4097)]
+        {
+            assert_ne!(
+                tag,
+                validator_tag(other_modified, other_length),
+                "{other_modified:?}, {other_length}"
+            );
+        }
+    }
+}

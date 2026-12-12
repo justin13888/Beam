@@ -226,12 +226,23 @@ impl Fixture {
     /// The parts of a multi-part `movie_id`, in part order: one edition's
     /// files in one folder, numbered from 1, each lasting 100 seconds.
     async fn movie_parts(&self, movie_id: Uuid, count: u32) -> Vec<Uuid> {
+        self.edition_parts(movie_id, None, count, 1_000).await
+    }
+
+    /// [`Self::movie_parts`] of one `edition`, each part `size_bytes` large.
+    async fn edition_parts(
+        &self,
+        movie_id: Uuid,
+        edition: Option<&str>,
+        count: u32,
+        size_bytes: u64,
+    ) -> Vec<Uuid> {
         let entry = self
             .movies
             .find_or_create_entry(CreateMovieEntry {
                 library_id: self.library_id,
                 movie_id,
-                edition: None,
+                edition: edition.map(str::to_owned),
             })
             .await
             .unwrap();
@@ -241,7 +252,7 @@ impl Fixture {
                 movie_entry_id: entry.id,
                 part_number: Some(part),
             };
-            parts.push(self.file(content, 1_000, 100).await);
+            parts.push(self.file(content, size_bytes, 100).await);
         }
         parts
     }
@@ -482,6 +493,30 @@ async fn the_last_part_reaching_its_end_marks_the_movie_played() {
         "95% of the last part is the end"
     );
     assert!(continue_watching(&client).await.items.is_empty());
+}
+
+/// The end is judged within the source the reported part belongs to, not
+/// the movie's first: the last part of a second, lower-ranked edition ends
+/// the movie too.
+#[tokio::test]
+async fn the_last_part_of_a_lower_ranked_edition_marks_the_movie_played() {
+    let fixture = fixture();
+    let client = viewer(&fixture).await;
+    let movie = fixture.movie("Heat").await;
+    // The larger edition ranks first.
+    fixture.edition_parts(movie, None, 2, 1_000).await;
+    let cut = fixture
+        .edition_parts(movie, Some("Director's Cut"), 2, 500)
+        .await;
+
+    watch(&client, cut[1], 95.0).await;
+
+    let state = progress(&client, movie).await;
+    assert_eq!(
+        (state.played, state.play_count),
+        (true, 1),
+        "95% of the cut's last part is the end"
+    );
 }
 
 #[tokio::test]
