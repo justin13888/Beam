@@ -598,6 +598,18 @@ depends = ["deps:ffmpeg-build"]
 env = { CARGO_INCREMENTAL = "0" }
 run = 'cargo test --workspace ${BEAM_CARGO_FEATURES:+--features "$BEAM_CARGO_FEATURES"}'
 
+# The server end-to-end tier (`e2e:server`) sits behind `beam-server/e2e-server`,
+# a feature `rust:clippy` and `rust:test` never enable, so its helpers drifted
+# out of compiling against the generated client with nothing in `ci` noticing
+# (#517). This lints the tier, warnings denied, without running it: compiling
+# needs no Postgres, Dex or container runtime (NFR-201), so it belongs in `ci`
+# while running the tier stays opt-in.
+[tasks."rust:check:e2e"]
+description = "Lint the server end-to-end tier's tests with clippy, warnings denied, without running them"
+depends = ["deps:ffmpeg-build"]
+env = { CARGO_INCREMENTAL = "0" }
+run = 'cargo clippy --package beam-server --tests --features "beam-server/e2e-server${BEAM_CARGO_FEATURES:+,$BEAM_CARGO_FEATURES}" -- -D warnings'
+
 # Quick local checks of a change, which no hook runs (#478): clippy and the
 # tests over only the workspace members the given files belong to and the
 # members that depend on them, as scripts/affected-rust-packages.sh selects. A change that touches a
@@ -3527,6 +3539,7 @@ description = "Run every check that CI enforces, except coverage and image build
 depends = [
     "rust:fmt",
     "rust:clippy",
+    "rust:check:e2e",
     "rust:test",
     "rust:deny",
     "rust:lockfile",

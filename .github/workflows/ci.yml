@@ -387,6 +387,9 @@ jobs:
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
       - run: mise run rust:clippy
+      # The server end-to-end tier's feature, which rust:clippy never enables
+      # (#517). Compiling it needs none of the infrastructure running it does.
+      - run: mise run rust:check:e2e
 
   rust-test:
     name: Rust tests and coverage
