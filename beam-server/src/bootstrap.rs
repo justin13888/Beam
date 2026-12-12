@@ -161,6 +161,110 @@ pub fn cors_policy(origins: &AllowedOrigins) -> Cors {
         .max_age(std::time::Duration::from_secs(3600))
 }
 
+/// The response headers an operator may have Beam send itself rather than
+/// leave to the reverse proxy (issue #526). Both are off by default: a proxy
+/// that already sends them is the usual deployment, and a second copy of a
+/// policy is one more to keep in agreement.
+///
+/// Nested in [`ServerConfig`] as `response_headers`; read on every request by
+/// `middleware::ResponseHeaders`. Neither changes the OpenAPI document, which
+/// may not depend on configuration (ADR-0010).
+#[derive(Clone, Debug, confique::Config)]
+pub struct ResponseHeaderConfig {
+    /// `Strict-Transport-Security`'s `max-age`, in seconds. Unset -- the
+    /// default -- sends no such header; `0` tells a browser to forget an
+    /// earlier policy (RFC 6797 section 6.1.1).
+    #[config(env = "BEAM_HSTS_MAX_AGE_SECS")]
+    pub hsts_max_age_secs: Option<u64>,
+
+    /// Whether the policy covers every subdomain too (`includeSubDomains`).
+    /// Needs `BEAM_HSTS_MAX_AGE_SECS`.
+    #[config(env = "BEAM_HSTS_INCLUDE_SUBDOMAINS", default = false)]
+    pub hsts_include_subdomains: bool,
+
+    /// A `Content-Security-Policy` for every response the server sends, as
+    /// one header value. Empty -- the default -- sends none.
+    #[config(
+        env = "BEAM_CONTENT_SECURITY_POLICY",
+        parse_env = parse_content_security_policy,
+        default = ""
+    )]
+    pub content_security_policy: ContentSecurityPolicy,
+}
+
+impl ResponseHeaderConfig {
+    /// Refuses `BEAM_HSTS_INCLUDE_SUBDOMAINS` without a `max-age` to apply it
+    /// to: an operator who set it meant to send a policy, and none is sent.
+    pub fn validate(&self) -> Result<(), crate::config::ConfigError> {
+        if self.hsts_include_subdomains && self.hsts_max_age_secs.is_none() {
+            return Err(crate::config::ConfigError::InvalidValue(
+                "BEAM_HSTS_INCLUDE_SUBDOMAINS".to_owned(),
+                "requires BEAM_HSTS_MAX_AGE_SECS to also be set".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The `Strict-Transport-Security` value configured, if any, with its
+    /// directives in the order RFC 6797 section 6.2 writes them.
+    pub fn strict_transport_security(&self) -> Option<String> {
+        let max_age = self.hsts_max_age_secs?;
+        Some(if self.hsts_include_subdomains {
+            format!("max-age={max_age}; includeSubDomains")
+        } else {
+            format!("max-age={max_age}")
+        })
+    }
+}
+
+/// A configured `Content-Security-Policy`, or none.
+///
+/// Checked at startup to be something a header can carry -- no line break or
+/// other control character -- so a policy that could never be sent stops the
+/// server instead of failing every response.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ContentSecurityPolicy(Option<String>);
+
+impl ContentSecurityPolicy {
+    /// The policy to send, or `None` when none is configured.
+    pub fn value(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+}
+
+/// Why `BEAM_CONTENT_SECURITY_POLICY` cannot be sent.
+#[derive(Debug, Error)]
+#[error("must be a single header value, with no line break or other control character")]
+pub struct InvalidContentSecurityPolicy;
+
+impl TryFrom<String> for ContentSecurityPolicy {
+    type Error = InvalidContentSecurityPolicy;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        parse_content_security_policy(&raw)
+    }
+}
+
+/// Parse `BEAM_CONTENT_SECURITY_POLICY`: blank is none, as for every other
+/// optional setting; anything else is sent as written, trimmed.
+pub fn parse_content_security_policy(
+    raw: &str,
+) -> Result<ContentSecurityPolicy, InvalidContentSecurityPolicy> {
+    let policy = raw.trim();
+    if policy.is_empty() {
+        return Ok(ContentSecurityPolicy(None));
+    }
+    // A header value is visible ASCII, spaces and tabs (RFC 9110 section 5.5).
+    if !policy
+        .bytes()
+        .all(|byte| byte == b' ' || byte == b'\t' || byte.is_ascii_graphic())
+    {
+        return Err(InvalidContentSecurityPolicy);
+    }
+    Ok(ContentSecurityPolicy(Some(policy.to_owned())))
+}
+
 /// One library the deployment declares in `BEAM_LIBRARIES` (issue #455): a
 /// name, and a root that is absolute or relative to `BEAM_VIDEO_DIR`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

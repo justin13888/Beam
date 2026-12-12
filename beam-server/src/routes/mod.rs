@@ -319,9 +319,18 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
 /// and Kynos copies a nested router's interceptors onto that router's own
 /// operations only -- which is what we want: a scrape target has no session to
 /// forge, and a cross-origin reader of `/openapi` has nothing to steal.
+///
+/// The operator's HSTS and CSP (`middleware::ResponseHeaders`, issue #526) are
+/// the one interceptor that does reach them: it is applied last, at the root,
+/// so it is outside every other and its headers go on every response.
 pub fn create_router(
     cors_origins: &bootstrap::AllowedOrigins,
-) -> Router<AppState, Propagate, Cons<metrics_mw::InFlight, ()>, ServedScopes> {
+) -> Router<
+    AppState,
+    Propagate,
+    Cons<middleware::ResponseHeaders, Cons<metrics_mw::InFlight, ()>>,
+    ServedScopes,
+> {
     Router::new()
         // The release's own version: release-please bumps it in `Cargo.toml`,
         // and the release workflow regenerates both committed copies of the
@@ -338,6 +347,7 @@ pub fn create_router(
         // At the root, so it counts every request the router handles -- the
         // fallbacks no operation answers included.
         .intercept(metrics_mw::InFlight)
+        .intercept(middleware::ResponseHeaders)
         .docs(
             Docs::scalar()
                 .at("/openapi")
