@@ -230,6 +230,23 @@ filed rather than tested around: #398 (a server reached by IP address cannot be 
 `beam-client-core`'s are, still defines an empty `mutation-testing` feature, because the
 `rust:mutants*` tasks build every crate with that name.
 
+A second pass (issue #527) took the two areas the first left most exposed, once the scheduled run
+could report them again. Measured on master at `f745efd7`, then on the hardened branch; "streaming"
+is the byte-delivery path -- `routes/stream.rs`, `services/stream_cache.rs`,
+`services/media_grant.rs` and `services/sources.rs` in `beam-server`.
+
+| Scope | Mutants | Survivors before | Timeouts before | Survivors after |
+|---|---|---|---|---|
+| `beam-auth` | 161 | 16 | 0 | 0 |
+| `beam-server` streaming | 187 | 15 | 1 | 0 |
+
+Thirteen of `beam-auth`'s were `SqlDeviceAuthStore` arithmetic that only the opt-in pg tier
+exercised -- mutation runs never execute it -- so they are now `MockDatabase` assertions on the
+bound parameters. The streaming survivors were all real behaviour with no test: the `If-Range`
+validator, a grant's lifetime, which probed rates a track reports, and which source a multi-part
+movie's end is judged in. None was deleted or skipped. The one timeout was the 60-second limit,
+not a hang: see `rust:mutants:shard`'s comment in `mise.toml`.
+
 Roughly a fifth of all mutants are `unviable` (the mutated program does not compile), which is
 normal and not a signal about the tests.
 
@@ -301,6 +318,13 @@ With the variable unset the tier fails loudly rather than skipping: a tier that 
 when it did not run is worse than one that does not run. The harness lives in `beam-test-support`,
 a crate that is a dev-dependency of the crates owning repositories and of `beam-migration`, and is
 depended on by nothing in production; with the feature off it compiles to an empty library.
+
+**Every SQL store binds its contract.** Each of the 26 `*_contract!` macros a SQL implementation
+exists for is instantiated twice -- over the in-memory double, and over the SQL store in a
+`tests/pg_integration/` file of `beam-index` or `beam-auth`. Such a file can be a few dozen lines: a fixture, a `setup`, and the
+macro call, which expands to the contract's whole test list (`library.rs`, for one, is six tests).
+Short is not thin; a file that binds no contract is. Checked in issue #527: the tier ran 319 tests
+green (beam-index 256, beam-auth 45, beam-migration 18).
 
 **What the tier has already caught.** `files.file_status` is a Postgres `enum` type while
 `beam_entity::files::Model` declared the field as a bare `String`. sea-orm bound the parameter as
