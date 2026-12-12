@@ -179,40 +179,50 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     /// that cookie is rebuilt to the prefix's own rules -- `Secure`,
     /// host-only (an origin URL, no explicit domain), `Path=/` -- so a loader
     /// that enforces them keeps it rather than dropping it and getting a 401.
-    /// Over plain HTTP no cookie can meet those rules, so the prefix is
-    /// dropped and the cookie goes out as `beam_session`, the name a
-    /// plain-HTTP server accepts (its `cookie_secure` is off, the default for
-    /// an `http://` server URL). That is the cookie this engine sent before
-    /// the rename.
+    /// Over plain HTTP no cookie can meet those rules, and the URL the client
+    /// dials does not say which name the server accepts: that follows the
+    /// server's `cookie_secure`, not the scheme. A server reached directly
+    /// over LAN HTTP may still be configured for the TLS proxy in front of it
+    /// (`cookie_secure` on), and it refuses the unprefixed name. So the
+    /// cookie goes out under both names, neither `Secure`: `beam_session`,
+    /// which a plain-HTTP server accepts and which no store has reason to
+    /// drop, and `__Host-beam_session` as the server issued it, which a
+    /// `cookie_secure` server accepts wherever the store keeps it. A server
+    /// reads the name it trusts first and ignores the other (ADR-0023).
     static func cookies(from headerValue: String, url: URL) -> [HTTPCookie] {
         guard url.host() != nil else { return [] }
         let isHTTPS = url.scheme?.lowercased() == "https"
-        return headerValue.split(separator: ";").compactMap { pair in
+        return headerValue.split(separator: ";").flatMap { pair -> [HTTPCookie] in
             let trimmed = pair.trimmingCharacters(in: .whitespaces)
-            guard let separator = trimmed.firstIndex(of: "=") else { return nil }
-            var name = String(trimmed[trimmed.startIndex..<separator])
+            guard let separator = trimmed.firstIndex(of: "=") else { return [] }
+            let name = String(trimmed[trimmed.startIndex..<separator])
             let value = String(trimmed[trimmed.index(after: separator)...])
-            guard !name.isEmpty, !value.isEmpty else { return nil }
-            var properties: [HTTPCookiePropertyKey: Any] = [
-                .name: name,
-                .value: value,
-                .originURL: url,
-                .path: "/",
-                .version: "0",
-            ]
-            if name.hasPrefix(Self.hostCookiePrefix) {
-                if isHTTPS {
-                    properties[.secure] = "TRUE"
-                } else {
-                    // Not `.secure`: a self-hosted server on a LAN is
-                    // routinely plain HTTP, and a secure cookie would never
-                    // be sent there.
-                    name = String(name.dropFirst(Self.hostCookiePrefix.count))
-                    guard !name.isEmpty else { return nil }
-                    properties[.name] = name
-                }
+            guard !name.isEmpty, !value.isEmpty else { return [] }
+            func cookie(named name: String, secure: Bool) -> HTTPCookie? {
+                var properties: [HTTPCookiePropertyKey: Any] = [
+                    .name: name,
+                    .value: value,
+                    .originURL: url,
+                    .path: "/",
+                    .version: "0",
+                ]
+                if secure { properties[.secure] = "TRUE" }
+                return HTTPCookie(properties: properties)
             }
-            return HTTPCookie(properties: properties)
+            guard name.hasPrefix(Self.hostCookiePrefix) else {
+                return [cookie(named: name, secure: false)].compactMap { $0 }
+            }
+            let unprefixed = String(name.dropFirst(Self.hostCookiePrefix.count))
+            guard !unprefixed.isEmpty else { return [] }
+            if isHTTPS {
+                return [cookie(named: name, secure: true)].compactMap { $0 }
+            }
+            // Not `.secure`: a self-hosted server on a LAN is routinely plain
+            // HTTP, and a secure cookie would never be sent there.
+            return [
+                cookie(named: unprefixed, secure: false),
+                cookie(named: name, secure: false),
+            ].compactMap { $0 }
         }
     }
 
