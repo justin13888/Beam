@@ -160,7 +160,9 @@ the feature name it is given has to be unqualified and valid for every mutated p
 workspace-qualified `beam-index/vendored-ffmpeg` fails the baseline build for a package that does
 not depend on beam-index. Every mutated crate therefore declares a `mutation-testing`
 feature naming the set that compiles *all* of its `cfg`-gated production paths, and
-`BEAM_MUTANTS_FEATURES` passes that one name. Without it, mutants in (for example)
+`BEAM_MUTANTS_FEATURES` passes that one name. Each crate also declares `mutation-testing-prebuilt`,
+the same set linking the per-host FFmpeg (ADR-0007). It is the default wherever
+`BEAM_CARGO_FEATURES` selects `prebuilt-ffmpeg`, so scratch copies never compile FFmpeg themselves. Without it, mutants in (for example)
 `cfg(feature = "entity")` code come back MISSED because the build never compiled them -- a result
 that says nothing about the tests.
 
