@@ -296,13 +296,12 @@ jobs:
     needs: [release-please]
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
+    # Whether each secret exists, never the secret itself. The keystore and its
+    # three passwords are handed only to the steps that decode, sign and
+    # upload, and the Play key only to the upload, so the third-party setup
+    # actions above them never see either.
     env:
-      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      # Whether the service account exists, not the key itself: the key is
-      # handed to the one step that uploads, not to the build.
+      HAS_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
       HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
     steps:
       - uses: actions/checkout@v7
@@ -321,7 +320,9 @@ jobs:
       # BEAM_ANDROID_KEYSTORE beside the other three would be a partial
       # configuration, which the build refuses.
       - name: Decode the upload keystore
-        if: env.KEYSTORE_BASE64 != ''
+        if: env.HAS_UPLOAD_KEYSTORE == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           keystore="$RUNNER_TEMP/upload.keystore"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
@@ -330,7 +331,16 @@ jobs:
       # Builds every ABI, unlike a debug build which produces only the
       # emulator's x86_64. An APK missing arm64-v8a installs on a phone and
       # then crashes with UnsatisfiedLinkError on the first call into the core.
-      - run: mise run android:release
+      #
+      # The three passwords are set here even without a keystore, so a
+      # repository that has them but lacks ANDROID_KEYSTORE_BASE64 fails as a
+      # partial signing configuration instead of shipping an unsigned bundle.
+      - name: Build the release APK and App Bundle
+        env:
+          BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: mise run android:release
 
       - name: Check the APK and the bundle carry every ABI and its symbols
         run: |
@@ -360,10 +370,14 @@ jobs:
 
       # After the upload, so a Play failure still leaves the artifacts for the
       # GitHub Release. Only a signed bundle is worth sending: Play refuses an
-      # unsigned one.
+      # unsigned one. Gradle configures the signing again to run the upload,
+      # so this step needs the same three passwords as the build.
       - name: Upload to the Play internal track
         if: env.HAS_PLAY_SERVICE_ACCOUNT == 'true' && env.BEAM_ANDROID_KEYSTORE != ''
         env:
+          BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: mise run android:publish:internal
 
