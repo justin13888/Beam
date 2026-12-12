@@ -58,6 +58,13 @@ impl EphemeralDatabase {
         Self { name, url }
     }
 
+    /// Its name on the Postgres [`DATABASE_URL_ENV`] names: what a PostgreSQL
+    /// client run beside that server, as `pg_dump` and `pg_restore` are, is
+    /// given.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// The connection string the server is given.
     pub fn url(&self) -> &str {
         &self.url

@@ -28,6 +28,10 @@ mod common;
 mod admin;
 #[path = "e2e_server/artwork.rs"]
 mod artwork;
+// `#[ignore]`d, unlike every other case here: it dumps and restores through a
+// hook only `mise run ops:backup-drill` provides (#525).
+#[path = "e2e_server/backup.rs"]
+mod backup;
 #[path = "e2e_server/catalog.rs"]
 mod catalog;
 #[path = "e2e_server/download.rs"]

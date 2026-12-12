@@ -320,6 +320,54 @@ migrations:
       limits:
         memory: 256Mi
 
+# Scheduled database backups: a CronJob that runs `pg_dump --format=custom`
+# against the server's database (the same Secret the server reads) and writes
+# beam-<UTC timestamp>.dump to a PersistentVolumeClaim, then deletes all but the
+# newest `keep` dumps. Off by default: most clusters back PostgreSQL up where
+# it runs (a CloudNativePG or managed-database backup), and this is for the
+# ones that do not. Restoring one is docs/operations/backup-restore.md, and
+# `mise run ops:backup-drill` proves that procedure against the migrations.
+#
+# Only the database is dumped. /data (persistence.data) holds the artwork
+# cache and the like; snapshot its volume separately if it must survive.
+backup:
+  enabled: false
+  # Standard cron syntax, in timeZone (the kube-controller-manager's zone,
+  # usually UTC, when empty).
+  schedule: "0 3 * * *"
+  # An IANA zone name such as Europe/London, or empty.
+  timeZone: ""
+  # How many dumps to keep, newest first. Each run deletes the rest after its
+  # own dump has been written in full, so a failed run never costs a good one.
+  keep: 7
+  # The longest a run may take before Kubernetes kills it. A run removes a
+  # dump left half-written only once nothing has written it for this long,
+  # so it never removes the one an overlapping run is still writing.
+  activeDeadlineSeconds: 21600
+  # The image pg_dump runs from. Its major version must be at least the
+  # server's: pg_dump refuses a newer server. 18 is what compose and CI run.
+  # It runs as the image's postgres user, uid and gid 999.
+  image:
+    repository: docker.io/postgres
+    tag: "18.6"
+    pullPolicy: IfNotPresent
+  # The claim dumps are written to, mounted at /backups.
+  persistence:
+    # Use an existing PersistentVolumeClaim instead of creating one.
+    existingClaim: ""
+    # Empty uses the cluster's default StorageClass.
+    storageClass: ""
+    # Room for `keep` dumps plus the one being written.
+    size: 20Gi
+    accessModes:
+      - ReadWriteOnce
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 512Mi
+
 # A policy/v1 PodDisruptionBudget for the server pod. With one replica the
 # only budget that protects anything is maxUnavailable: 0, which is what this
 # renders: a voluntary eviction (`kubectl drain`, a node upgrade, the cluster

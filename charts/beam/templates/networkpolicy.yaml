@@ -61,6 +61,26 @@ spec:
   egress:
     {{- include "beam.databaseEgress" . | trim | nindent 4 }}
 {{- end }}
+{{- if .Values.backup.enabled }}
+---
+# The backup CronJob's pods: nothing in, and out only DNS and PostgreSQL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-backup" (include "beam.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "beam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "beam.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: backup
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    {{- include "beam.databaseEgress" . | trim | nindent 4 }}
+{{- end }}
 {{- if .Values.web.enabled }}
 ---
 # The web client serves static files and calls nothing: its port in, and no
