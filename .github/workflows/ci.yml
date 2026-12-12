@@ -154,9 +154,16 @@ jobs:
               - *tooling
               - 'beam-web/e2e/**'
               - 'beam-server/Containerfile'
+            # check:chart-invariants also reads version.txt (the chart's
+            # version and appVersion must equal it) and
+            # docs/operations/deployment.md (the empty-tag refusal points at
+            # it, and its FluxCD example must install a rendered scenario), so
+            # an edit to either alone must run the job.
             chart:
               - *tooling
               - 'charts/**'
+              - 'version.txt'
+              - 'docs/operations/deployment.md'
             # The git hooks themselves: hk.pkl sets every step's environment,
             # and the tasks the steps call live in mise.toml (in *tooling).
             hooks:

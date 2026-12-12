@@ -13,7 +13,8 @@ images exist to pull today and `compose.beam.yaml` builds both from the in-repo 
 `beam-server/Containerfile` compiles FFmpeg from source, so expect the first `compose build` to be
 slow. Once a release is published, it publishes multi-arch (`linux/amd64`, `linux/arm64`) images to
 `ghcr.io/justin13888/beam-server` and `ghcr.io/justin13888/beam-web`, tagged `vX.Y.Z`, `X.Y`, and
-`latest`, which should be preferred over building locally. See
+`latest`, which should be preferred over building locally, and the Helm chart as an OCI artifact to
+`oci://ghcr.io/justin13888/charts/beam`, versioned `X.Y.Z` (see [FluxCD](#fluxcd)). See
 [ADR-0009](../architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
 Building the `web` image locally requires `mise run codegen:openapi` first: it takes
@@ -353,7 +354,102 @@ and that the chart refuses to render a library on a source it cannot make read-o
 propagation off a `hostPath` or in any mode but `HostToContainer`, the migration Job with an
 inline `database.url`, or an empty `image.tag` (pointing here), while a tag that is set reaches the
 server's image verbatim. It also asserts the `ServiceMonitor`, `PrometheusRule` and dashboard each
-render only when enabled, and first runs `check:chart-rules`, which checks the rendered rule with
-`promtool check rules` and runs the alert unit tests in
+render only when enabled, that the chart's `version` and `appVersion` are `version.txt` (the one
+version release-please writes), and that the [FluxCD](#fluxcd) example below installs exactly the
+values in `charts/beam/ci/flux-values.yaml`; and it first runs `check:chart-rules`, which checks the
+rendered rule with `promtool check rules` and runs the alert unit tests in
 `charts/beam/ci/prometheusrule-test.yaml` with `promtool test rules`. All three run in
 `mise run ci`, CI's `helm-chart` job, and the pre-push hook.
+
+## FluxCD
+
+Each release publishes the chart as an OCI artifact, `oci://ghcr.io/justin13888/charts/beam`, at
+the release's version without the `v` (`0.1.0` for `v0.1.0`); its `version` and `appVersion` are
+the release version, and its images are pushed before it. FluxCD installs it from two objects: a
+`HelmRepository` of `type: oci` and a `HelmRelease`. They need Flux 2.3 or later
+(`helm.toolkit.fluxcd.io/v2`).
+
+The `HelmRepository` below pulls without credentials, so it needs the `charts/beam` package on
+ghcr.io to be public. GitHub creates a package private on its first push, so after the first
+release that publishes the chart, a maintainer sets its visibility to public once, under the
+package's **Package settings**, **Danger Zone**, **Change visibility**; later releases keep it.
+Until then, or to pull a private fork's chart, give the `HelmRepository` a `spec.secretRef` naming a
+`kubernetes.io/dockerconfigjson` Secret holding a token with `read:packages`.
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: beam
+  namespace: beam
+spec:
+  type: oci
+  url: oci://ghcr.io/justin13888/charts
+  interval: 1h
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: beam
+  namespace: beam
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: beam
+      version: "0.1.0"
+      sourceRef:
+        kind: HelmRepository
+        name: beam
+  # Long enough for a first start that migrates the database (the startup
+  # probe allows five minutes), or for the migration hook Job below.
+  timeout: 10m
+  values:
+    image:
+      tag: v0.1.0
+    server:
+      publicUrl: https://beam.example.com
+    database:
+      existingSecret: beam-database
+    oidc:
+      issuer: https://idp.example.com/realms/beam
+      clientId: beam
+      existingSecret: beam-oidc
+    libraries:
+      - name: media
+        volume:
+          persistentVolumeClaim:
+            claimName: beam-media
+    ingress:
+      enabled: true
+      className: nginx
+      host: beam.example.com
+      tls:
+        secretName: beam-tls
+```
+
+`spec.values` is `charts/beam/ci/flux-values.yaml`, which `helm:lint` and `helm:template` render
+and `check:chart-invariants` holds equal to the block above, so the example cannot drift from what
+the chart accepts. Before the release reconciles, create in the same namespace:
+
+- `beam-database`, a Secret holding the PostgreSQL URL under `url` (see **Database** above);
+- `beam-oidc`, a Secret holding the OIDC client secret under `client-secret`;
+- `beam-media`, a claim on the existing media library (mounted read-only; see **Libraries**);
+- `beam-tls`, the ingress certificate, or let cert-manager issue it.
+
+Keep the Secrets out of the Git repository Flux reads, or encrypt them there (SOPS, Sealed Secrets).
+Keep `spec.chart.spec.version` and `image.tag` on the same release: the chart refuses an empty
+`image.tag` (see **Images** above), so a chart upgrade does not move the server image by itself.
+
+**Migrations under Flux.** With the defaults the server migrates at boot, and nothing about Flux
+changes that. With `migrations.job.enabled` the migration is a `pre-install,pre-upgrade` Helm hook,
+and Flux's helm-controller runs Helm hooks exactly as `helm upgrade` does: the Job runs and must
+succeed, within `spec.timeout`, before the Deployment changes. `spec.install.disableHooks` and
+`spec.upgrade.disableHooks` must stay `false` (their default): with either set the Job never runs,
+and the new server starts against a schema it was not built for. A failed hook fails the
+reconciliation and leaves the old server running; `kubectl -n beam logs job/beam-migrate` shows why,
+and `flux reconcile helmrelease beam -n beam` retries after the fix. To stop the server for a
+`beam-migration down` or `fresh`, set `replicaCount: 0` in the release's values, or
+`flux suspend helmrelease beam -n beam` before scaling the Deployment by hand and
+`flux resume helmrelease beam -n beam` afterwards, so reconciliation does not scale it straight
+back.
