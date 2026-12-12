@@ -18,8 +18,10 @@ parking_lot = { version = "0.12.5", optional = true }
 regex = { workspace = true }
 # Kodi `.nfo` files (issue #184): a read-only DOM with no dependencies of its
 # own beyond memchr, that refuses a DTD and caps the node count -- so a hostile
-# file in a library root cannot expand entities or exhaust memory.
-roxmltree = "0.21.1"
+# file in a library root cannot expand entities or exhaust memory. 0.21.2 is
+# the floor that parses nested elements without recursing once per level, so
+# a deeply nested NFO cannot overflow the scanning thread's stack (#522).
+roxmltree = "0.21.3"
 sea-orm = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

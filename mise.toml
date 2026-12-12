@@ -38,6 +38,10 @@ hk = "1.57.0"
 # requirement of `cargo mutants` here, not an optional speedup. nextest tags its
 # releases as `cargo-nextest-<semver>`, which is the version string mise wants.
 "github:nextest-rs/nextest" = "cargo-nextest-0.9.143"
+# The advisory `rust:fuzz` task (#522). cargo-fuzz publishes a prebuilt Linux
+# binary (x86_64 musl) and a macOS x86_64 one; `os` keeps the arm64 macOS
+# runners from failing setup on a missing asset, as with cargo-mutants above.
+"github:rust-fuzz/cargo-fuzz" = { version = "0.13.2", os = ["linux"] }
 # The vendored FFmpeg build (ADR-0007, BEAM_CARGO_FEATURES below) assembles its
 # x86 SIMD with nasm, so every Rust task needs it on PATH. Pinned here rather than left to the host's package manager
 # so a fresh macOS or Linux checkout needs nothing mise does not provide.
@@ -896,6 +900,68 @@ cargo mutants --workspace \
     --timeout 60 \
     ${BEAM_MUTANTS_FEATURES:+--features "$BEAM_MUTANTS_FEATURES"} \
     --jobs "${BEAM_MUTANTS_JOBS:-2}"
+'''
+
+# ---------------------------------------------------------------------------
+# Fuzzing
+#
+# Advisory, like mutation testing: never in `ci` or a hook. The property tests
+# beside each hostile-input parser are the gate (`cargo test`, no
+# infrastructure); these coverage-guided runs search further than a property
+# test's few hundred cases, on demand (#522). A crash leaves its input in
+# fuzz/artifacts/<target>/; fix it with a regression test beside the parser.
+#
+# libFuzzer needs a nightly toolchain (`-Zsanitizer`), which rust-toolchain.toml
+# does not pin, so the targets are their own workspace under fuzz/ and run on
+# BEAM_FUZZ_TOOLCHAIN (`nightly` unless set). fuzz/Cargo.lock is seeded from the
+# workspace's on every run, so the targets build against the versions the
+# server ships; Kynos, which fuzz/ asks for at any version, is checked to have
+# resolved to the workspace's before anything runs.
+# ---------------------------------------------------------------------------
+
+[tasks."rust:fuzz"]
+description = "Fuzz the hostile-input parsers for a time box each (advisory, outside ci; needs nightly)"
+depends = ["deps:ffmpeg-build"]
+usage = '''
+arg "[target]" help="One target (nfo|ifo|mpls|subtitle_text|subtitle_name|range); every target when omitted"
+flag "--seconds <seconds>" default="600" help="How long each target runs"
+'''
+run = '''
+set -eu
+toolchain="${BEAM_FUZZ_TOOLCHAIN:-nightly}"
+features=""
+case "${BEAM_CARGO_FEATURES:-}" in
+    *prebuilt-ffmpeg*) features="--features prebuilt-ffmpeg" ;;
+esac
+cp Cargo.lock fuzz/Cargo.lock
+# fuzz/Cargo.toml asks for any Kynos, so resolving against the seeded lock
+# keeps the server's. Prove it before fuzzing: a range target built on another
+# Kynos would fuzz an engine the stream route does not run.
+cargo "+$toolchain" metadata --manifest-path fuzz/Cargo.toml --format-version 1 >/dev/null
+kynos_of() {
+    awk '$0 == "name = \"kynos\"" { seen = 1; next }
+        seen && /^version = / { gsub(/"/, "", $3); print $3; exit }' "$1"
+}
+want="$(kynos_of Cargo.lock)"
+got="$(kynos_of fuzz/Cargo.lock)"
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    echo "rust:fuzz: fuzz/ resolved kynos '$got', the workspace locks '$want'" >&2
+    exit 1
+fi
+# The prebuilt Linux cargo-fuzz is a musl binary, and it builds for the triple
+# it was built for unless told otherwise: name the host's.
+host="$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')"
+targets="${usage_target:-$(cargo "+$toolchain" fuzz list)}"
+for target in $targets; do
+    dict=""
+    if [ -f "fuzz/dict/$target.dict" ]; then
+        dict="-dict=fuzz/dict/$target.dict"
+    fi
+    echo "rust:fuzz: $target for ${usage_seconds}s"
+    # shellcheck disable=SC2086
+    cargo "+$toolchain" fuzz run --target "$host" $features "$target" -- \
+        -max_total_time="$usage_seconds" -max_len=65536 -timeout=10 $dict
+done
 '''
 
 # ---------------------------------------------------------------------------

@@ -625,6 +625,33 @@ mod tests {
         }
     }
 
+    /// The largest subtitle the server converts (beam-server's
+    /// `SUBTITLE_CONVERT_MAX_BYTES`, 8 MiB), in the shapes that cost the
+    /// converter most: one line of unclosed openers, cue after cue with no
+    /// blank line between, and timing lines that never parse. Each is
+    /// converted to an end -- the no-hang invariant at its limit.
+    #[test]
+    fn the_largest_subtitle_of_the_costliest_shapes_converts_to_an_end() {
+        let cap = 8 * 1024 * 1024;
+        let fill = |unit: &str| unit.repeat(cap / unit.len());
+
+        let openers = format!("1\n00:00:01,000 --> 00:00:02,000\n{}", fill("<{\\"));
+        let converted = srt_to_webvtt(openers.as_bytes());
+        assert_eq!(converted.cues, 1);
+
+        let run_together = fill("1\n00:00:01,000 --> 00:00:02,000\nx\n");
+        let converted = srt_to_webvtt(run_together.as_bytes());
+        assert_eq!(
+            converted.cues,
+            cap / "1\n00:00:01,000 --> 00:00:02,000\nx\n".len()
+        );
+
+        let unreadable = fill("99:99:99,9999 --> -->\n\n");
+        let converted = srt_to_webvtt(unreadable.as_bytes());
+        assert_eq!((converted.cues, converted.vtt.as_str()), (0, "WEBVTT\n"));
+        assert!(normalize_webvtt(unreadable.as_bytes()).len() <= unreadable.len() + 8);
+    }
+
     /// A line of SubRip-ish text: arbitrary characters, with the ones the
     /// converter treats specially made likely.
     fn line() -> impl Strategy<Value = String> {
@@ -735,6 +762,27 @@ mod tests {
             let decided = closer(&line(&tail_a), open, close);
             prop_assert_eq!(decided, closer(&line(&tail_b), open, close));
             prop_assert_eq!(decided, closes.then_some(1 + head.len()));
+        }
+
+        /// What either converter writes is bounded by what it read: a byte
+        /// decodes to at most three of UTF-8 (Windows-1252's `€`), and the
+        /// largest growth after that is an `&` escaped to `&amp;` with its
+        /// line's newline -- so six bytes out per byte in, past the header.
+        #[test]
+        fn what_a_subtitle_converts_to_is_bounded_by_its_bytes(
+            lines in prop::collection::vec(line(), 0..16),
+            raw in prop::collection::vec(any::<u8>(), 0..256),
+            utf16 in prop::collection::vec(any::<u16>(), 0..64),
+        ) {
+            let mut marked = vec![0xFF, 0xFE];
+            marked.extend(utf16.iter().flat_map(|unit| unit.to_le_bytes()));
+            for input in [lines.join("\n").into_bytes(), raw, marked] {
+                let bound = "WEBVTT\n\n".len() + 6 * input.len();
+                let SrtConversion { vtt, cues, skipped } = srt_to_webvtt(&input);
+                prop_assert!(vtt.len() <= bound, "{} bytes from {}", vtt.len(), input.len());
+                prop_assert!(cues + skipped <= input.len());
+                prop_assert!(normalize_webvtt(&input).len() <= bound);
+            }
         }
 
         /// Normalising is idempotent: a file already in the form

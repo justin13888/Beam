@@ -9,6 +9,10 @@ members = [
     "beam-entity",
     "beam-test-support",
 ]
+# The cargo-fuzz targets (#522) need nightly and libFuzzer, so they are their
+# own workspace: `cargo test --workspace` never builds them (NFR-201). Run
+# them with `mise run rust:fuzz`.
+exclude = ["fuzz"]
 resolver = "3"
 
 # Beam ships as one product -- a server binary and a web image built from the

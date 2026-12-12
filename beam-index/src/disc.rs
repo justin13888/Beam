@@ -463,7 +463,7 @@ fn dvd_main_title(
 /// A chain's playback time is the four BCD bytes at its offset 4: hours,
 /// minutes, seconds, and frames in the low six bits of the last, whose top
 /// two bits give the frame rate (`01` 25 fps, `11` 30 fps).
-pub(crate) fn dvd_title_set_duration(ifo: &[u8]) -> Option<Duration> {
+pub fn dvd_title_set_duration(ifo: &[u8]) -> Option<Duration> {
     if ifo.get(..12)? != b"DVDVIDEO-VTS" {
         return None;
     }
@@ -512,7 +512,7 @@ fn playback_time(bytes: &[u8]) -> Option<Duration> {
 /// A Blu-ray playlist: the clips it plays, in order, and how long its play
 /// items last together.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Playlist {
+pub struct Playlist {
     /// Each play item's clip, as its five-digit name (`00800`), in play
     /// order; a clip played twice is listed twice.
     pub clips: Vec<String>,
@@ -529,7 +529,7 @@ pub(crate) struct Playlist {
 /// itself), then the clip's five-character name and four-character codec
 /// identifier, two bytes of flags and one of STC id, then its in and out
 /// times: 32-bit counts of a 45 kHz clock.
-pub(crate) fn blu_ray_playlist(mpls: &[u8]) -> Option<Playlist> {
+pub fn blu_ray_playlist(mpls: &[u8]) -> Option<Playlist> {
     if mpls.get(..4)? != b"MPLS" {
         return None;
     }

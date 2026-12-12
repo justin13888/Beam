@@ -435,6 +435,56 @@ mod tests {
         );
     }
 
+    /// A title no longer than the name it was read from, and a language that
+    /// is a code of the table.
+    fn assert_bounded_by(info: &SidecarInfo, name: &str) {
+        if let Some(title) = &info.title {
+            assert!(title.len() <= name.len(), "{title:?} from {name:?}");
+        }
+        if let Some(language) = &info.language {
+            assert_eq!(language_code(language), Some(language.as_str()));
+        }
+    }
+
+    /// A path built from segments that collide often -- one video's name,
+    /// its subtitles, a `Subs/` folder, dot segments -- and from arbitrary
+    /// text.
+    fn path_strategy() -> impl Strategy<Value = String> {
+        let segment = prop_oneof![
+            Just("lib".to_string()),
+            Just("Movie".to_string()),
+            Just("Subs".to_string()),
+            Just("SUBTITLES".to_string()),
+            Just("Movie.mkv".to_string()),
+            Just("Movie.en.forced.srt".to_string()),
+            Just("English.srt".to_string()),
+            Just(".srt".to_string()),
+            Just("..".to_string()),
+            Just(".".to_string()),
+            "\\PC{0,8}",
+        ];
+        (any::<bool>(), prop::collection::vec(segment, 0..5)).prop_map(|(absolute, segments)| {
+            let joined = segments.join("/");
+            if absolute {
+                format!("/{joined}")
+            } else {
+                joined
+            }
+        })
+    }
+
+    /// The longest name a filesystem would hold many times over, all
+    /// tokens: read in one pass, its title no longer than it.
+    #[test]
+    fn a_name_of_nothing_but_tokens_is_read_to_an_end() {
+        let tokens = "en.forced.x-y.".repeat(64 * 1024 / 14);
+        let name = format!("Movie.{tokens}srt");
+        let info = infer_sidecar("Movie", &name).expect("named for the video");
+        assert_eq!(info.language.as_deref(), Some("eng"));
+        assert!(info.is_forced);
+        assert_bounded_by(&info, &name);
+    }
+
     proptest! {
         #[test]
         fn inference_never_panics_and_a_language_is_a_known_code(
@@ -445,6 +495,39 @@ mod tests {
                 && let Some(language) = info.language
             {
                 prop_assert_eq!(language_code(&language), Some(language.as_str()));
+            }
+        }
+
+        /// What a name says is bounded by the name: its title is made of
+        /// its own tokens, and its language is a code from the table.
+        #[test]
+        fn what_a_name_says_is_bounded_by_the_name(
+            stem in "[A-Za-z0-9 .]{0,12}",
+            tokens in "([._-]|[A-Za-z]{1,9}|\\PC{1,3}){0,16}",
+            format in prop::sample::select(SubtitleFormat::ALL.to_vec()),
+        ) {
+            let name = format!("{stem}{tokens}.{}", format.as_str());
+            if let Some(info) = infer_sidecar(&stem, &name) {
+                assert_bounded_by(&info, &name);
+            }
+        }
+
+        /// Any subtitle path against any set of videos: no panic, an owner
+        /// that is one of the videos given and lives beside the subtitle or
+        /// above its `Subs/` folder, and what it says bounded by its name.
+        #[test]
+        fn matching_any_paths_never_panics_and_names_a_given_video(
+            subtitle in path_strategy(),
+            videos in prop::collection::vec(path_strategy(), 0..6),
+        ) {
+            let subtitle = Path::new(&subtitle);
+            let videos: Vec<&Path> = videos.iter().map(Path::new).collect();
+            if let Some((owner, info)) = match_sidecar(subtitle, &videos) {
+                prop_assert!(videos.contains(&owner));
+                let folder = subtitle.parent();
+                let above = folder.and_then(Path::parent);
+                prop_assert!(owner.parent() == folder || owner.parent() == above);
+                assert_bounded_by(&info, subtitle.file_name().unwrap().to_str().unwrap());
             }
         }
 
