@@ -72,6 +72,15 @@ impl ServerProcess {
         &self.base_url
     }
 
+    /// Everything the process has logged so far, standard output and error
+    /// both: for what only the log shows, such as a panic on a background
+    /// task that no response carried.
+    pub fn log(&self) -> String {
+        std::fs::read(&self.log_path)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_else(|e| panic!("read {}: {e}", self.log_path.display()))
+    }
+
     /// Kill the process and reap it, as dropping it does, so its port is
     /// free for the next one. Stopping a stopped server does nothing.
     pub fn stop(&mut self) {

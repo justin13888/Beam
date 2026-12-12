@@ -131,6 +131,11 @@ impl Stack {
         self.server.base_url()
     }
 
+    /// Everything the server process has logged since it last started.
+    pub fn server_log(&self) -> String {
+        self.server.log()
+    }
+
     /// The test's own connection to the server's database.
     pub fn db(&self) -> &DatabaseConnection {
         &self.db
