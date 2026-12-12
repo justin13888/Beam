@@ -22,22 +22,29 @@ use crate::common::{Admin, raw_get, workspace_root};
 /// The corpus every run scans.
 const SEED: u32 = 523;
 
+// The bounds below are about twice what a run measured on a loaded 16-core
+// host, in the debug build the tier runs: a first scan of 430 s, a rescan of
+// 5 s, resident memory 73 MiB before the first scan and 118 MiB at its peak,
+// and 17 MiB higher after the rescan than before it. The memory bounds are
+// looser than twice, for the allocator's slack, but far below what a scan
+// that held its files' work in memory would need.
+
 /// How long the first scan of the corpus may take, from the library's
-/// creation to the job's end, in the debug build the tier runs.
+/// creation to the job's end.
 const FIRST_SCAN_BOUND: Duration = Duration::from_secs(900);
 
 /// How long a rescan of the unchanged corpus may take: every file is stat'ed
 /// and found as it was, and none is read.
-const RESCAN_BOUND: Duration = Duration::from_secs(300);
+const RESCAN_BOUND: Duration = Duration::from_secs(60);
 
 /// How far the server's resident memory may rise above where it stood before
 /// the first scan, at its highest while the scan ran.
-const PEAK_RSS_GROWTH: u64 = 1 << 30;
+const PEAK_RSS_GROWTH: u64 = 256 << 20;
 
 /// How far the server's resident memory may rise across a rescan of the same
 /// corpus: what a scan holds is released when it ends, so a second one
 /// leaves memory where the first did, give or take the allocator.
-const RESCAN_RSS_GROWTH: u64 = 128 << 20;
+const RESCAN_RSS_GROWTH: u64 = 64 << 20;
 
 /// The library, scanned from creation to a rescan, against what the
 /// generator says the tree holds: every indexed file counted, classified as
