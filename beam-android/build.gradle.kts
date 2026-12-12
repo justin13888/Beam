@@ -11,4 +11,5 @@ plugins {
     alias(libs.plugins.hilt) apply false
     alias(libs.plugins.roborazzi) apply false
     alias(libs.plugins.pitest) apply false
+    alias(libs.plugins.play.publisher) apply false
 }

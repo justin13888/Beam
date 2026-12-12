@@ -1431,6 +1431,13 @@ fi
 release_flag=""
 if [ "$profile" = "release" ]; then
     release_flag="--release"
+    # Line tables, so the symbols the release bundle carries for Play vitals
+    # (`ndk.debugSymbolLevel = "FULL"` in AndroidApplicationConventionPlugin)
+    # resolve a native crash to a file and line, not only a function. Set here
+    # rather than in [profile.release], which every server binary shares. It
+    # costs nothing on a device: AGP strips the library it packages and keeps
+    # the symbols in the bundle's metadata.
+    export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
 fi
 
 mkdir -p "$out"
@@ -3360,14 +3367,119 @@ depends = ["android:sdk"]
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS assembleDebug"
 
 [tasks."android:release"]
-description = "Assemble the release APK for every ABI"
+description = "Assemble the release APK and App Bundle for every ABI"
 depends = ["android:sdk"]
+# The bundle is what Play takes; the APK is what the GitHub Release offers for
+# sideloading. Both are signed when the four BEAM_ANDROID_* signing values are
+# set (AndroidApplicationConventionPlugin) and unsigned otherwise, so this runs
+# without a secret anywhere but the release workflow.
+#
 # No explicit cross-compile step: the Gradle `cargoNdkRelease` task selects the
 # release profile itself, and every ABI with it. Doing it here as well would be
 # a second place for the profile to be chosen, and the two could disagree --
 # which is exactly the bug that made an earlier release APK carry debug
 # libraries.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS assembleRelease"
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS assembleRelease bundleRelease"
+
+[tasks."android:publish:internal"]
+description = "Upload the release bundle android:release built to Play's internal track"
+depends = ["android:sdk"]
+# Run by the release workflow after `android:release`, and only when both the
+# signing secrets and the Play service account exist (ADR-0009). It uploads the
+# bundle already on disk (`--artifact-dir`) instead of building another, so what
+# Play receives is byte for byte what the GitHub Release attaches. Gradle Play
+# Publisher reads the service account's key from ANDROID_PUBLISHER_CREDENTIALS.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:publishReleaseBundle --artifact-dir \"$PWD/app/build/outputs/bundle/release\""
+
+[tasks."android:release:smoke"]
+description = "Sign the release bundle with a throwaway key, install it on a running device and launch it"
+depends = ["android:sdk"]
+# The release workflow's signing path, end to end, without its secrets (#528):
+# a key generated here and thrown away, the same four BEAM_ANDROID_* values the
+# workflow sets, the bundle Play would receive, and bundletool -- which is what
+# Play runs -- turning it into the split APKs this device would be served.
+#
+# Needs a booted device or emulator (`android:avd` creates them; start one with
+# `$ANDROID_SDK_ROOT/emulator/emulator -avd <name>`), so like `android:avd` it
+# is a manual tier outside `ci`. It uninstalls any `dev.beam.android` already on
+# the device: a release build signed by another key cannot be updated in place.
+# The debug build's `.debug` application id is untouched.
+tools = { "github:google/bundletool" = "1.18.3" }
+run = '''
+set -eu
+adb="$ANDROID_SDK_ROOT/platform-tools/adb"
+if [ "$("$adb" get-state 2>/dev/null)" != "device" ]; then
+    echo "android:release:smoke: no device attached. Boot an emulator from 'mise run android:avd' first." >&2
+    exit 1
+fi
+bundletool="$(find "$(mise where github:google/bundletool)" -name 'bundletool-all-*.jar' | head -n1)"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+keystore="$work/throwaway.p12"
+password="beam-release-smoke"
+keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
+    -storepass "$password" -keypass "$password" -alias smoke \
+    -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Beam release smoke test"
+
+cd beam-android
+
+# Three of the four is a misconfigured release workflow, and has to fail the
+# build rather than produce an unsigned bundle Play then refuses.
+if BEAM_ANDROID_KEYSTORE="$keystore" BEAM_ANDROID_KEYSTORE_PASSWORD="$password" \
+    BEAM_ANDROID_KEY_ALIAS=smoke \
+    ./gradlew --max-workers=$BEAM_GRADLE_WORKERS -q :app:help >"$work/partial.log" 2>&1; then
+    echo "android:release:smoke: a partial signing configuration was accepted" >&2
+    exit 1
+fi
+grep -q "Release signing is partly configured" "$work/partial.log" || {
+    cat "$work/partial.log" >&2
+    exit 1
+}
+
+export BEAM_ANDROID_KEYSTORE="$keystore"
+export BEAM_ANDROID_KEYSTORE_PASSWORD="$password"
+export BEAM_ANDROID_KEY_ALIAS=smoke
+export BEAM_ANDROID_KEY_PASSWORD="$password"
+./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:bundleRelease
+aab="app/build/outputs/bundle/release/app-release.aab"
+
+# Signed by the throwaway key, and by nothing else.
+expected="$(keytool -list -keystore "$keystore" -storepass "$password" -alias smoke -v | grep 'SHA256:')"
+actual="$(keytool -printcert -jarfile "$aab" | grep 'SHA256:')"
+[ "$expected" = "$actual" ] || {
+    echo "android:release:smoke: the bundle is not signed by the throwaway key" >&2
+    echo "expected: $expected" >&2
+    echo "actual:   $actual" >&2
+    exit 1
+}
+
+# The symbols Play vitals symbolicates the core's native frames with, for every
+# ABI the bundle ships.
+for abi in arm64-v8a armeabi-v7a x86_64; do
+    unzip -l "$aab" | grep -q "BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi/libbeam_client_core.so.dbg" \
+        || { echo "android:release:smoke: the bundle carries no $abi symbols" >&2; exit 1; }
+done
+
+java -jar "$bundletool" build-apks --bundle "$aab" --output "$work/app.apks" \
+    --connected-device --adb "$adb" \
+    --ks "$keystore" --ks-pass "pass:$password" --ks-key-alias smoke --key-pass "pass:$password"
+"$adb" uninstall dev.beam.android >/dev/null 2>&1 || true
+java -jar "$bundletool" install-apks --apks "$work/app.apks" --adb "$adb"
+
+# `-W` returns once the activity has drawn its first frame, or reports why not.
+launch="$("$adb" shell am start -W -n dev.beam.android/.MainActivity)"
+echo "$launch"
+printf '%s' "$launch" | grep -q "Status: ok" || {
+    echo "android:release:smoke: the release build did not launch" >&2
+    exit 1
+}
+"$adb" shell pidof dev.beam.android >/dev/null || {
+    echo "android:release:smoke: the release build exited after launching" >&2
+    exit 1
+}
+echo "android:release:smoke: signed bundle installed and launched"
+'''
 
 [tasks."android:mutants"]
 description = "Mutation-test the Android modules with PIT (advisory; outside ci)"

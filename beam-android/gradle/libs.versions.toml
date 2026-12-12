@@ -61,6 +61,11 @@ kotlinxSerialization = "1.11.0"
 okhttp = "5.5.0"
 desugarJdkLibs = "2.1.5"
 
+# Release. Gradle Play Publisher uploads the release bundle to Play's internal
+# track from the release workflow (#528), and only there: its tasks run when
+# named, so applying it costs every other build nothing.
+playPublisher = "4.1.2"
+
 # Test
 junit = "4.13.2"
 robolectric = "4.16.1"
@@ -186,3 +191,4 @@ ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
 pitest = { id = "pl.droidsonroids.pitest", version.ref = "pitestGradle" }
+play-publisher = { id = "com.github.triplet.play", version.ref = "playPublisher" }
