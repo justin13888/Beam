@@ -51,7 +51,10 @@ internal val BeamLightColors =
         surfaceContainer = Color(0xFFE9EFF1),
         surfaceContainerHigh = Color(0xFFE4EAEC),
         surfaceContainerHighest = Color(0xFFDEE3E5),
-        outline = Color(0xFF6F797C),
+        // Darker than the generated tone (#6F797C, 4.2:1) so an outlined field
+        // clears 4.5:1 on the surface: the border is the colour the
+        // accessibility checks read as the field's text (#531).
+        outline = Color(0xFF697376),
         outlineVariant = Color(0xFFBFC8CB),
         scrim = Color(0xFF000000),
     )
