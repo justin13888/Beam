@@ -14,16 +14,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import uniffi.beam_client_core.pinnedCertificateAccepted
-import uniffi.beam_client_core.sessionCookieName
+import uniffi.beam_client_core.sessionCookieNames
 
-/** The cookie `beam-server` issues and reads, named by the core that sends it. */
-internal val SESSION_COOKIE: String = sessionCookieName()
+/**
+ * The names `beam-server` may set its session cookie under, preferred first,
+ * as the core that sends it lists them: `__Host-beam_session` over HTTPS, and
+ * `beam_session` on a server serving plain HTTP (ADR-0023).
+ */
+internal val SESSION_COOKIES: List<String> by lazy { sessionCookieNames() }
 
 /**
  * The OIDC sign-in flow, hosted in an in-app browser.
  *
  * A [WebView] rather than a Custom Tab, and the reason is the cookie. The
- * server's only credential is an httpOnly `beam_session` cookie, and
+ * server's only credential is an httpOnly session cookie, and
  * `sanitize_redirect_path` accepts only same-origin relative paths, so the
  * provider cannot redirect to a custom scheme the app could intercept. A
  * Custom Tab's cookie jar is not readable by the app, so the credential would
@@ -203,13 +207,23 @@ internal class SignInWebViewClient(
     }
 }
 
-/** The `beam_session` value from the cookie jar for [url], if it is there yet. */
-internal fun sessionCookie(url: String): String? =
-    CookieManager
-        .getInstance()
-        .getCookie(url)
-        ?.split(';')
-        ?.map(String::trim)
-        ?.firstOrNull { it.startsWith("$SESSION_COOKIE=") }
-        ?.substringAfter('=')
-        ?.takeIf(String::isNotEmpty)
+/** The session cookie's value from the cookie jar for [url], if it is there yet. */
+internal fun sessionCookie(url: String): String? = CookieManager.getInstance().getCookie(url)?.let(::sessionCookieIn)
+
+/**
+ * The session cookie's value in a `Cookie` header's worth of [cookies], under
+ * the first of [names] that holds one. The value alone: the core presents it
+ * under the name every server reads.
+ */
+internal fun sessionCookieIn(
+    cookies: String,
+    names: List<String> = SESSION_COOKIES,
+): String? {
+    val pairs =
+        cookies
+            .split(';')
+            .map(String::trim)
+            .filter { '=' in it }
+            .associate { it.substringBefore('=') to it.substringAfter('=') }
+    return names.firstNotNullOfOrNull { name -> pairs[name]?.takeIf(String::isNotEmpty) }
+}

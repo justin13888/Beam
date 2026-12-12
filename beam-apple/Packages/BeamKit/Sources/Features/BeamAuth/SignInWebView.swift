@@ -5,7 +5,7 @@ import WebKit
 ///
 /// A `WKWebView` rather than `ASWebAuthenticationSession`, which would be the
 /// right tool: its cookie jar is deliberately not readable by the app, and the
-/// `beam_session` cookie is the only credential `beam-server` accepts. See
+/// session cookie is the only credential `beam-server` accepts. See
 /// NFR-605 -- this is a recorded limitation of the server's auth model, not a
 /// preference, and the interface exists so a native token mint can replace it
 /// without this screen's callers changing.
@@ -20,11 +20,14 @@ struct SignInWebView {
     /// The origin whose cookie is wanted, so another host's cookie is never
     /// lifted from a redirect through an identity provider.
     let host: String
-    /// Called once, with the cookie's `name=value` pair.
+    /// Called once, with the session cookie's value. The value alone: the
+    /// core presents it under the name every server reads.
     let onCookie: (String) -> Void
 
-    /// The cookie `beam-server` sets and reads.
-    static let cookieName = "beam_session"
+    /// The names `beam-server` may set its session cookie under, preferred
+    /// first: `__Host-beam_session` over HTTPS, and `beam_session` on a
+    /// server serving plain HTTP (ADR-0023).
+    static let cookieNames = ["__Host-beam_session", "beam_session"]
 }
 
 #if os(iOS)
@@ -97,16 +100,24 @@ final class SignInCoordinator: NSObject, WKNavigationDelegate {
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies {
             [weak self] cookies in
             guard let self, !self.delivered else { return }
-            guard
-                let cookie = cookies.first(where: {
-                    $0.name == SignInWebView.cookieName && self.matchesHost($0.domain)
-                })
-            else {
-                return
-            }
+            let pairs = cookies
+                .filter { self.matchesHost($0.domain) }
+                .map { (name: $0.name, value: $0.value) }
+            guard let value = Self.sessionValue(in: pairs) else { return }
             self.delivered = true
-            self.onCookie("\(cookie.name)=\(cookie.value)")
+            self.onCookie(value)
         }
+    }
+
+    /// The session cookie's value among `cookies`, under the first of
+    /// `SignInWebView.cookieNames` that holds one.
+    static func sessionValue(in cookies: [(name: String, value: String)]) -> String? {
+        for name in SignInWebView.cookieNames {
+            if let cookie = cookies.first(where: { $0.name == name && !$0.value.isEmpty }) {
+                return cookie.value
+            }
+        }
+        return nil
     }
 
     /// Whether a cookie's domain covers the server we are signing in to.

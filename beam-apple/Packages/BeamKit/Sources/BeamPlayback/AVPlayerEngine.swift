@@ -18,7 +18,7 @@ import SwiftUI
 /// `VideoPlayer(player:)`:
 ///
 /// - **The credential.** `beam-server` authenticates the stream endpoint with
-///   the `beam_session` cookie and refuses tokens in the URL (FR-504).
+///   the session cookie and refuses tokens in the URL (FR-504).
 ///   `AVURLAssetHTTPCookiesKey` is how a cookie reaches AVFoundation's own
 ///   loader, which does its own range requests and never goes through
 ///   `URLSession`.

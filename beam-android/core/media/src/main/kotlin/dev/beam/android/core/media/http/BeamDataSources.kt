@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
  *
  * Playback must agree with the API client about two things or it fails in ways
  * that look like corrupt media rather than an auth or trust problem: who the
- * user is (the `beam_session` cookie) and which certificate is acceptable. The
+ * user is (the session cookie) and which certificate is acceptable. The
  * core resolves both and hands them over as a [PlaybackHttpConfig]; this turns
  * that into an OkHttp client.
  *

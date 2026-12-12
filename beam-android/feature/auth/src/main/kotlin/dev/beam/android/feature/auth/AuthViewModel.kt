@@ -20,7 +20,7 @@ import javax.inject.Inject
  * Adding a server, deciding whether to trust it, and signing in.
  *
  * Where there is a usable browser -- a phone -- sign-in opens the in-app
- * browser, lifting the `beam_session` cookie out of it since the provider
+ * browser, lifting the session cookie out of it since the provider
  * cannot redirect back to a custom scheme, and [signInWithCode] offers the
  * device authorization grant (ADR-0017) as a second choice. Where there is
  * none -- a TV -- the device grant comes first: the screen shows a code, the
