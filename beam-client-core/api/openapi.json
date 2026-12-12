@@ -154,6 +154,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -582,6 +585,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -1008,6 +1014,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -1203,6 +1212,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -1418,6 +1430,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -1613,6 +1628,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -1808,6 +1826,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -2004,6 +2025,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -2225,6 +2249,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -2421,6 +2448,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -2866,6 +2896,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -3180,6 +3213,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -3524,6 +3560,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -3738,6 +3777,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -3943,6 +3985,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -4132,6 +4177,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -4318,6 +4366,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -4513,6 +4564,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -4701,6 +4755,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -4922,6 +4979,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -5247,6 +5307,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -5455,6 +5518,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -5661,6 +5727,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -5882,6 +5951,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -6090,6 +6162,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -6296,6 +6371,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -6517,6 +6595,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -6930,6 +7011,9 @@
             "BeamSession": []
           },
           {
+            "BeamSessionPlainHttp": []
+          },
+          {
             "MediaGrant": []
           }
         ]
@@ -7340,6 +7424,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           },
           {
             "MediaGrant": []
@@ -7756,6 +7843,9 @@
             "BeamSession": []
           },
           {
+            "BeamSessionPlainHttp": []
+          },
+          {
             "MediaGrant": []
           }
         ]
@@ -8168,6 +8258,9 @@
             "BeamSession": []
           },
           {
+            "BeamSessionPlainHttp": []
+          },
+          {
             "MediaGrant": []
           }
         ]
@@ -8386,6 +8479,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -8845,6 +8941,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -9303,6 +9402,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -9744,6 +9846,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -10183,6 +10288,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -10594,6 +10702,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -11003,6 +11114,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -11123,6 +11237,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -11318,6 +11435,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -11571,6 +11691,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -12019,6 +12142,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -12266,6 +12394,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -12567,6 +12700,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -12829,6 +12967,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -13082,6 +13225,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -13255,6 +13403,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -13512,6 +13663,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -13931,6 +14087,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       },
@@ -14229,6 +14390,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -14483,6 +14649,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -14670,6 +14841,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -14836,6 +15012,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -15089,6 +15270,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -15484,6 +15670,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -15711,6 +15902,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -16120,6 +16316,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -16273,6 +16474,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -16424,6 +16630,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -16660,6 +16871,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -16933,6 +17149,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -17159,6 +17380,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -17452,6 +17678,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -17906,6 +18137,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       },
@@ -18156,6 +18392,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -18566,6 +18807,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -18801,6 +19047,11 @@
         "security": [
           {
             "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
               "admin"
             ]
           }
@@ -19072,6 +19323,11 @@
             "BeamSession": [
               "admin"
             ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
           }
         ]
       }
@@ -19081,7 +19337,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Returns the currently authenticated user (via the `beam_session` cookie).",
+        "summary": "Returns the currently authenticated user (via the session cookie).",
         "operationId": "getCurrentUser",
         "responses": {
           "401": {
@@ -19210,6 +19466,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -19224,9 +19483,27 @@
         "operationId": "logout",
         "parameters": [
           {
+            "name": "__Host-beam_oidc_state",
+            "in": "cookie",
+            "description": "The CSRF state cookie set when the login round-trip began, on a\ndeployment served over HTTPS.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "beam_oidc_state",
             "in": "cookie",
-            "description": "The CSRF state cookie set when the login round-trip began.",
+            "description": "The CSRF state cookie set when the login round-trip began, on a\ndeployment serving plain HTTP. Ignored by one served over HTTPS.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "__Host-beam_session",
+            "in": "cookie",
+            "description": "The session credential, when the caller holds one. Read by every\ndeployment.",
             "required": false,
             "schema": {
               "type": "string"
@@ -19235,7 +19512,7 @@
           {
             "name": "beam_session",
             "in": "cookie",
-            "description": "The session credential, when the caller holds one.",
+            "description": "The session credential under the name a deployment serving plain HTTP\nsets. Ignored by one served over HTTPS.",
             "required": false,
             "schema": {
               "type": "string"
@@ -19521,6 +19798,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -19641,6 +19921,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -19664,9 +19947,27 @@
             }
           },
           {
+            "name": "__Host-beam_oidc_state",
+            "in": "cookie",
+            "description": "The CSRF state cookie set when the login round-trip began, on a\ndeployment served over HTTPS.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "beam_oidc_state",
             "in": "cookie",
-            "description": "The CSRF state cookie set when the login round-trip began.",
+            "description": "The CSRF state cookie set when the login round-trip began, on a\ndeployment serving plain HTTP. Ignored by one served over HTTPS.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "__Host-beam_session",
+            "in": "cookie",
+            "description": "The session credential, when the caller holds one. Read by every\ndeployment.",
             "required": false,
             "schema": {
               "type": "string"
@@ -19675,7 +19976,7 @@
           {
             "name": "beam_session",
             "in": "cookie",
-            "description": "The session credential, when the caller holds one.",
+            "description": "The session credential under the name a deployment serving plain HTTP\nsets. Ignored by one served over HTTPS.",
             "required": false,
             "schema": {
               "type": "string"
@@ -19855,6 +20156,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -19976,6 +20280,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       },
@@ -20284,6 +20591,9 @@
         "security": [
           {
             "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
           }
         ]
       }
@@ -20502,9 +20812,27 @@
             }
           },
           {
+            "name": "__Host-beam_oidc_state",
+            "in": "cookie",
+            "description": "The CSRF state cookie set when the login round-trip began, on a\ndeployment served over HTTPS.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "beam_oidc_state",
             "in": "cookie",
-            "description": "The CSRF state cookie set when the login round-trip began.",
+            "description": "The CSRF state cookie set when the login round-trip began, on a\ndeployment serving plain HTTP. Ignored by one served over HTTPS.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "__Host-beam_session",
+            "in": "cookie",
+            "description": "The session credential, when the caller holds one. Read by every\ndeployment.",
             "required": false,
             "schema": {
               "type": "string"
@@ -20513,7 +20841,7 @@
           {
             "name": "beam_session",
             "in": "cookie",
-            "description": "The session credential, when the caller holds one.",
+            "description": "The session credential under the name a deployment serving plain HTTP\nsets. Ignored by one served over HTTPS.",
             "required": false,
             "schema": {
               "type": "string"
@@ -20969,7 +21297,7 @@
           "auth"
         ],
         "summary": "Polls a device login once.",
-        "description": "Each call reaches the IdP at most once, and not at all when it comes\nsooner than the flow's interval allows -- that answers `slow_down` and\ngrows the interval, as RFC 8628 section 3.5 has the IdP do. On approval\nthe session is minted exactly as the browser callback mints it (same\nadmin claim, JIT provisioning, disabled gate, and expiry) and its opaque\nvalue returned in the body, to be presented as the `beam_session` cookie\non every later request.",
+        "description": "Each call reaches the IdP at most once, and not at all when it comes\nsooner than the flow's interval allows -- that answers `slow_down` and\ngrows the interval, as RFC 8628 section 3.5 has the IdP do. On approval\nthe session is minted exactly as the browser callback mints it (same\nadmin claim, JIT provisioning, disabled gate, and expiry) and its opaque\nvalue returned in the body, to be presented as the `__Host-beam_session`\ncookie on every later request.",
         "operationId": "pollDeviceLogin",
         "requestBody": {
           "content": {
@@ -26363,7 +26691,7 @@
         "properties": {
           "session_token": {
             "type": "string",
-            "description": "The `beam_session` credential. Present it as the `beam_session`\ncookie on every later request; it is the same opaque session a\nbrowser login mints, with the same idle and absolute expiry."
+            "description": "The session credential. Present it as the `__Host-beam_session`\ncookie (the `BeamSession` scheme) on every later request; it is the\nsame opaque session a browser login mints, with the same idle and\nabsolute expiry."
           },
           "session_expires_in_secs": {
             "type": "integer",
@@ -26416,9 +26744,15 @@
     "securitySchemes": {
       "BeamSession": {
         "type": "apiKey",
+        "name": "__Host-beam_session",
+        "in": "cookie",
+        "description": "Opaque session cookie issued by the OIDC login flow (ADR-0003), or minted by the device authorization grant (ADR-0017) for a client to present itself. Accepted by every deployment, and the name a deployment served over HTTPS sets; a deployment serving plain HTTP sets `BeamSessionPlainHttp` instead (ADR-0023). Hashed at rest; never recoverable from the API."
+      },
+      "BeamSessionPlainHttp": {
+        "type": "apiKey",
         "name": "beam_session",
         "in": "cookie",
-        "description": "Opaque session cookie issued by the OIDC login flow (ADR-0003). Hashed at rest; never recoverable from the API."
+        "description": "The `BeamSession` cookie under the name a deployment serving plain HTTP (`BEAM_COOKIE_SECURE=false`) sets, since a `__Host-` cookie requires `Secure` (ADR-0023). Accepted only by such a deployment: one served over HTTPS refuses it with a 401, because an unprefixed cookie is one a sibling host can plant. A client that presents a session itself should use `BeamSession`, which every deployment accepts."
       },
       "MediaGrant": {
         "type": "apiKey",

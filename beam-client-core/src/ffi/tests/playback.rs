@@ -47,7 +47,7 @@ async fn a_server_config_by_id_carries_that_servers_session_not_the_active_ones(
     assert_eq!(config.host, "home.beam.test");
     assert_eq!(
         config.headers.get("Cookie").map(String::as_str),
-        Some("beam_session=home-cookie")
+        Some("__Host-beam_session=home-cookie")
     );
     assert_eq!(config.trusted_fingerprints, vec!["AA:BB".to_owned()]);
     assert_eq!(
@@ -57,7 +57,7 @@ async fn a_server_config_by_id_carries_that_servers_session_not_the_active_ones(
             .headers
             .get("Cookie")
             .map(String::as_str),
-        Some("beam_session=cabin-cookie"),
+        Some("__Host-beam_session=cabin-cookie"),
         "the active server's config is still the active server's"
     );
 }
@@ -91,7 +91,7 @@ async fn a_playback_config_carries_the_cookie_and_the_stream_url() {
     );
     assert_eq!(
         config.headers.get("Cookie").map(String::as_str),
-        Some("beam_session=opaque-value"),
+        Some("__Host-beam_session=opaque-value"),
         "Media3 fetches the bytes itself, so the credential has to travel with it"
     );
     assert_eq!(config.pinned_host, "beam.test");
@@ -410,7 +410,7 @@ async fn a_plan_queues_every_part_and_starts_in_the_one_named() {
     );
     assert_eq!(
         plan.headers.get("Cookie").map(String::as_str),
-        Some("beam_session=opaque-value")
+        Some("__Host-beam_session=opaque-value")
     );
     assert_eq!(plan.pinned_host, "beam.test");
     // The origin the player scopes the session to, and every part is on it.
@@ -736,7 +736,7 @@ async fn a_media_grant_is_asked_for_by_the_session_and_resolved_to_absolute_urls
     let asked = backend.recorded().pop().expect("one request");
     assert_eq!(asked.method, reqwest::Method::POST);
     assert_eq!(asked.url.path(), format!("/v1/files/{GRANTED_FILE}/grant"));
-    assert_eq!(cookies_of(&asked), vec!["beam_session=opaque-value"]);
+    assert_eq!(cookies_of(&asked), vec!["__Host-beam_session=opaque-value"]);
 }
 
 /// A grant URL off the server's origin is no grant: it fails rather than

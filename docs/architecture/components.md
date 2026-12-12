@@ -43,7 +43,8 @@ hard (e.g. a cookie-Secure misconfiguration is a startup error) and logs redact 
   types never leak past this layer. State arrives through `Inject<T>` rather than a run-time lookup,
   so a missing dependency is a compile error.
   `api_error.rs` holds the one RFC 9457 error family every operation renders through;
-  `session_auth.rs` holds the `beam_session` cookie scheme (`SessionAuth`, `AdminAuth`) that both
+  `session_auth.rs` holds the session cookie's two schemes, `__Host-beam_session` and the
+  plain-HTTP `beam_session` (ADR-0023), behind `SessionAuth` and `AdminAuth`, which both
   enforces and documents authentication.
 - `services/` — the request-side business logic (`services/mod.rs` lists the modules), behind
   traits where a test needs a second implementation, over `beam-domain`'s repository traits
@@ -316,7 +317,7 @@ which does not cross-compile to Android.
   trust store is consulted first and its acceptance is final; only on failure is a user-accepted
   certificate considered, and only when the whole-certificate SHA-256 matches, the SANs cover the
   host, and it has not expired.
-- **`transport.rs`** — attaches the `beam_session` cookie below the generated code, as a spargen
+- **`transport.rs`** — attaches the `__Host-beam_session` cookie below the generated code, as a spargen
   middleware, and notices a mid-session 401 in one place rather than at every call site.
 - **`progress/`, `paging.rs`, `session.rs`, `servers.rs`, `catalog/`** — the 15-second
   progress throttle with a durable retry queue, Relay cursor state, the auth state machine, the

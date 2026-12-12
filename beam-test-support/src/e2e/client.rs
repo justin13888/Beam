@@ -23,7 +23,8 @@ pub fn anonymous(base_url: &str) -> api::Client {
     api::Client::new(base_url).expect("a client for the server")
 }
 
-/// A client of `base_url` presenting `session` as its `beam_session` cookie.
+/// A client of `base_url` presenting `session` as its [`SESSION_COOKIE`]
+/// cookie.
 pub fn signed_in(base_url: &str, session: &str) -> api::Client {
     anonymous(base_url).with_credential(
         SESSION_SCHEME,

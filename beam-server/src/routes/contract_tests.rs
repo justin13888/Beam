@@ -261,7 +261,12 @@ mod tests {
         let admin = admin_operations(&document);
         assert!(!admin.is_empty(), "the document lists admin operations");
 
-        let admin_only = Some(vec![SecurityRequirement::scoped("BeamSession", ["admin"])]);
+        // Either name of the session cookie (ADR-0023), each demanding the
+        // scope.
+        let admin_only = Some(vec![
+            SecurityRequirement::scoped("BeamSession", ["admin"]),
+            SecurityRequirement::scoped("BeamSessionPlainHttp", ["admin"]),
+        ]);
         let weaker: Vec<_> = admin
             .iter()
             .filter(|(_, _, operation)| operation.security != admin_only)

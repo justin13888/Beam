@@ -2,13 +2,15 @@
 //! Authorization Code + PKCE round-trip, `device`/`device/token` drive the
 //! RFC 8628 device authorization grant for a native client with no browser
 //! (ADR-0017), and `me`/`logout`/`logout-all`/`sessions`/`sessions/{id}`
-//! operate on the resulting `beam_session` credential -- the sole credential
+//! operate on the resulting session cookie -- the sole credential
 //! beam-server issues. `login`/`callback`/`device*` are mounted under
 //! `/v1/auth/*` and the rest at the top level (`/v1/me`, `/v1/logout`, ...).
 //!
-//! No client ever sees an IdP token. A browser holds `beam_session` as an
-//! httpOnly, `SameSite=Lax` cookie; a device-grant client receives the same
-//! opaque value in the poll's body and presents it as that cookie.
+//! No client ever sees an IdP token. A browser holds the session as an
+//! httpOnly, `SameSite=Lax` cookie -- `__Host-beam_session` where cookies are
+//! `Secure`, `beam_session` on a plain-HTTP deployment (ADR-0023); a
+//! device-grant client receives the same opaque value in the poll's body and
+//! presents it as `__Host-beam_session`, which every deployment accepts.
 //!
 //! This module lived in `beam-auth` until the Kynos migration. ADR-0010
 //! requires the HTTP adapter to sit in `beam-server` so `beam-auth` stays
@@ -58,10 +60,32 @@ use crate::models::auth::{
 use crate::routes::api_error::{
     ERROR_BASE, INTERNAL_DETAIL, InternalError, OIDC_UNAVAILABLE_DETAIL, ServerFault,
 };
-use crate::routes::session_auth::{SESSION_COOKIE, SessionAuth};
+use crate::routes::session_auth::{SessionAuth, SessionCaller, session_cookie_name};
 use crate::routes::tags::Auth;
 
-const STATE_COOKIE: &str = "beam_oidc_state";
+/// The login-state cookie on a deployment whose cookies are `Secure`. The
+/// `__Host-` prefix is what stops a sibling host planting its own state, and
+/// with it a login CSRF (ADR-0023, issue #539).
+pub(crate) const STATE_COOKIE: &str = "__Host-beam_oidc_state";
+
+/// The login-state cookie on a deployment serving plain HTTP, which cannot
+/// set a `__Host-` cookie in a browser.
+pub(crate) const PLAIN_HTTP_STATE_COOKIE: &str = "beam_oidc_state";
+
+/// The name the login sets the state cookie under, and the only one the
+/// callback reads.
+pub(crate) fn state_cookie_name(secure: bool) -> &'static str {
+    if secure {
+        STATE_COOKIE
+    } else {
+        PLAIN_HTTP_STATE_COOKIE
+    }
+}
+
+/// Both cookies are scoped to the whole host: `__Host-` requires `Path=/`,
+/// and the plain-HTTP names keep the same scope so the two configurations
+/// differ only in the prefix and `Secure`.
+const COOKIE_PATH: &str = "/";
 const STATE_TTL_SECS: u64 = 600; // 10 minutes to complete the round trip
 
 /// The longest a device login may stay open, whatever the IdP grants.
@@ -120,15 +144,52 @@ pub struct SessionPath {
 
 /// The cookies these endpoints read for themselves.
 ///
-/// `beam_session` is read by `SessionAuth` everywhere else; `logout` takes it
+/// The session is read by `SessionAuth` everywhere else; `logout` takes it
 /// here instead because it is deliberately callable without a valid session --
 /// signing out of an already-expired session should succeed, not 401.
+///
+/// Each cookie has a `__Host-` name and a plain-HTTP one (ADR-0023). Which of
+/// them a request may use is the deployment's choice, not the caller's, so it
+/// is read through [`Self::login_state`] and [`Self::session`], never from
+/// the fields.
 #[derive(Debug, Schema, CookieParams)]
 pub struct AuthCookies {
-    /// The CSRF state cookie set when the login round-trip began.
+    /// The CSRF state cookie set when the login round-trip began, on a
+    /// deployment served over HTTPS.
+    #[cookie(rename = "__Host-beam_oidc_state")]
+    pub host_oidc_state: Option<String>,
+    /// The CSRF state cookie set when the login round-trip began, on a
+    /// deployment serving plain HTTP. Ignored by one served over HTTPS.
     pub beam_oidc_state: Option<String>,
-    /// The session credential, when the caller holds one.
+    /// The session credential, when the caller holds one. Read by every
+    /// deployment.
+    #[cookie(rename = "__Host-beam_session")]
+    pub host_session: Option<String>,
+    /// The session credential under the name a deployment serving plain HTTP
+    /// sets. Ignored by one served over HTTPS.
     pub beam_session: Option<String>,
+}
+
+impl AuthCookies {
+    /// The login-state cookie this deployment set, and only that one: where
+    /// cookies are `Secure`, an unprefixed state cookie is one another host
+    /// planted to sign the browser in to its own account (issue #539).
+    fn login_state(&self, secure: bool) -> Option<&str> {
+        if secure {
+            self.host_oidc_state.as_deref()
+        } else {
+            self.beam_oidc_state.as_deref()
+        }
+    }
+
+    /// The session the caller presented, read as `SessionAuth` reads it: the
+    /// prefixed name first, and the plain one only where cookies are not
+    /// `Secure`.
+    fn session(&self, secure: bool) -> Option<&str> {
+        self.host_session
+            .as_deref()
+            .or_else(|| self.beam_session.as_deref().filter(|_| !secure))
+    }
 }
 
 // ── Response header groups ───────────────────────────────────────────────────
@@ -454,8 +515,18 @@ fn build_cookie(name: &str, value: String, path: &str, secure: bool, max_age: Du
 }
 
 /// A cookie that clears the one it names.
-fn clearing_cookie(name: &str, path: &str) -> Cookie {
-    Cookie::removal(name.to_owned()).path(path.to_owned())
+///
+/// `Secure` where the cookie was: a browser ignores a `__Host-` cookie without
+/// it, the removal included, so a prefixed session could otherwise never be
+/// cleared.
+fn clearing_cookie(name: &str, path: &str, secure: bool) -> Cookie {
+    let cookie = Cookie::removal(name.to_owned()).path(path.to_owned());
+    if secure { cookie.secure() } else { cookie }
+}
+
+/// The cookie that clears the session cookie this deployment sets.
+fn clearing_session_cookie(secure: bool) -> Cookie {
+    clearing_cookie(session_cookie_name(secure), COOKIE_PATH, secure)
 }
 
 /// Sanitizes a client-supplied post-login redirect target: must be a
@@ -639,9 +710,9 @@ pub async fn oidc_login(
         })?;
 
     let cookie = build_cookie(
-        STATE_COOKIE,
+        state_cookie_name(config.cookie_secure),
         begin.state,
-        "/v1/auth",
+        COOKIE_PATH,
         config.cookie_secure,
         Duration::from_secs(STATE_TTL_SECS),
     );
@@ -705,7 +776,7 @@ pub async fn oidc_callback(
             return Err(LoginCallbackError::LoginFailed(detail));
         }
 
-        let state_cookie = cookies.beam_oidc_state.ok_or_else(|| {
+        let state_cookie = cookies.login_state(config.cookie_secure).ok_or_else(|| {
             LoginCallbackError::AttemptInvalid(invalid(
                 "attempt_invalid",
                 "Missing state cookie".into(),
@@ -721,7 +792,7 @@ pub async fn oidc_callback(
 
         // Constant time: the state cookie is a secret the browser holds, and
         // this is the one place it is compared in memory (issue #526).
-        if !beam_auth::utils::opaque_token::matches(&query_state, &state_cookie) {
+        if !beam_auth::utils::opaque_token::matches(&query_state, state_cookie) {
             return Err(LoginCallbackError::AttemptInvalid(invalid(
                 "attempt_invalid",
                 "State mismatch between cookie and callback".into(),
@@ -786,7 +857,7 @@ pub async fn oidc_callback(
         // that replaced it. Done before minting, so a store failure here is a
         // 500 that leaves nothing orphaned: the browser keeps its old cookie
         // and can try again.
-        if let Some(previous) = cookies.beam_session.as_deref() {
+        if let Some(previous) = cookies.session(config.cookie_secure) {
             session_store.delete(previous).await.map_err(|e| {
                 session_store_failed();
                 LoginCallbackError::Internal(ServerFault::new(format_args!(
@@ -835,9 +906,9 @@ pub async fn oidc_callback(
         .await;
 
         let cookie = build_cookie(
-            SESSION_COOKIE,
+            session_cookie_name(config.cookie_secure),
             token,
-            "/",
+            COOKIE_PATH,
             config.cookie_secure,
             Duration::from_secs(absolute_ttl_secs),
         );
@@ -927,11 +998,11 @@ pub async fn start_device_login(
 /// grows the interval, as RFC 8628 section 3.5 has the IdP do. On approval
 /// the session is minted exactly as the browser callback mints it (same
 /// admin claim, JIT provisioning, disabled gate, and expiry) and its opaque
-/// value returned in the body, to be presented as the `beam_session` cookie
-/// on every later request.
+/// value returned in the body, to be presented as the `__Host-beam_session`
+/// cookie on every later request.
 //
 // Cookie, not `Authorization: Bearer`, because ADR-0017 (D151-3) makes the
-// `beam_session` cookie the one credential every client presents. That is a
+// session cookie the one credential every client presents. That is a
 // choice, not a Kynos gap: kynos 0.4.0's `Auth<AnyOf<(A, B)>>` declares
 // alternative schemes (`security: [{A: []}, {B: []}]`) and authenticates with
 // whichever the request carries. The decision was first taken when Kynos 0.3's
@@ -1081,14 +1152,14 @@ pub async fn poll_device_login(
     Ok(WithHeaders::new(reply, NoStore::new()))
 }
 
-/// Returns the currently authenticated user (via the `beam_session` cookie).
+/// Returns the currently authenticated user (via the session cookie).
 #[kynos::get("/me", tag = Auth, operation_id = "getCurrentUser")]
 pub async fn oidc_me(
     auth: SessionAuth,
     Inject(user_repo): Inject<Arc<dyn UserRepository>>,
 ) -> Result<Json<CurrentUser>, CurrentUserError> {
     let user = user_repo
-        .find_by_id(auth.0.user_id)
+        .find_by_id(auth.user_id())
         .await
         .map_err(|e| CurrentUserError::Internal(ServerFault::new(e)))?
         .ok_or_else(|| CurrentUserError::AccountRemoved("User no longer exists".into()))?;
@@ -1109,15 +1180,16 @@ pub async fn oidc_me(
 pub async fn oidc_logout(
     Cookies(cookies): Cookies<AuthCookies>,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
+    Inject(config): Inject<OidcRuntimeConfig>,
 ) -> Result<WithHeaders<NoContent, SetCookieHeaders>, InternalError> {
-    if let Some(token) = cookies.beam_session {
+    if let Some(token) = cookies.session(config.cookie_secure) {
         // Read first only to say whose session ended: a read that fails or
         // finds nothing still deletes, and the delete is what is reported.
-        let user_id = match session_store.get(&token).await {
+        let user_id = match session_store.get(token).await {
             Ok(session) => session.map(|session| session.user_id),
             Err(_) => None,
         };
-        session_store.delete(&token).await.map_err(|e| {
+        session_store.delete(token).await.map_err(|e| {
             session_store_failed();
             InternalError::Internal(ServerFault::new(e))
         })?;
@@ -1128,7 +1200,7 @@ pub async fn oidc_logout(
 
     Ok(WithHeaders::new(
         NoContent,
-        set_cookie(clearing_cookie(SESSION_COOKIE, "/")),
+        set_cookie(clearing_session_cookie(config.cookie_secure)),
     ))
 }
 
@@ -1137,23 +1209,24 @@ pub async fn oidc_logout(
 pub async fn oidc_logout_all(
     auth: SessionAuth,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
+    Inject(config): Inject<OidcRuntimeConfig>,
 ) -> Result<WithHeaders<NoContent, SetCookieHeaders>, InternalError> {
     let revoked = session_store
-        .delete_all_for_user(&auth.0.user_id.to_string())
+        .delete_all_for_user(&auth.user_id().to_string())
         .await
         .map_err(|e| {
             session_store_failed();
             InternalError::Internal(ServerFault::new(e))
         })?;
     tracing::info!(
-        user_id = %auth.0.user_id,
+        user_id = %auth.user_id(),
         revoked,
         "signed out of every session"
     );
 
     Ok(WithHeaders::new(
         NoContent,
-        set_cookie(clearing_cookie(SESSION_COOKIE, "/")),
+        set_cookie(clearing_session_cookie(config.cookie_secure)),
     ))
 }
 
@@ -1164,7 +1237,7 @@ pub async fn oidc_list_sessions(
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
 ) -> Result<Json<SessionConnection>, InternalError> {
     let sessions = session_store
-        .list_for_user(&auth.0.user_id.to_string())
+        .list_for_user(&auth.user_id().to_string())
         .await
         .map_err(|e| {
             session_store_failed();
@@ -1191,9 +1264,10 @@ pub async fn oidc_delete_session(
     Path(path): Path<SessionPath>,
     Cookies(cookies): Cookies<AuthCookies>,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
+    Inject(config): Inject<OidcRuntimeConfig>,
 ) -> Result<WithHeaders<NoContent, SetCookieHeaders>, SessionRevokeError> {
     let deleted = session_store
-        .delete_by_id(path.id, &auth.0.user_id.to_string())
+        .delete_by_id(path.id, &auth.user_id().to_string())
         .await
         .map_err(|e| {
             session_store_failed();
@@ -1206,7 +1280,7 @@ pub async fn oidc_delete_session(
         ));
     }
     tracing::info!(
-        user_id = %auth.0.user_id,
+        user_id = %auth.user_id(),
         session_id = %path.id,
         "revoked a session"
     );
@@ -1218,9 +1292,9 @@ pub async fn oidc_delete_session(
     // this used to compare the request cookie to a value *derived from that
     // same cookie* and so was always equal -- revoking any other device signed
     // the caller out of the one they were holding.
-    let still_valid = match cookies.beam_session {
+    let still_valid = match cookies.session(config.cookie_secure) {
         Some(token) => session_store
-            .get(&token)
+            .get(token)
             .await
             .map_err(|e| {
                 session_store_failed();
@@ -1237,7 +1311,7 @@ pub async fn oidc_delete_session(
     let cookies = if still_valid {
         Vec::new()
     } else {
-        vec![clearing_cookie(SESSION_COOKIE, "/")]
+        vec![clearing_session_cookie(config.cookie_secure)]
     };
 
     Ok(WithHeaders::new(NoContent, SetCookieHeaders { cookies }))

@@ -156,7 +156,9 @@ async fn the_browser_flow_signs_in_and_only_the_idp_makes_an_administrator() {
     // sends it only when asked to.
     viewer
         .logout(api::LogoutParams {
-            beam_session: Some(viewer_session.clone()),
+            host_beam_session: Some(viewer_session.clone()),
+            beam_session: None,
+            host_beam_oidc_state: None,
             beam_oidc_state: None,
         })
         .await

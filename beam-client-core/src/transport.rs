@@ -1,9 +1,10 @@
 //! What sits between the generated client and the network.
 //!
 //! The session cookie itself is not attached here. `api/openapi.json` declares
-//! the `BeamSession` scheme -- an API key in the `beam_session` cookie -- and
-//! the generated client attaches a registered credential of that scheme as
-//! `Cookie: beam_session=<value>` on every operation that requires it. The
+//! the `BeamSession` scheme -- an API key in the `__Host-beam_session` cookie
+//! -- and the generated client attaches a registered credential of that scheme
+//! as `Cookie: __Host-beam_session=<value>` on every operation that requires
+//! it. The
 //! façade registers one `Credential::Provider` under that name at install and
 //! never replaces it; the provider reads whatever cookie the server currently
 //! holds, so the credential has exactly one owner and this module never sees
@@ -19,16 +20,35 @@ use crate::error::BeamError;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-/// The cookie `beam-server` issues and reads. Defined in
-/// `beam-server/src/routes/session_auth.rs`.
-pub const SESSION_COOKIE: &str = "beam_session";
+/// The session cookie under the name every `beam-server` reads, and the one
+/// this client presents: the `BeamSession` scheme. Defined in
+/// `beam-server/src/routes/session_auth.rs` (ADR-0023).
+pub const SESSION_COOKIE: &str = "__Host-beam_session";
 
-/// [`SESSION_COOKIE`], for a platform that lifts the session out of a browser
-/// sign-in's cookie jar.
+/// The session cookie under the name a server serving plain HTTP sets in a
+/// browser, since a `__Host-` cookie requires `Secure` (the
+/// `BeamSessionPlainHttp` scheme). Lifted from a sign-in's cookie jar, never
+/// presented: every server also reads [`SESSION_COOKIE`].
+pub const PLAIN_HTTP_SESSION_COOKIE: &str = "beam_session";
+
+/// [`SESSION_COOKIE`], the name the session is presented under.
 #[uniffi::export]
 #[must_use]
 pub fn session_cookie_name() -> String {
     SESSION_COOKIE.to_owned()
+}
+
+/// Every name a server may set the session cookie under in a browser
+/// sign-in, preferred first: for a platform that lifts the session out of the
+/// sign-in's cookie jar. Lift the value under whichever is there, and hand
+/// over the value alone; the core presents it as [`SESSION_COOKIE`].
+#[uniffi::export]
+#[must_use]
+pub fn session_cookie_names() -> Vec<String> {
+    vec![
+        SESSION_COOKIE.to_owned(),
+        PLAIN_HTTP_SESSION_COOKIE.to_owned(),
+    ]
 }
 
 tokio::task_local! {

@@ -19,8 +19,9 @@ with tooling that has not caught up — see "OpenAPI docs and codegen" for what 
 ## Surface
 
 All routes live under `/v1` and (except `/v1/health`, the OIDC login/callback pair and the device
-login pair `/v1/auth/device` and `/v1/auth/device/token`) require the `beam_session` cookie (see
-`security.md`); the four stream and download operations accept a signed media grant in its place. Admin routes additionally require the resolved admin
+login pair `/v1/auth/device` and `/v1/auth/device/token`) require the session cookie --
+`__Host-beam_session` (the `BeamSession` scheme), or `beam_session` (`BeamSessionPlainHttp`) on a
+plain-HTTP deployment only (see `security.md` and ADR-0023); the four stream and download operations accept a signed media grant in its place. Admin routes additionally require the resolved admin
 role.
 
 Every route that reads or delivers a title applies the caller's access policy (issue #263; see
@@ -73,7 +74,7 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/telemetry/playback` | POST | Report a batch of playback starts, start failures, rebuffers and source switches (at most 50 events). Counted as daily aggregates under the named files' coarse dimensions, never the file or the user; `409` `playback-telemetry-disabled` unless the operator enabled it, `422` `validation-failed` with per-pointer `errors` ([ADR-0019](decisions/ADR-0019-telemetry-posture.md)) |
 | `/v1/auth/login`, `/v1/auth/callback` | GET | OIDC login redirect and callback |
 | `/v1/auth/device` | POST | Start a device login (RFC 8628) for a client with no browser: user code, verification URI, opaque device handle. `501` when the IdP does not offer the grant ([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) |
-| `/v1/auth/device/token` | POST | Poll a device login once: `202` while waiting (`authorization_pending` / `slow_down`), `200` with the `beam_session` value on approval |
+| `/v1/auth/device/token` | POST | Poll a device login once: `202` while waiting (`authorization_pending` / `slow_down`), `200` with the session cookie's value on approval |
 | `/v1/me` | GET | Current user |
 | `/v1/me/language-preferences` | GET, PUT | The caller's `LanguagePreferenceSettings` (issue #264): `audio_languages` and `subtitle_languages`, each most preferred first and at most 16, and `subtitle_mode` (`off`, `forced_only`, `on`). A user who set nothing has empty lists and `forced_only`. `PUT` replaces the whole and answers what is stored, every language as its ISO 639-2/B code (`de`, `deu`, `German` and `de-AT` are all `ger`), a repeat keeping its first place; `422` `validation-failed` for an entry naming no language (`/audio_languages/N`, `/subtitle_languages/N`). Read by `/v1/media/{id}/sources` |
 | `/v1/logout`, `/v1/logout-all` | POST | End this session / all sessions; a session-store failure is `500 #internal` and leaves the cookie in place, so the client can retry |

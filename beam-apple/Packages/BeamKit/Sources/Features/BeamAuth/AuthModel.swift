@@ -7,7 +7,7 @@ import Foundation
 ///
 /// The flow is a web view whose cookie jar is read, which is a liability
 /// recorded as such (NFR-605, ADR-0012) rather than a design. `beam-server`
-/// reads exactly one credential -- the `beam_session` cookie -- and its
+/// reads exactly one credential -- the session cookie -- and its
 /// redirect sanitizer accepts only same-origin relative paths, so the OIDC
 /// provider cannot redirect to a custom scheme a native app could intercept.
 /// `ASWebAuthenticationSession` would be the right tool and cannot be used: its

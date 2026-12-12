@@ -128,9 +128,10 @@ pub struct DeviceLoginPending {
 /// A device login the user approved: the session it minted.
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub struct DeviceLoginComplete {
-    /// The `beam_session` credential. Present it as the `beam_session`
-    /// cookie on every later request; it is the same opaque session a
-    /// browser login mints, with the same idle and absolute expiry.
+    /// The session credential. Present it as the `__Host-beam_session`
+    /// cookie (the `BeamSession` scheme) on every later request; it is the
+    /// same opaque session a browser login mints, with the same idle and
+    /// absolute expiry.
     pub session_token: String,
     /// The session's hard lifetime from now, in seconds.
     pub session_expires_in_secs: u64,

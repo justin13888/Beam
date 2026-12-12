@@ -16,9 +16,12 @@ strength. Each requirement is independently testable. See `product.md` for narra
   refresh tokens at any point. The same holds for a native client signing in by the device
   authorization grant (FR-111): no client ever receives an IdP token.
 - **FR-103**: On successful OIDC authentication, the server MUST establish a session identified by an
-  opaque session credential, `beam_session`. A browser receives it as a cookie, which MUST be
-  `httpOnly` and MUST use `SameSite=Lax`; a native client signing in by FR-111 receives the same
-  opaque value in the response body and presents it as that cookie. Either way it is one session
+  opaque session credential. A browser receives it as a cookie, which MUST be `httpOnly` and MUST
+  use `SameSite=Lax`, and which MUST be the `__Host-`-prefixed `__Host-beam_session` wherever it is
+  `Secure`, so no other host can set it (`beam_session` only on a plain-HTTP deployment, which
+  cannot set a `__Host-` cookie; ADR-0023); a native client signing in by FR-111 receives the same
+  opaque value in the response body and presents it as `__Host-beam_session`, which every
+  deployment accepts. Either way it is one session
   row with the same idle and absolute expiry.
 - **FR-104**: Session state MUST be persisted server-side in Postgres
   ([ADR-0005](../architecture/decisions/ADR-0005-sessions-in-postgres.md)).

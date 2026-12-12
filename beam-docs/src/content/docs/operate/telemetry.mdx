@@ -55,7 +55,7 @@ An admin can fetch the exact report — and the exact bytes that would be sent �
 or not the report is turned on:
 
 ```bash
-curl -b "beam_session=…" http://localhost:8000/v1/admin/telemetry/library
+curl -b "__Host-beam_session=…" http://localhost:8000/v1/admin/telemetry/library
 ```
 
 The `payload` field is the request body, byte for byte. Previewing sends nothing.
@@ -147,7 +147,7 @@ codec and by client, a histogram of stalls by length, and the source switches. U
 reads the counts summed over a range of days (the last 30 by default, at most 366):
 
 ```bash
-curl -b "beam_session=…" "http://localhost:8000/v1/admin/telemetry/playback?from=2026-09-01&to=2026-09-27"
+curl -b "__Host-beam_session=…" "http://localhost:8000/v1/admin/telemetry/playback?from=2026-09-01&to=2026-09-27"
 ```
 
 The report works whether or not collection is on, so counts gathered while it was on stay readable.
