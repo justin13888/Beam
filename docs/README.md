@@ -33,6 +33,8 @@ responsibility.
 4. **[`operations/`](operations/)** — how to run the system.
    - [`configuration.md`](operations/configuration.md) — full environment variable reference.
    - [`deployment.md`](operations/deployment.md) — compose topology and production guidance.
+   - [`backup-restore.md`](operations/backup-restore.md) — database backups and the restore
+     runbook `ops:backup-drill` proves.
 
 ## Conventions
 
