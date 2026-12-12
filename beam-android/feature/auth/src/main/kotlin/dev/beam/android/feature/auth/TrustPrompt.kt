@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,7 +45,12 @@ internal fun TrustPrompt(
         onDismissRequest = onDecline,
         title = { Text(stringResource(R.string.auth_trust_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(BeamSpacing.Compact)) {
+            // Scrolls, so that at a large font scale the certificate's fields
+            // stay reachable rather than being cut off by the dialog's height.
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(BeamSpacing.Compact),
+            ) {
                 Text(
                     text =
                         if (details.isSelfSigned) {

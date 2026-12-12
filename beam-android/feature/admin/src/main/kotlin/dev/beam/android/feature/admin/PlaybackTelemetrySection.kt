@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SectionHeader
@@ -278,7 +279,8 @@ private fun TelemetryStat(
     value: String,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier) {
+    // Read as one, as the dashboard's other stat cards are.
+    Card(modifier = modifier.semantics(mergeDescendants = true) {}) {
         Column(
             modifier =
                 Modifier

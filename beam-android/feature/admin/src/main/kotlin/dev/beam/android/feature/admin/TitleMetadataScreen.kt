@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -33,6 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamErrorState
@@ -174,7 +178,12 @@ private fun TitleMetadataContent(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                     )
-                    Button(onClick = { onSearch(query, year.toUIntOrNull()) }, enabled = !state.isSearching) {
+                    val searchMatches = stringResource(R.string.admin_search_matches)
+                    Button(
+                        onClick = { onSearch(query, year.toUIntOrNull()) },
+                        enabled = !state.isSearching,
+                        modifier = Modifier.semantics { contentDescription = searchMatches },
+                    ) {
                         Text(stringResource(R.string.admin_search))
                     }
                 }
@@ -191,11 +200,17 @@ private fun TitleMetadataContent(
                 }
             }
             items(candidates, key = { it.externalRef }) { candidate ->
+                val heading = titleWithYear(candidate.title, candidate.year).asString()
+                val pickCandidate = stringResource(R.string.admin_pick_candidate, heading)
                 ListItem(
-                    headlineContent = { Text(titleWithYear(candidate.title, candidate.year).asString()) },
+                    headlineContent = { Text(heading) },
                     supportingContent = { Text(candidateDetail(candidate).asString()) },
                     trailingContent = {
-                        TextButton(onClick = { onPick(candidate) }, enabled = !state.isSaving) {
+                        TextButton(
+                            onClick = { onPick(candidate) },
+                            enabled = !state.isSaving,
+                            modifier = Modifier.semantics { contentDescription = pickCandidate },
+                        ) {
                             Text(stringResource(R.string.admin_pick))
                         }
                     },
@@ -211,14 +226,21 @@ private fun TitleMetadataContent(
             )
         }
         items(lockableFields(enrichment.kind), key = { it.name }) { field ->
+            // The row is the checkbox: one control a screen reader announces as
+            // "Lock Year, checkbox, checked", rather than a label and, beside
+            // it, a checkbox that says only "checked".
+            val lockField = stringResource(R.string.admin_lock_field, stringResource(fieldLabel(field)))
             ListItem(
                 headlineContent = { Text(stringResource(fieldLabel(field))) },
-                trailingContent = {
-                    Checkbox(
-                        checked = field in state.locks,
-                        onCheckedChange = { onToggleLock(field) },
-                    )
-                },
+                trailingContent = { Checkbox(checked = field in state.locks, onCheckedChange = null) },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = field in state.locks,
+                            role = Role.Checkbox,
+                            onValueChange = { onToggleLock(field) },
+                        ).semantics { contentDescription = lockField },
             )
         }
     }

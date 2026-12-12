@@ -152,6 +152,9 @@ robolectric-android-all-instrumented = { group = "org.robolectric", name = "andr
 roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
 roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
 roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
+# Google's Accessibility Test Framework, run by Roborazzi over a Compose tree
+# under Robolectric: every screen test checks its screen with it (#531).
+roborazzi-accessibility-check = { group = "io.github.takahirom.roborazzi", name = "roborazzi-accessibility-check", version.ref = "roborazzi" }
 turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
 # A real HTTP server on loopback, for tests that must see what actually went
 # on the wire -- which host a cookie reached, which certificate was accepted.

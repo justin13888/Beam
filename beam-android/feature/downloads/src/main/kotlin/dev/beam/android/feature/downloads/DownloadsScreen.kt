@@ -155,19 +155,28 @@ private fun DownloadRow(
             when (record.state) {
                 DownloadState.DOWNLOADING, DownloadState.QUEUED -> {
                     IconButton(onClick = onPause) {
-                        Icon(Icons.Rounded.Pause, contentDescription = stringResource(R.string.downloads_pause))
+                        Icon(
+                            Icons.Rounded.Pause,
+                            contentDescription = stringResource(R.string.downloads_pause, record.title),
+                        )
                     }
                 }
 
                 DownloadState.PAUSED, DownloadState.FAILED, DownloadState.WAITING_FOR_NETWORK -> {
                     IconButton(onClick = onResume) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.downloads_resume))
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.downloads_resume, record.title),
+                        )
                     }
                 }
 
                 DownloadState.COMPLETED -> {
                     IconButton(onClick = onRemove) {
-                        Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.downloads_delete))
+                        Icon(
+                            Icons.Rounded.Delete,
+                            contentDescription = stringResource(R.string.downloads_delete, record.title),
+                        )
                     }
                 }
             }

@@ -1,12 +1,12 @@
 package dev.beam.android.feature.detail
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bolt
@@ -22,7 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.component.SheetDragHandle
 import dev.beam.android.core.ui.Format
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.Playability
@@ -51,17 +55,18 @@ internal fun SourcePicker(
     val rejections: Map<String, RejectedSource> =
         selection?.rejected.orEmpty().associateBy { it.fileId }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier) {
+    ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier, dragHandle = { SheetDragHandle() }) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             Text(
                 text = stringResource(R.string.detail_choose_source),
                 style = MaterialTheme.typography.titleLarge,
                 modifier =
-                    Modifier.padding(
-                        start = BeamSpacing.Medium,
-                        end = BeamSpacing.Medium,
-                        bottom = BeamSpacing.Small,
-                    ),
+                    Modifier
+                        .padding(
+                            start = BeamSpacing.Medium,
+                            end = BeamSpacing.Medium,
+                            bottom = BeamSpacing.Small,
+                        ).semantics { heading() },
             )
             // The selection reason and each rejection's detail are the client
             // core's English, shown verbatim: the core gives no structured
@@ -120,7 +125,13 @@ internal fun SourcePicker(
                                 .fillMaxWidth()
                                 .then(
                                     if (playable) {
-                                        Modifier.clickable { onPick(source) }
+                                        // A choice among files, so a screen
+                                        // reader says which one is chosen.
+                                        Modifier.selectable(
+                                            selected = isSelected,
+                                            role = Role.RadioButton,
+                                            onClick = { onPick(source) },
+                                        )
                                     } else {
                                         Modifier
                                     },
