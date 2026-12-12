@@ -34,23 +34,22 @@ spec:
         - name: web
           image: {{ printf "%s:%s" .Values.web.image.repository .Values.web.image.tag | quote }}
           imagePullPolicy: {{ .Values.web.image.pullPolicy }}
-          # The Caddy image runs as root to bind :80. It keeps the one
-          # capability that needs and nothing else, and writes only to the two
-          # emptyDirs below. This is the chart's one break from the restricted
-          # Pod Security Standard (runAsNonRoot): the image's caddy binary
-          # carries a file capability that a non-root exec under
-          # no_new_privs refuses, so non-root needs an image change (#538).
-          # `check:chart-invariants` fails if the pod breaks any other rule.
+          # The beam-web image runs Caddy as uid/gid 1000 on :8080, with the
+          # binary's file capability removed, so the pod meets the restricted
+          # Pod Security Standard like the server's: non-root, no capability,
+          # no privilege escalation, and writes only to the two emptyDirs
+          # below. `check:chart-invariants` fails if it breaks any rule.
           securityContext:
-            runAsNonRoot: false
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-              add: ["NET_BIND_SERVICE"]
           ports:
             - name: http
-              containerPort: 80
+              containerPort: 8080
               protocol: TCP
           readinessProbe:
             httpGet:

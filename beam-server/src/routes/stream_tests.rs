@@ -1371,6 +1371,91 @@ proptest::proptest! {
             }
         });
     }
+
+    /// A `Range` field a client wrote to hurt -- any visible text, or a
+    /// range set of hostile specs: numbers past `u64`, suffixes longer than
+    /// the file, reversed and empty specs, other units, stray separators --
+    /// is answered without a server error, and never with an octet that is
+    /// not the file's: the whole file, one in-bounds part of it, or a 416.
+    #[test]
+    fn a_hostile_range_field_is_answered_from_inside_the_file(
+        file_size in 1usize..=300,
+        range in hostile_range(),
+    ) {
+        let contents: Vec<u8> = (0..file_size).map(|i| (i % 251) as u8).collect();
+        runtime().block_on(async {
+            let served = serve("video.mkv", &contents).await;
+            let response = served.client.get(STREAM).header("Range", &range).send().await;
+            assert_answered_from_inside(&response, &contents, &range);
+        });
+    }
+}
+
+/// A `Range` field value as a hostile client might write one: any visible
+/// text, or a range set built from the specs most likely to trip a parser.
+fn hostile_range() -> impl proptest::strategy::Strategy<Value = String> {
+    use proptest::prelude::*;
+
+    let number = prop_oneof![
+        (0u64..400).prop_map(|n| n.to_string()),
+        Just(u64::MAX.to_string()),
+        Just("18446744073709551616".to_string()),
+        Just("0000000000000000000000000000001".to_string()),
+        Just(String::new()),
+        Just("+1".to_string()),
+        Just("0x10".to_string()),
+    ];
+    let spec = prop_oneof![
+        (number.clone(), number.clone()).prop_map(|(a, b)| format!("{a}-{b}")),
+        number.clone().prop_map(|n| format!("-{n}")),
+        number.clone().prop_map(|n| format!("{n}-")),
+        (number.clone(), number.clone(), number).prop_map(|(a, b, c)| format!("{a}-{b}-{c}")),
+        "[ -~]{0,6}",
+    ];
+    let unit = prop::sample::select(vec!["bytes=", "BYTES=", "bytes =", "items=", "=", ""]);
+    let separator = prop::sample::select(vec![",", ", ", " , ", ",,", ";"]);
+    let set = (unit, prop::collection::vec(spec, 0..6), separator)
+        .prop_map(|(unit, specs, separator)| format!("{unit}{}", specs.join(separator)));
+    prop_oneof![set, "[ -~]{0,48}"]
+}
+
+/// `response` encloses only octets of `contents`, as RFC 9110 allows a
+/// `Range` request to be answered: the whole of it, one part named by a
+/// `Content-Range` inside it, or a 416 naming its length.
+fn assert_answered_from_inside(response: &kynos::test::TestResponse, contents: &[u8], range: &str) {
+    let size = contents.len() as u64;
+    match response.status() {
+        StatusCode::OK => {
+            assert!(response.header("content-range").is_none(), "{range:?}");
+            assert_eq!(response.bytes().as_ref(), contents, "{range:?}");
+        }
+        StatusCode::PARTIAL_CONTENT => {
+            let content_range = response.header("content-range").expect("a part is named");
+            let (span, length) = content_range
+                .strip_prefix("bytes ")
+                .and_then(|rest| rest.split_once('/'))
+                .unwrap_or_else(|| panic!("{range:?}: `{content_range}` is one byte range"));
+            assert_eq!(length.parse::<u64>().ok(), Some(size), "{range:?}");
+            let (first, last) = span
+                .split_once('-')
+                .and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)))
+                .unwrap_or_else(|| panic!("{range:?}: `{content_range}` names its octets"));
+            assert!(first <= last && last < size, "{range:?}: `{content_range}`");
+            assert_eq!(
+                response.bytes().as_ref(),
+                &contents[first as usize..=last as usize],
+                "{range:?}"
+            );
+        }
+        StatusCode::RANGE_NOT_SATISFIABLE => {
+            assert_eq!(
+                response.header("content-range"),
+                Some(format!("bytes */{size}").as_str()),
+                "{range:?}"
+            );
+        }
+        other => panic!("{range:?} was answered {other}"),
+    }
 }
 
 // ─── streaming metrics (#458) ─────────────────────────────────────────────

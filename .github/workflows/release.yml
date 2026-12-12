@@ -240,6 +240,49 @@ jobs:
           docker buildx imagetools inspect \
             "${REGISTRY}/${{ github.repository_owner }}/${{ matrix.image }}:${{ needs.release-please.outputs.tag_name }}"
 
+  # The chart as an OCI artifact, for FluxCD's `HelmRepository` of `type: oci`
+  # (docs/operations/deployment.md). It waits for image-manifest so a chart is
+  # never pullable before the images it names. Its version and appVersion are
+  # the ones release-please wrote into Chart.yaml at the tag, never a second
+  # version source (ADR-0009); the job refuses to publish a chart whose
+  # version is not the release's.
+  chart:
+    name: Publish the Helm chart
+    needs: [release-please, image-manifest]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+      - uses: jdx/mise-action@v4
+
+      - name: Package the chart
+        env:
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          for field in version appVersion; do
+            got=$(helm show chart charts/beam | awk -v key="$field:" '$1 == key { gsub(/"/, "", $2); print $2 }')
+            if [ "$got" != "$VERSION" ]; then
+              echo "charts/beam/Chart.yaml $field is $got, but the release is $VERSION" >&2
+              exit 1
+            fi
+          done
+          mkdir -p dist
+          helm package charts/beam --destination dist
+          test -f "dist/beam-$VERSION.tgz"
+
+      - name: Push to the registry
+        env:
+          VERSION: ${{ needs.release-please.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login "$REGISTRY" -u "$GH_ACTOR" --password-stdin
+          # OCI repository names must be lowercase; the owner may not be.
+          helm push "dist/beam-$VERSION.tgz" "oci://$REGISTRY/${OWNER,,}/charts"
+
   # The APK is built in its own job rather than inside release-assets: it needs
   # the Android SDK, the NDK and a Rust cross-compile toolchain, none of which
   # the web asset job has any use for.

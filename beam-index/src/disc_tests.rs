@@ -254,6 +254,50 @@ fn a_file_is_a_part_only_of_a_title_of_several_files() {
     }
 }
 
+/// The worst a disc can ask of either parser, at the largest file it is
+/// read from: every count at its largest, every pointer inside the file.
+/// The loops are bounded by those 16-bit counts, so this finishing is the
+/// no-hang invariant at its limit.
+#[test]
+fn the_largest_counts_in_the_largest_files_are_read_to_an_end() {
+    let len = usize::try_from(MAX_IFO_BYTES).unwrap();
+    let mut ifo = vec![0u8; len];
+    ifo[..12].copy_from_slice(b"DVDVIDEO-VTS");
+    ifo[0xCC..0xD0].copy_from_slice(&1u32.to_be_bytes());
+    ifo[DVD_SECTOR_BYTES..DVD_SECTOR_BYTES + 2].copy_from_slice(&u16::MAX.to_be_bytes());
+    // Every chain's offset is 0x10000 past the table, where a 99:59:59 sits.
+    for chain in 0..usize::from(u16::MAX) {
+        let entry = DVD_SECTOR_BYTES + 8 + 8 * chain + 4;
+        ifo[entry..entry + 4].copy_from_slice(&0x10_0000u32.to_be_bytes());
+    }
+    let time = DVD_SECTOR_BYTES + 0x10_0000 + 4;
+    ifo[time..time + 4].copy_from_slice(&[0x99, 0x59, 0x59, 0x40]);
+    assert_eq!(
+        dvd_title_set_duration(&ifo),
+        Some(Duration::from_secs(99 * 3600 + 59 * 60 + 59))
+    );
+
+    // Every play item of length 5 -- its name and nothing more -- so each
+    // starts where the last one's name ends, and its times are read from
+    // the items after it: the most items a file can pack.
+    let len = usize::try_from(MAX_PLAYLIST_BYTES).unwrap();
+    let mut playlist: Vec<u8> = b"MPLS"
+        .iter()
+        .copied()
+        .chain([0; 22])
+        .chain(
+            [0x00, 0x05, b'1', b'2', b'3', b'4', b'5']
+                .into_iter()
+                .cycle(),
+        )
+        .take(len)
+        .collect();
+    playlist[8..12].copy_from_slice(&16u32.to_be_bytes());
+    playlist[22..24].copy_from_slice(&u16::MAX.to_be_bytes());
+    let read = blu_ray_playlist(&playlist).expect("every item reads");
+    assert_eq!(read.clips.len(), usize::from(u16::MAX));
+}
+
 #[test]
 fn a_playback_time_is_read_to_the_frame() {
     let cases: [([u8; 4], Option<Duration>); 6] = [
@@ -378,6 +422,9 @@ proptest! {
         if let Some(read) = blu_ray_playlist(&playlist) {
             prop_assert!(!read.clips.is_empty());
             prop_assert!(read.clips.len() <= usize::from(items));
+            // What it holds is bounded by the file, not by what the file
+            // claims: each item read advances at least its length field.
+            prop_assert!(read.clips.len() <= playlist.len() / 2);
             for clip in &read.clips {
                 prop_assert!(clip.len() == 5 && clip.bytes().all(|b| b.is_ascii_digit()));
             }

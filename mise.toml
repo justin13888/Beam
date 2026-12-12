@@ -38,6 +38,10 @@ hk = "1.57.0"
 # requirement of `cargo mutants` here, not an optional speedup. nextest tags its
 # releases as `cargo-nextest-<semver>`, which is the version string mise wants.
 "github:nextest-rs/nextest" = "cargo-nextest-0.9.143"
+# The advisory `rust:fuzz` task (#522). cargo-fuzz publishes a prebuilt Linux
+# binary (x86_64 musl) and a macOS x86_64 one; `os` keeps the arm64 macOS
+# runners from failing setup on a missing asset, as with cargo-mutants above.
+"github:rust-fuzz/cargo-fuzz" = { version = "0.13.2", os = ["linux"] }
 # The vendored FFmpeg build (ADR-0007, BEAM_CARGO_FEATURES below) assembles its
 # x86 SIMD with nasm, so every Rust task needs it on PATH. Pinned here rather than left to the host's package manager
 # so a fresh macOS or Linux checkout needs nothing mise does not provide.
@@ -764,6 +768,23 @@ esac
 cargo test --package beam-server --features "$features" --test e2e_server -- ${usage_filter:+"$usage_filter"}
 '''
 
+[tasks."ops:backup-drill"]
+description = "Opt-in drill: dump a seeded database with the chart's backup script, restore it fresh, migrate it and serve it back (needs a container runtime)"
+depends = ["deps:ffmpeg-build"]
+# The restore runbook (docs/operations/backup-restore.md), proven (#525): the
+# server is filled through its API -- two users, a catalogue, watch progress
+# -- the database is dumped by the script the Helm chart's backup CronJob
+# runs, restored into a fresh database with the runbook's pg_restore, brought
+# up to date with `beam-migration up`, and served again, and everything reads
+# back as it was. The case is the `#[ignore]`d `backup` module of the
+# e2e-server tier; scripts/backup-drill.sh composes Postgres and Dex for it as
+# `beam-backup-drill` (Postgres on BEAM_BACKUP_DRILL_POSTGRES_PORT, default
+# 55432) and is the hook it dumps and restores through.
+#
+# Deliberately outside `ci`, like `e2e:server`, whose needs it shares: a
+# container runtime (NFR-201), an FFmpeg CLI with libx264, and Dex's port 5556.
+run = "scripts/backup-drill.sh"
+
 [tasks."rust:coverage:report"]
 description = "Report per-file line/region/function coverage with no threshold (calibration)"
 depends = ["deps:ffmpeg-build"]
@@ -896,6 +917,68 @@ cargo mutants --workspace \
     --timeout 60 \
     ${BEAM_MUTANTS_FEATURES:+--features "$BEAM_MUTANTS_FEATURES"} \
     --jobs "${BEAM_MUTANTS_JOBS:-2}"
+'''
+
+# ---------------------------------------------------------------------------
+# Fuzzing
+#
+# Advisory, like mutation testing: never in `ci` or a hook. The property tests
+# beside each hostile-input parser are the gate (`cargo test`, no
+# infrastructure); these coverage-guided runs search further than a property
+# test's few hundred cases, on demand (#522). A crash leaves its input in
+# fuzz/artifacts/<target>/; fix it with a regression test beside the parser.
+#
+# libFuzzer needs a nightly toolchain (`-Zsanitizer`), which rust-toolchain.toml
+# does not pin, so the targets are their own workspace under fuzz/ and run on
+# BEAM_FUZZ_TOOLCHAIN (`nightly` unless set). fuzz/Cargo.lock is seeded from the
+# workspace's on every run, so the targets build against the versions the
+# server ships; Kynos, which fuzz/ asks for at any version, is checked to have
+# resolved to the workspace's before anything runs.
+# ---------------------------------------------------------------------------
+
+[tasks."rust:fuzz"]
+description = "Fuzz the hostile-input parsers for a time box each (advisory, outside ci; needs nightly)"
+depends = ["deps:ffmpeg-build"]
+usage = '''
+arg "[target]" help="One target (nfo|ifo|mpls|subtitle_text|subtitle_name|range); every target when omitted"
+flag "--seconds <seconds>" default="600" help="How long each target runs"
+'''
+run = '''
+set -eu
+toolchain="${BEAM_FUZZ_TOOLCHAIN:-nightly}"
+features=""
+case "${BEAM_CARGO_FEATURES:-}" in
+    *prebuilt-ffmpeg*) features="--features prebuilt-ffmpeg" ;;
+esac
+cp Cargo.lock fuzz/Cargo.lock
+# fuzz/Cargo.toml asks for any Kynos, so resolving against the seeded lock
+# keeps the server's. Prove it before fuzzing: a range target built on another
+# Kynos would fuzz an engine the stream route does not run.
+cargo "+$toolchain" metadata --manifest-path fuzz/Cargo.toml --format-version 1 >/dev/null
+kynos_of() {
+    awk '$0 == "name = \"kynos\"" { seen = 1; next }
+        seen && /^version = / { gsub(/"/, "", $3); print $3; exit }' "$1"
+}
+want="$(kynos_of Cargo.lock)"
+got="$(kynos_of fuzz/Cargo.lock)"
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    echo "rust:fuzz: fuzz/ resolved kynos '$got', the workspace locks '$want'" >&2
+    exit 1
+fi
+# The prebuilt Linux cargo-fuzz is a musl binary, and it builds for the triple
+# it was built for unless told otherwise: name the host's.
+host="$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')"
+targets="${usage_target:-$(cargo "+$toolchain" fuzz list)}"
+for target in $targets; do
+    dict=""
+    if [ -f "fuzz/dict/$target.dict" ]; then
+        dict="-dict=fuzz/dict/$target.dict"
+    fi
+    echo "rust:fuzz: $target for ${usage_seconds}s"
+    # shellcheck disable=SC2086
+    cargo "+$toolchain" fuzz run --target "$host" $features "$target" -- \
+        -max_total_time="$usage_seconds" -max_len=65536 -timeout=10 $dict
+done
 '''
 
 # ---------------------------------------------------------------------------
@@ -2193,14 +2276,14 @@ for (const [rule, want] of [
   check(apiOnlyRule(rule) === want, `fixture: the /v1 router predicate ${want ? "accepts" : "refuses"} ${rule}`);
 for (const [port, want] of [
   ["${BEAM_SERVER_HOST_PORT:-8000}:8000", false],
-  ["${WEB_HOST_PORT:-8080}:80", false],
+  ["${WEB_HOST_PORT:-8080}:8080", false],
   ["${POSTGRES_HOST_PORT:-5432}:5432", false],
   ["0.0.0.0:8000:8000", false],
   ["8000", false],
   [{ target: 8000, published: 8000 }, false],
   [{ target: 5432, published: 5432, host_ip: "0.0.0.0" }, false],
   ["127.0.0.1:${BEAM_SERVER_HOST_PORT:-8000}:8000", true],
-  ["127.0.0.1:${WEB_HOST_PORT:-8080}:80", true],
+  ["127.0.0.1:${WEB_HOST_PORT:-8080}:8080", true],
   ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432", true],
   [{ target: 8000, published: 8000, host_ip: "127.0.0.1" }, true],
 ])
@@ -2334,7 +2417,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, and an explicit image tag"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, an explicit image tag, chart and app versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2403,13 +2486,13 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      securityContext and no service-account token. The chart refuses it
 #      with an inline database.url, whose Secret does not exist yet when a
 #      pre-install hook runs.
-#  16. Every pod running the server image -- the server and the migration
-#      Job -- meets the restricted Pod Security Standard, so the defaults pass
-#      a namespace enforcing it. The one allowance is a library volume of a
-#      kind the profile excludes (inline nfs, hostPath), which only a scenario
-#      that lists one renders. The optional web pod may break runAsNonRoot and
-#      nothing else. The predicate is run first over fixed pods, one per rule
-#      it must refuse.
+#  16. Every pod the chart runs -- the server, the migration Job and the
+#      optional web client -- meets the restricted Pod Security Standard, so
+#      the defaults pass a namespace enforcing it. The one allowance is a
+#      library volume of a kind the profile excludes (inline nfs, hostPath),
+#      which only a scenario that lists one renders, and only in a pod that
+#      mounts libraries; the web pod has none, and adds no capability at all.
+#      The predicate is run first over fixed pods, one per rule it must refuse.
 #  17. A PodDisruptionBudget renders exactly when the scenario enables it:
 #      maxUnavailable 0 (with one replica, the only budget that protects
 #      anything), AlwaysAllow for a pod that is not Ready, selecting the
@@ -2425,6 +2508,25 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      docs/operations/deployment.md, and renders the server from exactly the
 #      repository and tag it is given (issue #447): no release is published,
 #      so the `v<appVersion>` default would name an image that does not exist.
+#  20. The chart's version and appVersion are version.txt (issue #519):
+#      release.yml publishes the chart at its own version, and release-please
+#      is the one version source (ADR-0009), writing all three.
+#  21. The FluxCD HelmRepository and HelmRelease in
+#      docs/operations/deployment.md install the beam chart from
+#      oci://ghcr.io/justin13888/charts with exactly ci/flux-values.yaml as
+#      values -- a scenario every gate here renders -- pin the image tag of
+#      the chart version they install, and leave Helm hooks enabled, so the
+#      migration Job still runs under Flux.
+#  22. A backup CronJob renders only when the scenario sets backup.enabled,
+#      and then exactly one (issue #525): on the scenario's schedule and time
+#      zone, never two runs at once, `pg_dump --format=custom` from
+#      backup.image, reading the server's database secretKeyRef, keeping
+#      backup.keep dumps, removing a stale .partial only past the job's own
+#      activeDeadlineSeconds, and writing to /backups on a claim that is either
+#      backup.persistence.existingClaim or one the chart renders and Helm
+#      keeps on uninstall. Its pod mounts no service-account token, and 4, 16
+#      and 18 hold for it like every other pod. The schema refuses keep 0, an
+#      empty schedule, and a deadline under a minute.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2528,6 +2630,26 @@ else
   echo "ok    the chart refuses the migration Job with an inline database.url"
 fi
 
+# 22, refusal half: a backup that keeps nothing, has no schedule, or no deadline, must not
+# render; an existing claim replaces the one the chart would create.
+for setting in backup.keep=0 backup.schedule= backup.activeDeadlineSeconds=0; do
+  if helm template beam "$chart" -f "$base" --set backup.enabled=true --set "$setting" > /dev/null 2>&1; then
+    echo "FAIL  the chart renders the backup CronJob with $setting"
+    status=1
+  else
+    echo "ok    the chart refuses the backup CronJob with $setting"
+  fi
+done
+if existing="$(helm template beam "$chart" -f "$base" --set backup.enabled=true \
+  --set backup.persistence.existingClaim=beam-dumps --show-only templates/backup-cronjob.yaml 2> /dev/null)" \
+  && printf '%s' "$existing" | grep -q 'claimName: beam-dumps' \
+  && ! printf '%s' "$existing" | grep -q '^kind: PersistentVolumeClaim'; then
+  echo "ok    the backup CronJob writes to backup.persistence.existingClaim and renders no claim of its own"
+else
+  echo "FAIL  the backup CronJob does not write to backup.persistence.existingClaim alone"
+  status=1
+fi
+
 # 19: an empty image.tag must not render, and the refusal must point at the
 # deployment docs; a tag that is set must reach the server's image verbatim.
 if refusal="$(helm template beam "$chart" -f "$base" --set image.tag= 2>&1 > /dev/null)"; then
@@ -2547,6 +2669,60 @@ else
   echo "FAIL  the chart does not render the server from the image.repository and image.tag it is given"
   status=1
 fi
+
+# 20: the chart is published at its own version, so that version and the
+# appVersion the release's images are tagged from must both be version.txt.
+bun -e '
+const [chartFile, versionFile] = process.argv.slice(1);
+const chart = Bun.YAML.parse(await Bun.file(chartFile).text()) ?? {};
+const want = (await Bun.file(versionFile).text()).trim();
+let status = 0;
+for (const field of ["version", "appVersion"]) {
+  const ok = chart[field] === want;
+  console.log(`${ok ? "ok   " : "FAIL "} ${chartFile} ${field} is ${versionFile} (want ${JSON.stringify(want)}, got ${JSON.stringify(chart[field])})`);
+  if (!ok) status = 1;
+}
+process.exit(status);
+' "$chart/Chart.yaml" version.txt || status=1
+
+# 21: the FluxCD example in the deployment docs installs the published chart
+# with exactly the values of ci/flux-values.yaml, which every gate above
+# renders, and leaves Helm hooks (the migration Job) enabled.
+bun -e '
+const [docFile, valuesFile] = process.argv.slice(1);
+const doc = await Bun.file(docFile).text();
+const want = Bun.YAML.parse(await Bun.file(valuesFile).text()) ?? {};
+const objects = [...doc.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)]
+  .flatMap((m) => [Bun.YAML.parse(m[1])].flat())
+  .filter((o) => o && typeof o === "object");
+const repos = objects.filter((o) => o.kind === "HelmRepository");
+const releases = objects.filter((o) => o.kind === "HelmRelease");
+let status = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? "ok   " : "FAIL "} ${what}`);
+  if (!ok) status = 1;
+};
+check(repos.length === 1 && releases.length === 1, `${docFile} shows one HelmRepository and one HelmRelease (found ${repos.length} and ${releases.length})`);
+const repo = repos[0]?.spec ?? {};
+const release = releases[0]?.spec ?? {};
+const chart = release.chart?.spec ?? {};
+check(
+  repo.type === "oci" && repo.url === "oci://ghcr.io/justin13888/charts",
+  `the HelmRepository is the OCI registry release.yml pushes to (got ${JSON.stringify(repo.type)} ${JSON.stringify(repo.url)})`,
+);
+check(
+  chart.chart === "beam" && chart.sourceRef?.kind === "HelmRepository" && chart.sourceRef?.name === repos[0]?.metadata?.name,
+  "the HelmRelease installs the beam chart from that HelmRepository",
+);
+check(Bun.deepEquals(release.values ?? {}, want, true), `the HelmRelease values are ${valuesFile}`);
+check(
+  `v${chart.version}` === release.values?.image?.tag,
+  `the HelmRelease pins the image tag of the chart version it installs (chart ${JSON.stringify(chart.version)}, image.tag ${JSON.stringify(release.values?.image?.tag)})`,
+);
+for (const phase of ["install", "upgrade"])
+  check(release[phase]?.disableHooks !== true, `the HelmRelease leaves ${phase}.disableHooks off, so the migration hook Job runs`);
+process.exit(status);
+' docs/operations/deployment.md "$chart/ci/flux-values.yaml" || status=1
 
 cp "$chart/values.yaml" "$out/chart-defaults.yaml"
 for values in "$chart"/ci/*-values.yaml; do
@@ -2650,6 +2826,10 @@ for (const scenario of scenarios.sort()) {
     .filter((doc) => doc && typeof doc === "object");
   const tag = `[${scenario}]`;
   const component = (doc) => doc.metadata?.labels?.["app.kubernetes.io/component"];
+  // Every object that runs a pod, and the template of that pod: a CronJob has
+  // it one level further down, in its jobTemplate.
+  const isWorkload = (d) => d.kind === "Deployment" || d.kind === "Job" || d.kind === "CronJob";
+  const podTemplate = (d) => (d.kind === "CronJob" ? d.spec?.jobTemplate?.spec?.template : d.spec?.template) ?? {};
 
   // 1.
   const servers = rendered.filter((d) => d.kind === "Deployment" && component(d) === "server");
@@ -2714,29 +2894,31 @@ for (const scenario of scenarios.sort()) {
 
   // 4.
   check(pod.securityContext?.runAsNonRoot === true, `${tag} the server pod runs as non-root`);
-  for (const d of rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job"))
-    for (const c of d.spec?.template?.spec?.containers ?? []) {
+  for (const d of rendered.filter(isWorkload))
+    for (const c of podTemplate(d).spec?.containers ?? []) {
       check(c.securityContext?.readOnlyRootFilesystem === true, `${tag} ${d.metadata.name}/${c.name} has a read-only root filesystem`);
       check(c.securityContext?.allowPrivilegeEscalation === false, `${tag} ${d.metadata.name}/${c.name} cannot escalate privileges`);
     }
 
-  // 16. Every pod that runs the server image (the server and the migration
-  // Job) meets the restricted Pod Security Standard, except for a library
+  // 16. Every pod the chart runs (the server, the migration Job and the web
+  // client) meets the restricted Pod Security Standard, except for a library
   // volume whose kind the scenario chose: inline nfs and hostPath sources are
   // outside the restricted profile, a trade the operator makes (ADR-0018,
   // media volume modes). A scenario with no such library is fully restricted.
   const libraryVolumes = new Set(libraryMounts.map((m) => m.name));
-  for (const d of rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job")) {
-    const spec = d.spec?.template?.spec ?? {};
+  for (const d of rendered.filter(isWorkload)) {
+    const spec = podTemplate(d).spec ?? {};
     const broken = restrictedViolations(spec);
     if (component(d) === "web") {
-      // The web client keeps root to bind :80 (its image gives caddy a file
-      // capability, which no_new_privs refuses to a non-root exec), so it may
-      // break runAsNonRoot and nothing else.
-      check(
-        broken.every((b) => b === "web: runAsNonRoot"),
-        `${tag} ${d.metadata.name} breaks no restricted rule but runAsNonRoot (${JSON.stringify(broken)})`,
-      );
+      // The web client mounts no library, so it has no allowance at all; and
+      // it serves an unprivileged port, so it adds no capability, not even
+      // the NET_BIND_SERVICE the profile would permit.
+      check(broken.length === 0, `${tag} ${d.metadata.name} meets the restricted Pod Security Standard (${JSON.stringify(broken)})`);
+      for (const c of spec.containers ?? [])
+        check(
+          (c.securityContext?.capabilities?.add ?? []).length === 0,
+          `${tag} ${d.metadata.name}/${c.name} adds no capability (${JSON.stringify(c.securityContext?.capabilities?.add)})`,
+        );
       continue;
     }
     const outsideLibraries = broken.filter((b) => !/^volume (\S+):/.test(b) || !libraryVolumes.has(b.match(/^volume (\S+):/)[1]));
@@ -2940,8 +3122,8 @@ for (const scenario of scenarios.sort()) {
         : e.operator === "NotIn" ? !e.values.includes(labels?.[e.key])
         : e.operator === "Exists" ? labels?.[e.key] !== undefined
         : labels?.[e.key] === undefined);
-  const podLabels = (d) => d.spec?.template?.metadata?.labels ?? {};
-  const workloads = rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job");
+  const podLabels = (d) => podTemplate(d).metadata?.labels ?? {};
+  const workloads = rendered.filter(isWorkload);
 
   // 17.
   const wantPdb = (values.podDisruptionBudget?.enabled ?? defaults.podDisruptionBudget?.enabled) === true;
@@ -2981,7 +3163,7 @@ for (const scenario of scenarios.sort()) {
       check(types.includes("Ingress") && types.includes("Egress"), `${tag} the policy for ${d.metadata.name} restricts ingress and egress`);
       // Ingress: only the ports the pod serves on, from exactly the peers the
       // scenario lists (any source when it lists none).
-      const served = new Set((d.spec?.template?.spec?.containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => p.containerPort)));
+      const served = new Set((podTemplate(d).spec?.containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => p.containerPort)));
       for (const rule of policy.spec?.ingress ?? []) {
         const ports = rule.ports ?? [];
         check(
@@ -3016,6 +3198,61 @@ for (const scenario of scenarios.sort()) {
           `${tag} ${d.metadata.name} may reach PostgreSQL on ${dbPort} at the peers networkPolicy.egress.database.to lists`,
         );
       }
+    }
+  }
+
+  // 22.
+  const backupSetting = (key) => values.backup?.[key] ?? defaults.backup?.[key];
+  const wantBackup = backupSetting("enabled") === true;
+  const cronJobs = rendered.filter((d) => d.kind === "CronJob");
+  check(cronJobs.length === (wantBackup ? 1 : 0), `${tag} ${wantBackup ? "exactly one" : "no"} backup CronJob renders (found ${cronJobs.length})`);
+  const backupClaims = rendered.filter((d) => d.kind === "PersistentVolumeClaim" && component(d) === "backup");
+  if (!wantBackup) check(backupClaims.length === 0, `${tag} no backup claim renders without backup.enabled (found ${backupClaims.length})`);
+  for (const cron of cronJobs) {
+    const name = cron.metadata.name;
+    check(cron.spec?.schedule === backupSetting("schedule"), `${tag} CronJob ${name} runs on backup.schedule (got ${JSON.stringify(cron.spec?.schedule)})`);
+    const wantZone = backupSetting("timeZone") || undefined;
+    check(cron.spec?.timeZone === wantZone, `${tag} CronJob ${name} runs in backup.timeZone (want ${JSON.stringify(wantZone)}, got ${JSON.stringify(cron.spec?.timeZone)})`);
+    check(cron.spec?.concurrencyPolicy === "Forbid", `${tag} CronJob ${name} never runs two dumps at once`);
+    const cronPod = podTemplate(cron).spec ?? {};
+    const containers = cronPod.containers ?? [];
+    check(containers.length === 1, `${tag} CronJob ${name} has one container (found ${containers.length})`);
+    const dump = containers[0];
+    const image = { ...defaults.backup?.image, ...values.backup?.image };
+    check(dump?.image === `${image.repository}:${image.tag}`, `${tag} CronJob ${name} runs backup.image (got ${JSON.stringify(dump?.image)})`);
+    check(
+      (dump?.args ?? []).some((a) => /\bpg_dump --format=custom\b/.test(a)),
+      `${tag} CronJob ${name} runs pg_dump --format=custom`,
+    );
+    const serverDb = databaseRef(main, "BEAM_DATABASE_URL");
+    check(
+      serverDb !== undefined && Bun.deepEquals(databaseRef(dump, "DATABASE_URL"), serverDb),
+      `${tag} CronJob ${name} reads the server database Secret (server ${JSON.stringify(serverDb)}, backup ${JSON.stringify(databaseRef(dump, "DATABASE_URL"))})`,
+    );
+    const keep = (dump?.env ?? []).find((e) => e.name === "BEAM_BACKUP_KEEP")?.value;
+    check(keep === String(backupSetting("keep")), `${tag} CronJob ${name} keeps backup.keep dumps (want ${backupSetting("keep")}, got ${JSON.stringify(keep)})`);
+    // The stale-partial sweep is safe only while the age it removes at is the
+    // deadline Kubernetes kills a run at.
+    const deadline = backupSetting("activeDeadlineSeconds");
+    const sweepAge = (dump?.env ?? []).find((e) => e.name === "BEAM_BACKUP_DEADLINE_SECONDS")?.value;
+    check(
+      cron.spec?.jobTemplate?.spec?.activeDeadlineSeconds === deadline && sweepAge === String(deadline),
+      `${tag} CronJob ${name} sweeps only partials idle past the deadline it kills a run at (backup.activeDeadlineSeconds ${deadline}, job ${JSON.stringify(cron.spec?.jobTemplate?.spec?.activeDeadlineSeconds)}, sweep ${JSON.stringify(sweepAge)})`,
+    );
+    check(cronPod.automountServiceAccountToken === false, `${tag} CronJob ${name} mounts no service-account token`);
+    const mount = (dump?.volumeMounts ?? []).find((m) => m.mountPath === "/backups");
+    const claimName = (cronPod.volumes ?? []).find((v) => v.name === mount?.name)?.persistentVolumeClaim?.claimName;
+    const existingClaim = values.backup?.persistence?.existingClaim ?? defaults.backup?.persistence?.existingClaim;
+    if (existingClaim) {
+      check(claimName === existingClaim, `${tag} CronJob ${name} writes /backups to backup.persistence.existingClaim (got ${JSON.stringify(claimName)})`);
+      check(backupClaims.length === 0, `${tag} no backup claim renders beside an existing one (found ${backupClaims.length})`);
+    } else {
+      const claim = backupClaims.find((c) => c.metadata.name === claimName);
+      check(claim !== undefined && backupClaims.length === 1, `${tag} CronJob ${name} writes /backups to the one claim the chart renders (claim ${JSON.stringify(claimName)})`);
+      check(
+        claim?.metadata?.annotations?.["helm.sh/resource-policy"] === "keep",
+        `${tag} the backup claim survives an uninstall (helm.sh/resource-policy: keep)`,
+      );
     }
   }
 }
@@ -3422,7 +3659,7 @@ set -eu
 compose --profile dev-idp up -d --wait postgres dex
 compose --profile dev-idp up -d --wait
 echo
-echo "Web      $(published_url web 80)"
+echo "Web      $(published_url web 8080)"
 echo "API      $(published_url server 8000)"
 echo "Sign in  admin@beam.localhost / password   (admin)"
 echo "         user@beam.localhost  / password   (non-admin)"

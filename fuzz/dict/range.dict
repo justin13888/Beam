@@ -1,0 +1,14 @@
+# Tokens libFuzzer splices into Range inputs (-dict): units, separators and
+# the numbers that sit at the edges of a u64.
+"bytes="
+"BYTES="
+"items="
+","
+", "
+"-"
+"0-"
+"-0"
+"0-0"
+"18446744073709551615"
+"18446744073709551616"
+"0000000000000000000001"

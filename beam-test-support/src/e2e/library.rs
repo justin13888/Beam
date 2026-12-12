@@ -163,6 +163,41 @@ impl FixtureLibrary {
         );
     }
 
+    /// Have `generate` make a whole tree at `rel`, which must not exist yet,
+    /// and record everything it made: for a tree too large to write one
+    /// edit at a time, such as `scripts/gen-media-corpus.sh`'s (#523).
+    /// `generate` is handed the absolute path to create.
+    ///
+    /// The other edits record only the paths they name and never read the
+    /// tree back; this one walks `rel` once, as soon as `generate` returns.
+    /// That record is still the test's own -- nothing beneath `rel` can be
+    /// the server's, because `rel` did not exist until `generate` made it --
+    /// provided no library is rooted over `rel` until this returns. Links
+    /// are recorded, never followed, so a generated loop is a link like any
+    /// other.
+    pub fn generate(&mut self, rel: impl AsRef<Path>, generate: impl FnOnce(&Path)) {
+        let rel = rel.as_ref().to_path_buf();
+        let dest = self.path(&rel);
+        assert!(
+            fs::symlink_metadata(&dest).is_err(),
+            "{} already exists; a generated tree must be new",
+            rel.display()
+        );
+        self.change(|library| {
+            library.create_parents(&rel);
+            generate(&dest);
+        });
+        assert!(
+            fs::symlink_metadata(&dest).is_ok_and(|metadata| metadata.is_dir()),
+            "the generator made no directory at {}",
+            rel.display()
+        );
+        self.record_dir_and_ancestors(&rel);
+        for (path, entry) in walk(&dest) {
+            self.manifest.insert(rel.join(path), entry);
+        }
+    }
+
     /// Rename `from` to `to` -- a file or a whole directory, within the
     /// video directory -- creating `to`'s parents.
     pub fn rename(&mut self, from: impl AsRef<Path>, to: impl AsRef<Path>) {

@@ -1,0 +1,6 @@
+target
+corpus
+artifacts
+coverage
+# Seeded from the workspace's by `mise run rust:fuzz`; see Cargo.toml.
+Cargo.lock

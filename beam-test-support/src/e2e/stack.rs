@@ -116,6 +116,31 @@ impl Stack {
             ServerProcess::start(&self.binary, self.port, &self.settings, self.work.path()).await;
     }
 
+    /// Stop the server and start it again over `database` -- the same
+    /// library, data directory, port and every other setting -- and return the
+    /// database it ran on until now: what an operator does after restoring a
+    /// backup into a new database. The test's own connection
+    /// ([`Self::db`]) follows the server to `database`, and [`Self::finish`]
+    /// drops `database`; dropping the returned one is the caller's.
+    pub async fn restart_on(&mut self, database: EphemeralDatabase) -> EphemeralDatabase {
+        self.server.stop();
+        for (name, value) in &mut self.settings {
+            if name == "BEAM_DATABASE_URL" {
+                database.url().clone_into(value);
+            }
+        }
+        self.db = database.connect().await;
+        let previous = std::mem::replace(&mut self.database, database);
+        self.server =
+            ServerProcess::start(&self.binary, self.port, &self.settings, self.work.path()).await;
+        previous
+    }
+
+    /// The database the server is running on.
+    pub fn database(&self) -> &EphemeralDatabase {
+        &self.database
+    }
+
     /// The server's `BEAM_DATA_DIR`, as it was started with it.
     pub fn data_dir(&self) -> PathBuf {
         self.settings
@@ -129,6 +154,11 @@ impl Stack {
     /// Where the server is reached.
     pub fn base_url(&self) -> &str {
         self.server.base_url()
+    }
+
+    /// Everything the server process has logged since it last started.
+    pub fn server_log(&self) -> String {
+        self.server.log()
     }
 
     /// The test's own connection to the server's database.

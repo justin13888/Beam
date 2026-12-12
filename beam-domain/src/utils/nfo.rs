@@ -32,6 +32,13 @@ pub const MAX_NFO_BYTES: u64 = 1024 * 1024;
 /// full cast list is a few hundred.
 pub const MAX_NFO_NODES: u32 = 10_000;
 
+/// The most `=` an NFO's XML may hold: every attribute has one, so this caps
+/// its attributes, which the node cap does not count. roxmltree checks an
+/// element's attributes for duplicates pair by pair, so one element of sixty
+/// thousand -- half a megabyte -- took seconds to parse. A Kodi NFO's are a
+/// few `<uniqueid type="..." default="...">`.
+pub const MAX_NFO_ATTRIBUTES: usize = 10_000;
+
 /// Why an NFO could not be read.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum NfoError {
@@ -41,6 +48,8 @@ pub enum NfoError {
     Doctype,
     #[error("the NFO is not well-formed XML: {0}")]
     Malformed(String),
+    #[error("the NFO's XML holds more than {MAX_NFO_ATTRIBUTES} `=`")]
+    TooManyAttributes,
 }
 
 /// What the NFO's root element says it describes.
@@ -148,6 +157,9 @@ pub fn parse_nfo(bytes: &[u8]) -> Result<Nfo, NfoError> {
     // lets a multi-episode NFO's several `<episodedetails>` roots parse.
     let end = body.rfind('>').map_or(body.len(), |i| i + 1);
     let (xml, trailing) = body.split_at(end);
+    if xml.bytes().filter(|b| *b == b'=').count() > MAX_NFO_ATTRIBUTES {
+        return Err(NfoError::TooManyAttributes);
+    }
     let wrapped = format!("<nfo>{xml}</nfo>");
     let doc = Document::parse_with_options(
         &wrapped,
@@ -581,11 +593,105 @@ mod tests {
         ));
     }
 
+    /// Regression (#522): an element of tens of thousands of attributes took
+    /// roxmltree seconds to check for duplicates -- six for one NFO in a
+    /// release build -- so a folder of them stalled a scan. Up to the cap
+    /// they parse; past it, nothing is parsed at all.
+    #[test]
+    fn attributes_past_the_cap_are_refused_before_parsing() {
+        let element = |attributes: usize| {
+            let attributes: String = (0..attributes).map(|i| format!(" a{i}=\"\"")).collect();
+            format!("<movie{attributes}><title>Many</title></movie>")
+        };
+        assert_eq!(
+            parse(&element(MAX_NFO_ATTRIBUTES)).title.as_deref(),
+            Some("Many")
+        );
+        assert_eq!(
+            parse_nfo(element(MAX_NFO_ATTRIBUTES + 1).as_bytes()),
+            Err(NfoError::TooManyAttributes)
+        );
+        // A URL after the XML is read, not parsed: its `=` count nothing.
+        let url = "https://thetvdb.com/?tab=series&id=7";
+        let trailing = format!("{}\n{}", element(MAX_NFO_ATTRIBUTES), url.repeat(4));
+        assert_eq!(parse(&trailing).title.as_deref(), Some("Many"));
+    }
+
     #[test]
     fn an_unknown_root_names_nothing() {
         let nfo = parse("<musicvideo><title>Song</title></musicvideo>");
         assert_eq!(nfo.kind, None);
         assert_eq!(nfo.title, None);
+    }
+
+    /// Regression (#522): roxmltree 0.21.1 parsed element content by
+    /// recursing once per nesting level, so an NFO nested a thousand deep --
+    /// well inside the node cap -- overflowed a test thread's 2 MiB stack and
+    /// aborted the process: a scan killed by one file in a library root.
+    /// 0.21.2 parses it iteratively.
+    #[test]
+    fn an_nfo_nested_as_deep_as_the_node_cap_allows_is_read() {
+        let depth = usize::try_from(MAX_NFO_NODES).unwrap() / 2 - 2;
+        let nested = format!(
+            "<movie><title>Deep</title>{}{}</movie>",
+            "<a>".repeat(depth),
+            "</a>".repeat(depth)
+        );
+        assert_eq!(parse(&nested).title.as_deref(), Some("Deep"));
+    }
+
+    /// Every string `nfo` holds, and how many episodes, fit in `len` bytes.
+    fn assert_bounded_by(nfo: &Nfo, len: usize) {
+        let Nfo {
+            kind: _,
+            title,
+            original_title,
+            year: _,
+            edition,
+            show_title,
+            episodes,
+            ids,
+        } = nfo;
+        let episode_titles = episodes.iter().map(|e| &e.title);
+        for text in [title, original_title, edition, show_title, &ids.imdb]
+            .into_iter()
+            .chain(episode_titles)
+            .flatten()
+        {
+            assert!(text.len() <= len, "{text:?} is longer than its {len} bytes");
+        }
+        assert!(episodes.len() <= len / "<episodedetails/>".len());
+    }
+
+    /// The largest NFO the indexer reads, in the shapes that cost a parser
+    /// most: more elements than the node cap, near-misses of every prefix it
+    /// scans for, a body that is all provider URLs, and a tag never closed.
+    /// Each is read to an end: the no-hang invariant at its limit.
+    #[test]
+    fn the_largest_nfo_of_the_costliest_shapes_is_read_to_an_end() {
+        let cap = usize::try_from(MAX_NFO_BYTES).unwrap();
+        let fill = |unit: &str, around: usize| unit.repeat((cap - around) / unit.len());
+
+        let too_deep = format!("<movie>{}{}</movie>", fill("<a>", 0), "</a>");
+        assert!(matches!(
+            parse_nfo(too_deep.as_bytes()),
+            Err(NfoError::Malformed(_))
+        ));
+
+        let near_misses = format!("<movie>{}</movie>", fill("<!doctyp<!entit", 16));
+        assert!(parse_nfo(near_misses.as_bytes()).is_err());
+
+        let urls = format!(
+            "<movie></movie>{}",
+            fill(
+                "themoviedb.org/movie/x imdb.com/title/tt12 thetvdb.com/?id= ",
+                15
+            )
+        );
+        assert_eq!(parse(&urls).ids, ProviderIds::default());
+
+        let no_close = fill("<movie", 0);
+        assert!(parse_nfo(no_close.as_bytes()).is_err());
     }
 
     #[test]
@@ -605,6 +711,27 @@ mod tests {
             body in "(<(movie|tvshow|episodedetails|title|year|uniqueid|id)>|</(movie|tvshow|episodedetails|title|year|uniqueid|id)>|[a-z0-9 &;:/.?=-]{0,8}|<!--|-->|<\\?xml ?\\?>){0,24}",
         ) {
             let _ = parse_nfo(body.as_bytes());
+        }
+
+        /// What an NFO says is bounded by its bytes: every string is text
+        /// it holds (decoding an entity only shortens it), and every episode
+        /// took at least an empty `<episodedetails/>` to say.
+        #[test]
+        fn what_an_nfo_says_is_bounded_by_its_bytes(
+            body in "(<(movie|tvshow|episodedetails|title|originaltitle|edition|showtitle|uniqueid type=\"imdb\")>|</(movie|tvshow|episodedetails|title|originaltitle|edition|showtitle|uniqueid)>|<episodedetails/>|[a-z0-9 &;:/.?=-]{0,12}|&amp;|&#x41;|imdb\\.com/title/tt1234567 ){0,32}",
+        ) {
+            if let Ok(nfo) = parse_nfo(body.as_bytes()) {
+                assert_bounded_by(&nfo, body.len());
+            }
+        }
+
+        #[test]
+        fn what_any_bytes_say_is_bounded_by_them(
+            bytes in proptest::collection::vec(any::<u8>(), 0..512),
+        ) {
+            if let Ok(nfo) = parse_nfo(&bytes) {
+                assert_bounded_by(&nfo, bytes.len());
+            }
         }
 
         #[test]

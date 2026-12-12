@@ -26,8 +26,7 @@ and set `image.repository` and `image.tag` to that image, and read [Backups and 
 - **Migrations on boot.** They run when the server starts, and two servers starting at once wait for
   each other rather than colliding.
 - **A locked-down server pod.** Non-root, read-only root filesystem, every capability dropped, no
-  Kubernetes API token. (The optional web client's Caddy container runs as root and keeps only the
-  capability to bind port 80.)
+  Kubernetes API token. The optional web client's pod is locked down the same way.
 
 ## Before you install
 

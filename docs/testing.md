@@ -262,6 +262,27 @@ schedule and on dispatch, `continue-on-error`. It does not run on pull requests,
 free equivalent of `cargo mutants --in-diff` and a PR run would mutate every module each time. The
 resolution order for a survivor is the same as for a Rust one.
 
+## Hostile-input parsers and fuzzing
+
+Every parser that reads bytes someone else controls -- NFO files, DVD IFOs and Blu-ray MPLS
+playlists, subtitle files and their names, which anyone who can write to a library root controls,
+and the client's `Range` field -- carries `proptest` invariants in the default `cargo test` run
+(#522): it never panics, what it returns is bounded by what it read, and its largest accepted
+input in its costliest shapes is read to an end. `Range` is parsed by Kynos, so its property drives
+the stream route itself (`beam-server/src/routes/stream_tests.rs`).
+
+The same entry points are `cargo-fuzz` targets under `fuzz/`, a workspace of its own because
+libFuzzer needs a nightly toolchain, so `cargo test --workspace` never builds it:
+
+```
+mise run rust:fuzz                     # every target, 10 minutes each
+mise run rust:fuzz nfo --seconds 60    # one target
+```
+
+Like mutation testing it is advisory and outside `mise run ci`. A crash or a hang (an input over
+10 seconds) leaves its input under `fuzz/artifacts/<target>/`; the fix lands with a regression test
+beside the parser, not in the fuzz crate.
+
 ## The `pg-integration` tier
 
 The hermetic suite covers "the business logic behaves correctly given any trait response". It cannot
@@ -398,6 +419,25 @@ What it covers, file by file under `beam-server/tests/e2e_server/`:
   `GET /v1/media/{id}/sources` starts on.
 - **`download.rs`** -- download as an attachment, whole, from an offset, as a suffix, resumed only
   on its current validator, and refused outside the caller's libraries.
+- **`scale.rs`** -- `scan_at_scale` (#523): a library of about 13,000 entries that mirror
+  real-world mess, built by `scripts/gen-media-corpus.sh` and scanned from its creation and again
+  unchanged. The generator is seeded, so every run scans the same tree, and it prints what a scan
+  of it must report, counted as it writes each file: indexed files, files by classification
+  (movie, episode, neither), broken files, and titles by kind. The case asserts the server agrees
+  file for file and title for title, that both scans finish within a bound, that resident memory
+  (`process_resident_memory_bytes` from `/metrics`) stays within a bound of where it started and
+  flat across the rescan, that no request is answered with a `5xx`, and that the server's log
+  holds no panic. A file whose probe fails belongs to no title, so the broken files count as
+  neither movie nor episode. The rescan expects the invalid-UTF-8 files relinked rather than
+  unchanged until #541 is fixed. The corpus covers movies in nine containers and two codec families with
+  sidecars and extras, multi-part movies, season- and absolutely-numbered series, files in a
+  season folder that name no episode, DVD and Blu-ray structures, empty, truncated, corrupted,
+  garbage and sparse files, Unicode and invalid-UTF-8 names, deep trees, NAS housekeeping folders,
+  and symbolic links that loop, dangle or escape. Every video is a hard link to one of a few
+  one-second sources in the corpus's own hidden `.sources/` folder, so the tree costs about 2 MB.
+  `scripts/gen-media-corpus.sh -s SEED -n SCALE OUT` builds one by hand. The case is not
+  `#[ignore]`d: it runs in the tier's full run, and so in every required `server-e2e` CI job,
+  which it lengthens by about eight minutes, because a case run only by name is one nothing runs.
 
 **The source media is never written (FR-202).** The library is a `FixtureLibrary`
 (`beam-test-support/src/e2e/library.rs`): every directory, file and link in it is recorded as the

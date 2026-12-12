@@ -229,8 +229,12 @@ carries `O_NONBLOCK`, so a FIFO swapped in opens at once and is refused as not a
 instead of blocking the scan),
 and at most 1 MiB of it is read; bytes that are not UTF-8 are refused rather than guessed at; a
 document type declaration is refused before parsing, so no entity is ever expanded (the billion
-laughs); and the XML parser (`roxmltree`, which resolves no external resources) is capped at
-10 000 nodes. A rejected NFO is logged and ignored: the file is classified by its path. Subtitle
+laughs); an NFO whose XML holds more than 10 000 `=` -- every attribute has one -- is refused
+before parsing, because the parser checks an element's attributes for duplicates pair by pair and
+one element of tens of thousands took seconds (`MAX_NFO_ATTRIBUTES`); and the XML parser
+(`roxmltree`, which resolves no external resources) is capped at 10 000 nodes. `roxmltree` is
+required at 0.21.2 or later: 0.21.1 parsed nested elements by recursion, so about a thousand levels
+of nesting, well within the node cap, overflowed the scanner's stack. A rejected NFO is logged and ignored: the file is classified by its path. Subtitle
 files are only stat-ed and their names read; their contents are never opened by the indexer.
 The rules for symbolic links -- which reads and stats must resolve beneath the root with no link
 followed, and what a path that meets one becomes -- are FR-212's (issue #238); what follows is how
