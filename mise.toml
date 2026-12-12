@@ -3407,7 +3407,9 @@ depends = ["android:sdk"]
 # Needs a booted device or emulator that adb is authorised on, so like
 # `android:avd` it is a manual tier outside `ci`. A headless emulator has to run
 # a `google_apis` image: a Play Store image's adbd ignores the host key the
-# emulator hands it and waits for a confirmation nobody can click. It uninstalls any `dev.beam.android` already on
+# emulator hands it and waits for a confirmation nobody can click (#546). On a
+# Linux host without a usable GPU, `-no-window -gpu guest` is the mode that
+# stays up through an install. It uninstalls any `dev.beam.android` already on
 # the device: a release build signed by another key cannot be updated in place.
 # The debug build's `.debug` application id is untouched.
 tools = { "github:google/bundletool" = "1.18.3" }
