@@ -79,7 +79,7 @@ spec:
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - ports:
-        - port: 80
+        - port: 8080
           protocol: TCP
       {{- with $policy.ingress.from }}
       from:

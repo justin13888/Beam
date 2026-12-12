@@ -163,10 +163,11 @@ documents every value, and `values.schema.json` rejects unknown ones.
 | `PodDisruptionBudget` | Optional (`podDisruptionBudget.enabled`): `maxUnavailable: 0` for the server, so a node drain waits for you to move or stop it; a pod that is not Ready never blocks one. |
 | `NetworkPolicy` | Optional (`networkPolicy.enabled`): the server takes its API port in and sends only DNS, PostgreSQL and HTTPS (the OIDC issuer and metadata providers) plus `networkPolicy.egress.extra`; the migration Job sends DNS and PostgreSQL only; the web client sends nothing. Needs a CNI that enforces NetworkPolicy. |
 
-With the defaults, the server and migration pods meet the **restricted** Pod Security Standard. A
-library mounted as an inline `nfs` source needs a namespace at `baseline`, and a `hostPath` library
-one at `privileged`; an NFS `PersistentVolume` with a claim keeps `restricted`. The optional web
-client runs as root to bind port 80 (#538). The modes are compared in
+With the defaults, the server, migration and web client pods meet the **restricted** Pod Security
+Standard. A library mounted as an inline `nfs` source needs a namespace at `baseline`, and a
+`hostPath` library one at `privileged`; an NFS `PersistentVolume` with a claim keeps `restricted`.
+The web client's pod needs a `beam-web` image built with #538 or later, which runs as uid 1000 on
+port 8080. The modes are compared in
 [ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md).
 
 **Database.** Postgres is external: set `database.url` or `database.existingSecret` (key

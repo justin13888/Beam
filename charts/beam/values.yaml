@@ -392,7 +392,9 @@ affinity: {}
 # The optional web client. The published beam-web image bakes its API origin
 # in at build time as http://localhost:8000, so it cannot serve a cluster:
 # enabling this requires an image built for your origin (see
-# docs/operations/deployment.md), hence no default repository or tag.
+# docs/operations/deployment.md), hence no default repository or tag. The pod
+# runs the image as uid 1000 on container port 8080, which an image built from
+# a beam-web/Containerfile older than #538 (root, port 80) does not serve.
 web:
   enabled: false
   image:
