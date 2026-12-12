@@ -7,6 +7,18 @@ plugins {
     id("beam.android.nativecore")
     alias(libs.plugins.kotlin.serialization)
     id("beam.android.pitest")
+    alias(libs.plugins.play.publisher)
+}
+
+// Gradle Play Publisher, for `android:publish:internal` alone. It reads the
+// service account's JSON key from ANDROID_PUBLISHER_CREDENTIALS, which only the
+// release workflow sets, and uploads the bundle `android:release` already
+// built and signed -- the one attached to the GitHub Release -- rather than
+// building a second. Play reads the R8 mapping and the native symbols from that
+// bundle's metadata, so nothing else is uploaded.
+play {
+    track.set("internal")
+    defaultToAppBundles.set(true)
 }
 
 android {
