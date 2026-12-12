@@ -22,16 +22,24 @@ use crate::common::{Admin, raw_get, workspace_root};
 /// The corpus every run scans.
 const SEED: u32 = 523;
 
-// The bounds below are about twice what a run measured on a loaded 16-core
-// host, in the debug build the tier runs: a first scan of 430 s, a rescan of
-// 5 s, resident memory 73 MiB before the first scan and 118 MiB at its peak,
-// and 17 MiB higher after the rescan than before it. The memory bounds are
-// looser than twice, for the allocator's slack, but far below what a scan
-// that held its files' work in memory would need.
+// The bounds below start from runs on a loaded host, in the debug build the
+// tier runs: a first scan of 430 s, a rescan of 4-5 s, resident memory
+// 73 MiB before the first scan and 111-118 MiB at its peak, and 12-17 MiB
+// higher after the rescan than before it. The memory bounds are looser than
+// twice, for the allocator's slack, but far below what a scan that held its
+// files' work in memory would need.
+//
+// The first scan does not scale with cores: pinned to 2, 4 and 16 of them
+// it took 390, under 394 and 399-430 s, so the four-vCPU runner the required
+// `server-e2e` CI job uses loses nothing to its core count. What it may lose
+// is per-core speed and disk latency, neither measured there, so its bound is
+// nearly three times the slowest run rather than twice: still far below what a
+// scan that grew quadratically with the corpus would take, and leaving the
+// rest of the tier inside the job's 60-minute timeout.
 
 /// How long the first scan of the corpus may take, from the library's
 /// creation to the job's end.
-const FIRST_SCAN_BOUND: Duration = Duration::from_secs(900);
+const FIRST_SCAN_BOUND: Duration = Duration::from_secs(1200);
 
 /// How long a rescan of the unchanged corpus may take: every file is stat'ed
 /// and found as it was, and none is read.
