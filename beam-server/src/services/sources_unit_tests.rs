@@ -41,7 +41,7 @@ fn video(frame_rate: Option<f64>, bit_rate: Option<u64>) -> MediaStream {
     )
 }
 
-fn audio(sample_rate: u32) -> MediaStream {
+fn audio(sample_rate: u32, bit_rate: Option<u64>) -> MediaStream {
     stream(
         1,
         StreamType::Audio,
@@ -51,7 +51,7 @@ fn audio(sample_rate: u32) -> MediaStream {
             channels: 2,
             sample_rate,
             channel_layout: None,
-            bit_rate: None,
+            bit_rate,
             is_default: true,
             is_forced: false,
         }),
@@ -83,8 +83,12 @@ fn a_zero_bit_rate_or_sample_rate_is_unknown_and_any_other_is_reported() {
         assert_eq!(tracks.video[0].bit_rate, reported, "probed {probed:?}");
     }
     for (probed, reported) in [(48_000, Some(48_000)), (0, None)] {
-        let tracks = tracks(Uuid::nil(), vec![audio(probed)], Vec::new());
+        let tracks = tracks(Uuid::nil(), vec![audio(probed, None)], Vec::new());
         assert_eq!(tracks.audio[0].sample_rate, reported, "probed {probed}");
+    }
+    for (probed, reported) in [(Some(640_000), Some(640_000)), (Some(0), None)] {
+        let tracks = tracks(Uuid::nil(), vec![audio(48_000, probed)], Vec::new());
+        assert_eq!(tracks.audio[0].bit_rate, reported, "probed {probed:?}");
     }
 }
 
