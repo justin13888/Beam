@@ -6,7 +6,7 @@ use beam_domain::models::access::AccessPolicy;
 use uuid::Uuid;
 
 use crate::routes::api_error::{InternalError, ServerFault};
-use crate::routes::session_auth::SessionAuth;
+use crate::routes::session_auth::{SessionAuth, SessionCaller};
 use crate::state::AppState;
 
 /// The session's user id and their access policy (issue #263): what every
@@ -15,7 +15,7 @@ pub(crate) async fn caller_access(
     state: &AppState,
     auth: &SessionAuth,
 ) -> Result<(Uuid, AccessPolicy), InternalError> {
-    let user_id = auth.0.user_id;
+    let user_id = auth.user_id();
     let policy = state
         .services
         .access

@@ -156,7 +156,7 @@ async fn a_restored_session_is_usable_without_a_request() {
             .headers
             .get("Cookie")
             .map(String::as_str),
-        Some("beam_session=opaque")
+        Some("__Host-beam_session=opaque")
     );
 }
 
@@ -761,10 +761,13 @@ async fn a_signed_in_call_carries_the_session_cookie_exactly_once() {
     let sources = &recorded[1];
     assert_eq!(sources.method, reqwest::Method::GET);
     assert_eq!(sources.url.path(), format!("/v1/media/{MEDIA_ID}/sources"));
-    assert_eq!(cookies_of(sources), vec!["beam_session=opaque-value"]);
+    assert_eq!(
+        cookies_of(sources),
+        vec!["__Host-beam_session=opaque-value"]
+    );
     assert_eq!(
         cookies_of(&recorded[0]),
-        vec!["beam_session=opaque-value"],
+        vec!["__Host-beam_session=opaque-value"],
         "the sign-in's own /v1/me is a secured call too"
     );
 }
@@ -785,7 +788,7 @@ async fn logout_sends_the_session_it_is_ending() {
     let revoke = recorded.last().expect("the revoke was sent");
     assert_eq!(revoke.method, reqwest::Method::POST);
     assert_eq!(revoke.url.path(), "/v1/logout");
-    assert_eq!(cookies_of(revoke), vec!["beam_session=opaque-value"]);
+    assert_eq!(cookies_of(revoke), vec!["__Host-beam_session=opaque-value"]);
     assert_eq!(
         client.session_state(id).expect("registered"),
         SessionState::LoggedOut,
@@ -878,7 +881,7 @@ async fn a_restored_cookie_is_sent_with_the_first_secured_call() {
     assert_eq!(recorded.len(), 1);
     assert_eq!(
         cookies_of(&recorded[0]),
-        vec!["beam_session=restored-value"]
+        vec!["__Host-beam_session=restored-value"]
     );
 }
 
@@ -1119,7 +1122,10 @@ async fn an_approved_device_login_installs_and_persists_the_issued_credential() 
         "the poll itself carries no session"
     );
     assert_eq!(recorded[1].url.path(), "/v1/me");
-    assert_eq!(cookies_of(&recorded[1]), vec!["beam_session=issued-value"]);
+    assert_eq!(
+        cookies_of(&recorded[1]),
+        vec!["__Host-beam_session=issued-value"]
+    );
 }
 
 #[tokio::test]
@@ -1274,7 +1280,10 @@ async fn forgetting_certificates_keeps_the_session_on_the_rebuilt_client() {
 
     let recorded = backend.recorded();
     assert_eq!(recorded.len(), 1);
-    assert_eq!(cookies_of(&recorded[0]), vec!["beam_session=opaque-value"]);
+    assert_eq!(
+        cookies_of(&recorded[0]),
+        vec!["__Host-beam_session=opaque-value"]
+    );
     assert!(client.trusted_certificates(id).expect("known").is_empty());
 }
 
@@ -1835,15 +1844,21 @@ async fn switching_servers_routes_calls_and_cookies_to_the_selected_one() {
     let to_cabin = cabin_backend.recorded();
     assert_eq!((to_home.len(), to_cabin.len()), (1, 1));
     assert_eq!(to_home[0].url.host_str(), Some("home.beam.test"));
-    assert_eq!(cookies_of(&to_home[0]), vec!["beam_session=home-cookie"]);
+    assert_eq!(
+        cookies_of(&to_home[0]),
+        vec!["__Host-beam_session=home-cookie"]
+    );
     assert_eq!(to_cabin[0].url.host_str(), Some("cabin.beam.test"));
-    assert_eq!(cookies_of(&to_cabin[0]), vec!["beam_session=cabin-cookie"]);
+    assert_eq!(
+        cookies_of(&to_cabin[0]),
+        vec!["__Host-beam_session=cabin-cookie"]
+    );
 
     let player = client.server_http_config().expect("signed in");
     assert_eq!(player.base_url, "https://home.beam.test");
     assert_eq!(
         player.headers.get("Cookie").map(String::as_str),
-        Some("beam_session=home-cookie"),
+        Some("__Host-beam_session=home-cookie"),
         "the player is handed the selected server's cookie"
     );
     let active: Vec<String> = client

@@ -1,6 +1,6 @@
 //! Signed, file-scoped media grants (ADR-0022).
 //!
-//! A grant lets a client that holds no `beam_session` cookie -- an AirPlay or
+//! A grant lets a client that holds no session cookie -- an AirPlay or
 //! Cast receiver, an external player such as VLC -- fetch one file's bytes for
 //! a bounded time. It is a capability, not a session: it names one file and
 //! one user, it expires, and it is accepted by the four delivery operations

@@ -35,7 +35,7 @@ use uuid::Uuid;
 use beam_index::library_file::{open_regular_file, relative_to};
 
 use crate::routes::api_error::{DeliveryError, ServerFault};
-use crate::routes::session_auth::{DeliveryAuth, DeliveryCaller, SessionAuth};
+use crate::routes::session_auth::{DeliveryAuth, DeliveryCaller, SessionAuth, SessionCaller};
 use crate::routes::tags::Playback;
 use crate::services::library::LocatedFile;
 use crate::services::media_grant::IssuedGrant;
@@ -222,7 +222,7 @@ pub type MediaDelivery = Delivery<SourceFileRanges>;
 /// Resolve `file_id` to the file's on-disk path, its library's root and its
 /// detected content type.
 ///
-/// The caller is signed in via the `beam_session` cookie (ADR-0003) -- a
+/// The caller is signed in via the session cookie (ADR-0003, ADR-0023) -- a
 /// `<video>` element sends that automatically -- or presents a media grant
 /// for this file (ADR-0022). Authentication itself is `DeliveryAuth` in the
 /// handler signature; this only resolves the file.
@@ -288,7 +288,7 @@ pub(crate) async fn hides_file(
     auth: &SessionAuth,
     file_id: Uuid,
 ) -> Result<bool, ServerFault> {
-    hides_file_for(state, auth.0.user_id, file_id).await
+    hides_file_for(state, auth.user_id(), file_id).await
 }
 
 /// Whether `user_id`'s access policy hides the file `file_id`, whichever
@@ -481,7 +481,7 @@ pub async fn grant_file(
     Inject(state): Inject<AppState>,
 ) -> Result<Json<MediaGrantUrls>, DeliveryError> {
     let FilePath { file_id } = path;
-    let user_id = auth.0.user_id;
+    let user_id = auth.user_id();
     if hides_file_for(&state, user_id, file_id)
         .await
         .map_err(DeliveryError::Internal)?

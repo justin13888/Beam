@@ -127,7 +127,7 @@ impl AllowedOrigins {
 /// The CORS policy every `/v1` response passes through.
 ///
 /// Credentials are allowed, because the web client authenticates with the
-/// `beam_session` cookie, so the origins are an allow-list: only the ones
+/// session cookie, so the origins are an allow-list: only the ones
 /// `origins` names get `Access-Control-Allow-Origin` back, and a browser on
 /// any other origin cannot read the response. This used to mirror every
 /// origin on the grounds that `EnforceSameOrigin` rejects cross-origin

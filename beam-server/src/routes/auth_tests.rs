@@ -37,24 +37,30 @@ pub(crate) mod tests {
     use kynos::test::{TestClient, TestResponse};
     use serde_json::{Value, json};
 
+    pub(crate) use crate::routes::auth::STATE_COOKIE;
+    use crate::routes::auth::{PLAIN_HTTP_STATE_COOKIE, state_cookie_name};
     use crate::routes::auth::{
         oidc_callback, oidc_delete_session, oidc_list_sessions, oidc_login, oidc_logout,
         oidc_logout_all, oidc_me,
     };
-    use crate::routes::session_auth::SESSION_COOKIE;
+    use crate::routes::session_auth::{
+        PLAIN_HTTP_SESSION_COOKIE, SESSION_COOKIE, session_cookie_name,
+    };
     use crate::routes::test_support::make_app_state;
     use crate::services::health::InMemoryDependencyProbe;
     use crate::state::{AppServices, AppState};
     use beam_domain::repositories::AdminLogRepository;
 
-    pub(crate) const STATE_COOKIE: &str = "beam_oidc_state";
-
     /// Default runtime config for the harness: admin is bound to a `groups`
     /// claim containing `beam-admin`, mirroring a typical Dex/Keycloak setup.
+    ///
+    /// `Secure` cookies, as a deployment served over HTTPS has, so the
+    /// cookies are the `__Host-` ones a production browser holds; the
+    /// plain-HTTP names are exercised where a test turns it off.
     pub(crate) fn test_config() -> OidcRuntimeConfig {
         OidcRuntimeConfig {
             web_url: "http://localhost:5173".to_string(),
-            cookie_secure: false,
+            cookie_secure: true,
             admin_claim: Some("groups".to_string()),
             admin_value: Some("beam-admin".to_string()),
             session_idle_days: 14,
@@ -404,24 +410,143 @@ pub(crate) mod tests {
                 attributes
             };
 
+            // `Secure` cookies carry the `__Host-` prefix, which a browser
+            // accepts only with `Secure`, `Path=/` and no `Domain`; without
+            // `Secure` the prefix would make the browser drop the cookie, so
+            // the plain names are used (ADR-0023).
+            let (state_name, session_name) = if secure {
+                (STATE_COOKIE, SESSION_COOKIE)
+            } else {
+                (PLAIN_HTTP_STATE_COOKIE, PLAIN_HTTP_SESSION_COOKIE)
+            };
+
             let login = harness.client.get("/v1/auth/login").send().await;
             login.assert_status(StatusCode::FOUND);
+            let state_attributes = cookie_attributes(&login, state_name);
             assert_eq!(
-                cookie_attributes(&login, STATE_COOKIE),
-                expected("/v1/auth", super::super::STATE_TTL_SECS),
+                state_attributes,
+                expected("/", super::super::STATE_TTL_SECS),
                 "state cookie, cookie_secure={secure}"
             );
+            assert!(
+                !state_attributes.iter().any(|a| a.starts_with("domain=")),
+                "the state cookie is host-only"
+            );
+            let other_state_name = if secure {
+                PLAIN_HTTP_STATE_COOKIE
+            } else {
+                STATE_COOKIE
+            };
+            assert!(
+                live_cookie(&login, other_state_name).is_none(),
+                "only the configured state cookie is set, cookie_secure={secure}"
+            );
 
-            let state_cookie = live_cookie(&login, STATE_COOKIE).unwrap().to_owned();
+            let state_cookie = live_cookie(&login, state_name).unwrap().to_owned();
             let begin = harness.oidc_client.last_begin().unwrap();
-            let callback = do_callback(&harness, &state_cookie, &begin.state).await;
+            let callback = harness
+                .client
+                .get(&format!(
+                    "/v1/auth/callback?state={}&code=fake-code",
+                    begin.state
+                ))
+                .cookie(state_name, &state_cookie)
+                .send()
+                .await;
             callback.assert_status(StatusCode::FOUND);
             assert_eq!(
-                cookie_attributes(&callback, SESSION_COOKIE),
+                cookie_attributes(&callback, session_name),
                 expected("/", session_max_age),
                 "session cookie, cookie_secure={secure}"
             );
+            let other_session_name = if secure {
+                PLAIN_HTTP_SESSION_COOKIE
+            } else {
+                SESSION_COOKIE
+            };
+            assert!(
+                live_cookie(&callback, other_session_name).is_none(),
+                "only the configured session cookie is set, cookie_secure={secure}"
+            );
         }
+    }
+
+    /// A login CSRF by cookie tossing (issue #539): a sibling host plants an
+    /// unprefixed state cookie matching a login of its own and sends the
+    /// victim to the callback with its own `state` and `code`. Where cookies
+    /// are `Secure` only the `__Host-` state cookie counts, so the callback is
+    /// refused, mints nothing, and leaves the attacker's pending login unused.
+    #[tokio::test]
+    async fn a_callback_presenting_only_an_unprefixed_state_cookie_is_refused_where_cookies_are_secure()
+     {
+        let harness = make_harness(FakeOidcClient::with_identity(identity(
+            "attacker@example.com",
+            true,
+        )));
+        let (state_cookie, _) = do_login(&harness, None).await;
+        let begin = harness.oidc_client.last_begin().unwrap();
+
+        let tossed = harness
+            .client
+            .get(&format!(
+                "/v1/auth/callback?state={}&code=fake-code",
+                begin.state
+            ))
+            .cookie(PLAIN_HTTP_STATE_COOKIE, &state_cookie)
+            .send()
+            .await;
+
+        tossed.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(live_cookie(&tossed, SESSION_COOKIE), None);
+        assert_eq!(live_cookie(&tossed, PLAIN_HTTP_SESSION_COOKIE), None);
+        assert_eq!(
+            harness.user_repo.count().await.unwrap(),
+            0,
+            "no account is provisioned by the refused callback"
+        );
+
+        // The pending login was not consumed: the browser that started it,
+        // holding the real `__Host-` cookie, still completes it.
+        do_callback(&harness, &state_cookie, &begin.state)
+            .await
+            .assert_status(StatusCode::FOUND);
+    }
+
+    /// The other half of the same choice: a deployment serving plain HTTP
+    /// sets and reads the unprefixed state cookie, and ignores a `__Host-`
+    /// one it never sets.
+    #[tokio::test]
+    async fn a_plain_http_deployment_reads_only_the_unprefixed_state_cookie() {
+        let harness = make_harness_full(
+            FakeOidcClient::with_identity(identity("user@example.com", true)),
+            Arc::new(InMemoryUserRepository::default()),
+            OidcRuntimeConfig {
+                cookie_secure: false,
+                ..test_config()
+            },
+        );
+        let login = harness.client.get("/v1/auth/login").send().await;
+        let state_cookie = live_cookie(&login, state_cookie_name(false))
+            .expect("the plain-HTTP state cookie is set")
+            .to_owned();
+        let begin = harness.oidc_client.last_begin().unwrap();
+        let callback = |name: &'static str| {
+            harness
+                .client
+                .get(&format!(
+                    "/v1/auth/callback?state={}&code=fake-code",
+                    begin.state
+                ))
+                .cookie(name, &state_cookie)
+                .send()
+        };
+
+        callback(STATE_COOKIE)
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+        let signed_in = callback(PLAIN_HTTP_STATE_COOKIE).await;
+        signed_in.assert_status(StatusCode::FOUND);
+        assert!(live_cookie(&signed_in, session_cookie_name(false)).is_some());
     }
 
     /// The open-redirect guard end to end: a hostile `redirect` on login is

@@ -214,7 +214,7 @@ impl ServerContext {
     ///
     /// The spec declares the `BeamSession` scheme on every operation that
     /// needs a session, and the generated client attaches the credential
-    /// registered under that name as `Cookie: beam_session=<value>`. That
+    /// registered under that name as `Cookie: __Host-beam_session=<value>`. That
     /// credential is a [`crate::api::Credential::Provider`] reading this
     /// holder, registered once at install, so the cookie still has exactly one
     /// owner and changing it touches neither the client nor the transport.
@@ -588,7 +588,8 @@ impl BeamClient {
     ///
     /// The server cannot redirect to a custom scheme -- `sanitize_redirect_path`
     /// accepts only same-origin relative paths -- so the foreign side watches
-    /// for the `beam_session` cookie appearing instead of for a callback URL.
+    /// for a session cookie -- one of [`crate::transport::session_cookie_names`]
+    /// -- appearing instead of for a callback URL.
     ///
     /// # Errors
     ///
@@ -706,7 +707,7 @@ impl BeamClient {
         }
     }
 
-    /// Take a `beam_session` value the server issued, however it was
+    /// Take a session cookie value the server issued, however it was
     /// obtained, and make it this server's session: install it, confirm it
     /// against `/v1/me`, and persist it only once confirmed.
     ///
@@ -812,12 +813,15 @@ impl BeamClient {
             (context.client.clone(), context.cookie.get())
         })?;
         // `RevokeRemoteSession`. `POST /v1/logout` takes the session as an
-        // optional `beam_session` cookie *parameter* rather than through the
-        // `BeamSession` scheme, so the generated client attaches the
-        // registered credential only when it is passed here explicitly --
-        // without it the server answers 204 and revokes nothing.
+        // optional `__Host-beam_session` cookie *parameter* rather than
+        // through the `BeamSession` scheme, so the generated client attaches
+        // the registered credential only when it is passed here explicitly --
+        // without it the server answers 204 and revokes nothing. The
+        // prefixed name, which every deployment reads (ADR-0023).
         let params = crate::api::LogoutParams {
-            beam_session: session.map(|cookie| cookie.expose_secret().to_owned()),
+            host_beam_session: session.map(|cookie| cookie.expose_secret().to_owned()),
+            beam_session: None,
+            host_beam_oidc_state: None,
             beam_oidc_state: None,
         };
         let _ = client.logout(Some(params)).await;

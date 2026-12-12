@@ -594,14 +594,16 @@ pub(crate) async fn signed_in(state: &AppState) -> String {
 /// is part of the wire contract, and a test that followed the constant would
 /// not notice it change.
 pub(crate) trait WithSession: Sized {
-    /// This client, presenting `token` as the `beam_session` cookie.
+    /// This client, presenting `token` as the `__Host-beam_session` cookie:
+    /// the name every deployment accepts, whatever `BEAM_COOKIE_SECURE` says
+    /// (ADR-0023).
     #[must_use]
     fn with_session(self, token: &str) -> Self;
 }
 
 impl<C> WithSession for kynos::test::TestClient<C> {
     fn with_session(self, token: &str) -> Self {
-        self.with_default_header("cookie", &format!("beam_session={token}"))
+        self.with_default_header("cookie", &format!("__Host-beam_session={token}"))
     }
 }
 

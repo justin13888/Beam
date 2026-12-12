@@ -4,7 +4,7 @@
 //! backend-for-frontend pattern ([ADR-0003]) and FR-107 is explicit that a
 //! client must not invoke an OIDC library of its own, so the whole exchange
 //! happens server-side and the client's only credential is the opaque
-//! `beam_session` cookie.
+//! session cookie, presented as `__Host-beam_session` (ADR-0023).
 //!
 //! There are two ways to obtain that value. The **device authorization
 //! grant** ([ADR-0017]) needs no browser: the server starts it, the user
@@ -104,7 +104,7 @@ pub enum SessionState {
 pub enum SessionEvent {
     /// The user began signing in.
     LoginStarted,
-    /// A `beam_session` credential was obtained: lifted from the in-app
+    /// A session credential was obtained: lifted from the in-app
     /// browser, or issued by a device login.
     CookieCaptured,
     /// `GET /v1/me` confirmed the cookie.

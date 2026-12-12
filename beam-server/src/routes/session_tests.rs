@@ -21,18 +21,18 @@ use super::auth_tests::tests::{
     login_and_get_session_cookie, make_harness, make_harness_behind, make_harness_sharing_store,
     test_config,
 };
-use crate::routes::session_auth::SESSION_COOKIE;
+use crate::routes::session_auth::{PLAIN_HTTP_SESSION_COOKIE, SESSION_COOKIE, session_cookie_name};
 
 /// Whether the response tells the browser to drop the session cookie.
 ///
-/// A clearing cookie is emitted as `beam_session=; ...; Max-Age=0` rather
+/// A clearing cookie is emitted as `__Host-beam_session=; ...; Max-Age=0` rather
 /// than a live one, so this reads the raw field -- which is what a browser
 /// acts on and therefore what this asserts.
 fn clears_session_cookie(response: &TestResponse) -> bool {
     response
         .headers("set-cookie")
         .iter()
-        .any(|c| c.starts_with("beam_session=;"))
+        .any(|c| c.starts_with(&format!("{SESSION_COOKIE}=;")))
 }
 
 #[tokio::test]
@@ -762,4 +762,130 @@ async fn a_failed_reread_after_revoking_a_session_is_counted() {
         Recorded::of(&snapshotter).counter("beam_session_store_errors_total", &[]),
         Some(1)
     );
+}
+
+/// Session tossing (issue #539): a sibling host can plant an unprefixed
+/// `beam_session` cookie -- its own session -- in a victim's browser, but not
+/// a `__Host-` one. So a deployment whose cookies are `Secure` reads the
+/// session only from `__Host-beam_session`, and refuses the plain name
+/// outright; a plain-HTTP deployment, which can set only the plain name,
+/// reads both. One session store under both, so the same session is
+/// presented to each.
+#[tokio::test]
+async fn only_a_plain_http_deployment_accepts_the_unprefixed_session_cookie() {
+    let store: Arc<dyn SessionStore> = Arc::new(InMemorySessionStore::default());
+    let users = Arc::new(InMemoryUserRepository::default());
+    let deployment = |cookie_secure: bool| {
+        make_harness_sharing_store(
+            FakeOidcClient::with_identity(identity("toss@example.com", true)),
+            users.clone(),
+            store.clone(),
+            beam_auth::utils::oidc_config::OidcRuntimeConfig {
+                cookie_secure,
+                ..test_config()
+            },
+        )
+    };
+    let https = deployment(true);
+    let plain_http = deployment(false);
+    let session = login_and_get_session_cookie(&https, "toss@example.com").await;
+
+    async fn me(harness: &Harness, cookies: &[(&str, &str)]) -> TestResponse {
+        let mut request = harness.client.get("/v1/me");
+        for (name, value) in cookies {
+            request = request.cookie(name, value);
+        }
+        request.send().await
+    }
+
+    me(&https, &[(SESSION_COOKIE, &session)])
+        .await
+        .assert_status(StatusCode::OK);
+    me(&https, &[(PLAIN_HTTP_SESSION_COOKIE, &session)])
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    // A tossed cookie beside the browser's own does not displace it.
+    me(
+        &https,
+        &[
+            (PLAIN_HTTP_SESSION_COOKIE, "tossed"),
+            (SESSION_COOKIE, &session),
+        ],
+    )
+    .await
+    .assert_status(StatusCode::OK);
+
+    me(&plain_http, &[(PLAIN_HTTP_SESSION_COOKIE, &session)])
+        .await
+        .assert_status(StatusCode::OK);
+    // The prefixed name is the one a native client presents, to either.
+    me(&plain_http, &[(SESSION_COOKIE, &session)])
+        .await
+        .assert_status(StatusCode::OK);
+
+    // Signing out reads the session the way authentication does: the plain
+    // name on an HTTPS deployment revokes nothing.
+    https
+        .client
+        .post("/v1/logout")
+        .cookie(PLAIN_HTTP_SESSION_COOKIE, &session)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    me(&https, &[(SESSION_COOKIE, &session)])
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+/// Clearing a `__Host-` cookie takes a removal the browser will accept for
+/// that name -- `Secure` and `Path=/` -- or the cookie outlives the sign-out.
+/// A plain-HTTP deployment clears the plain name it set.
+#[tokio::test]
+async fn signing_out_clears_the_session_cookie_under_the_name_the_deployment_set() {
+    for cookie_secure in [true, false] {
+        // One store under both, so a session signed in over HTTPS can be
+        // signed out of either deployment.
+        let store: Arc<dyn SessionStore> = Arc::new(InMemorySessionStore::default());
+        let users = Arc::new(InMemoryUserRepository::default());
+        let deployment = |cookie_secure: bool| {
+            make_harness_sharing_store(
+                FakeOidcClient::with_identity(identity("out@example.com", true)),
+                users.clone(),
+                store.clone(),
+                beam_auth::utils::oidc_config::OidcRuntimeConfig {
+                    cookie_secure,
+                    ..test_config()
+                },
+            )
+        };
+        let session = login_and_get_session_cookie(&deployment(true), "out@example.com").await;
+        let harness = deployment(cookie_secure);
+        let name = session_cookie_name(cookie_secure);
+
+        let response = harness
+            .client
+            .post("/v1/logout")
+            .cookie(name, &session)
+            .send()
+            .await;
+
+        response.assert_status(StatusCode::NO_CONTENT);
+        let cleared = response.headers("set-cookie");
+        assert_eq!(cleared.len(), 1, "{cleared:?}");
+        let attributes: Vec<String> = cleared[0]
+            .split(';')
+            .map(|part| part.trim().to_ascii_lowercase())
+            .collect();
+        assert!(cleared[0].starts_with(&format!("{name}=;")), "{cleared:?}");
+        assert!(attributes.contains(&"path=/".to_owned()), "{cleared:?}");
+        assert_eq!(
+            attributes.contains(&"secure".to_owned()),
+            cookie_secure,
+            "{cleared:?}"
+        );
+        assert!(
+            harness.session_store.get(&session).await.unwrap().is_none(),
+            "the session is revoked, cookie_secure={cookie_secure}"
+        );
+    }
 }

@@ -1,6 +1,6 @@
 //! CSRF defense-in-depth for cookie-authenticated requests (see ADR-0003).
 //!
-//! `SameSite=Lax` on `beam_session` is the primary defense: it already
+//! `SameSite=Lax` on the session cookie is the primary defense: it already
 //! blocks the browser from attaching the cookie to a cross-site POST/PUT/
 //! DELETE at all. This interceptor is a second layer for the cases that aren't
 //! airtight (older browsers, a misconfigured intermediary) -- state-changing

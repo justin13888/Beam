@@ -247,7 +247,7 @@ pub struct AppServices {
     /// the network and the database -- already have seams, and the repository
     /// tests filesystem code against a real `TempDir` rather than a fake.
     pub artwork: Arc<ArtworkCache>,
-    /// Backs the `beam_session` cookie -- the only credential the server
+    /// Backs the session cookie -- the only credential the server
     /// issues (see ADR-0003/ADR-0005).
     pub session_store: Arc<dyn SessionStore>,
     pub oidc_client: Arc<dyn OidcClient>,

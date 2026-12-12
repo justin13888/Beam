@@ -10,7 +10,7 @@
 //! keyed by `(user, file)`.
 //!
 //! What it does not hold is the session. Every request still resolves its
-//! `beam_session` cookie against the store and slides its idle expiry, so a
+//! session cookie against the store and slides its idle expiry, so a
 //! revoked session is refused on its next request whatever is cached here,
 //! and sign-out needs nothing from this cache. What can go stale is the
 //! decision itself, and only for as long as [`STREAM_GRANT_TTL`]: a policy

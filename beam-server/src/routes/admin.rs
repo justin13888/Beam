@@ -34,7 +34,7 @@ use crate::routes::api_error::{
     LibraryRefError, LibraryScanError, LibraryScanReadError, MediaRefreshError,
     PlaybackTelemetryReportError, ServerFault, UserAccessReadError, UserAccessUpdateError,
 };
-use crate::routes::session_auth::{AdminAuth, SessionAuth};
+use crate::routes::session_auth::{AdminAuth, SessionAuth, SessionCaller};
 use crate::routes::tags::Admin;
 use crate::services::admin_users::AdminUsersError;
 use crate::services::cursor;
@@ -215,7 +215,7 @@ pub(crate) async fn record_change(
         state.services.admin_log.as_ref(),
         AdminLogCategory::System,
         message,
-        &auth.0.user_id.to_string(),
+        &auth.user_id().to_string(),
         details,
     )
     .await;
@@ -535,7 +535,7 @@ pub async fn refresh_media_metadata(
         .refresh(
             RefreshScope::Title(path.id),
             rematch.unwrap_or(false),
-            &auth.0.user_id.to_string(),
+            &auth.user_id().to_string(),
         )
         .await?;
     Ok(NoContent)
@@ -771,7 +771,7 @@ pub async fn update_admin_user(
     let revoked_sessions = state
         .services
         .admin_users()
-        .set_disabled(auth.0.user_id, path.id, disabled)
+        .set_disabled(auth.user_id(), path.id, disabled)
         .await?;
 
     record_change(

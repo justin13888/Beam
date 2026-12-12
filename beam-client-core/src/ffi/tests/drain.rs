@@ -100,7 +100,10 @@ async fn a_drain_sends_each_servers_queue_to_that_server_whichever_is_active() {
         to_home[0].url.path(),
         format!("/v1/files/{FILE_A}/progress")
     );
-    assert_eq!(cookies_of(&to_home[0]), vec!["beam_session=home-cookie"]);
+    assert_eq!(
+        cookies_of(&to_home[0]),
+        vec!["__Host-beam_session=home-cookie"]
+    );
     assert_eq!(json_body(&to_home[0])["position_secs"], 30.0);
     let to_cabin = cabin_backend.recorded();
     assert_eq!(to_cabin.len(), 1);
@@ -108,7 +111,10 @@ async fn a_drain_sends_each_servers_queue_to_that_server_whichever_is_active() {
         to_cabin[0].url.path(),
         format!("/v1/files/{FILE_B}/progress")
     );
-    assert_eq!(cookies_of(&to_cabin[0]), vec!["beam_session=cabin-cookie"]);
+    assert_eq!(
+        cookies_of(&to_cabin[0]),
+        vec!["__Host-beam_session=cabin-cookie"]
+    );
     assert!(queued(&storage, &home).await.is_empty());
     assert!(queued(&storage, &cabin).await.is_empty());
 }
