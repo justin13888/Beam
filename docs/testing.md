@@ -406,7 +406,9 @@ What it covers, file by file under `beam-server/tests/e2e_server/`:
   file for file and title for title, that both scans finish within a bound, that resident memory
   (`process_resident_memory_bytes` from `/metrics`) stays within a bound of where it started and
   flat across the rescan, that no request is answered with a `5xx`, and that the server's log
-  holds no panic. The corpus covers movies in nine containers and two codec families with
+  holds no panic. A file whose probe fails belongs to no title, so the broken files count as
+  neither movie nor episode. The rescan expects the invalid-UTF-8 files relinked rather than
+  unchanged until #541 is fixed. The corpus covers movies in nine containers and two codec families with
   sidecars and extras, multi-part movies, season- and absolutely-numbered series, files in a
   season folder that name no episode, DVD and Blu-ray structures, empty, truncated, corrupted,
   garbage and sparse files, Unicode and invalid-UTF-8 names, deep trees, NAS housekeeping folders,
