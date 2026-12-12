@@ -8,6 +8,7 @@ pub mod media_path;
 pub mod next_up;
 pub mod nfo;
 pub mod path_policy;
+pub mod path_text;
 pub mod playback_classes;
 pub mod progress_validation;
 pub mod sidecar;
