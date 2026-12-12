@@ -18,8 +18,19 @@ issue [#190](https://github.com/justin13888/beam/issues/190)). Every rule below 
 
 The contract is everything under `/v1`, as the OpenAPI document at `/api-doc/openapi.json`
 describes it: each operation's path, method, parameters, request and response bodies, status codes,
-and the problem `type` of each error. The `beam_session` cookie and the session-cookie
-authentication model are part of it too.
+and the problem `type` of each error. The session cookie and the session-cookie authentication
+model are part of it too: the `BeamSession` scheme, `__Host-beam_session`, which every server
+accepts and a client presenting a session itself should send; and `BeamSessionPlainHttp`,
+`beam_session`, which only a server serving plain HTTP (`BEAM_COOKIE_SECURE=false`) sets or
+accepts, because a `__Host-` cookie requires `Secure`.
+
+<Aside type="caution" title="Changed in place: the cookie names">
+Before [ADR-0023](https://github.com/justin13888/beam/blob/master/docs/architecture/decisions/ADR-0023-host-prefixed-cookies.md)
+(issue [#539](https://github.com/justin13888/beam/issues/539)) the session cookie was always
+`beam_session`. A server served over HTTPS now refuses that name, because a sibling subdomain can
+plant a cookie without the `__Host-` prefix in a visitor's browser. This was changed within `/v1`
+under the security-fix exception below, with no deprecation window: present `__Host-beam_session`.
+</Aside>
 
 Three things are **not** covered, and may change in any release:
 

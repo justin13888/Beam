@@ -45,15 +45,16 @@ See [ADR-0003](../docs/architecture/decisions/ADR-0003-oidc-bff-auth.md) for the
 
 ### Session strategy
 
-- **Session cookie**: a random, opaque, URL-safe token (`beam_session`), set `HttpOnly`,
-  `SameSite=Lax`, and `Secure` when the deployment is HTTPS. Only its SHA-256 hash is stored in
+- **Session cookie**: a random, opaque, URL-safe token (`__Host-beam_session` when the deployment
+  is HTTPS, `beam_session` over plain HTTP; ADR-0023), set `HttpOnly`, `SameSite=Lax`, and
+  `Secure` when the deployment is HTTPS. Only its SHA-256 hash is stored in
   Postgres -- the raw token can't be recovered from a database read.
   See [ADR-0005](../docs/architecture/decisions/ADR-0005-sessions-in-postgres.md).
 - **Expiry**: a sliding idle timeout (`BEAM_SESSION_IDLE_DAYS`, default 14) that resets on
   activity, capped by an absolute lifetime (`BEAM_SESSION_MAX_DAYS`, default 60) regardless of
   activity.
 - **Pending-auth state**: the in-flight state/nonce/PKCE verifier for a login attempt is stored
-  server-side (`PendingAuthStore`, single-use, short TTL) and bound to a `beam_oidc_state` cookie
+  server-side (`PendingAuthStore`, single-use, short TTL) and bound to a `__Host-beam_oidc_state` cookie (`beam_oidc_state` over plain HTTP)
   -- no secrets round-trip through the client beyond the opaque `state` value.
 - **Admin status**: derived solely from a configured ID-token claim (`BEAM_OIDC_ADMIN_CLAIM`,
   matched per `BEAM_OIDC_ADMIN_VALUE`), recomputed on every login — granting **and** revoking — not

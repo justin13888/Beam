@@ -3,7 +3,9 @@
 `beam-server` authenticates users via OIDC in the backend-for-frontend (BFF) pattern: the *server*
 holds the OIDC client credentials and performs the Authorization Code + PKCE exchange; the browser
 never sees an ID, access, or refresh token. The browser holds exactly one credential — the
-`beam_session` httpOnly, `SameSite=Lax` cookie — for everything, including video playback. A native
+session's httpOnly, `SameSite=Lax` cookie, `__Host-beam_session` where cookies are `Secure` and
+`beam_session` on a plain-HTTP deployment ([ADR-0023](decisions/ADR-0023-host-prefixed-cookies.md))
+— for everything, including video playback. A native
 client with no browser signs in by the device authorization grant, which the server also runs
 against the IdP itself, and holds the same opaque credential (see
 [below](#device-authorization-grant) and [ADR-0017](decisions/ADR-0017-device-authorization-grant.md)). See
@@ -13,8 +15,11 @@ against the IdP itself, and holds the same opaque credential (see
 ## OIDC / BFF flow
 
 1. **Login.** `GET /v1/auth/login` generates a PKCE verifier/challenge, `state`, and nonce, stores
-   them in the single-use `pending_auths` table (see `data-model.md`), and redirects the browser to
-   the configured issuer's authorization endpoint.
+   them in the single-use `pending_auths` table (see `data-model.md`), sets `state` as the
+   `__Host-beam_oidc_state` cookie (`beam_oidc_state` on a plain-HTTP deployment; `Path=/`), and
+   redirects the browser to the configured issuer's authorization endpoint. The callback reads the
+   state only under the name the deployment set, so a state planted by a sibling host under the
+   other name is not a login ([ADR-0023](decisions/ADR-0023-host-prefixed-cookies.md)).
 2. **IdP authentication.** The user authenticates at the IdP (dev: the opt-in Dex behind the
    `dev-idp` compose profile, started by `mise run dev:up`; prod: any OIDC-compliant IdP —
    Keycloak, Authentik, Authelia, a hosted provider). The IdP redirects back with an authorization
@@ -86,7 +91,8 @@ behalf:
    this grant), the flow row is deleted
    with `DELETE ... RETURNING` (so one approval mints one session), and steps 4–5 of the browser
    flow run unchanged through the shared `complete_login`. The session value is returned in the
-   body; the client presents it as the `beam_session` cookie.
+   body; the client presents it as the `__Host-beam_session` cookie, which every deployment
+   accepts.
 
 **Phishing (RFC 8628 section 5.4).** Whoever starts a flow receives the session its user code
 approves, so an attacker can start a flow and try to talk a victim into entering the code. Beam caps
@@ -185,7 +191,7 @@ so the decision those make -- this user may have this file, and it is at this pa
 bounded in-process cache keyed by `(user, file)` for five seconds after it is resolved
 (`beam-server/src/services/stream_cache.rs`). What that does and does not relax:
 
-- **The session is not cached.** Every request still resolves `beam_session` against the store and
+- **The session is not cached.** Every request still resolves the session cookie against the store and
   slides its idle expiry, so a signed-out or revoked session is refused on its very next request,
   and session-touch semantics are unchanged.
 - **A policy change is immediate.** Replacing a user's policy forgets their cached grants, and a
@@ -331,10 +337,13 @@ seven is filed rather than fixed here.
 
 Filed as follow-up:
 
-- [#539](https://github.com/justin13888/beam/issues/539): neither cookie name carries the
-  `__Host-` prefix, so a page on a sibling subdomain can toss a `beam_oidc_state` (login CSRF into
-  the attacker's account) or a `beam_session` into a victim's browser. Renaming them is a breaking
-  change to the device grant's clients.
+- [#539](https://github.com/justin13888/beam/issues/539), since fixed: neither cookie name carried
+  the `__Host-` prefix, so a page on a sibling subdomain could toss a `beam_oidc_state` (login CSRF
+  into the attacker's account) or a `beam_session` into a victim's browser. Where cookies are
+  `Secure` both are now `__Host-` cookies and the unprefixed names are refused
+  ([ADR-0023](decisions/ADR-0023-host-prefixed-cookies.md)); `auth_tests`:
+  `a_callback_presenting_only_an_unprefixed_state_cookie_is_refused_where_cookies_are_secure`,
+  `session_tests`: `only_a_plain_http_deployment_accepts_the_unprefixed_session_cookie`.
 
 ## Threat model notes
 
