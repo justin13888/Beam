@@ -380,6 +380,10 @@ pub struct ServerConfig {
         default = []
     )]
     pub libraries: Vec<crate::bootstrap::LibraryDeclaration>,
+
+    /// HSTS and CSP, each off unless set (issue #526).
+    #[config(nested)]
+    pub response_headers: crate::bootstrap::ResponseHeaderConfig,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -440,6 +444,7 @@ impl fmt::Debug for ServerConfig {
             playback_telemetry_enabled,
             playback_telemetry_retention_days,
             libraries,
+            response_headers,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -509,6 +514,7 @@ impl fmt::Debug for ServerConfig {
                 playback_telemetry_retention_days,
             )
             .field("libraries", libraries)
+            .field("response_headers", response_headers)
             .finish()
     }
 }
@@ -829,6 +835,7 @@ impl ServerConfig {
 
         self.scan_path_policy()?;
         self.trusted_proxy_policy()?;
+        self.response_headers.validate()?;
 
         // An expected admin-claim value is meaningless without the claim to
         // read it from -- reject the half-configured combination up front

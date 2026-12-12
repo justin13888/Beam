@@ -471,6 +471,68 @@ mod served_router {
     }
 }
 
+/// `BEAM_HSTS_*` and `BEAM_CONTENT_SECURITY_POLICY` (issue #526). What each
+/// sends is driven through the served router in `middleware_tests`; these are
+/// the values startup refuses.
+mod response_headers {
+    use super::*;
+
+    /// Blank is none, as for every other optional setting; a policy is sent
+    /// as written, without the whitespace around it.
+    #[test]
+    fn a_blank_policy_is_none_and_a_set_one_is_trimmed() {
+        for blank in ["", "   ", "\t"] {
+            assert_eq!(parse_content_security_policy(blank).unwrap().value(), None);
+        }
+        assert_eq!(
+            parse_content_security_policy("  default-src 'self'\t")
+                .unwrap()
+                .value(),
+            Some("default-src 'self'")
+        );
+    }
+
+    /// A policy no header can carry -- a line break would end the field and
+    /// start another -- stops the server rather than failing every response.
+    #[test]
+    fn a_policy_that_is_not_a_header_value_is_refused() {
+        for unsendable in [
+            "default-src 'self'\r\nSet-Cookie: beam_session=x",
+            "default-src 'self'\nx",
+            "default-src\0",
+            "default-src 'sélf'",
+        ] {
+            assert!(
+                parse_content_security_policy(unsendable).is_err(),
+                "{unsendable:?}"
+            );
+        }
+    }
+
+    /// `includeSubDomains` alone sends nothing, so asking for it without a
+    /// `max-age` is a mistake the operator hears about at startup.
+    #[test]
+    fn include_subdomains_needs_a_max_age() {
+        let mut config = ServerConfig::default();
+        config.response_headers.hsts_include_subdomains = true;
+        let error = config
+            .normalize_and_validate()
+            .expect_err("includeSubDomains without max-age is refused");
+        assert!(
+            error.to_string().contains("BEAM_HSTS_INCLUDE_SUBDOMAINS"),
+            "{error}"
+        );
+
+        let mut config = ServerConfig::default();
+        config.response_headers.hsts_include_subdomains = true;
+        config.response_headers.hsts_max_age_secs = Some(0);
+        config
+            .response_headers
+            .validate()
+            .expect("with a max-age it is a policy");
+    }
+}
+
 mod library_declarations {
     use super::*;
     use std::sync::Arc;

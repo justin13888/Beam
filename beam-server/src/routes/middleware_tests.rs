@@ -262,3 +262,135 @@ async fn a_write_with_a_form_or_text_body_is_refused_and_changes_nothing() {
         .json();
     assert_eq!(stored["audio_languages"], serde_json::json!([]), "{stored}");
 }
+
+// ── HSTS and CSP (issue #526) ────────────────────────────────────────────────
+
+const POLICY: &str = "default-src 'none'; frame-ancestors 'none'";
+
+/// The served router, as `main` builds it, over a configuration `adjust`
+/// writes: its trusted proxies included, since they decide what a forwarded
+/// scheme is worth.
+fn served_with(adjust: impl FnOnce(&mut crate::config::ServerConfig)) -> TestClient<AppState> {
+    let state = make_app_state_with(adjust);
+    let trusted = state
+        .config
+        .trusted_proxy_policy()
+        .expect("the test configuration names valid networks");
+    TestClient::new(
+        crate::routes::create_router(&crate::bootstrap::AllowedOrigins::from_config(
+            &state.config,
+        ))
+        .trusted_proxies(trusted)
+        .build(state)
+        .expect("the served router describes itself"),
+    )
+}
+
+/// The two headers each response the served router sends for `path`.
+async fn policy_headers(
+    client: &TestClient<AppState>,
+    path: &str,
+) -> (Option<String>, Option<String>) {
+    let response = client.get(path).send().await;
+    (
+        response
+            .header("strict-transport-security")
+            .map(str::to_owned),
+        response
+            .header("content-security-policy")
+            .map(str::to_owned),
+    )
+}
+
+/// Off by default: a deployment that configured neither gets neither, even
+/// over HTTPS.
+#[tokio::test]
+async fn neither_header_is_sent_unless_configured() {
+    let client = served_with(|config| config.server_url = "https://beam.example".to_owned());
+    assert_eq!(policy_headers(&client, "/v1/health").await, (None, None));
+}
+
+/// Configured, both go on every response the router sends: an operation's,
+/// a refusal's, the two outside `/v1`, and a path no operation answers.
+#[tokio::test]
+async fn configured_headers_go_on_every_response() {
+    let client = served_with(|config| {
+        config.server_url = "https://beam.example".to_owned();
+        config.response_headers.hsts_max_age_secs = Some(31_536_000);
+        config.response_headers.hsts_include_subdomains = true;
+        config.response_headers.content_security_policy =
+            crate::bootstrap::parse_content_security_policy(POLICY).unwrap();
+    });
+
+    for path in [
+        "/v1/health",
+        "/v1/me",
+        "/metrics",
+        "/openapi",
+        "/v1/no-such-operation",
+    ] {
+        assert_eq!(
+            policy_headers(&client, path).await,
+            (
+                Some("max-age=31536000; includeSubDomains".to_owned()),
+                Some(POLICY.to_owned())
+            ),
+            "{path}"
+        );
+    }
+}
+
+/// RFC 6797 section 7.2: no `Strict-Transport-Security` on a response the
+/// client got over plain HTTP. Beam never terminates TLS, so that is what a
+/// trusted proxy says the client used, and failing one, `BEAM_SERVER_URL`'s
+/// scheme. A proxy nobody trusts is not believed. The CSP is sent either way.
+#[tokio::test]
+async fn hsts_is_sent_only_over_https() {
+    let proxy: std::net::SocketAddr = "10.0.0.2:40000".parse().unwrap();
+    let configure = |server_url: &'static str| {
+        move |config: &mut crate::config::ServerConfig| {
+            config.server_url = server_url.to_owned();
+            config.trusted_proxies = vec!["10.0.0.0/8".to_owned()];
+            config.response_headers.hsts_max_age_secs = Some(600);
+            config.response_headers.content_security_policy =
+                crate::bootstrap::parse_content_security_policy(POLICY).unwrap();
+        }
+    };
+    let hsts = |response: &kynos::test::TestResponse| {
+        assert_eq!(response.header("content-security-policy"), Some(POLICY));
+        response
+            .header("strict-transport-security")
+            .map(str::to_owned)
+    };
+    let sent = Some("max-age=600".to_owned());
+
+    let plain = served_with(configure("http://beam.example"));
+    assert_eq!(hsts(&plain.get("/v1/health").send().await), None);
+    let forwarded_https = plain
+        .get("/v1/health")
+        .peer(proxy)
+        .header("X-Forwarded-For", "203.0.113.7")
+        .header("X-Forwarded-Proto", "https")
+        .send()
+        .await;
+    assert_eq!(hsts(&forwarded_https), sent, "a trusted proxy said https");
+    let untrusted = plain
+        .get("/v1/health")
+        .peer("192.0.2.9:40000".parse().unwrap())
+        .header("X-Forwarded-For", "203.0.113.7")
+        .header("X-Forwarded-Proto", "https")
+        .send()
+        .await;
+    assert_eq!(hsts(&untrusted), None, "an untrusted hop is not believed");
+
+    let public = served_with(configure("https://beam.example"));
+    assert_eq!(hsts(&public.get("/v1/health").send().await), sent);
+    let forwarded_http = public
+        .get("/v1/health")
+        .peer(proxy)
+        .header("X-Forwarded-For", "203.0.113.7")
+        .header("X-Forwarded-Proto", "http")
+        .send()
+        .await;
+    assert_eq!(hsts(&forwarded_http), None, "a trusted proxy said http");
+}

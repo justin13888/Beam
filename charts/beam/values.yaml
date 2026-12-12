@@ -62,6 +62,12 @@ server:
     supplementalGroups: []
   # Any other beam-server setting (docs/operations/configuration.md), as
   # NAME: "value". Names the chart manages itself are rejected by the schema.
+  # HSTS and a CSP are off unless set here, as the ingress usually sends them;
+  # for the server to send them itself:
+  #   BEAM_HSTS_MAX_AGE_SECS: "31536000"
+  #   BEAM_CONTENT_SECURITY_POLICY: "default-src 'none'; frame-ancestors 'none'"
+  # HSTS is sent only on a request the client made over HTTPS, which behind
+  # the ingress means BEAM_TRUSTED_PROXIES names it, or publicUrl is https.
   env: {}
 
 # Exactly one of `url` or `existingSecret` is required. The chart never runs a

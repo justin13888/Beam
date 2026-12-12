@@ -119,6 +119,57 @@ impl Interceptor<AppState> for EnforceSameOrigin {
     }
 }
 
+/// The two transport-policy headers [`ResponseHeaders`] may send.
+///
+/// Not described, for the reason CORS headers are not: whether either is sent
+/// is deployment configuration, and the document may not depend on that
+/// (ADR-0010). Both describe how a browser treats the origin, not anything an
+/// operation answers, and no client reads them.
+#[derive(Debug, HeaderParams)]
+#[header(described = false)]
+pub struct ResponseHeaderFields {
+    #[header(rename = "Strict-Transport-Security")]
+    pub strict_transport_security: Option<String>,
+    #[header(rename = "Content-Security-Policy")]
+    pub content_security_policy: Option<String>,
+}
+
+/// Sends the `Strict-Transport-Security` and `Content-Security-Policy` an
+/// operator configured (issue #526), on every response the router sends.
+///
+/// `Strict-Transport-Security` goes only on a response the client received
+/// over HTTPS, as RFC 6797 section 7.2 requires. Beam itself never terminates
+/// TLS, so that is what a trusted proxy's `X-Forwarded-Proto` says
+/// (`BEAM_TRUSTED_PROXIES`); where no trusted hop says, it is
+/// `BEAM_SERVER_URL`'s scheme, the operator's own statement of how clients
+/// reach the server -- the same rule the session cookie's `Secure` follows.
+pub struct ResponseHeaders;
+
+impl Interceptor<AppState> for ResponseHeaders {
+    type Reads = ();
+    type Adds = ResponseHeaderFields;
+    type Short = std::convert::Infallible;
+
+    async fn intercept(
+        &self,
+        request: Request,
+        _reads: (),
+        context: &AppState,
+        next: Next<'_, AppState>,
+    ) -> Result<Continued<ResponseHeaderFields>, std::convert::Infallible> {
+        let policy = &context.config.response_headers;
+        let secure = kynos::http::forwarded::Forwarded::of(&request)
+            .and_then(kynos::http::forwarded::Forwarded::client_is_secure)
+            .unwrap_or_else(|| context.config.server_url.starts_with("https://"));
+        let fields = ResponseHeaderFields {
+            strict_transport_security: policy.strict_transport_security().filter(|_| secure),
+            content_security_policy: policy.content_security_policy.value().map(str::to_owned),
+        };
+
+        Ok(next.run(request).await.with_headers(fields))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
