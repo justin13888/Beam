@@ -1,0 +1,18 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+# One replica, so the only budget that protects anything is maxUnavailable: 0:
+# a drain waits for an operator to move or stop the server. A pod that is not
+# Ready never blocks one. `check:chart-invariants` asserts both.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "beam.fullname" . }}
+  labels:
+    {{- include "beam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  maxUnavailable: 0
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "beam.selectorLabels" . | nindent 6 }}
+{{- end }}

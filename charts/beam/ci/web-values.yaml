@@ -1,5 +1,5 @@
-# The web client served from the same origin as the API, inline secrets, and
-# no persistence.
+# The web client served from the same origin as the API, inline secrets, no
+# persistence, and NetworkPolicies on their defaults.
 server:
   publicUrl: https://beam.example.test
 database:
@@ -23,6 +23,9 @@ ingress:
   host: beam.example.test
 rateLimit:
   trustForwardedFor: false
+# NetworkPolicies with every default, so the web client gets its own.
+networkPolicy:
+  enabled: true
 web:
   enabled: true
   image:

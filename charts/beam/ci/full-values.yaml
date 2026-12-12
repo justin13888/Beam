@@ -104,6 +104,34 @@ metrics:
     enabled: true
     annotations:
       grafana_folder: Beam
+# A drain waits for an operator, and the network narrowed to the ingress
+# controller, a CloudNativePG cluster and an in-cluster IdP.
+podDisruptionBudget:
+  enabled: true
+networkPolicy:
+  enabled: true
+  ingress:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: ingress-nginx
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+  egress:
+    database:
+      to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: beam-db
+    extra:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: keycloak
+        ports:
+          - port: 8443
+            protocol: TCP
 # Migrations as a hook Job instead of at server boot.
 migrations:
   job:

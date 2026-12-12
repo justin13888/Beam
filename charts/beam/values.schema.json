@@ -464,6 +464,53 @@
         }
       }
     },
+    "podDisruptionBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "array",
+              "items": { "type": "object" },
+              "description": "NetworkPolicyPeers allowed to reach the chart's ports; empty allows every source."
+            }
+          }
+        },
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dns": { "type": "boolean" },
+            "database": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "to": { "type": "array", "items": { "type": "object" } },
+                "port": { "$ref": "#/definitions/port" }
+              }
+            },
+            "httpsTo": { "type": "array", "items": { "type": "object" } },
+            "httpsPorts": { "type": "array", "items": { "$ref": "#/definitions/port" } },
+            "extra": {
+              "type": "array",
+              "items": { "type": "object" },
+              "description": "NetworkPolicyEgressRules appended verbatim."
+            }
+          }
+        }
+      }
+    },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,

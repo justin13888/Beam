@@ -124,6 +124,28 @@ capabilities:
   drop: ["ALL"]
 {{- end }}
 
+{{/*
+The NetworkPolicy egress rules every pod running the server image needs: DNS
+(unless networkPolicy.egress.dns is off) and PostgreSQL.
+*/}}
+{{- define "beam.databaseEgress" -}}
+{{- $egress := .Values.networkPolicy.egress }}
+{{- if $egress.dns }}
+- ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+{{- end }}
+- ports:
+    - port: {{ $egress.database.port | int }}
+      protocol: TCP
+  {{- with $egress.database.to }}
+  to:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+
 {{- define "beam.dataClaimName" -}}
 {{- default (printf "%s-data" (include "beam.fullname" .)) .Values.persistence.data.existingClaim }}
 {{- end }}

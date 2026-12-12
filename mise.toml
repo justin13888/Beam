@@ -2322,7 +2322,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard,a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, and an opt-in migration Job that shares the server's image, database Secret and security settings"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, and an opt-in migration Job that shares the server's image, database Secret and security settings"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2397,6 +2397,17 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      that lists one renders. The optional web pod may break runAsNonRoot and
 #      nothing else. The predicate is run first over fixed pods, one per rule
 #      it must refuse.
+#  17. A PodDisruptionBudget renders exactly when the scenario enables it:
+#      maxUnavailable 0 (with one replica, the only budget that protects
+#      anything), AlwaysAllow for a pod that is not Ready, selecting the
+#      server pod and nothing else.
+#  18. With networkPolicy.enabled, every pod the chart runs is governed by
+#      exactly one NetworkPolicy restricting both directions: ingress only
+#      on ports the pod serves and only from the peers the scenario lists;
+#      every egress rule the chart writes names its ports; the server and
+#      the migration Job may reach PostgreSQL at the listed peers; only the
+#      server carries egress.extra; the web client may reach nothing.
+#      Without it, none renders.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2880,6 +2891,95 @@ for (const scenario of scenarios.sort()) {
       `${tag} Job ${job.metadata.name} container securityContext equals the server container securityContext`,
     );
     check(jobPod.automountServiceAccountToken === false, `${tag} Job ${job.metadata.name} mounts no service-account token`);
+  }
+
+  // A label selector (matchLabels and In/NotIn/Exists expressions) against
+  // one set of labels, as the API server evaluates it.
+  const selects = (selector, labels) =>
+    selector !== undefined &&
+    Object.entries(selector.matchLabels ?? {}).every(([k, v]) => labels?.[k] === v) &&
+    (selector.matchExpressions ?? []).every((e) =>
+      e.operator === "In" ? e.values.includes(labels?.[e.key])
+        : e.operator === "NotIn" ? !e.values.includes(labels?.[e.key])
+        : e.operator === "Exists" ? labels?.[e.key] !== undefined
+        : labels?.[e.key] === undefined);
+  const podLabels = (d) => d.spec?.template?.metadata?.labels ?? {};
+  const workloads = rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job");
+
+  // 17.
+  const wantPdb = (values.podDisruptionBudget?.enabled ?? defaults.podDisruptionBudget?.enabled) === true;
+  const pdbs = rendered.filter((d) => d.kind === "PodDisruptionBudget");
+  check(pdbs.length === (wantPdb ? 1 : 0), `${tag} ${wantPdb ? "one" : "no"} PodDisruptionBudget renders (found ${pdbs.length})`);
+  for (const pdb of pdbs) {
+    check(
+      pdb.spec?.maxUnavailable === 0 && pdb.spec?.minAvailable === undefined,
+      `${tag} the PodDisruptionBudget is maxUnavailable 0 (got ${JSON.stringify(pdb.spec)})`,
+    );
+    check(
+      pdb.spec?.unhealthyPodEvictionPolicy === "AlwaysAllow",
+      `${tag} the PodDisruptionBudget lets a pod that is not Ready be evicted`,
+    );
+    const covered = workloads.filter((d) => selects(pdb.spec?.selector, podLabels(d)));
+    check(
+      covered.length === 1 && covered[0] === server,
+      `${tag} the PodDisruptionBudget selects the server pod and nothing else (selects ${JSON.stringify(covered.map((d) => d.metadata.name))})`,
+    );
+  }
+
+  // 18.
+  const wantPolicies = (values.networkPolicy?.enabled ?? defaults.networkPolicy?.enabled) === true;
+  const policies = rendered.filter((d) => d.kind === "NetworkPolicy");
+  check(wantPolicies || policies.length === 0, `${tag} no NetworkPolicy renders unless networkPolicy.enabled (found ${policies.length})`);
+  if (wantPolicies) {
+    const setting = (key) => values.networkPolicy?.[key] ?? defaults.networkPolicy?.[key] ?? {};
+    const wantFrom = setting("ingress").from ?? [];
+    const wantExtra = setting("egress").extra ?? [];
+    const dbPort = setting("egress").database?.port ?? defaults.networkPolicy?.egress?.database?.port;
+    for (const d of workloads) {
+      const governing = policies.filter((p) => selects(p.spec?.podSelector, podLabels(d)));
+      check(governing.length === 1, `${tag} exactly one NetworkPolicy governs ${d.metadata.name} (found ${governing.length})`);
+      const policy = governing[0];
+      if (!policy) continue;
+      const types = policy.spec?.policyTypes ?? [];
+      check(types.includes("Ingress") && types.includes("Egress"), `${tag} the policy for ${d.metadata.name} restricts ingress and egress`);
+      // Ingress: only the ports the pod serves on, from exactly the peers the
+      // scenario lists (any source when it lists none).
+      const served = new Set((d.spec?.template?.spec?.containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => p.containerPort)));
+      for (const rule of policy.spec?.ingress ?? []) {
+        const ports = rule.ports ?? [];
+        check(
+          ports.length > 0 && ports.every((p) => served.has(p.port)),
+          `${tag} ingress to ${d.metadata.name} is limited to ports it serves (${JSON.stringify(ports.map((p) => p.port))})`,
+        );
+        check(
+          Bun.deepEquals(rule.from ?? [], wantFrom),
+          `${tag} ingress to ${d.metadata.name} is from the peers networkPolicy.ingress.from lists (got ${JSON.stringify(rule.from ?? [])})`,
+        );
+      }
+      // Egress: no rule opens every port, except the verbatim extra rules.
+      const egress = policy.spec?.egress ?? [];
+      const own = egress.filter((r) => !wantExtra.some((x) => Bun.deepEquals(x, r)));
+      check(
+        own.every((r) => (r.ports ?? []).length > 0),
+        `${tag} every chart egress rule for ${d.metadata.name} names its ports`,
+      );
+      // egress.extra applies to the server alone: the Job and the web client
+      // reach nothing it adds.
+      const wantExtraHere = component(d) === "server" ? wantExtra.length : 0;
+      check(
+        egress.length - own.length === wantExtraHere,
+        `${tag} the policy for ${d.metadata.name} carries ${wantExtraHere} networkPolicy.egress.extra rules verbatim (found ${egress.length - own.length})`,
+      );
+      if (component(d) === "web") {
+        check(egress.length === 0, `${tag} the web client may reach nothing (egress ${JSON.stringify(egress)})`);
+      } else {
+        const wantDbTo = setting("egress").database?.to ?? [];
+        check(
+          own.some((r) => (r.ports ?? []).some((p) => p.port === dbPort) && Bun.deepEquals(r.to ?? [], wantDbTo)),
+          `${tag} ${d.metadata.name} may reach PostgreSQL on ${dbPort} at the peers networkPolicy.egress.database.to lists`,
+        );
+      }
+    }
   }
 }
 process.exit(status);
