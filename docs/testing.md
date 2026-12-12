@@ -279,6 +279,27 @@ schedule and on dispatch, `continue-on-error`. It does not run on pull requests,
 free equivalent of `cargo mutants --in-diff` and a PR run would mutate every module each time. The
 resolution order for a survivor is the same as for a Rust one.
 
+## Hostile-input parsers and fuzzing
+
+Every parser that reads bytes someone else controls -- NFO files, DVD IFOs and Blu-ray MPLS
+playlists, subtitle files and their names, which anyone who can write to a library root controls,
+and the client's `Range` field -- carries `proptest` invariants in the default `cargo test` run
+(#522): it never panics, what it returns is bounded by what it read, and its largest accepted
+input in its costliest shapes is read to an end. `Range` is parsed by Kynos, so its property drives
+the stream route itself (`beam-server/src/routes/stream_tests.rs`).
+
+The same entry points are `cargo-fuzz` targets under `fuzz/`, a workspace of its own because
+libFuzzer needs a nightly toolchain, so `cargo test --workspace` never builds it:
+
+```
+mise run rust:fuzz                     # every target, 10 minutes each
+mise run rust:fuzz nfo --seconds 60    # one target
+```
+
+Like mutation testing it is advisory and outside `mise run ci`. A crash or a hang (an input over
+10 seconds) leaves its input under `fuzz/artifacts/<target>/`; the fix lands with a regression test
+beside the parser, not in the fuzz crate.
+
 ## The `pg-integration` tier
 
 The hermetic suite covers "the business logic behaves correctly given any trait response". It cannot

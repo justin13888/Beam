@@ -121,7 +121,8 @@ rolling back to the previous image is safe after a failed upgrade. Only `up` is 
    - `HOST_DATA_DIR` (backing `BEAM_DATA_DIR`) → server-owned state worth backing up, not a
      disposable cache.
    - Postgres data lives in the `postgres` named volume; point it at dependable storage and back
-     it up (`pg_dump` on a schedule is the minimum viable story).
+     it up with `pg_dump` on a schedule. [`backup-restore.md`](backup-restore.md) has the command
+     and the restore runbook, which `mise run ops:backup-drill` proves.
 4. **Metadata enrichment** — set `BEAM_TMDB_API_TOKEN` for TMDB-sourced enrichment; without it,
    TMDB-eligible titles are left un-enriched while AniList titles still enrich. Set
    `BEAM_TVDB_API_KEY` (and `BEAM_TVDB_PIN` for a user-supported key) for TheTVDB-sourced
@@ -161,10 +162,11 @@ documents every value, and `values.schema.json` rejects unknown ones.
 | `Ingress` | Optional. Routes `/v1` to the server and, with the web client enabled, `/` to it. `/metrics` and `/openapi` are never routed. |
 | `Deployment` + `Service` (web) | Optional; see below. |
 | `Job` (migration) | Optional (`migrations.job.enabled`): a `pre-install,pre-upgrade` hook running `beam-migration up`; see **Migrations** below. |
+| `CronJob` + `PersistentVolumeClaim` (backup) | Optional (`backup.enabled`): `pg_dump --format=custom` of the server's database on `backup.schedule` to a kept claim, keeping the newest `backup.keep` dumps; see **Backups** below. |
 | `PodDisruptionBudget` | Optional (`podDisruptionBudget.enabled`): `maxUnavailable: 0` for the server, so a node drain waits for you to move or stop it; a pod that is not Ready never blocks one. |
-| `NetworkPolicy` | Optional (`networkPolicy.enabled`): the server takes its API port in and sends only DNS, PostgreSQL and HTTPS (the OIDC issuer and metadata providers) plus `networkPolicy.egress.extra`; the migration Job sends DNS and PostgreSQL only; the web client sends nothing. Needs a CNI that enforces NetworkPolicy. |
+| `NetworkPolicy` | Optional (`networkPolicy.enabled`): the server takes its API port in and sends only DNS, PostgreSQL and HTTPS (the OIDC issuer and metadata providers) plus `networkPolicy.egress.extra`; the migration Job and the backup CronJob send DNS and PostgreSQL only; the web client sends nothing. Needs a CNI that enforces NetworkPolicy. |
 
-With the defaults, the server, migration and web client pods meet the **restricted** Pod Security
+With the defaults, the server, migration, backup and web client pods meet the **restricted** Pod Security
 Standard. A library mounted as an inline `nfs` source needs a namespace at `baseline`, and a
 `hostPath` library one at `privileged`; an NFS `PersistentVolume` with a claim keeps `restricted`.
 The web client's pod needs a `beam-web` image built with #538 or later, which runs as uid 1000 on
@@ -177,6 +179,12 @@ Compose and CI run (18); the database user needs `CREATE` in the database, becau
 creates the `pg_trgm` extension (a trusted extension, so the owner does not need superuser).
 [CloudNativePG](https://cloudnative-pg.io/) is the recommended way to run Postgres on the same
 cluster.
+
+**Backups.** `backup.enabled` adds a `CronJob` that dumps the database with `pg_dump` from the
+`postgres` image (`backup.image`, default `18.6`; its major version must be at least the server's)
+to a claim mounted at `/backups`, and keeps the newest `backup.keep` dumps. Leave it off where
+Postgres is already backed up where it runs (CloudNativePG, a managed database). Copying dumps
+off the cluster, and restoring one, are in [`backup-restore.md`](backup-restore.md).
 
 **TheTVDB.** `tvdb.apiKey` and `tvdb.pin`, or `tvdb.existingSecret` holding the key under
 `existingSecretKey` (default `api-key`) and the PIN under `existingSecretPinKey` (default `pin`).
