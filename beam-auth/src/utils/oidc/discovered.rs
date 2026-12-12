@@ -1512,6 +1512,30 @@ mod wire_tests {
     }
 
     #[tokio::test]
+    async fn a_device_login_asks_for_every_configured_scope_and_openid_once() {
+        // The configured scopes are what release the claims a login reads
+        // (`email`, the admin claim's); openidconnect adds `openid` itself,
+        // so passing it through again would name it twice.
+        let method = ClientAuthMethod::ClientSecretBasic;
+        let idp = FakeIdp::start(method).await;
+        let client = idp.client(method).await;
+
+        client
+            .begin_device_auth()
+            .await
+            .expect("device login starts");
+
+        let received = idp.received();
+        let mut scopes: Vec<&str> = received[0]
+            .form_value("scope")
+            .unwrap_or_default()
+            .split(' ')
+            .collect();
+        scopes.sort_unstable();
+        assert_eq!(scopes, ["email", "openid"], "{received:?}");
+    }
+
+    #[tokio::test]
     async fn a_device_login_sent_the_unregistered_method_is_refused_and_not_retried() {
         for registered in BOTH {
             let configured = other(registered);
