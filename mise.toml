@@ -785,6 +785,33 @@ depends = ["deps:ffmpeg-build"]
 # container runtime (NFR-201), an FFmpeg CLI with libx264, and Dex's port 5556.
 run = "scripts/backup-drill.sh"
 
+[tasks."perf:server"]
+description = "Opt-in: the server under concurrent load and a 30-minute soak, held to NFR-308's bounds (needs a container runtime)"
+depends = ["deps:ffmpeg-build"]
+# Load and soak tests (#524): k6 drives range streams with seek storms,
+# browse and search during a full rescan, device sign-in and sign-out churn,
+# and continue-watching progress writes against the release `beam-server`
+# over a composed Postgres and Dex (`beam-perf`), then holds them for 30
+# minutes while it samples `/metrics` for resident memory, open file
+# descriptors and the database pool. Every bound is read from NFR-308's table
+# in docs/requirements/non-functional.md, which records each beside the
+# baseline it was set from. scripts/perf/run.sh says what the stack is and
+# why it differs from compose's defaults; `mise run perf:server load` runs
+# only the three-minute load profile, `... soak` only the soak.
+#
+# Deliberately outside `ci`, like `e2e:server`: it needs a container runtime
+# (NFR-201), an FFmpeg CLI with libx264 for the media it renders, and Dex's
+# port 5556; and it takes over half an hour on a host it measures, so its
+# bounds mean something only where that host is known.
+#
+# k6 is pinned for this task alone rather than in [tools], so the many jobs
+# that never load-test do not download it.
+tools = { "aqua:grafana/k6" = "2.4.0" }
+usage = '''
+arg "[profile]" help="all (default), load or soak"
+'''
+run = 'scripts/perf/run.sh ${usage_profile:-all}'
+
 [tasks."rust:coverage:report"]
 description = "Report per-file line/region/function coverage with no threshold (calibration)"
 depends = ["deps:ffmpeg-build"]

@@ -153,6 +153,39 @@ requirements (referenced below as FR-xxx).
   mostly-unchanged library remain fast.
 - **NFR-307**: Scan and enrichment progress (FR-208, FR-309) MUST be reported over SSE rather than
   client-side polling, avoiding repeated request/response overhead during long-running operations.
+- **NFR-308**: Under concurrent load and a 30-minute soak, the server MUST stay within the bounds
+  below ([#524](https://github.com/justin13888/beam/issues/524)). `mise run perf:server` measures
+  them (`scripts/perf/`): k6 drives range streams with seek storms, browse and search while the
+  ~13,000-entry `gen-media-corpus.sh` library rescans, device sign-in and sign-out churn, and
+  continue-watching progress writes against the release `beam-server` over a composed Postgres and
+  Dex -- a three-minute `load` profile, then the same workloads at a lighter rate for 30 minutes
+  while `/metrics` is sampled every 15 s. The task reads this table and fails when a bound is
+  missed; there is no second copy. Latencies are p95 of the requests each workload makes to Beam
+  (Dex's own pages excluded). Growth compares the median of the soak's last minute of samples
+  with the first minute after its warm-up (a sixth of the soak, at most five minutes). Each bound
+  is about twice the baseline beside it, measured on the reference host under the load stated
+  there, rounded up; a bound with a zero baseline is zero. The task runs outside `ci`: a bound
+  means something only on a host whose capacity is known, so re-measure the baseline before
+  holding a different host to it.
+
+  | Bound | Limit | Baseline | What it bounds |
+  |---|---|---|---|
+  | `load_stream_seek_p95_ms` | 5000 | -- | a 256 KiB range after a seek, 16 viewers seeking at once |
+  | `load_browse_p95_ms` | 5000 | -- | a browse page, during the rescan |
+  | `load_search_p95_ms` | 5000 | -- | a search page, during the rescan |
+  | `load_auth_p95_ms` | 5000 | -- | Beam's side of a device sign-in, session use and sign-out |
+  | `load_progress_p95_ms` | 5000 | -- | a progress report |
+  | `soak_stream_seek_p95_ms` | 5000 | -- | as `load_stream_seek_p95_ms`, over the soak |
+  | `soak_browse_p95_ms` | 5000 | -- | as `load_browse_p95_ms`, over the soak |
+  | `soak_search_p95_ms` | 5000 | -- | as `load_search_p95_ms`, over the soak |
+  | `soak_auth_p95_ms` | 5000 | -- | as `load_auth_p95_ms`, over the soak |
+  | `soak_progress_p95_ms` | 5000 | -- | as `load_progress_p95_ms`, over the soak |
+  | `soak_rss_growth_mib` | 1024 | -- | resident memory growth across the soak, MiB |
+  | `soak_fd_growth` | 1000 | -- | open file descriptor growth across the soak |
+  | `soak_db_pool_in_use_peak_pct` | 100 | -- | the most of the pool any sample found in use, percent |
+  | `soak_db_acquire_timeouts` | 0 | 0 | database pool acquires that timed out |
+  | `failed_checks_pct` | 0 | 0 | requests answered other than as the contract says, percent |
+  | `dropped_iterations` | 0 | 0 | arrivals a scenario could not start for want of a free user |
 
 ## NFR-4xx — Operability
 
