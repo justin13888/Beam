@@ -103,10 +103,28 @@ fn what_is_not_a_grant_is_malformed() {
 }
 
 #[test]
-fn the_signers_debug_never_prints_its_key() {
+fn the_signers_debug_names_it_and_never_prints_its_key() {
     let printed = format!("{:?}", signer());
 
+    // Redacted, not silent: the state it sits in is still told apart in a
+    // debug dump.
+    assert!(printed.starts_with("MediaGrantSigner"), "{printed}");
     assert!(!printed.contains("a key only"), "{printed}");
+}
+
+#[test]
+fn a_grant_outlives_a_long_film_with_its_pauses() {
+    // A receiver fetches range by range for as long as it plays, so a grant
+    // that lapsed mid-film would stop playback with no way to recover.
+    let signer = signer();
+    let issued = signer.issue(FILE, USER, issued_at());
+
+    let three_and_a_half_hours_later = issued_at() + Duration::minutes(210);
+    assert!(
+        signer
+            .verify(&issued.token, three_and_a_half_hours_later)
+            .is_ok()
+    );
 }
 
 proptest! {
