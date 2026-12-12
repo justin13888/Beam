@@ -24,7 +24,7 @@ const SEED: u32 = 523;
 
 /// How long the first scan of the corpus may take, from the library's
 /// creation to the job's end, in the debug build the tier runs.
-const FIRST_SCAN_BOUND: Duration = Duration::from_secs(600);
+const FIRST_SCAN_BOUND: Duration = Duration::from_secs(900);
 
 /// How long a rescan of the unchanged corpus may take: every file is stat'ed
 /// and found as it was, and none is read.

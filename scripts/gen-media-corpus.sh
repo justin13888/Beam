@@ -36,7 +36,8 @@
 #                    folders, and each disc's main-title stream file
 #   movie_files      ... of which belong to a movie
 #   episode_files    ... of which belong to an episode
-#   unclassified_files  ... of which are in a season folder but name no episode
+#   unclassified_files  ... of which belong to no title: in a season folder
+#                    but naming no episode, or holding no readable media
 #   broken_files     ... of which hold no readable media
 #   movie_titles     distinct movies
 #   show_titles      distinct shows
@@ -186,6 +187,11 @@ episode_file() { # episode_file SOURCE REL
     indexed_files=$((indexed_files + 1))
     episode_files=$((episode_files + 1))
 }
+unclassified_file() { # unclassified_file SOURCE REL -- indexed, of no title
+    link "$1" "$2"
+    indexed_files=$((indexed_files + 1))
+    unclassified_files=$((unclassified_files + 1))
+}
 excluded() { # excluded SOURCE REL -- a file the indexer must leave out
     link "$1" "$2"
 }
@@ -242,9 +248,7 @@ for ((i = 0; i < 40 * scale; i++)); do
     excluded subtitle.srt "$show/Season 01/$title - S01E01 - Chapter 1.srt"
     excluded clip.mkv "$show/Extras/Bloopers.mkv"
     if ((i % 4 == 0)); then
-        link clip.mkv "$show/Season 02/Recap.mkv"
-        indexed_files=$((indexed_files + 1))
-        unclassified_files=$((unclassified_files + 1))
+        unclassified_file clip.mkv "$show/Season 02/Recap.mkv"
     fi
 done
 
@@ -283,13 +287,13 @@ for ((i = 0; i < 100 * scale; i++)); do
     movie_titles=$((movie_titles + 1))
 done
 
-# Broken files named as video: indexed, as files no probe could read.
+# Broken files named as video: indexed as files no probe could read, which
+# belong to no title until one can -- whatever their path says.
 for ((i = 0; i < 200 * scale; i++)); do
     title
     k=$((i % ${#broken_sources[@]}))
-    movie_file "${broken_sources[k]}" "Broken/$title ($year)/$title ($year).${broken_extensions[k]}"
+    unclassified_file "${broken_sources[k]}" "Broken/$title ($year)/$title ($year).${broken_extensions[k]}"
     broken_files=$((broken_files + 1))
-    movie_titles=$((movie_titles + 1))
 done
 
 # Unicode names, one script or form at a time, and names no UTF-8 decoder
