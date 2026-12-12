@@ -29,6 +29,7 @@
 //! [ADR-0012]: ../../docs/architecture/decisions/ADR-0012-native-client-rust-core.md
 
 pub mod mkv;
+mod progress;
 pub mod reader;
 
 pub use mkv::{
