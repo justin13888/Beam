@@ -39,6 +39,7 @@
 #   unclassified_files  ... of which belong to no title: in a season folder
 #                    but naming no episode, or holding no readable media
 #   broken_files     ... of which hold no readable media
+#   invalid_utf8_files  ... of which have a name that is not valid UTF-8
 #   movie_titles     distinct movies
 #   show_titles      distinct shows
 #
@@ -169,6 +170,7 @@ movie_files=0
 episode_files=0
 unclassified_files=0
 broken_files=0
+invalid_utf8_files=0
 movie_titles=0
 show_titles=0
 
@@ -312,6 +314,7 @@ for ((i = 0; i < 50 * scale; i++)); do
     title
     name="$title ${invalid[i % ${#invalid[@]}]}"
     movie_file clip.mkv "Invalid/$name ($year)/$name ($year).mkv"
+    invalid_utf8_files=$((invalid_utf8_files + 1))
     movie_titles=$((movie_titles + 1))
 done
 
@@ -356,6 +359,6 @@ entries=$(find "$out" -mindepth 1 | wc -l)
 entries=${entries// /}
 
 for count in entries indexed_files movie_files episode_files unclassified_files \
-    broken_files movie_titles show_titles; do
+    broken_files invalid_utf8_files movie_titles show_titles; do
     echo "$count=${!count}"
 done
