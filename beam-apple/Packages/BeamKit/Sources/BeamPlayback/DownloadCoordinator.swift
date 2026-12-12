@@ -20,7 +20,7 @@ import os
 @Observable
 public final class DownloadCoordinator: NSObject {
     /// Everything currently downloaded or downloading, newest first.
-    public private(set) var records: [DownloadRecord] = []
+    public private(set) var records: [BeamModel.DownloadRecord] = []
 
     private let playback: any PlaybackRepository
     private let directory: URL
@@ -227,14 +227,14 @@ public final class DownloadCoordinator: NSObject {
         rebuildRecords(overriding: [fileId: .failed(message)])
     }
 
-    private func rebuildRecords(overriding overrides: [String: DownloadState] = [:]) {
+    private func rebuildRecords(overriding overrides: [String: BeamModel.DownloadState] = [:]) {
         records = metadata.values
             .sorted { $0.title < $1.title }
             .map { entry in
                 let url = localURL(for: entry.fileId)
                 let state =
                     overrides[entry.fileId] ?? (url != nil ? .completed : .queued)
-                return DownloadRecord(
+                return BeamModel.DownloadRecord(
                     fileId: entry.fileId,
                     title: entry.title,
                     subtitle: entry.subtitle,
