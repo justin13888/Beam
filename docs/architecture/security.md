@@ -294,7 +294,8 @@ and a second copy of a policy is one more to keep in agreement.
   header on every response -- the API, `/metrics`, `/openapi`, and refusals and unknown paths
   alike. Only over HTTPS, as RFC 6797 section 7.2 requires: the server never terminates TLS, so
   "over HTTPS" is what a trusted proxy's `X-Forwarded-Proto` says, and where no trusted proxy says
-  anything, `BEAM_SERVER_URL`'s scheme -- the rule the session cookie's `Secure` already follows.
+  anything, the rule the session cookie's `Secure` already follows (above): `BEAM_COOKIE_SECURE`
+  where it is set, otherwise `BEAM_SERVER_URL`'s scheme.
   A proxy nobody listed in `BEAM_TRUSTED_PROXIES` is not believed, so a client cannot switch the
   header on or off by writing the field itself. A policy is per host, so in the same-origin
   deployment it covers the web client too.

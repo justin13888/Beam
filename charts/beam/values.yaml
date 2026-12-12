@@ -67,7 +67,8 @@ server:
   #   BEAM_HSTS_MAX_AGE_SECS: "31536000"
   #   BEAM_CONTENT_SECURITY_POLICY: "default-src 'none'; frame-ancestors 'none'"
   # HSTS is sent only on a request the client made over HTTPS, which behind
-  # the ingress means BEAM_TRUSTED_PROXIES names it, or publicUrl is https.
+  # the ingress means BEAM_TRUSTED_PROXIES names it, or else the session
+  # cookie resolves Secure (BEAM_COOKIE_SECURE, or publicUrl is https).
   env: {}
 
 # Exactly one of `url` or `existingSecret` is required. The chart never runs a

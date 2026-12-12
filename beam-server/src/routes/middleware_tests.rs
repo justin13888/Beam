@@ -306,7 +306,10 @@ async fn policy_headers(
 /// over HTTPS.
 #[tokio::test]
 async fn neither_header_is_sent_unless_configured() {
-    let client = served_with(|config| config.server_url = "https://beam.example".to_owned());
+    let client = served_with(|config| {
+        config.server_url = "https://beam.example".to_owned();
+        config.cookie_secure = None;
+    });
     assert_eq!(policy_headers(&client, "/v1/health").await, (None, None));
 }
 
@@ -316,6 +319,7 @@ async fn neither_header_is_sent_unless_configured() {
 async fn configured_headers_go_on_every_response() {
     let client = served_with(|config| {
         config.server_url = "https://beam.example".to_owned();
+        config.cookie_secure = None;
         config.response_headers.hsts_max_age_secs = Some(31_536_000);
         config.response_headers.hsts_include_subdomains = true;
         config.response_headers.content_security_policy =
@@ -350,6 +354,8 @@ async fn hsts_is_sent_only_over_https() {
     let configure = |server_url: &'static str| {
         move |config: &mut crate::config::ServerConfig| {
             config.server_url = server_url.to_owned();
+            // No BEAM_COOKIE_SECURE override: the scheme decides.
+            config.cookie_secure = None;
             config.trusted_proxies = vec!["10.0.0.0/8".to_owned()];
             config.response_headers.hsts_max_age_secs = Some(600);
             config.response_headers.content_security_policy =
@@ -393,4 +399,32 @@ async fn hsts_is_sent_only_over_https() {
         .send()
         .await;
     assert_eq!(hsts(&forwarded_http), None, "a trusted proxy said http");
+}
+
+/// Where no trusted proxy says, HSTS follows the rule the session cookie's
+/// `Secure` follows: `BEAM_COOKIE_SECURE` where the operator set it, which
+/// overrides `BEAM_SERVER_URL`'s scheme either way.
+#[tokio::test]
+async fn hsts_fallback_honours_the_cookie_secure_override() {
+    let configure = |server_url: &'static str, cookie_secure: bool| {
+        move |config: &mut crate::config::ServerConfig| {
+            config.server_url = server_url.to_owned();
+            config.cookie_secure = Some(cookie_secure);
+            config.response_headers.hsts_max_age_secs = Some(600);
+        }
+    };
+
+    let behind_tls_proxy = served_with(configure("http://beam.internal", true));
+    assert_eq!(
+        policy_headers(&behind_tls_proxy, "/v1/health").await,
+        (Some("max-age=600".to_owned()), None),
+        "BEAM_COOKIE_SECURE=true says clients arrive over TLS"
+    );
+
+    let declared_plain = served_with(configure("https://beam.example", false));
+    assert_eq!(
+        policy_headers(&declared_plain, "/v1/health").await,
+        (None, None),
+        "BEAM_COOKIE_SECURE=false says they do not"
+    );
 }

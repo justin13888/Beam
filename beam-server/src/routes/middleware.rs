@@ -141,8 +141,10 @@ pub struct ResponseHeaderFields {
 /// over HTTPS, as RFC 6797 section 7.2 requires. Beam itself never terminates
 /// TLS, so that is what a trusted proxy's `X-Forwarded-Proto` says
 /// (`BEAM_TRUSTED_PROXIES`); where no trusted hop says, it is
-/// `BEAM_SERVER_URL`'s scheme, the operator's own statement of how clients
-/// reach the server -- the same rule the session cookie's `Secure` follows.
+/// [`ServerConfig::resolved_cookie_secure`](crate::config::ServerConfig::resolved_cookie_secure):
+/// `BEAM_COOKIE_SECURE` where the operator set it, and `BEAM_SERVER_URL`'s
+/// scheme where not -- the very rule the session cookie's `Secure` follows, so
+/// an operator who told Beam its clients arrive over TLS gets both.
 pub struct ResponseHeaders;
 
 impl Interceptor<AppState> for ResponseHeaders {
@@ -160,7 +162,7 @@ impl Interceptor<AppState> for ResponseHeaders {
         let policy = &context.config.response_headers;
         let secure = kynos::http::forwarded::Forwarded::of(&request)
             .and_then(kynos::http::forwarded::Forwarded::client_is_secure)
-            .unwrap_or_else(|| context.config.server_url.starts_with("https://"));
+            .unwrap_or_else(|| context.config.resolved_cookie_secure());
         let fields = ResponseHeaderFields {
             strict_transport_security: policy.strict_transport_security().filter(|_| secure),
             content_security_policy: policy.content_security_policy.value().map(str::to_owned),
