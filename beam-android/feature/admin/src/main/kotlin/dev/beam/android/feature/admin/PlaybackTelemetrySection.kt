@@ -192,8 +192,9 @@ private fun LazyListScope.failureRates(
             supportingContent = {
                 Column {
                     Text(
-                        stringResource(
-                            R.string.admin_telemetry_failed_to_start,
+                        pluralStringResource(
+                            R.plurals.admin_telemetry_failed_to_start,
+                            row.failed.asCount(),
                             row.failed.toLong(),
                             (row.started + row.failed).toLong(),
                         ),

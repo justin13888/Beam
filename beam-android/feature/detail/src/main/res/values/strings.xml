@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Snackbar messages after an action on a title's page. -->
     <string name="detail_watched_failed">It could not be marked watched.</string>
     <string name="detail_unwatched_failed">It could not be marked unwatched.</string>
@@ -28,14 +28,18 @@
     <string name="detail_mark_unwatched">Mark unwatched</string>
 
     <string name="detail_watched">Watched</string>
-    <!-- How much of a series is watched: "3 of 12 watched". -->
-    <string name="detail_watched_progress">%1$d of %2$d watched</string>
+    <!-- How much of a series is watched: "3 of 12 watched". Chosen by the first count. -->
+    <plurals name="detail_watched_progress">
+        <item quantity="one">%1$d of %2$d watched</item>
+        <item quantity="other">%1$d of %2$d watched</item>
+    </plurals>
 
     <!-- An episode's number and title in the season's list: "4. The Arrival". -->
     <string name="detail_episode_heading">%1$d. %2$s</string>
     <string name="detail_episode_unavailable">Not available on this server</string>
-    <string name="detail_mark_episode_watched">Mark episode %1$d watched</string>
-    <string name="detail_mark_episode_unwatched">Mark episode %1$d unwatched</string>
+    <!-- The episode's number names it; it counts nothing, so it is no plural. -->
+    <string name="detail_mark_episode_watched" tools:ignore="PluralsCandidate">Mark episode %1$d watched</string>
+    <string name="detail_mark_episode_unwatched" tools:ignore="PluralsCandidate">Mark episode %1$d unwatched</string>
 
     <plurals name="detail_source_audio_tracks">
         <item quantity="one">%d audio track</item>

@@ -403,10 +403,10 @@ internal fun watchedLabel(state: DetailUiState): UiText? {
         }
 
         summary.watchedEpisodeCount > 0u && summary.episodeCount > 0u -> {
-            uiText(
-                R.string.detail_watched_progress,
-                summary.watchedEpisodeCount.toLong(),
-                summary.episodeCount.toLong(),
+            UiText.Plural(
+                R.plurals.detail_watched_progress,
+                summary.watchedEpisodeCount.toInt(),
+                listOf(summary.watchedEpisodeCount.toLong(), summary.episodeCount.toLong()),
             )
         }
 

@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamErrorState
@@ -217,13 +218,14 @@ private fun AdminContent(
             }
         }
         item(key = "open-metadata") {
+            val unmatched = status.enrichment.unmatched.asCount()
+            val failed = status.enrichment.failed.asCount()
             OpenPageRow(
                 stringResource(R.string.admin_open_metadata),
-                stringResource(
-                    R.string.admin_open_metadata_summary,
-                    status.enrichment.unmatched.toLong(),
-                    status.enrichment.failed.toLong(),
-                ),
+                listOf(
+                    pluralStringResource(R.plurals.admin_metadata_unmatched, unmatched, unmatched),
+                    pluralStringResource(R.plurals.admin_metadata_failed, failed, failed),
+                ).joinToString(", "),
             ) { onOpen(AdminPage.Metadata) }
         }
 

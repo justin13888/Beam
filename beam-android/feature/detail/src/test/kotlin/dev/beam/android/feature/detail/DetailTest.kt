@@ -3,6 +3,7 @@ package dev.beam.android.feature.detail
 import androidx.lifecycle.SavedStateHandle
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.QualityPreference
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.UserPreferences
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
@@ -357,7 +358,7 @@ class DetailTest {
         assertEquals(uiText(R.string.detail_watched), label(Fixtures.movie(played = true)))
         assertNull("nothing to say about a title not started", label(Fixtures.movie()))
         assertEquals(
-            uiText(R.string.detail_watched_progress, 3L, 12L),
+            UiText.Plural(R.plurals.detail_watched_progress, 3, listOf(3L, 12L)),
             label(Fixtures.show(episodeCount = 12u).copy(watchedEpisodeCount = 3u)),
         )
     }

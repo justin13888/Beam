@@ -20,7 +20,15 @@
     <string name="admin_uptime">Up %s</string>
     <string name="admin_section_metadata">Metadata</string>
     <string name="admin_open_metadata">Fix matches and lock fields</string>
-    <string name="admin_open_metadata_summary">%1$d unmatched, %2$d failed</string>
+    <!-- The metadata row's summary, as two counts joined: "3 unmatched, 1 failed". -->
+    <plurals name="admin_metadata_unmatched">
+        <item quantity="one">%d unmatched</item>
+        <item quantity="other">%d unmatched</item>
+    </plurals>
+    <plurals name="admin_metadata_failed">
+        <item quantity="one">%d failed</item>
+        <item quantity="other">%d failed</item>
+    </plurals>
     <string name="admin_section_operations">Operations</string>
     <string name="admin_page_logs">Logs</string>
     <string name="admin_open_logs_summary">The server\'s operational log</string>
@@ -69,10 +77,22 @@
     <!-- A finished scan, followed by what it changed, e.g. "Scanned · 12 added, 3 changed". -->
     <string name="admin_scan_succeeded">Scanned · %s</string>
     <string name="admin_scan_no_changes">no changes</string>
-    <string name="admin_scan_added">%d added</string>
-    <string name="admin_scan_changed">%d changed</string>
-    <string name="admin_scan_missing">%d missing</string>
-    <string name="admin_scan_failed_count">%d failed</string>
+    <plurals name="admin_scan_added">
+        <item quantity="one">%d added</item>
+        <item quantity="other">%d added</item>
+    </plurals>
+    <plurals name="admin_scan_changed">
+        <item quantity="one">%d changed</item>
+        <item quantity="other">%d changed</item>
+    </plurals>
+    <plurals name="admin_scan_missing">
+        <item quantity="one">%d missing</item>
+        <item quantity="other">%d missing</item>
+    </plurals>
+    <plurals name="admin_scan_failed_count">
+        <item quantity="one">%d failed</item>
+        <item quantity="other">%d failed</item>
+    </plurals>
     <string name="admin_scan_failed">Scan failed</string>
     <string name="admin_scan_failed_reason">Scan failed: %s</string>
 
@@ -107,7 +127,11 @@
     <string name="admin_telemetry_source_switches">Source switches</string>
     <string name="admin_telemetry_no_switches">No source switches</string>
     <string name="admin_telemetry_no_playback">No playback reported</string>
-    <string name="admin_telemetry_failed_to_start">%1$d of %2$d failed to start</string>
+    <!-- Chosen by the first count, the plays that failed. -->
+    <plurals name="admin_telemetry_failed_to_start">
+        <item quantity="one">%1$d of %2$d failed to start</item>
+        <item quantity="other">%1$d of %2$d failed to start</item>
+    </plurals>
     <!-- A source switch between two resolutions, e.g. "1080p to 720p". -->
     <string name="admin_telemetry_switch">%1$s to %2$s</string>
     <string name="admin_telemetry_switch_manual">chosen by the viewer</string>

@@ -1,6 +1,7 @@
 package dev.beam.android.feature.admin
 
 import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.pluralText
 import dev.beam.android.core.model.uiText
 import uniffi.beam_client_core.ScanJob
 import uniffi.beam_client_core.ScanJobState
@@ -26,10 +27,25 @@ internal fun scanSummary(scan: ScanJob): UiText =
         ScanJobState.SUCCEEDED -> {
             val changes =
                 listOfNotNull(
-                    scan.addedCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_added, it.toLong()) },
-                    scan.changedCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_changed, it.toLong()) },
-                    scan.missingCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_missing, it.toLong()) },
-                    scan.failedCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_failed_count, it.toLong()) },
+                    scan.addedCount.takeIf { it > 0uL }?.let { pluralText(R.plurals.admin_scan_added, it.asCount()) },
+                    scan.changedCount.takeIf { it > 0uL }?.let {
+                        pluralText(
+                            R.plurals.admin_scan_changed,
+                            it.asCount(),
+                        )
+                    },
+                    scan.missingCount.takeIf { it > 0uL }?.let {
+                        pluralText(
+                            R.plurals.admin_scan_missing,
+                            it.asCount(),
+                        )
+                    },
+                    scan.failedCount.takeIf { it > 0uL }?.let {
+                        pluralText(
+                            R.plurals.admin_scan_failed_count,
+                            it.asCount(),
+                        )
+                    },
                 )
             uiText(
                 R.string.admin_scan_succeeded,
@@ -51,3 +67,6 @@ internal fun ScanJob.scanFraction(): Float? {
     if (total == 0uL) return null
     return (processedCount.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
 }
+
+/** A count for a plurals resource, saturated rather than wrapped past `Int.MAX_VALUE`. */
+internal fun ULong.asCount(): Int = coerceAtMost(Int.MAX_VALUE.toULong()).toInt()

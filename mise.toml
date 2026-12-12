@@ -3307,7 +3307,10 @@ run = "ktlint --format --relative '**/*.kt' '!**/build/**'"
 description = "Run the Android unit tests (JVM and Robolectric)"
 depends = ["android:sdk"]
 wait_for = ["android:lint"]
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest"
+# `:lint:test` beside the Android modules' unit tests: `:lint` is a plain JVM
+# module holding Beam's own lint checks, so it has no debug variant for
+# `testDebugUnitTest` to reach.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
