@@ -398,6 +398,21 @@ What it covers, file by file under `beam-server/tests/e2e_server/`:
   `GET /v1/media/{id}/sources` starts on.
 - **`download.rs`** -- download as an attachment, whole, from an offset, as a suffix, resumed only
   on its current validator, and refused outside the caller's libraries.
+- **`scale.rs`** -- `scan_at_scale` (#523): a library of about 13,000 entries that mirror
+  real-world mess, built by `scripts/gen-media-corpus.sh` and scanned from its creation and again
+  unchanged. The generator is seeded, so every run scans the same tree, and it prints what a scan
+  of it must report, counted as it writes each file: indexed files, files by classification
+  (movie, episode, neither), broken files, and titles by kind. The case asserts the server agrees
+  file for file and title for title, that both scans finish within a bound, that resident memory
+  (`process_resident_memory_bytes` from `/metrics`) stays within a bound of where it started and
+  flat across the rescan, that no request is answered with a `5xx`, and that the server's log
+  holds no panic. The corpus covers movies in nine containers and two codec families with
+  sidecars and extras, multi-part movies, season- and absolutely-numbered series, files in a
+  season folder that name no episode, DVD and Blu-ray structures, empty, truncated, corrupted,
+  garbage and sparse files, Unicode and invalid-UTF-8 names, deep trees, NAS housekeeping folders,
+  and symbolic links that loop, dangle or escape. Every video is a hard link to one of a few
+  one-second sources in the corpus's own hidden `.sources/` folder, so the tree costs about 2 MB.
+  `scripts/gen-media-corpus.sh -s SEED -n SCALE OUT` builds one by hand.
 
 **The source media is never written (FR-202).** The library is a `FixtureLibrary`
 (`beam-test-support/src/e2e/library.rs`): every directory, file and link in it is recorded as the
