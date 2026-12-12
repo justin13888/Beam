@@ -2322,14 +2322,16 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps one Recreate replica, read-only libraries, a hardened pod, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, and an opt-in migration Job that shares the server's image, database Secret and security settings"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, and an opt-in migration Job that shares the server's image, database Secret and security settings"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
 #
-#   1. The server Deployment has exactly one replica and the Recreate
-#      strategy. The indexer and enrichment worker are not leader-elected, and
-#      rate limits and the admin event stream are in memory (ADR-0018).
+#   1. The server Deployment has the scenario's replicaCount (default 1),
+#      never more than one, and the Recreate strategy; the chart refuses
+#      replicaCount: 2 with a message naming ADR-0018. The indexer, enrichment
+#      worker and watcher are not leader-elected, and rate limits, the admin
+#      event stream and the media-grant key are in memory (ADR-0018).
 #   2. Every mount under /videos is readOnly, every library the scenario lists
 #      is mounted there, and the volume source behind one is readOnly too
 #      unless it is a hostPath or image source, which have no readOnly field
@@ -2388,6 +2390,24 @@ description = "Assert the rendered Helm chart keeps one Recreate replica, read-o
 #      securityContext and no service-account token. The chart refuses it
 #      with an inline database.url, whose Secret does not exist yet when a
 #      pre-install hook runs.
+#  16. Every pod running the server image -- the server and the migration
+#      Job -- meets the restricted Pod Security Standard, so the defaults pass
+#      a namespace enforcing it. The one allowance is a library volume of a
+#      kind the profile excludes (inline nfs, hostPath), which only a scenario
+#      that lists one renders. The optional web pod may break runAsNonRoot and
+#      nothing else. The predicate is run first over fixed pods, one per rule
+#      it must refuse.
+#  17. A PodDisruptionBudget renders exactly when the scenario enables it:
+#      maxUnavailable 0 (with one replica, the only budget that protects
+#      anything), AlwaysAllow for a pod that is not Ready, selecting the
+#      server pod and nothing else.
+#  18. With networkPolicy.enabled, every pod the chart runs is governed by
+#      exactly one NetworkPolicy restricting both directions: ingress only
+#      on ports the pod serves and only from the peers the scenario lists;
+#      every egress rule the chart writes names its ports; the server and
+#      the migration Job may reach PostgreSQL at the listed peers; only the
+#      server carries egress.extra; the web client may reach nothing.
+#      Without it, none renders.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2406,15 +2426,35 @@ else
   echo "ok    the chart refuses to render with its default values"
 fi
 
-# 2, refusal half: a library on a source that is neither read-only-capable nor
-# read-only by nature (a generated or empty volume, or an in-tree kind with no
-# readOnly field) must not render. Each is layered over a scenario that
-# renders, so the refusal is the library's doing.
+# The refusal checks below each layer one change over a scenario that renders,
+# so the refusal is that change's doing.
 base="$chart/ci/minimal-values.yaml"
 if ! helm template beam "$chart" -f "$base" > /dev/null 2>&1; then
-  echo "FAIL  $base must render for the library refusal checks to mean anything"
+  echo "FAIL  $base must render for the refusal checks to mean anything"
   status=1
 fi
+
+# 1, refusal half: a second replica must not render, and the refusal must say
+# why by pointing at ADR-0018; 0 (a stopped server) must render.
+if refusal="$(helm template beam "$chart" -f "$base" --set replicaCount=2 2>&1 > /dev/null)"; then
+  echo "FAIL  the chart renders replicaCount: 2"
+  status=1
+elif ! printf '%s' "$refusal" | grep -q 'ADR-0018'; then
+  echo "FAIL  the chart refuses replicaCount: 2 without pointing at ADR-0018: $refusal"
+  status=1
+else
+  echo "ok    the chart refuses replicaCount: 2, pointing at ADR-0018"
+fi
+if helm template beam "$chart" -f "$base" --set replicaCount=0 > /dev/null 2>&1; then
+  echo "ok    the chart renders replicaCount: 0"
+else
+  echo "FAIL  the chart refuses replicaCount: 0, a stopped server"
+  status=1
+fi
+
+# 2, refusal half: a library on a source that is neither read-only-capable nor
+# read-only by nature (a generated or empty volume, or an in-tree kind with no
+# readOnly field) must not render.
 for source in '{"emptyDir":{}}' '{"ephemeral":{"volumeClaimTemplate":{"spec":{}}}}' \
   '{"gitRepo":{"repository":"https://example.test/media.git"}}' \
   '{"vsphereVolume":{"volumePath":"[ds] media"}}' '{"configMap":{"name":"media"}}' \
@@ -2489,6 +2529,82 @@ const check = (ok, what) => {
   if (!ok) status = 1;
 };
 
+// 16. The restricted Pod Security Standard (Kubernetes 1.29 profile), as a
+// predicate over one pod spec: the list of rules it breaks, each naming the
+// container or volume that breaks it. Only the fields the chart can render
+// are judged; the rest of the profile (hostProcess, AppArmor, SELinux,
+// procMount) the chart never sets.
+const restrictedVolumeKinds = new Set([
+  "configMap", "csi", "downwardAPI", "emptyDir", "ephemeral", "persistentVolumeClaim", "projected", "secret",
+]);
+const safeSysctls = new Set([
+  "kernel.shm_rmid_forced", "net.ipv4.ip_local_port_range", "net.ipv4.ip_unprivileged_port_start",
+  "net.ipv4.tcp_syncookies", "net.ipv4.ping_group_range", "net.ipv4.ip_local_reserved_ports",
+  "net.ipv4.tcp_keepalive_time", "net.ipv4.tcp_fin_timeout", "net.ipv4.tcp_keepalive_intvl",
+  "net.ipv4.tcp_keepalive_probes",
+]);
+const restrictedViolations = (spec) => {
+  const broken = [];
+  const podSc = spec.securityContext ?? {};
+  for (const field of ["hostNetwork", "hostPID", "hostIPC"])
+    if (spec[field] === true) broken.push(`pod: ${field}`);
+  for (const s of podSc.sysctls ?? [])
+    if (!safeSysctls.has(s.name)) broken.push(`pod: sysctl ${s.name}`);
+  if (podSc.runAsUser === 0) broken.push("pod: runAsUser 0");
+  for (const v of spec.volumes ?? []) {
+    const kinds = Object.keys(v).filter((k) => k !== "name");
+    if (!kinds.every((k) => restrictedVolumeKinds.has(k))) broken.push(`volume ${v.name}: ${kinds.join(",")}`);
+  }
+  for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
+    const sc = c.securityContext ?? {};
+    const at = c.name;
+    if (sc.privileged === true) broken.push(`${at}: privileged`);
+    if ((c.ports ?? []).some((p) => p.hostPort)) broken.push(`${at}: hostPort`);
+    if (sc.allowPrivilegeEscalation !== false) broken.push(`${at}: allowPrivilegeEscalation`);
+    if (!(sc.capabilities?.drop ?? []).includes("ALL")) broken.push(`${at}: capabilities.drop ALL`);
+    if (!(sc.capabilities?.add ?? []).every((cap) => cap === "NET_BIND_SERVICE")) broken.push(`${at}: capabilities.add`);
+    if ((sc.runAsNonRoot ?? podSc.runAsNonRoot) !== true) broken.push(`${at}: runAsNonRoot`);
+    if (sc.runAsUser === 0) broken.push(`${at}: runAsUser 0`);
+    const seccomp = sc.seccompProfile?.type ?? podSc.seccompProfile?.type;
+    if (seccomp !== "RuntimeDefault" && seccomp !== "Localhost") broken.push(`${at}: seccompProfile`);
+  }
+  return broken;
+};
+// Run first over fixed pods: one that passes, and one per rule that must be
+// refused, so a predicate weakened until it accepts everything fails here.
+{
+  const good = () => ({
+    securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },
+    volumes: [{ name: "tmp", emptyDir: {} }],
+    containers: [{
+      name: "app",
+      securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } },
+    }],
+  });
+  check(restrictedViolations(good()).length === 0, `restricted predicate accepts a restricted pod (${JSON.stringify(restrictedViolations(good()))})`);
+  const bad = [
+    ["hostNetwork", (p) => { p.hostNetwork = true; }],
+    ["an unsafe sysctl", (p) => { p.securityContext.sysctls = [{ name: "kernel.msgmax", value: "1" }]; }],
+    ["a hostPath volume", (p) => { p.volumes.push({ name: "media", hostPath: { path: "/srv" } }); }],
+    ["an nfs volume", (p) => { p.volumes.push({ name: "media", nfs: { server: "nas", path: "/m" } }); }],
+    ["a privileged container", (p) => { p.containers[0].securityContext.privileged = true; }],
+    ["a hostPort", (p) => { p.containers[0].ports = [{ containerPort: 80, hostPort: 80 }]; }],
+    ["privilege escalation left unset", (p) => { delete p.containers[0].securityContext.allowPrivilegeEscalation; }],
+    ["capabilities not dropped", (p) => { p.containers[0].securityContext.capabilities = {}; }],
+    ["an added capability", (p) => { p.containers[0].securityContext.capabilities.add = ["SYS_ADMIN"]; }],
+    ["runAsNonRoot unset", (p) => { delete p.securityContext.runAsNonRoot; }],
+    ["a container overriding runAsNonRoot", (p) => { p.containers[0].securityContext.runAsNonRoot = false; }],
+    ["uid 0", (p) => { p.containers[0].securityContext.runAsUser = 0; }],
+    ["no seccomp profile", (p) => { delete p.securityContext.seccompProfile; }],
+    ["an Unconfined container seccomp", (p) => { p.containers[0].securityContext.seccompProfile = { type: "Unconfined" }; }],
+  ];
+  for (const [what, mutate] of bad) {
+    const pod = good();
+    mutate(pod);
+    check(restrictedViolations(pod).length > 0, `restricted predicate refuses ${what}`);
+  }
+}
+
 check(scenarios.length > 0, "at least one scenario in ci/");
 for (const scenario of scenarios.sort()) {
   const values = Bun.YAML.parse(await Bun.file(`${dir}/${scenario}.values.yaml`).text()) ?? {};
@@ -2503,7 +2619,11 @@ for (const scenario of scenarios.sort()) {
   check(servers.length === 1, `${tag} exactly one server Deployment (found ${servers.length})`);
   const server = servers[0];
   if (!server) continue;
-  check(server.spec?.replicas === 1, `${tag} server replicas is 1 (got ${JSON.stringify(server.spec?.replicas)})`);
+  const wantReplicas = values.replicaCount ?? defaults.replicaCount;
+  check(
+    (wantReplicas === 0 || wantReplicas === 1) && server.spec?.replicas === wantReplicas,
+    `${tag} server replicas is replicaCount, 0 or 1 (want ${JSON.stringify(wantReplicas)}, got ${JSON.stringify(server.spec?.replicas)})`,
+  );
   check(server.spec?.strategy?.type === "Recreate", `${tag} server strategy is Recreate (got ${JSON.stringify(server.spec?.strategy?.type)})`);
   const statefulSets = rendered.filter((d) => d.kind === "StatefulSet" || d.kind === "HorizontalPodAutoscaler");
   check(statefulSets.length === 0, `${tag} no StatefulSet or HorizontalPodAutoscaler scales the server`);
@@ -2562,6 +2682,32 @@ for (const scenario of scenarios.sort()) {
       check(c.securityContext?.readOnlyRootFilesystem === true, `${tag} ${d.metadata.name}/${c.name} has a read-only root filesystem`);
       check(c.securityContext?.allowPrivilegeEscalation === false, `${tag} ${d.metadata.name}/${c.name} cannot escalate privileges`);
     }
+
+  // 16. Every pod that runs the server image (the server and the migration
+  // Job) meets the restricted Pod Security Standard, except for a library
+  // volume whose kind the scenario chose: inline nfs and hostPath sources are
+  // outside the restricted profile, a trade the operator makes (ADR-0018,
+  // media volume modes). A scenario with no such library is fully restricted.
+  const libraryVolumes = new Set(libraryMounts.map((m) => m.name));
+  for (const d of rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job")) {
+    const spec = d.spec?.template?.spec ?? {};
+    const broken = restrictedViolations(spec);
+    if (component(d) === "web") {
+      // The web client keeps root to bind :80 (its image gives caddy a file
+      // capability, which no_new_privs refuses to a non-root exec), so it may
+      // break runAsNonRoot and nothing else.
+      check(
+        broken.every((b) => b === "web: runAsNonRoot"),
+        `${tag} ${d.metadata.name} breaks no restricted rule but runAsNonRoot (${JSON.stringify(broken)})`,
+      );
+      continue;
+    }
+    const outsideLibraries = broken.filter((b) => !/^volume (\S+):/.test(b) || !libraryVolumes.has(b.match(/^volume (\S+):/)[1]));
+    check(
+      outsideLibraries.length === 0,
+      `${tag} ${d.metadata.name} meets the restricted Pod Security Standard outside its library volumes (${JSON.stringify(outsideLibraries)})`,
+    );
+  }
 
   // 5.
   const liveness = main.livenessProbe;
@@ -2745,6 +2891,95 @@ for (const scenario of scenarios.sort()) {
       `${tag} Job ${job.metadata.name} container securityContext equals the server container securityContext`,
     );
     check(jobPod.automountServiceAccountToken === false, `${tag} Job ${job.metadata.name} mounts no service-account token`);
+  }
+
+  // A label selector (matchLabels and In/NotIn/Exists expressions) against
+  // one set of labels, as the API server evaluates it.
+  const selects = (selector, labels) =>
+    selector !== undefined &&
+    Object.entries(selector.matchLabels ?? {}).every(([k, v]) => labels?.[k] === v) &&
+    (selector.matchExpressions ?? []).every((e) =>
+      e.operator === "In" ? e.values.includes(labels?.[e.key])
+        : e.operator === "NotIn" ? !e.values.includes(labels?.[e.key])
+        : e.operator === "Exists" ? labels?.[e.key] !== undefined
+        : labels?.[e.key] === undefined);
+  const podLabels = (d) => d.spec?.template?.metadata?.labels ?? {};
+  const workloads = rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job");
+
+  // 17.
+  const wantPdb = (values.podDisruptionBudget?.enabled ?? defaults.podDisruptionBudget?.enabled) === true;
+  const pdbs = rendered.filter((d) => d.kind === "PodDisruptionBudget");
+  check(pdbs.length === (wantPdb ? 1 : 0), `${tag} ${wantPdb ? "one" : "no"} PodDisruptionBudget renders (found ${pdbs.length})`);
+  for (const pdb of pdbs) {
+    check(
+      pdb.spec?.maxUnavailable === 0 && pdb.spec?.minAvailable === undefined,
+      `${tag} the PodDisruptionBudget is maxUnavailable 0 (got ${JSON.stringify(pdb.spec)})`,
+    );
+    check(
+      pdb.spec?.unhealthyPodEvictionPolicy === "AlwaysAllow",
+      `${tag} the PodDisruptionBudget lets a pod that is not Ready be evicted`,
+    );
+    const covered = workloads.filter((d) => selects(pdb.spec?.selector, podLabels(d)));
+    check(
+      covered.length === 1 && covered[0] === server,
+      `${tag} the PodDisruptionBudget selects the server pod and nothing else (selects ${JSON.stringify(covered.map((d) => d.metadata.name))})`,
+    );
+  }
+
+  // 18.
+  const wantPolicies = (values.networkPolicy?.enabled ?? defaults.networkPolicy?.enabled) === true;
+  const policies = rendered.filter((d) => d.kind === "NetworkPolicy");
+  check(wantPolicies || policies.length === 0, `${tag} no NetworkPolicy renders unless networkPolicy.enabled (found ${policies.length})`);
+  if (wantPolicies) {
+    const setting = (key) => values.networkPolicy?.[key] ?? defaults.networkPolicy?.[key] ?? {};
+    const wantFrom = setting("ingress").from ?? [];
+    const wantExtra = setting("egress").extra ?? [];
+    const dbPort = setting("egress").database?.port ?? defaults.networkPolicy?.egress?.database?.port;
+    for (const d of workloads) {
+      const governing = policies.filter((p) => selects(p.spec?.podSelector, podLabels(d)));
+      check(governing.length === 1, `${tag} exactly one NetworkPolicy governs ${d.metadata.name} (found ${governing.length})`);
+      const policy = governing[0];
+      if (!policy) continue;
+      const types = policy.spec?.policyTypes ?? [];
+      check(types.includes("Ingress") && types.includes("Egress"), `${tag} the policy for ${d.metadata.name} restricts ingress and egress`);
+      // Ingress: only the ports the pod serves on, from exactly the peers the
+      // scenario lists (any source when it lists none).
+      const served = new Set((d.spec?.template?.spec?.containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => p.containerPort)));
+      for (const rule of policy.spec?.ingress ?? []) {
+        const ports = rule.ports ?? [];
+        check(
+          ports.length > 0 && ports.every((p) => served.has(p.port)),
+          `${tag} ingress to ${d.metadata.name} is limited to ports it serves (${JSON.stringify(ports.map((p) => p.port))})`,
+        );
+        check(
+          Bun.deepEquals(rule.from ?? [], wantFrom),
+          `${tag} ingress to ${d.metadata.name} is from the peers networkPolicy.ingress.from lists (got ${JSON.stringify(rule.from ?? [])})`,
+        );
+      }
+      // Egress: no rule opens every port, except the verbatim extra rules.
+      const egress = policy.spec?.egress ?? [];
+      const own = egress.filter((r) => !wantExtra.some((x) => Bun.deepEquals(x, r)));
+      check(
+        own.every((r) => (r.ports ?? []).length > 0),
+        `${tag} every chart egress rule for ${d.metadata.name} names its ports`,
+      );
+      // egress.extra applies to the server alone: the Job and the web client
+      // reach nothing it adds.
+      const wantExtraHere = component(d) === "server" ? wantExtra.length : 0;
+      check(
+        egress.length - own.length === wantExtraHere,
+        `${tag} the policy for ${d.metadata.name} carries ${wantExtraHere} networkPolicy.egress.extra rules verbatim (found ${egress.length - own.length})`,
+      );
+      if (component(d) === "web") {
+        check(egress.length === 0, `${tag} the web client may reach nothing (egress ${JSON.stringify(egress)})`);
+      } else {
+        const wantDbTo = setting("egress").database?.to ?? [];
+        check(
+          own.some((r) => (r.ports ?? []).some((p) => p.port === dbPort) && Bun.deepEquals(r.to ?? [], wantDbTo)),
+          `${tag} ${d.metadata.name} may reach PostgreSQL on ${dbPort} at the peers networkPolicy.egress.database.to lists`,
+        );
+      }
+    }
   }
 }
 process.exit(status);

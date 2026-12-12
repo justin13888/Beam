@@ -1,0 +1,89 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $policy := .Values.networkPolicy }}
+# The server: the API port in, and out only DNS, PostgreSQL, HTTPS (the OIDC
+# issuer, the metadata providers, the telemetry collector) and whatever
+# egress.extra adds.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "beam.fullname" . }}
+  labels:
+    {{- include "beam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "beam.selectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - ports:
+        - port: 8000
+          protocol: TCP
+      {{- with $policy.ingress.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  egress:
+    {{- include "beam.databaseEgress" . | trim | nindent 4 }}
+    {{- with $policy.egress.httpsPorts }}
+    - ports:
+        {{- range . }}
+        - port: {{ . | int }}
+          protocol: TCP
+        {{- end }}
+      {{- with $policy.egress.httpsTo }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- with $policy.egress.extra }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.migrations.job.enabled }}
+---
+# The migration Job: nothing in, and out only DNS and PostgreSQL. A
+# pre-install hook runs before Helm creates this policy, so it governs the Job
+# from the first upgrade on.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-migrate" (include "beam.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "beam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migration
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "beam.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: migration
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    {{- include "beam.databaseEgress" . | trim | nindent 4 }}
+{{- end }}
+{{- if .Values.web.enabled }}
+---
+# The web client serves static files and calls nothing: its port in, and no
+# egress at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "beam.webFullname" . }}
+  labels:
+    {{- include "beam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "beam.webSelectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - ports:
+        - port: 80
+          protocol: TCP
+      {{- with $policy.ingress.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

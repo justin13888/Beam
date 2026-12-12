@@ -124,6 +124,28 @@ capabilities:
   drop: ["ALL"]
 {{- end }}
 
+{{/*
+The NetworkPolicy egress rules every pod running the server image needs: DNS
+(unless networkPolicy.egress.dns is off) and PostgreSQL.
+*/}}
+{{- define "beam.databaseEgress" -}}
+{{- $egress := .Values.networkPolicy.egress }}
+{{- if $egress.dns }}
+- ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+{{- end }}
+- ports:
+    - port: {{ $egress.database.port | int }}
+      protocol: TCP
+  {{- with $egress.database.to }}
+  to:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+
 {{- define "beam.dataClaimName" -}}
 {{- default (printf "%s-data" (include "beam.fullname" .)) .Values.persistence.data.existingClaim }}
 {{- end }}
@@ -189,6 +211,9 @@ Fail rendering on combinations the schema cannot express, so `helm template`
 refuses them as well as `helm install`.
 */}}
 {{- define "beam.validate" -}}
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- fail (printf "replicaCount is %d, but Beam runs at most one server replica: the indexer, enrichment worker and filesystem watcher are not leader-elected, rate limits are in process, and the media-grant key is per process. Scaling out is unsupported, not untested; see docs/architecture/decisions/ADR-0018-kubernetes-helm-chart.md" (int .Values.replicaCount)) }}
+{{- end }}
 {{- if not .Values.server.publicUrl }}
 {{- fail "server.publicUrl is required: the externally reachable origin of the Beam API, e.g. https://beam.example.com" }}
 {{- end }}

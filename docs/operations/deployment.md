@@ -153,13 +153,21 @@ documents every value, and `values.schema.json` rejects unknown ones.
 
 | Object | Role |
 |---|---|
-| `Deployment` (server) | One `beam-server` pod, `replicas: 1`, strategy `Recreate`. There is no replica value: the indexer and enrichment worker run in-process without leader election, and rate limits and the admin event stream are in memory. Non-root (the image's uid and gid 1000, fixed; extra gids through `server.podSecurityContext.supplementalGroups`), read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, no service-account token. `terminationGracePeriodSeconds` is `server.shutdownTimeoutSeconds` (`BEAM_SHUTDOWN_TIMEOUT_SECS`, default 30) plus 15, so a stopping server always finishes its drain before the kubelet's SIGKILL. |
+| `Deployment` (server) | One `beam-server` pod, strategy `Recreate`. `replicaCount` is 1, or 0 to stop the server; the chart refuses anything above 1, because the indexer, enrichment worker and filesystem watcher run in-process without leader election, rate limits and the admin event stream are in memory, and the media-grant key is per process ([ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md)). Non-root (the image's uid and gid 1000, fixed; extra gids through `server.podSecurityContext.supplementalGroups`), read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, no service-account token. `terminationGracePeriodSeconds` is `server.shutdownTimeoutSeconds` (`BEAM_SHUTDOWN_TIMEOUT_SECS`, default 30) plus 15, so a stopping server always finishes its drain before the kubelet's SIGKILL. |
 | `Service` | `ClusterIP` on port 8000 by default. A `NodePort` or `LoadBalancer` type exposes the whole API port -- `/metrics` (with `metrics.enabled`) and `/openapi` included -- and lets clients bypass the ingress; `NOTES.txt` warns when it is set. |
 | `PersistentVolumeClaim` | `/data` (`BEAM_DATA_DIR`), 10Gi `ReadWriteOnce` by default, or `persistence.data.existingClaim`. Kept on uninstall (`helm.sh/resource-policy: keep`). `persistence.data.enabled: false` uses an `emptyDir`, lost whenever the pod is replaced. |
 | `Secret` | Only for secrets given inline (`database.url`, `oidc.clientSecret`, `tmdb.apiToken`, `tvdb.apiKey` and `tvdb.pin`, `telemetry.url`); each also accepts an `existingSecret`. |
 | `Ingress` | Optional. Routes `/v1` to the server and, with the web client enabled, `/` to it. `/metrics` and `/openapi` are never routed. |
 | `Deployment` + `Service` (web) | Optional; see below. |
 | `Job` (migration) | Optional (`migrations.job.enabled`): a `pre-install,pre-upgrade` hook running `beam-migration up`; see **Migrations** below. |
+| `PodDisruptionBudget` | Optional (`podDisruptionBudget.enabled`): `maxUnavailable: 0` for the server, so a node drain waits for you to move or stop it; a pod that is not Ready never blocks one. |
+| `NetworkPolicy` | Optional (`networkPolicy.enabled`): the server takes its API port in and sends only DNS, PostgreSQL and HTTPS (the OIDC issuer and metadata providers) plus `networkPolicy.egress.extra`; the migration Job sends DNS and PostgreSQL only; the web client sends nothing. Needs a CNI that enforces NetworkPolicy. |
+
+With the defaults, the server and migration pods meet the **restricted** Pod Security Standard. A
+library mounted as an inline `nfs` source needs a namespace at `baseline`, and a `hostPath` library
+one at `privileged`; an NFS `PersistentVolume` with a claim keeps `restricted`. The optional web
+client runs as root to bind port 80 (#538). The modes are compared in
+[ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md).
 
 **Database.** Postgres is external: set `database.url` or `database.existingSecret` (key
 `existingSecretKey`, default `url`). The chart refuses to render with neither. Use the version
@@ -181,7 +189,8 @@ beside the running pod; `down`, `fresh`, `refresh` and `reset` need the server s
 `kubectl -n <namespace> scale deploy/<server deployment> --replicas=0` (`beam` for
 `helm install beam`; the chart's full name otherwise), and pause any GitOps self-heal (Argo CD `selfHeal`, Flux
 reconciliation) first so it does not scale the Deployment straight back to one. Scale it back to 1
-afterwards.
+afterwards. Under GitOps, setting the chart's `replicaCount: 0` and back to 1 does the same through
+the release, with nothing to pause.
 
 Migrations run in one of two modes:
 
@@ -324,7 +333,10 @@ yourself and set `image.repository` and `image.tag`.
 
 The chart is gated by `mise run helm:lint`, `helm:template` (kubeconform against Kubernetes 1.29 and
 1.37), and `check:chart-invariants`, which asserts over the rendered manifests for every scenario in
-`charts/beam/ci/` that the server has one `Recreate` replica, every `/videos` mount and its volume
+`charts/beam/ci/` that the server has at most one `Recreate` replica (and that `replicaCount: 2`
+is refused, pointing at ADR-0018), every pod running the server image meets the restricted Pod
+Security Standard outside the library volumes a scenario chose, the PodDisruptionBudget and
+NetworkPolicies render only when enabled and as described above, every `/videos` mount and its volume
 source is read-only (or a `hostPath`/`image` source), `/data` is never a library, every container
 is hardened, liveness does not probe `/v1/health`, the ingress routes the server only under `/v1`,
 `X-Forwarded-For` is trusted by default only behind an ingress with a `ClusterIP` Service, and the

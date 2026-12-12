@@ -40,11 +40,28 @@ database. Only `up` and `status` are safe beside a running server: `down`, `fres
 `reset` keep sea-orm's per-migration transactions and take no lock, so they are documented as
 server-stopped operations (on Kubernetes, scale the Deployment to zero and pause GitOps self-heal).
 
-**The chart runs exactly one server replica, with the Recreate strategy.** There is no
-`replicaCount` value at all -- the schema rejects one. Recreate means the old pod is gone before the
-new one starts, so two indexers never overlap and a `ReadWriteOnce` data volume is never wanted by
-two pods. Horizontal scaling waits for leader election of the background work (after #181's scan
-serialisation) and for shared rate-limit and event state; it is not a chart setting.
+**The chart runs at most one server replica, with the Recreate strategy.** Scaling out is
+unsupported, not merely untested: Beam is one process by design, and each of these breaks with a
+second one --
+
+- *In-process rate limits.* The limiter's buckets live in the process's memory, so two replicas
+  each grant the full budget and a client gets twice the limit by being load-balanced.
+- *A per-process grant key.* The media-grant signing key is generated at startup and never leaves
+  the process ([ADR-0022](ADR-0022-signed-media-grants.md)): a grant one replica signs is rejected
+  by the other, so playback fails whenever a stream's requests land on a different pod.
+- *The filesystem watcher, indexer and enrichment worker.* All run in-process with no leader
+  election, so a second replica watches, scans and enriches every library again, racing the first
+  on the same rows. The admin event stream is in memory too, so an admin sees only one replica's
+  events.
+
+`replicaCount` accepts 1 (the default) and 0 -- a stopped server, for the server-stopped migration
+commands below, without pausing GitOps self-heal. The chart refuses anything above 1 at render time
+with a message pointing here; the schema admits the larger integers only so that the refusal can
+carry the reason rather than a bare bound. Recreate means the old pod is gone before the new one
+starts, so two indexers never overlap and a `ReadWriteOnce` data volume is never wanted by two
+pods. Horizontal scaling waits for leader election of the background work (after #181's scan
+serialisation), a shared grant key, and shared rate-limit and event state; it is not a chart
+setting.
 
 **Postgres is external.** The chart takes `database.url` (stored in a Secret it creates) or
 `database.existingSecret`, and refuses to render with neither. Running a database well is the job of
@@ -64,6 +81,24 @@ need a cluster with the `ImageVolume` feature (1.31+ behind the gate, on by defa
 override can move a library outside `/videos` or the state onto a library. This is FR-202's promise,
 kept on Kubernetes the way `check:compose-invariants` keeps it on Compose.
 
+**Media volume modes.** Three shapes cover the deployments the chart is written for, and they differ
+in which Pod Security Standard the namespace can enforce:
+
+| Mode | `volume` | Read-only by | Pod Security |
+|---|---|---|---|
+| PVC (recommended) | `persistentVolumeClaim: {claimName: ...}`, bound to any PV -- NFS, SMB/CSI, Ceph, a local PV | the chart forcing `readOnly: true` on the claim | restricted |
+| NFS, inline | `nfs: {server: ..., path: ...}` | the chart forcing `readOnly: true` on the source | baseline (restricted admits no inline `nfs`) |
+| hostPath | `hostPath: {path: ...}`, pinned to `type: Directory` | the `readOnly` mount; the source has no flag | privileged (baseline forbids `hostPath`) |
+
+An NFS export can be had under the restricted profile by declaring it as an NFS
+`PersistentVolume` with a claim, which the PVC mode then mounts; the inline form saves the two
+objects at the cost of the profile. A `hostPath` is the single-node shape (k3s on the NAS itself);
+it needs a namespace labelled `pod-security.kubernetes.io/enforce: privileged`, and
+`mountPropagation: HostToContainer` (opt-in, `hostPath` only) for disks the host mounts after the
+pod started. Network filesystems are polled rather than watched (`watch.pollIntervalSeconds`).
+`check:chart-invariants` holds the server pod to the restricted profile everywhere except a library
+volume of the kind the scenario chose.
+
 **Probes follow what each can fix.** A startup probe on `/v1/health` allows five minutes for the
 server's own database retry plus migrations. Readiness is `/v1/health`, which answers 503 while the
 database is down, taking the pod out of the Service. Liveness is a TCP check: `/v1/health` there
@@ -78,10 +113,19 @@ Exposing `runAsUser`/`runAsGroup` was rejected: a different uid could not write 
 `fsGroup` rewrite that the chart's `OnRootMismatch` policy and the image's ownership do not
 promise. `check:chart-invariants` asserts the uid/gid and that the configured groups render.
 
-**The server pod is hardened by default.** Non-root (the image's uid 1000), read-only root
-filesystem, every capability dropped, no privilege escalation, `RuntimeDefault` seccomp, and no
-service-account token -- Beam never calls the Kubernetes API. (The optional web client's Caddy runs
-as root and keeps `NET_BIND_SERVICE` alone, to bind port 80.) Its termination grace period is
+**The server pod is hardened by default, to the restricted Pod Security Standard.** Non-root (the
+image's uid 1000), read-only root filesystem with an `emptyDir` at `/tmp` for scratch, every
+capability dropped, no privilege escalation, `RuntimeDefault` seccomp, and no service-account token
+-- Beam never calls the Kubernetes API. The migration Job's pod is the same. With the defaults, both
+pass a namespace enforcing `restricted`, and `check:chart-invariants` evaluates the profile over
+every rendered pod. The optional web client is the one exception: its Caddy runs as root and keeps
+`NET_BIND_SERVICE` alone, to bind port 80, because the image's `caddy` binary carries that
+capability as a file capability, which a non-root exec under `no_new_privs` refuses. Making it
+non-root is an image change (#538); until then the invariant holds it to every rule but
+`runAsNonRoot`. Every credential -- the database URL, the OIDC client secret, the TMDB token, the
+TheTVDB key and PIN, the telemetry URL -- can come from an `existingSecret` instead of a value, and
+the chart creates no Secret when all of them do. Requests and limits are set for every container.
+The server's termination grace period is
 derived from `server.shutdownTimeoutSeconds` (`BEAM_SHUTDOWN_TIMEOUT_SECS`) plus a margin, so the
 server's own drain always finishes before the kubelet's SIGKILL.
 
@@ -91,6 +135,20 @@ the pod for an in-cluster scraper instead. With an ingress in front of a `Cluste
 rate limiter trusts `X-Forwarded-For` by default, since every peer is the ingress controller. A
 `NodePort` or `LoadBalancer` Service lets clients reach the server directly -- `/metrics` and
 `/openapi` included -- and forge that header, so there the default is not to trust it.
+
+**Disruption budget and network policy are opt-in.** `podDisruptionBudget.enabled` renders
+`maxUnavailable: 0` -- with one replica, the only budget that protects anything -- so a node drain
+waits for an operator to move or stop the server rather than cutting streams off; a pod that is not
+Ready never blocks a drain (`unhealthyPodEvictionPolicy: AlwaysAllow`). It is off by default because
+a drain that waits on a human is a choice an operator makes for their cluster.
+`networkPolicy.enabled` renders one policy per pod: the server takes its API port in, from
+`networkPolicy.ingress.from` or any source, and sends only DNS, PostgreSQL
+(`egress.database.to`/`port`) and HTTPS (`egress.httpsPorts` to `egress.httpsTo`), plus
+`egress.extra`. NetworkPolicy has no hostname rules, so the OIDC issuer and the metadata providers
+are reached through `httpsTo`, every address by default, for an operator to narrow to an egress
+proxy. The migration Job gets DNS and PostgreSQL only; the web client gets its port in and nothing
+out. Both are off by default because they only mean something on a CNI that enforces them and with
+peers only the operator knows.
 
 **The web client is opt-in and needs an operator-built image.** The published `beam-web` image
 bakes its API origin in at build time as `http://localhost:8000`, which cannot serve a cluster.

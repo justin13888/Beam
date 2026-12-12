@@ -35,6 +35,11 @@
   "properties": {
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
+    "replicaCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "0 or 1. Values above 1 pass the schema so the chart can refuse them with the reason (ADR-0018) rather than a bare bound."
+    },
     "image": {
       "type": "object",
       "additionalProperties": false,
@@ -455,6 +460,53 @@
             "enabled": { "type": "boolean" },
             "backoffLimit": { "type": "integer", "minimum": 0 },
             "resources": { "$ref": "#/definitions/resources" }
+          }
+        }
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "array",
+              "items": { "type": "object" },
+              "description": "NetworkPolicyPeers allowed to reach the chart's ports; empty allows every source."
+            }
+          }
+        },
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dns": { "type": "boolean" },
+            "database": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "to": { "type": "array", "items": { "type": "object" } },
+                "port": { "$ref": "#/definitions/port" }
+              }
+            },
+            "httpsTo": { "type": "array", "items": { "type": "object" } },
+            "httpsPorts": { "type": "array", "items": { "$ref": "#/definitions/port" } },
+            "extra": {
+              "type": "array",
+              "items": { "type": "object" },
+              "description": "NetworkPolicyEgressRules appended verbatim."
+            }
           }
         }
       }

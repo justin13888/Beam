@@ -36,7 +36,11 @@ spec:
           imagePullPolicy: {{ .Values.web.image.pullPolicy }}
           # The Caddy image runs as root to bind :80. It keeps the one
           # capability that needs and nothing else, and writes only to the two
-          # emptyDirs below.
+          # emptyDirs below. This is the chart's one break from the restricted
+          # Pod Security Standard (runAsNonRoot): the image's caddy binary
+          # carries a file capability that a non-root exec under
+          # no_new_privs refuses, so non-root needs an image change (#538).
+          # `check:chart-invariants` fails if the pod breaks any other rule.
           securityContext:
             runAsNonRoot: false
             allowPrivilegeEscalation: false

@@ -7,11 +7,13 @@ metadata:
     {{- include "beam.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
 spec:
-  # Not a value, on purpose. The indexer and the enrichment worker run
-  # in-process with no leader election, and rate limits and the admin event
-  # stream live in memory, so a second replica would double the background
-  # work and split that state. `check:chart-invariants` fails if this changes.
-  replicas: 1
+  # 1, or 0 to stop the server; beam.validate refuses anything above 1. The
+  # indexer, enrichment worker and watcher run in-process with no leader
+  # election, and rate limits, the admin event stream and the media-grant key
+  # live in memory, so a second replica would double the background work and
+  # split that state (ADR-0018). `check:chart-invariants` fails if this
+  # renders above 1 or the chart renders replicaCount: 2.
+  replicas: {{ .Values.replicaCount | int }}
   # Recreate, not RollingUpdate: the old pod is gone before the new one starts,
   # so two servers never index at once and a ReadWriteOnce data volume is never
   # wanted by two pods. Migrations would be safe either way -- they serialise on

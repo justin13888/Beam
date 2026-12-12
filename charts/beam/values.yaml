@@ -2,15 +2,20 @@
 # rejects unknown ones, so a misspelt key fails `helm install` instead of being
 # silently ignored.
 #
-# Deliberately absent: a replica count. Beam runs exactly one server pod --
-# the background indexer and enrichment worker run in-process with no leader
-# election, and sessions' rate limits and admin event streams are in memory --
-# so the Deployment is pinned to one replica with the Recreate strategy. See
-# docs/architecture/decisions (the Kubernetes ADR) and
-# docs/operations/deployment.md.
-
 nameOverride: ""
 fullnameOverride: ""
+
+# The server Deployment's replicas: 1, or 0 to stop the server (for a
+# server-stopped migration command) without pausing GitOps self-heal. Anything
+# above 1 is refused at render time. Beam is a single-process server, not an
+# untested multi-replica one: the indexer, enrichment worker and filesystem
+# watcher run in-process with no leader election, rate limits and the admin
+# event stream are in memory, and the media-grant signing key is generated per
+# process, so a second replica would double the background work, split that
+# state and reject grants the other replica signed. The Deployment uses the
+# Recreate strategy for the same reason. See ADR-0018
+# (docs/architecture/decisions/ADR-0018-kubernetes-helm-chart.md).
+replicaCount: 1
 
 image:
   repository: ghcr.io/justin13888/beam-server
@@ -305,6 +310,56 @@ migrations:
         memory: 64Mi
       limits:
         memory: 256Mi
+
+# A policy/v1 PodDisruptionBudget for the server pod. With one replica the
+# only budget that protects anything is maxUnavailable: 0, which is what this
+# renders: a voluntary eviction (`kubectl drain`, a node upgrade, the cluster
+# autoscaler) waits until an operator moves or stops the server themselves --
+# scale it to 0 with replicaCount, or delete the pod -- instead of taking
+# Beam down mid-stream. Leave it off where drains must never wait on a human.
+# A pod that is not Ready never blocks an eviction (unhealthyPodEvictionPolicy:
+# AlwaysAllow).
+podDisruptionBudget:
+  enabled: false
+
+# NetworkPolicies for the chart's pods. Kubernetes has no hostname-based
+# rules, so the OIDC issuer and the metadata providers (TMDB, AniList,
+# TheTVDB) are reached through `egress.httpsTo`, which defaults to every
+# address on egress.httpsPorts; narrow it to your egress proxy or the
+# providers' ranges if your cluster has them. Requires a CNI that enforces
+# NetworkPolicy (Calico, Cilium, ...); elsewhere the objects are inert.
+networkPolicy:
+  enabled: false
+  ingress:
+    # NetworkPolicyPeers allowed to reach the server's API port (8000) and,
+    # with web.enabled, the web client's port. Empty allows every source on
+    # those ports and nothing else; list your ingress controller's namespace
+    # (and Prometheus's, with metrics.enabled) to narrow it. For example:
+    #   from:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: ingress-nginx
+    from: []
+  egress:
+    # DNS, UDP and TCP 53 to any destination: the cluster resolver's address
+    # differs between distributions (kube-dns, NodeLocal DNSCache).
+    dns: true
+    database:
+      # NetworkPolicyPeers the PostgreSQL server is in. Empty allows any
+      # destination on `port`.
+      to: []
+      port: 5432
+    # The OIDC issuer, the metadata providers and the telemetry collector.
+    httpsTo:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+      - ipBlock:
+          cidr: ::/0
+    httpsPorts:
+      - 443
+    # Further NetworkPolicyEgressRules, verbatim: an in-cluster IdP on its
+    # own port, a collector on a non-443 port.
+    extra: []
 
 serviceAccount:
   create: true
