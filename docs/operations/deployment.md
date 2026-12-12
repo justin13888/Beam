@@ -368,6 +368,13 @@ the release version, and its images are pushed before it. FluxCD installs it fro
 `HelmRepository` of `type: oci` and a `HelmRelease`. They need Flux 2.3 or later
 (`helm.toolkit.fluxcd.io/v2`).
 
+The `HelmRepository` below pulls without credentials, so it needs the `charts/beam` package on
+ghcr.io to be public. GitHub creates a package private on its first push, so after the first
+release that publishes the chart, a maintainer sets its visibility to public once, under the
+package's **Package settings**, **Danger Zone**, **Change visibility**; later releases keep it.
+Until then, or to pull a private fork's chart, give the `HelmRepository` a `spec.secretRef` naming a
+`kubernetes.io/dockerconfigjson` Secret holding a token with `read:packages`.
+
 ```yaml
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
