@@ -192,9 +192,27 @@ step and a one-line change runs the full Rust, Android and Apple builds. Where S
 set `git config remote.origin.pushurl https://github.com/justin13888/Beam.git` and keep pushing to
 `origin`. The `default_branch` comment in `hk.pkl` and ADR-0009 have the detail (#282).
 
-The Rust tasks statically vendor an LGPL-only FFmpeg by default (via `ffmpeg-sys-next`'s `build`
-feature), so they compile on hosts without system FFmpeg development libraries -- no `.pc` files for
-`libavutil` etc., which is common outside CI/containers. This requires a `nasm` assembler on `PATH`.
-See [ADR-0007](docs/architecture/decisions/ADR-0007-vendored-ffmpeg-local-dev.md). CI and container
-builds dynamically link a system FFmpeg instead, by setting `BEAM_CARGO_FEATURES=""`; do the same in
-a gitignored `mise.local.toml` if your host has the development libraries.
+The Rust tasks statically link an LGPL-only FFmpeg by default (`prebuilt-ffmpeg`), which
+`deps:ffmpeg-build` compiles **once per host** into `~/.cache/beam/ffmpeg` and every checkout links,
+so they compile on hosts without system FFmpeg development libraries -- no `.pc` files for
+`libavutil` etc., which is common outside CI/containers. The first build needs a `nasm` assembler on
+`PATH` (mise provides it). See [ADR-0007](docs/architecture/decisions/ADR-0007-vendored-ffmpeg-local-dev.md).
+CI and container builds dynamically link a system FFmpeg instead, by setting `BEAM_CARGO_FEATURES=""`;
+do the same in a gitignored `mise.local.toml` if your host has the development libraries.
+
+Many worktrees can build at once on one host without slowing each other to a crawl, provided cargo
+and Gradle run through mise (`mise run ...`, or a shell with mise activated):
+
+* **One job budget.** `CARGO_MAKEFLAGS` names a host-wide jobserver (`scripts/build-jobserver.sh`)
+  holding `nproc` tokens, which every cargo, build script and nested cargo draws from. Concurrent
+  worktrees share the cores instead of each assuming it owns all of them. `BEAM_BUILD_TOKENS` sets
+  the size, and `0` opts out. Gradle cannot join it, so the Android tasks pass
+  `--max-workers=$BEAM_GRADLE_WORKERS` (default 4).
+* **One compile cache.** `SCCACHE_BASEDIRS` makes rustc cache keys independent of the checkout path,
+  and the `ci` tasks build with `CARGO_INCREMENTAL=0` because sccache skips incremental compiles. So
+  a fresh worktree mostly fetches from sccache instead of compiling.
+* **One FFmpeg.** Built once per host as above. The `rust:mutants*` tasks use the
+  `mutation-testing-prebuilt` feature set for the same reason.
+
+Each worktree still has its own `target/` (10-16 GB). Delete it once the worktree's branch has
+landed.
