@@ -26,6 +26,22 @@ pub fn hash(credential: &str) -> String {
     beam_domain::utils::hex::encode_lower(&Sha256::digest(credential.as_bytes()))
 }
 
+/// Whether a presented secret is the expected one, compared in constant time.
+///
+/// For the one secret Beam compares in memory rather than looking up by
+/// [`hash`]: the login `state` the callback's query carries against the one in
+/// the browser's state cookie (issue #526). `==` on strings returns at the
+/// first byte that differs, so its timing tells a caller how long a prefix of
+/// the expected value it guessed; this takes the same time wherever they
+/// differ. Only the lengths can be learnt, and every value this compares is a
+/// fixed-length [`generate`]d credential.
+#[must_use]
+pub fn matches(presented: &str, expected: &str) -> bool {
+    use subtle::ConstantTimeEq as _;
+
+    presented.as_bytes().ct_eq(expected.as_bytes()).into()
+}
+
 /// `secs` as a chrono duration, for adding a TTL or interval to an instant.
 ///
 /// Clamped into `i64` rather than cast: `secs as i64` wraps a `u64` past
@@ -38,7 +54,33 @@ pub(crate) fn seconds(secs: u64) -> chrono::Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{generate, hash};
+    use super::{generate, hash, matches};
+
+    /// Equal only when every byte is: a shared prefix, a difference in the last
+    /// byte, a prefix of the expected value and an empty value are all refused.
+    #[test]
+    fn a_secret_matches_only_itself() {
+        let expected = generate();
+        assert!(matches(&expected, &expected.clone()));
+
+        let mut last_differs = expected.clone().into_bytes();
+        let last = last_differs.len() - 1;
+        last_differs[last] = if last_differs[last] == b'A' {
+            b'B'
+        } else {
+            b'A'
+        };
+        let last_differs = String::from_utf8(last_differs).unwrap();
+
+        for refused in [
+            last_differs.as_str(),
+            &expected[..expected.len() - 1],
+            "",
+            &generate(),
+        ] {
+            assert!(!matches(refused, &expected), "{refused:?}");
+        }
+    }
 
     #[test]
     fn a_credential_is_32_bytes_of_url_safe_base64() {

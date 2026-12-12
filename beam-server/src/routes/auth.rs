@@ -719,7 +719,9 @@ pub async fn oidc_callback(
             ))
         })?;
 
-        if state_cookie != query_state {
+        // Constant time: the state cookie is a secret the browser holds, and
+        // this is the one place it is compared in memory (issue #526).
+        if !beam_auth::utils::opaque_token::matches(&query_state, &state_cookie) {
             return Err(LoginCallbackError::AttemptInvalid(invalid(
                 "attempt_invalid",
                 "State mismatch between cookie and callback".into(),

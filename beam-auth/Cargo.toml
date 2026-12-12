@@ -21,6 +21,7 @@ utils = [
     "dep:serde",
     "dep:serde_json",
     "dep:sha2",
+    "dep:subtle",
     "dep:thiserror",
     "dep:tracing",
     "dep:uuid",
@@ -69,6 +70,9 @@ sea-orm = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+# Constant-time comparison of the login state (`opaque_token::matches`). Already
+# in the build graph through `digest`, so this adds no crate.
+subtle = { version = "2.6.1", optional = true }
 thiserror = { workspace = true, optional = true }
 tracing = { workspace = true, features = ["log"], optional = true }
 uuid = { workspace = true, optional = true }
