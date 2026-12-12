@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.SnackbarHost
@@ -28,12 +27,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.valueOrNull
+import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.resolve
 import uniffi.beam_client_core.LibrarySummary
 import kotlin.time.Duration.Companion.seconds
 
@@ -53,12 +56,13 @@ internal fun AdminScreen(
 ) {
     val content = state.valueOrNull
     val snackbarHost = remember { SnackbarHostState() }
+    val resources = LocalResources.current
 
     // Shown once and then cleared, so a configuration change does not replay
     // a confirmation the operator has already read.
     LaunchedEffect(content?.message) {
         content?.message?.let { message ->
-            snackbarHost.showSnackbar(message)
+            snackbarHost.showSnackbar(message.resolve(resources))
             onMessageShown()
         }
     }
@@ -87,7 +91,7 @@ internal fun AdminScreen(
 
         state is LoadState.Failure -> {
             BeamErrorState(
-                message = state.message,
+                message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
                 modifier = modifier,
             )
@@ -129,24 +133,13 @@ private fun AdminContent(
     // watch history and matches -- so it is never one tap. The media itself
     // is never touched: Beam only reads the library's folder.
     deleting?.let { library ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Delete ${library.name}?") },
-            text = {
-                Text(
-                    "Beam forgets everything it indexed from this library, and the " +
-                        "watch history that goes with it. The files themselves are not touched.",
-                )
+        DeleteLibraryDialog(
+            library = library,
+            onDelete = {
+                deleting = null
+                onDeleteLibrary(library.id)
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleting = null
-                        onDeleteLibrary(library.id)
-                    },
-                ) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            onDismiss = { deleting = null },
         )
     }
 
@@ -154,7 +147,7 @@ private fun AdminContent(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge),
     ) {
-        item(key = "server-header") { SectionHeader(title = "Server") }
+        item(key = "server-header") { SectionHeader(title = stringResource(R.string.admin_section_server)) }
         item(key = "counts") {
             Row(
                 modifier =
@@ -163,19 +156,33 @@ private fun AdminContent(
                         .padding(horizontal = BeamSpacing.Medium),
                 horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
             ) {
-                StatCard("Libraries", status.counts.libraries.toString(), Modifier.weight(1f))
-                StatCard("Files", status.counts.files.toString(), Modifier.weight(1f))
-                StatCard("Users", status.counts.users.toString(), Modifier.weight(1f))
+                StatCard(
+                    stringResource(R.string.admin_stat_libraries),
+                    status.counts.libraries.toString(),
+                    Modifier.weight(1f),
+                )
+                StatCard(stringResource(R.string.admin_stat_files), status.counts.files.toString(), Modifier.weight(1f))
+                StatCard(stringResource(R.string.admin_stat_users), status.counts.users.toString(), Modifier.weight(1f))
             }
         }
         item(key = "version") {
             ListItem(
-                headlineContent = { Text("Version ${status.version}") },
-                supportingContent = { Text("Up ${status.uptimeSecs.toLong().seconds}") },
+                headlineContent = { Text(stringResource(R.string.admin_version, status.version)) },
+                supportingContent = {
+                    Text(
+                        stringResource(
+                            R.string.admin_uptime,
+                            status.uptimeSecs
+                                .toLong()
+                                .seconds
+                                .toString(),
+                        ),
+                    )
+                },
             )
         }
 
-        item(key = "enrichment-header") { SectionHeader(title = "Metadata") }
+        item(key = "enrichment-header") { SectionHeader(title = stringResource(R.string.admin_section_metadata)) }
         item(key = "enrichment") {
             Row(
                 modifier =
@@ -185,17 +192,25 @@ private fun AdminContent(
                 horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
             ) {
                 StatCard(
-                    "Enriched",
+                    stringResource(R.string.admin_status_enriched),
                     status.enrichment.enriched.toString(),
                     Modifier.weight(1f),
                 )
-                StatCard("Pending", status.enrichment.pending.toString(), Modifier.weight(1f))
+                StatCard(
+                    stringResource(R.string.admin_status_pending),
+                    status.enrichment.pending.toString(),
+                    Modifier.weight(1f),
+                )
                 // Failed and unmatched are shown separately because they need
                 // different responses: a failure may resolve on a retry, an
                 // unmatched file needs someone to rename it.
-                StatCard("Failed", status.enrichment.failed.toString(), Modifier.weight(1f))
                 StatCard(
-                    "Unmatched",
+                    stringResource(R.string.admin_status_failed),
+                    status.enrichment.failed.toString(),
+                    Modifier.weight(1f),
+                )
+                StatCard(
+                    stringResource(R.string.admin_status_unmatched),
                     status.enrichment.unmatched.toString(),
                     Modifier.weight(1f),
                 )
@@ -203,24 +218,43 @@ private fun AdminContent(
         }
         item(key = "open-metadata") {
             OpenPageRow(
-                "Fix matches and lock fields",
-                "${status.enrichment.unmatched} unmatched, ${status.enrichment.failed} failed",
+                stringResource(R.string.admin_open_metadata),
+                stringResource(
+                    R.string.admin_open_metadata_summary,
+                    status.enrichment.unmatched.toLong(),
+                    status.enrichment.failed.toLong(),
+                ),
             ) { onOpen(AdminPage.Metadata) }
         }
 
-        item(key = "operations-header") { SectionHeader(title = "Operations") }
-        item(key = "open-logs") { OpenPageRow("Logs", "The server's operational log") { onOpen(AdminPage.Logs) } }
-        item(
-            key = "open-events",
-        ) { OpenPageRow("Events", "Scans, enrichment and system events") { onOpen(AdminPage.Events) } }
+        item(key = "operations-header") { SectionHeader(title = stringResource(R.string.admin_section_operations)) }
+        item(key = "open-logs") {
+            OpenPageRow(
+                stringResource(R.string.admin_page_logs),
+                stringResource(R.string.admin_open_logs_summary),
+            ) { onOpen(AdminPage.Logs) }
+        }
+        item(key = "open-events") {
+            OpenPageRow(
+                stringResource(R.string.admin_page_events),
+                stringResource(R.string.admin_open_events_summary),
+            ) { onOpen(AdminPage.Events) }
+        }
         item(key = "open-library-telemetry") {
-            OpenPageRow("Library telemetry", "The anonymous report this server would send") {
+            OpenPageRow(
+                stringResource(R.string.admin_page_library_telemetry),
+                stringResource(R.string.admin_open_library_telemetry_summary),
+            ) {
                 onOpen(AdminPage.LibraryTelemetry)
             }
         }
 
         item(key = "libraries-header") {
-            SectionHeader(title = "Libraries", actionLabel = "Refresh", onAction = onRefresh)
+            SectionHeader(
+                title = stringResource(R.string.admin_section_libraries),
+                actionLabel = stringResource(R.string.admin_refresh),
+                onAction = onRefresh,
+            )
         }
         items(state.libraries, key = { it.id }) { library ->
             LibraryRow(
@@ -233,8 +267,8 @@ private fun AdminContent(
         }
         item(key = "add-library") {
             ListItem(
-                headlineContent = { Text("Add a library") },
-                supportingContent = { Text("A folder on the server, read but never written to.") },
+                headlineContent = { Text(stringResource(R.string.admin_add_library)) },
+                supportingContent = { Text(stringResource(R.string.admin_add_library_summary)) },
                 leadingContent = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 modifier =
                     Modifier
@@ -244,18 +278,18 @@ private fun AdminContent(
         }
 
         if (state.users.isNotEmpty()) {
-            item(key = "users-header") { SectionHeader(title = "Users") }
+            item(key = "users-header") { SectionHeader(title = stringResource(R.string.admin_section_users)) }
             items(state.users, key = { it.id }) { user ->
                 UserRow(user = user, onSetDisabled = onSetUserDisabled)
             }
         }
 
         if (status.recentScans.isNotEmpty()) {
-            item(key = "scans-header") { SectionHeader(title = "Recent activity") }
+            item(key = "scans-header") { SectionHeader(title = stringResource(R.string.admin_section_recent_activity)) }
             items(status.recentScans, key = { "${it.timestampUnix}-${it.message}" }) { scan ->
                 ListItem(
                     headlineContent = { Text(scan.message) },
-                    supportingContent = { Text(scan.level.name.lowercase()) },
+                    supportingContent = { Text(stringResource(levelLabel(scan.level))) },
                 )
             }
         }

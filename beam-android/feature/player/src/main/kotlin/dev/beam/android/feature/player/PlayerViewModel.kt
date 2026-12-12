@@ -11,6 +11,9 @@ import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.session.PlayerProvider
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
+import dev.beam.android.core.model.verbatim
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,7 +66,7 @@ public data class PlayerScreenState(
  */
 public data class SourceDowngrade(
     /** What to tell the viewer, phrased by the core. */
-    val message: String,
+    val message: UiText,
     /** The file playback left, so undoing the switch can return to it. */
     val fromFileId: String,
 )
@@ -255,7 +258,7 @@ public class PlayerViewModel
                         episodeId = next.id,
                         fileId = nextFile,
                         title = next.title,
-                        subtitle = "E${next.episodeNumber}",
+                        subtitle = uiText(R.string.player_episode_number, next.episodeNumber.toLong()),
                         artworkUrl = next.thumbnailUrl,
                         durationSecs = next.durationSecs,
                     ),
@@ -330,7 +333,9 @@ public class PlayerViewModel
                     return@launch
                 }
                 mutableState.update {
-                    it.copy(downgrade = SourceDowngrade(message = selection.reason, fromFileId = request.fileId))
+                    it.copy(
+                        downgrade = SourceDowngrade(message = selection.reason.verbatim(), fromFileId = request.fileId),
+                    )
                 }
                 player.switchSource(selection.source.fileId, SwitchTrigger.AUTO)
             }

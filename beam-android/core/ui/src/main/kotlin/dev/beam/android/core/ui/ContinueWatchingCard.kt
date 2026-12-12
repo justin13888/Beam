@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,19 +41,31 @@ public fun ContinueWatchingCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val title = entry.media?.title ?: "Continue watching"
+    val title = entry.media?.title ?: stringResource(R.string.continue_watching_fallback_title)
     // A next-up row starts its episode from the beginning, so it has no time
     // remaining to show; it says which episode is next instead.
     val progressLabel =
-        if (entry.isNextUp) "Next episode" else Format.remaining(entry.positionSecs, entry.durationSecs)
+        if (entry.isNextUp) {
+            stringResource(R.string.continue_watching_next_episode)
+        } else {
+            Format.remaining(entry.positionSecs, entry.durationSecs).asString()
+        }
+    val episodeNumber =
+        entry.episode
+            ?.episodeNumber
+            ?.takeIf { it > 0u }
+            ?.let { stringResource(R.string.continue_watching_episode_number, it.toLong()) }
     val episodeLabel =
         entry.episode?.let { episode ->
             listOfNotNull(
-                episode.episodeNumber.takeIf { it > 0u }?.let { "E$it" },
+                episodeNumber,
                 episode.title.takeIf { it.isNotBlank() },
             ).joinToString(" ").takeIf { it.isNotEmpty() }
         }
     val subtitle = listOfNotNull(episodeLabel, progressLabel.takeIf { it.isNotEmpty() }).joinToString(" · ")
+    val descriptionId =
+        if (entry.isNextUp) R.string.continue_watching_play else R.string.continue_watching_resume
+    val description = stringResource(descriptionId, title, subtitle)
 
     Column(
         modifier =
@@ -60,7 +73,7 @@ public fun ContinueWatchingCard(
                 .width(BeamSizes.ThumbnailWidth)
                 .clickable(onClick = onClick)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "${if (entry.isNextUp) "Play" else "Resume"} $title, $subtitle"
+                    contentDescription = description
                 }.padding(bottom = BeamSpacing.Small),
     ) {
         Box(contentAlignment = Alignment.BottomStart) {

@@ -59,12 +59,11 @@ internal fun Download.toReport(notMetRequirements: Int): TransferReport {
         // Media3 reports a negative length until the server has answered with
         // a Content-Length; the core reads `null` as not yet known.
         totalBytes = contentLength.takeIf { it > 0L }?.toULong(),
-        failureMessage =
-            if (itemState == DownloadState.FAILED) {
-                "The download stopped. It will resume when you retry it."
-            } else {
-                null
-            },
+        // No reason of the platform's own: Media3 has none worth telling the
+        // viewer, and a sentence sent from here would be stored by the core
+        // in whatever language was active when the download failed. The
+        // downloads screen words a failure without one when it draws it.
+        failureMessage = null,
     )
 }
 

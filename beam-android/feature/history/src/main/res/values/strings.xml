@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="history_empty_title">Nothing watched yet</string>
+    <string name="history_empty_description">What you watch will be listed here so you can pick it back up.</string>
+    <string name="history_unknown_title">Unknown title</string>
+    <string name="history_status_finished">Finished</string>
+    <string name="history_status_in_progress">In progress</string>
+</resources>

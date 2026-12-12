@@ -1,5 +1,6 @@
 package dev.beam.android.feature.admin
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,16 +19,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SectionHeader
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.FailureRateRow
 import uniffi.beam_client_core.PlaybackTelemetrySummary
-import uniffi.beam_client_core.RebufferBucket
 import uniffi.beam_client_core.RebufferBucketRow
 import uniffi.beam_client_core.SourceSwitchRow
 import uniffi.beam_client_core.SwitchTrigger
-import kotlin.math.roundToInt
 
 /**
  * The playback telemetry section of the admin area: what failed to play, how
@@ -39,10 +42,10 @@ import kotlin.math.roundToInt
 internal fun LazyListScope.playbackTelemetry(
     range: TelemetryRange,
     telemetry: PlaybackTelemetrySummary?,
-    error: String?,
+    error: UiText?,
     onRange: (TelemetryRange) -> Unit,
 ) {
-    item(key = "telemetry-header") { SectionHeader(title = "Playback") }
+    item(key = "telemetry-header") { SectionHeader(title = stringResource(R.string.admin_section_playback)) }
     item(key = "telemetry-range") {
         LazyRow(
             contentPadding = PaddingValues(horizontal = BeamSpacing.Medium),
@@ -52,7 +55,7 @@ internal fun LazyListScope.playbackTelemetry(
                 FilterChip(
                     selected = option == range,
                     onClick = { onRange(option) },
-                    label = { Text(option.label) },
+                    label = { Text(option.label.asString()) },
                 )
             }
         }
@@ -62,8 +65,8 @@ internal fun LazyListScope.playbackTelemetry(
         error != null -> {
             item(key = "telemetry-error") {
                 ListItem(
-                    headlineContent = { Text("Playback telemetry is unavailable") },
-                    supportingContent = { Text(error) },
+                    headlineContent = { Text(stringResource(R.string.admin_telemetry_unavailable)) },
+                    supportingContent = { Text(error.asString()) },
                 )
             }
         }
@@ -89,13 +92,8 @@ private fun LazyListScope.telemetryContent(telemetry: PlaybackTelemetrySummary) 
     if (!telemetry.enabled) {
         item(key = "telemetry-off") {
             ListItem(
-                headlineContent = { Text("Collection is off") },
-                supportingContent = {
-                    Text(
-                        "Clients report nothing until BEAM_PLAYBACK_TELEMETRY_ENABLED is set. " +
-                            "Counts kept while it was on are still shown.",
-                    )
-                },
+                headlineContent = { Text(stringResource(R.string.admin_telemetry_off)) },
+                supportingContent = { Text(stringResource(R.string.admin_telemetry_off_body)) },
             )
         }
     }
@@ -108,36 +106,64 @@ private fun LazyListScope.telemetryContent(telemetry: PlaybackTelemetrySummary) 
                     .padding(horizontal = BeamSpacing.Medium, vertical = BeamSpacing.Small),
             horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
         ) {
-            TelemetryStat("Started", telemetry.started.toString(), Modifier.weight(1f))
             TelemetryStat(
-                "Failed",
-                "${telemetry.failed} · ${percent(failureRate(telemetry.started, telemetry.failed))}",
+                stringResource(R.string.admin_telemetry_started),
+                telemetry.started.toString(),
                 Modifier.weight(1f),
             )
-            TelemetryStat("Stalls", telemetry.rebuffers.toString(), Modifier.weight(1f))
-            TelemetryStat("Switches", telemetry.sourceSwitches.toString(), Modifier.weight(1f))
+            TelemetryStat(
+                stringResource(R.string.admin_telemetry_failed),
+                stringResource(
+                    R.string.admin_telemetry_failed_value,
+                    telemetry.failed.toLong(),
+                    percent(failureRate(telemetry.started, telemetry.failed)).asString(),
+                ),
+                Modifier.weight(1f),
+            )
+            TelemetryStat(
+                stringResource(R.string.admin_telemetry_stalls),
+                telemetry.rebuffers.toString(),
+                Modifier.weight(1f),
+            )
+            TelemetryStat(
+                stringResource(R.string.admin_telemetry_switches),
+                telemetry.sourceSwitches.toString(),
+                Modifier.weight(1f),
+            )
         }
     }
     item(key = "telemetry-days") {
+        val retention = telemetry.retentionDays.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt()
         Text(
-            text = "${telemetry.from} to ${telemetry.to}, UTC · kept ${telemetry.retentionDays} days",
+            text =
+                pluralStringResource(
+                    R.plurals.admin_telemetry_window,
+                    retention,
+                    telemetry.from,
+                    telemetry.to,
+                    retention,
+                ),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = BeamSpacing.Medium),
         )
     }
 
-    failureRates("video", "Failure rate by video codec", telemetry.byVideoCodec) { it }
-    failureRates("audio", "Failure rate by audio codec", telemetry.byAudioCodec) { it }
-    failureRates("client", "Failure rate by client", telemetry.byClient, ::clientLabel)
+    failureRates("video", R.string.admin_telemetry_by_video_codec, telemetry.byVideoCodec) { it }
+    failureRates("audio", R.string.admin_telemetry_by_audio_codec, telemetry.byAudioCodec) { it }
+    failureRates("client", R.string.admin_telemetry_by_client, telemetry.byClient) { stringResource(clientLabel(it)) }
 
-    item(key = "telemetry-rebuffers-header") { SectionHeader(title = "Stalls by length") }
+    item(key = "telemetry-rebuffers-header") {
+        SectionHeader(title = stringResource(R.string.admin_telemetry_stalls_by_length))
+    }
     item(key = "telemetry-rebuffers") { RebufferHistogram(telemetry.rebufferHistogram) }
 
-    item(key = "telemetry-switches-header") { SectionHeader(title = "Source switches") }
+    item(key = "telemetry-switches-header") {
+        SectionHeader(title = stringResource(R.string.admin_telemetry_source_switches))
+    }
     if (telemetry.switches.isEmpty()) {
         item(key = "telemetry-switches-empty") {
-            ListItem(headlineContent = { Text("No source switches") })
+            ListItem(headlineContent = { Text(stringResource(R.string.admin_telemetry_no_switches)) })
         }
     } else {
         items(
@@ -149,14 +175,14 @@ private fun LazyListScope.telemetryContent(telemetry: PlaybackTelemetrySummary) 
 
 private fun LazyListScope.failureRates(
     key: String,
-    title: String,
+    @StringRes title: Int,
     rows: List<FailureRateRow>,
-    label: (String) -> String,
+    label: @Composable (String) -> String,
 ) {
-    item(key = "telemetry-$key-header") { SectionHeader(title = title) }
+    item(key = "telemetry-$key-header") { SectionHeader(title = stringResource(title)) }
     if (rows.isEmpty()) {
         item(key = "telemetry-$key-empty") {
-            ListItem(headlineContent = { Text("No playback reported") })
+            ListItem(headlineContent = { Text(stringResource(R.string.admin_telemetry_no_playback)) })
         }
         return
     }
@@ -165,7 +191,13 @@ private fun LazyListScope.failureRates(
             headlineContent = { Text(label(row.label)) },
             supportingContent = {
                 Column {
-                    Text("${row.failed} of ${row.started + row.failed} failed to start")
+                    Text(
+                        stringResource(
+                            R.string.admin_telemetry_failed_to_start,
+                            row.failed.toLong(),
+                            (row.started + row.failed).toLong(),
+                        ),
+                    )
                     LinearProgressIndicator(
                         progress = { row.failureRate.toFloat() },
                         modifier =
@@ -175,7 +207,7 @@ private fun LazyListScope.failureRates(
                     )
                 }
             },
-            trailingContent = { Text(percent(row.failureRate)) },
+            trailingContent = { Text(percent(row.failureRate).asString()) },
         )
     }
 }
@@ -193,7 +225,7 @@ private fun RebufferHistogram(rows: List<RebufferBucketRow>) {
         rows.forEach { row ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = bucketLabel(row.bucket),
+                    text = stringResource(bucketLabel(row.bucket)),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(BUCKET_LABEL_WEIGHT),
                 )
@@ -216,15 +248,21 @@ private fun RebufferHistogram(rows: List<RebufferBucketRow>) {
 private fun SwitchRow(row: SourceSwitchRow) {
     ListItem(
         headlineContent = {
-            Text("${heightLabel(row.fromHeightClass)} to ${heightLabel(row.toHeightClass)}")
+            Text(
+                stringResource(
+                    R.string.admin_telemetry_switch,
+                    stringResource(heightLabel(row.fromHeightClass)),
+                    stringResource(heightLabel(row.toHeightClass)),
+                ),
+            )
         },
         supportingContent = {
             Text(
                 listOf(
-                    clientLabel(row.clientKind),
+                    stringResource(clientLabel(row.clientKind)),
                     when (row.trigger) {
-                        SwitchTrigger.MANUAL -> "chosen by the viewer"
-                        SwitchTrigger.AUTO -> "after sustained stalling"
+                        SwitchTrigger.MANUAL -> stringResource(R.string.admin_telemetry_switch_manual)
+                        SwitchTrigger.AUTO -> stringResource(R.string.admin_telemetry_switch_auto)
                     },
                 ).joinToString(" · "),
             )
@@ -258,53 +296,6 @@ private fun TelemetryStat(
     }
 }
 
-/** `failed / (started + failed)`, or zero with nothing attempted. */
-internal fun failureRate(
-    started: ULong,
-    failed: ULong,
-): Double {
-    val attempts = started + failed
-    return if (attempts == 0uL) 0.0 else failed.toDouble() / attempts.toDouble()
-}
-
-/** A rate from 0 to 1 as a whole percentage. */
-internal fun percent(rate: Double): String = "${(rate * PERCENT).roundToInt()}%"
-
-/** The server's client-kind names, for a person. */
-internal fun clientLabel(kind: String): String =
-    when (kind) {
-        "android" -> "Android"
-        "android_tv" -> "Android TV"
-        "apple_ios" -> "iPhone and iPad"
-        "apple_tvos" -> "Apple TV"
-        "apple_macos" -> "Mac"
-        "web_chromium" -> "Chromium browsers"
-        "web_firefox" -> "Firefox"
-        "web_safari" -> "Safari"
-        "web_other" -> "Other browsers"
-        else -> "Other"
-    }
-
-/** The server's resolution classes, for a person. */
-internal fun heightLabel(heightClass: String): String =
-    when (heightClass) {
-        "sd" -> "SD"
-        "hd" -> "720p"
-        "fhd" -> "1080p"
-        "uhd" -> "4K"
-        else -> "Unknown"
-    }
-
-private fun bucketLabel(bucket: RebufferBucket): String =
-    when (bucket) {
-        RebufferBucket.UNDER1_SECS -> "Under 1 s"
-        RebufferBucket.FROM1_TO3_SECS -> "1 to 3 s"
-        RebufferBucket.FROM3_TO10_SECS -> "3 to 10 s"
-        RebufferBucket.FROM10_TO30_SECS -> "10 to 30 s"
-        RebufferBucket.AT_LEAST30_SECS -> "30 s or more"
-    }
-
-private const val PERCENT = 100
 private const val BUCKET_LABEL_WEIGHT = 0.3f
 private const val BUCKET_BAR_WEIGHT = 0.55f
 private const val BUCKET_COUNT_WEIGHT = 0.15f

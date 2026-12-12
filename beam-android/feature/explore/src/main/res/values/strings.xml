@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="explore_search_placeholder">Search titles</string>
+    <string name="explore_clear_search">Clear search</string>
+    <string name="explore_no_matches_title">No matches</string>
+    <string name="explore_no_matches_description">Nothing in your libraries matches these filters.</string>
+    <string name="explore_clear_filters">Clear filters</string>
+    <string name="explore_empty_title">Nothing to explore yet</string>
+    <string name="explore_empty_description">Once your libraries have been scanned, everything you can watch will be here.</string>
+    <string name="explore_filter_films">Films</string>
+    <string name="explore_filter_series">Series</string>
+    <string name="explore_filter_clear">Clear</string>
+    <string name="explore_sort_title">Title</string>
+    <string name="explore_sort_year">Year</string>
+    <string name="explore_sort_rating">Rating</string>
+    <string name="explore_sort_date_added">Recently added</string>
+    <string name="explore_sort_runtime">Runtime</string>
+</resources>

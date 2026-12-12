@@ -35,7 +35,7 @@ public sealed interface LoadState<out T> {
      *   keep showing stale content with an error alongside it.
      */
     public data class Failure<out T>(
-        val message: String,
+        val message: UiText,
         val retryable: Boolean,
         val previous: T? = null,
     ) : LoadState<T>

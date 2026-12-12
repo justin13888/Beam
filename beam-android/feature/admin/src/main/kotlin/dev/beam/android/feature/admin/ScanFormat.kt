@@ -1,5 +1,7 @@
 package dev.beam.android.feature.admin
 
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import uniffi.beam_client_core.ScanJob
 import uniffi.beam_client_core.ScanJobState
 
@@ -9,31 +11,37 @@ import uniffi.beam_client_core.ScanJobState
  * Counts that are zero are left out, so a quiet rescan reads "Scanned · no
  * changes" rather than a row of zeroes.
  */
-internal fun scanSummary(scan: ScanJob): String =
+internal fun scanSummary(scan: ScanJob): UiText =
     when (scan.state) {
         ScanJobState.QUEUED -> {
-            "Scan queued"
+            uiText(R.string.admin_scan_queued)
         }
 
         ScanJobState.RUNNING -> {
             scan.totalCount
-                ?.let { total -> "Scanning ${scan.processedCount} of $total" }
-                ?: "Scanning, ${scan.processedCount} so far"
+                ?.let { total -> uiText(R.string.admin_scan_running_of, scan.processedCount.toLong(), total.toLong()) }
+                ?: uiText(R.string.admin_scan_running_so_far, scan.processedCount.toLong())
         }
 
         ScanJobState.SUCCEEDED -> {
             val changes =
                 listOfNotNull(
-                    scan.addedCount.takeIf { it > 0uL }?.let { "$it added" },
-                    scan.changedCount.takeIf { it > 0uL }?.let { "$it changed" },
-                    scan.missingCount.takeIf { it > 0uL }?.let { "$it missing" },
-                    scan.failedCount.takeIf { it > 0uL }?.let { "$it failed" },
+                    scan.addedCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_added, it.toLong()) },
+                    scan.changedCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_changed, it.toLong()) },
+                    scan.missingCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_missing, it.toLong()) },
+                    scan.failedCount.takeIf { it > 0uL }?.let { uiText(R.string.admin_scan_failed_count, it.toLong()) },
                 )
-            "Scanned · " + changes.ifEmpty { listOf("no changes") }.joinToString(", ")
+            uiText(
+                R.string.admin_scan_succeeded,
+                UiText.Joined(changes.ifEmpty { listOf(uiText(R.string.admin_scan_no_changes)) }, separator = ", "),
+            )
         }
 
         ScanJobState.FAILED -> {
-            "Scan failed" + (scan.failure?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
+            scan.failure
+                ?.takeIf { it.isNotBlank() }
+                ?.let { reason -> uiText(R.string.admin_scan_failed_reason, reason) }
+                ?: uiText(R.string.admin_scan_failed)
         }
     }
 

@@ -1,9 +1,13 @@
 package dev.beam.android.core.ffi
 
+import dev.beam.android.core.model.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.CertificateDetails
 
@@ -19,6 +23,7 @@ private const val ABOUT_BLANK = "about:blank"
  * button appears, and whether the right response is to send them to sign in
  * instead of showing an error at all.
  */
+@RunWith(RobolectricTestRunner::class)
 class BeamErrorsTest {
     @Test
     fun `a transient network failure offers a retry`() {
@@ -69,15 +74,24 @@ class BeamErrorsTest {
         // "No title with that id" tells the viewer something; "Something went
         // wrong" does not.
         val detail = "No title with id 0f3c"
-        assertEquals(detail, BeamException.NotFound(detail, ABOUT_BLANK).toFailure().message)
-        assertEquals(detail, BeamException.BadRequest(detail, ABOUT_BLANK).toFailure().message)
+        assertEquals(UiText.Verbatim(detail), BeamException.NotFound(detail, ABOUT_BLANK).toFailure().message)
+        assertEquals(UiText.Verbatim(detail), BeamException.BadRequest(detail, ABOUT_BLANK).toFailure().message)
     }
 
     @Test
     fun `rate limiting says how long to wait`() {
         val failure = BeamException.RateLimited(30uL).toFailure()
 
-        assertTrue(failure.message.contains("30"))
+        assertEquals("The server is busy. Try again in 30 seconds.", failure.message.read())
+        // The count picks the plural form: one second is not "1 seconds".
+        assertEquals(
+            "The server is busy. Try again in 1 second.",
+            BeamException
+                .RateLimited(1uL)
+                .toFailure()
+                .message
+                .read(),
+        )
         assertTrue(failure.retryable)
     }
 
@@ -123,7 +137,7 @@ class BeamErrorsTest {
             )
 
         every.forEach { error ->
-            val message = error.toFailure().message
+            val message = error.toFailure().message.read()
             assertTrue("empty message for $error", message.isNotBlank())
             assertFalse(
                 "message for $error leaks a type name: $message",
@@ -137,6 +151,21 @@ class BeamErrorsTest {
         // A full disk or a locked keystore clears; the viewer retrying after
         // freeing space is a real path to success.
         assertTrue(BeamException.Storage("no space").toFailure().retryable)
+    }
+
+    /**
+     * The message as the default (English) resources phrase it. Only the
+     * three shapes [toFailure] produces are handled; a [UiText.Joined] here
+     * would be a new shape this test should learn about.
+     */
+    private fun UiText.read(): String {
+        val resources = RuntimeEnvironment.getApplication().resources
+        return when (this) {
+            is UiText.Verbatim -> value
+            is UiText.Resource -> resources.getString(id, *args.toTypedArray())
+            is UiText.Plural -> resources.getQuantityString(id, count, *args.toTypedArray())
+            is UiText.Joined -> error("toFailure never joins messages: $this")
+        }
     }
 
     private fun certificate() =

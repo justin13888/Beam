@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Preference choices. -->
+    <string name="settings_theme_system">Follow the system</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_palette_dynamic">From your wallpaper</string>
+    <string name="settings_palette_brand">Beam\'s own colours</string>
+    <string name="settings_quality_best">Best this device can play</string>
+    <string name="settings_quality_match_screen">Match this screen</string>
+    <string name="settings_quality_smallest">Smallest file</string>
+
+    <!-- Languages. -->
+    <string name="settings_audio_languages">Audio languages</string>
+    <string name="settings_subtitle_languages">Subtitle languages</string>
+    <string name="settings_languages_file_default">The file\'s own default</string>
+    <string name="settings_subtitles">Subtitles</string>
+    <string name="settings_subtitle_mode_off">Off</string>
+    <string name="settings_subtitle_mode_forced_only">Only for foreign dialogue</string>
+    <string name="settings_subtitle_mode_on">Always on</string>
+    <string name="settings_languages_editor_label">Most preferred first</string>
+    <string name="settings_languages_editor_hint">Codes or names, separated by commas: ja, English</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_cancel">Cancel</string>
+
+    <!-- Servers. -->
+    <string name="settings_forget_server_title">Forget %1$s?</string>
+    <string name="settings_forget_server_body">This device signs out of it and forgets it. Anything it had not yet sent about where you got to is dropped.</string>
+    <string name="settings_forget">Forget</string>
+    <string name="settings_forget_server_description">Forget %1$s</string>
+    <string name="settings_servers">Servers</string>
+    <string name="settings_add">Add</string>
+    <string name="settings_not_signed_in">Not signed in</string>
+
+    <!-- Account. -->
+    <string name="settings_sign_out_everywhere_title">Sign out everywhere?</string>
+    <string name="settings_sign_out_everywhere_body">Every device signed in as you will be signed out, including this one. Downloads already on this device stay where they are.</string>
+    <string name="settings_sign_out_everywhere">Sign out everywhere</string>
+    <string name="settings_error_title">That did not work</string>
+    <string name="settings_ok">OK</string>
+    <string name="settings_account">Account</string>
+    <string name="settings_sign_out">Sign out</string>
+    <string name="settings_watch_history">Watch history</string>
+    <string name="settings_watch_history_description">Everything you have watched, newest first.</string>
+    <string name="settings_administration">Administration</string>
+    <string name="settings_administration_description">Libraries, users, and server status.</string>
+
+    <!-- Appearance and playback. -->
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_colour">Colour</string>
+    <string name="settings_playback">Playback</string>
+    <string name="settings_preferred_quality">Preferred quality</string>
+    <string name="settings_autoplay_next">Play the next episode automatically</string>
+    <string name="settings_software_decode">Allow software decoding</string>
+    <string name="settings_software_decode_description">Plays files this device has no hardware decoder for. Expect stuttering and heavy battery use.</string>
+
+    <!-- Downloads and devices. -->
+    <string name="settings_downloads">Downloads</string>
+    <string name="settings_download_over_cellular">Download without Wi-Fi</string>
+    <string name="settings_download_over_cellular_description">Media files are large. Leaving this off avoids using your mobile data.</string>
+    <string name="settings_signed_in_devices">Signed-in devices</string>
+    <string name="settings_last_active">Last active %1$s</string>
+    <string name="settings_revoke">Revoke</string>
+    <string name="settings_trusted_certificates">Trusted certificates</string>
+    <string name="settings_forget_certificates">Forget these certificates</string>
+    <string name="settings_forget_certificates_description">You will be asked again the next time this server connects.</string>
+
+    <!-- Failures, followed by the reason. -->
+    <string name="settings_save_languages_failed">Could not save your languages. %1$s</string>
+    <string name="settings_sign_out_everywhere_failed">Could not sign out everywhere. %1$s</string>
+</resources>

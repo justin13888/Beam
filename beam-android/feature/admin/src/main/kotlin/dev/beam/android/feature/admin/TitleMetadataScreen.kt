@@ -31,11 +31,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.designsystem.component.SectionHeader
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
+import dev.beam.android.core.model.verbatim
+import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.resolve
 import uniffi.beam_client_core.MatchCandidate
 import uniffi.beam_client_core.MetadataField
 import uniffi.beam_client_core.PinSource
@@ -57,9 +64,10 @@ internal fun TitleMetadataScreen(
     onMessageShown: () -> Unit = {},
 ) {
     val snackbarHost = remember { SnackbarHostState() }
+    val resources = LocalResources.current
     LaunchedEffect(state.message) {
         state.message?.let { message ->
-            snackbarHost.showSnackbar(message)
+            snackbarHost.showSnackbar(message.resolve(resources))
             onMessageShown()
         }
     }
@@ -69,19 +77,17 @@ internal fun TitleMetadataScreen(
         // so it is confirmed rather than one tap on a search result.
         AlertDialog(
             onDismissRequest = { picking = null },
-            title = { Text("Match to ${candidate.title}?") },
-            text = {
-                Text(
-                    "Beam fetches ${candidate.externalRef} for this title and keeps that match until it is cleared.",
-                )
-            },
+            title = { Text(stringResource(R.string.admin_match_confirm_title, candidate.title)) },
+            text = { Text(stringResource(R.string.admin_match_confirm_body, candidate.externalRef)) },
             confirmButton = {
                 TextButton(onClick = {
                     picking = null
                     onFixMatch(candidate)
-                }) { Text("Match") }
+                }) { Text(stringResource(R.string.admin_match)) }
             },
-            dismissButton = { TextButton(onClick = { picking = null }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = { picking = null }) { Text(stringResource(R.string.admin_cancel)) }
+            },
         )
     }
 
@@ -99,7 +105,7 @@ internal fun TitleMetadataScreen(
                 }
 
                 state.error != null -> {
-                    BeamErrorState(message = state.error, onRetry = onRetry)
+                    BeamErrorState(message = state.error.asString(), onRetry = onRetry)
                 }
 
                 else -> {
@@ -126,9 +132,9 @@ private fun TitleMetadataContent(
     LazyColumn(contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge)) {
         item(key = "status") {
             ListItem(
-                overlineContent = { Text(enrichmentOverline(enrichment)) },
+                overlineContent = { Text(enrichmentOverline(enrichment).asString()) },
                 headlineContent = { Text(enrichment.title) },
-                supportingContent = enrichmentDetail(enrichment)?.let { detail -> { Text(detail) } },
+                supportingContent = enrichmentDetail(enrichment)?.let { detail -> { Text(detail.asString()) } },
             )
         }
         if (enrichment.pinSource == PinSource.ADMIN) {
@@ -137,11 +143,11 @@ private fun TitleMetadataContent(
                     onClick = onClearMatch,
                     enabled = !state.isSaving,
                     modifier = Modifier.padding(horizontal = BeamSpacing.Medium),
-                ) { Text("Clear fixed match") }
+                ) { Text(stringResource(R.string.admin_clear_fixed_match)) }
             }
         }
 
-        item(key = "search-header") { SectionHeader(title = "Fix match") }
+        item(key = "search-header") { SectionHeader(title = stringResource(R.string.admin_fix_match)) }
         item(key = "search") {
             Column(
                 modifier = Modifier.padding(horizontal = BeamSpacing.Medium),
@@ -150,7 +156,7 @@ private fun TitleMetadataContent(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Search") },
+                    label = { Text(stringResource(R.string.admin_search)) },
                     placeholder = { Text(enrichment.title) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -162,36 +168,36 @@ private fun TitleMetadataContent(
                     OutlinedTextField(
                         value = year,
                         onValueChange = { typed -> year = typed.filter(Char::isDigit).take(YEAR_DIGITS) },
-                        label = { Text("Year") },
+                        label = { Text(stringResource(R.string.admin_year)) },
                         placeholder = { Text(enrichment.year?.toString() ?: "") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                     )
                     Button(onClick = { onSearch(query, year.toUIntOrNull()) }, enabled = !state.isSearching) {
-                        Text("Search")
+                        Text(stringResource(R.string.admin_search))
                     }
                 }
             }
         }
         if (state.isSearching) item(key = "searching") { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
-        state.searchError?.let { error -> item(key = "search-error") { ListItem(headlineContent = { Text(error) }) } }
+        state.searchError?.let { error ->
+            item(key = "search-error") { ListItem(headlineContent = { Text(error.asString()) }) }
+        }
         state.candidates?.let { candidates ->
             if (candidates.isEmpty()) {
-                item(
-                    key = "no-candidates",
-                ) { ListItem(headlineContent = { Text("No candidates. Try other words or a year.") }) }
+                item(key = "no-candidates") {
+                    ListItem(headlineContent = { Text(stringResource(R.string.admin_no_candidates)) })
+                }
             }
             items(candidates, key = { it.externalRef }) { candidate ->
                 ListItem(
-                    headlineContent = {
-                        Text(
-                            listOfNotNull(candidate.title, candidate.year?.let { "($it)" }).joinToString(" "),
-                        )
-                    },
-                    supportingContent = { Text(candidateDetail(candidate)) },
+                    headlineContent = { Text(titleWithYear(candidate.title, candidate.year).asString()) },
+                    supportingContent = { Text(candidateDetail(candidate).asString()) },
                     trailingContent = {
-                        TextButton(onClick = { onPick(candidate) }, enabled = !state.isSaving) { Text("Pick") }
+                        TextButton(onClick = { onPick(candidate) }, enabled = !state.isSaving) {
+                            Text(stringResource(R.string.admin_pick))
+                        }
                     },
                 )
             }
@@ -199,14 +205,14 @@ private fun TitleMetadataContent(
 
         item(key = "locks-header") {
             SectionHeader(
-                title = "Locked fields",
-                actionLabel = "Save".takeIf { state.hasUnsavedLocks && !state.isSaving },
+                title = stringResource(R.string.admin_locked_fields),
+                actionLabel = stringResource(R.string.admin_save).takeIf { state.hasUnsavedLocks && !state.isSaving },
                 onAction = onSaveLocks.takeIf { state.hasUnsavedLocks && !state.isSaving },
             )
         }
         items(lockableFields(enrichment.kind), key = { it.name }) { field ->
             ListItem(
-                headlineContent = { Text(fieldLabel(field)) },
+                headlineContent = { Text(stringResource(fieldLabel(field))) },
                 trailingContent = {
                     Checkbox(
                         checked = field in state.locks,
@@ -219,11 +225,14 @@ private fun TitleMetadataContent(
 }
 
 /** A candidate's provider reference, original title and how well it scores. */
-internal fun candidateDetail(candidate: MatchCandidate): String =
-    listOfNotNull(
-        candidate.externalRef,
-        candidate.originalTitle?.takeIf { it != candidate.title },
-        "${(candidate.score.coerceIn(0.0, 1.0) * 100).roundToInt()}% match",
-    ).joinToString(" · ")
+internal fun candidateDetail(candidate: MatchCandidate): UiText =
+    UiText.Joined(
+        listOfNotNull(
+            candidate.externalRef.verbatim(),
+            candidate.originalTitle?.takeIf { it != candidate.title }?.verbatim(),
+            uiText(R.string.admin_candidate_score, (candidate.score.coerceIn(0.0, 1.0) * 100).roundToInt()),
+        ),
+        separator = " · ",
+    )
 
 private const val YEAR_DIGITS = 4

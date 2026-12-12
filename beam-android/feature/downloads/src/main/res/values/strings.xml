@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_empty_title">No downloads</string>
+    <string name="downloads_empty_description">Download a film or an episode and it will play here with no connection at all.</string>
+    <string name="downloads_section_in_progress">In progress</string>
+    <string name="downloads_section_failed">Failed</string>
+    <string name="downloads_section_downloaded">Downloaded</string>
+    <string name="downloads_pause">Pause</string>
+    <string name="downloads_resume">Resume</string>
+    <string name="downloads_delete">Delete</string>
+    <!-- A failed download with no reason recorded: retrying picks up where it stopped. -->
+    <string name="downloads_status_failed">The download stopped. It will resume when you retry it.</string>
+    <string name="downloads_status_waiting_for_wifi">Waiting for Wi-Fi</string>
+    <!-- A paused download and how much of it is already on the device: "Paused · 1.2 GB". -->
+    <string name="downloads_status_paused">Paused · %1$s</string>
+    <string name="downloads_status_queued">Waiting to start</string>
+    <!-- How much of a download has arrived, of its total: "1.2 GB of 4.0 GB". -->
+    <string name="downloads_status_progress">%1$s of %2$s</string>
+</resources>

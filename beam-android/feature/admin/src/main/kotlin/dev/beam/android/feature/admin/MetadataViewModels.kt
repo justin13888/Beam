@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.repository.AdminRepository
 import dev.beam.android.core.ffi.toFailure
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,19 +91,19 @@ public data class TitleMetadataUiState(
     /** Where the title's enrichment stands; null until it is read. */
     val enrichment: MediaEnrichment? = null,
     /** Why the title could not be read. */
-    val error: String? = null,
+    val error: UiText? = null,
     /** The candidates the last search found; null before any search. */
     val candidates: List<MatchCandidate>? = null,
     /** Whether a search is in flight. */
     val isSearching: Boolean = false,
     /** Why the last search failed. */
-    val searchError: String? = null,
+    val searchError: UiText? = null,
     /** The locks as the operator has ticked them, saved or not. */
     val locks: Set<MetadataField> = emptySet(),
     /** Whether a fix, a clear or a save is in flight. */
     val isSaving: Boolean = false,
     /** The result of the last action, for the snackbar. */
-    val message: String? = null,
+    val message: UiText? = null,
 ) {
     /** Whether the ticked locks differ from the ones the server holds. */
     public val hasUnsavedLocks: Boolean
@@ -171,8 +173,8 @@ public class TitleMetadataViewModel
         /** Fix the title's match to [candidate]; the worker fetches it by that id afterwards. */
         public fun fixMatch(candidate: MatchCandidate) {
             act(
-                done = "Matched to ${candidate.title}. Its metadata is being fetched.",
-                notDone = "The match could not be fixed.",
+                done = uiText(R.string.admin_match_fixed, candidate.title),
+                notDone = uiText(R.string.admin_match_fix_failed),
             ) {
                 admin.fixMatch(it, candidate.externalRef)
             }
@@ -180,7 +182,7 @@ public class TitleMetadataViewModel
 
         /** Clear the administrator's fixed match. */
         public fun clearMatch() {
-            act(done = "Fixed match cleared.", notDone = "The match could not be cleared.") {
+            act(done = uiText(R.string.admin_match_cleared), notDone = uiText(R.string.admin_match_clear_failed)) {
                 admin.clearMatch(it)
                 admin.mediaEnrichment(it)
             }
@@ -195,7 +197,7 @@ public class TitleMetadataViewModel
         public fun saveLocks() {
             // In the order the screen lists them, so the request is stable.
             val fields = MetadataField.entries.filter { it in mutableState.value.locks }
-            act(done = "Locks saved.", notDone = "The locks could not be saved.") {
+            act(done = uiText(R.string.admin_locks_saved), notDone = uiText(R.string.admin_locks_save_failed)) {
                 admin.setFieldLocks(it, fields)
             }
         }
@@ -207,8 +209,8 @@ public class TitleMetadataViewModel
 
         /** Run one change to the title, then show the title as the server answered it. */
         private fun act(
-            done: String,
-            notDone: String,
+            done: UiText,
+            notDone: UiText,
             change: suspend (mediaId: String) -> MediaEnrichment,
         ) {
             val id = mediaId ?: return
@@ -219,7 +221,7 @@ public class TitleMetadataViewModel
                     mutableState.update { it.copy(isSaving = false, message = done) }
                 } catch (failure: BeamException) {
                     val reason = failure.toFailure().message
-                    mutableState.update { it.copy(isSaving = false, message = "$notDone $reason") }
+                    mutableState.update { it.copy(isSaving = false, message = UiText.Joined(listOf(notDone, reason))) }
                 }
             }
         }
@@ -246,14 +248,14 @@ internal fun lockableFields(kind: MediaKind): List<MetadataField> =
  * Why a search found nothing to show. A server with no metadata provider
  * configured has nothing to search, which is a setup fact rather than a failure.
  */
-private fun searchFailure(failure: BeamException): String =
+private fun searchFailure(failure: BeamException): UiText =
     when {
         failure is BeamException.Server && failure.status == HTTP_CONFLICT.toUShort() -> {
-            "No metadata provider is configured on the server, so there is nothing to search."
+            uiText(R.string.admin_search_no_provider)
         }
 
         failure is BeamException.Server && failure.status == HTTP_BAD_GATEWAY.toUShort() -> {
-            "The metadata provider did not answer. Try again shortly."
+            uiText(R.string.admin_search_provider_unavailable)
         }
 
         else -> {

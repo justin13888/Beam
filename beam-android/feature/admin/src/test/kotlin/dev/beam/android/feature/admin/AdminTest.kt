@@ -1,6 +1,7 @@
 package dev.beam.android.feature.admin
 
 import dev.beam.android.core.model.LoadState
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.testing.FakeAdminRepository
 import dev.beam.android.core.testing.FakeCatalogRepository
@@ -95,10 +96,7 @@ class AdminTest {
             assertEquals(listOf(library.id), admin.scanCalls)
             val state = viewModel.state.value.valueOrNull!!
             assertNull("the in-progress marker is cleared", state.scanningLibraryId)
-            val message = state.message
-            assertNotNull(message)
-            assertTrue(message!!.contains("started"))
-            assertFalse(message.contains("added"))
+            assertEquals(uiText(R.string.admin_scan_started), state.message)
         }
 
     @Test
@@ -122,11 +120,11 @@ class AdminTest {
             viewModel.scan(library.id)
             testScheduler.advanceUntilIdle()
 
-            val message =
+            assertEquals(
+                uiText(R.string.admin_scan_already_running),
                 viewModel.state.value.valueOrNull!!
-                    .message
-            assertNotNull(message)
-            assertTrue(message!!.contains("already running"))
+                    .message,
+            )
         }
 
     @Test
@@ -196,7 +194,7 @@ class AdminTest {
             assertFalse("the row still shows the account active", state.users.first { it.id == user.id }.disabled)
             val message = state.message
             assertNotNull("the operator is told", message)
-            assertTrue(message!!.contains("could not be blocked"))
+            assertEquals(uiText(R.string.admin_user_block_failed), message!!.lead)
         }
 
     @Test
@@ -235,7 +233,7 @@ class AdminTest {
 
             val state = viewModel.state.value.valueOrNull!!
             assertTrue(state.libraries.any { it.id == library.id })
-            assertTrue(state.message!!.contains("could not be deleted"))
+            assertEquals(uiText(R.string.admin_library_delete_failed), state.message!!.lead)
         }
 
     @Test
@@ -431,7 +429,7 @@ class AdminTest {
             testScheduler.advanceUntilIdle()
 
             assertEquals(
-                "Added Anime.",
+                uiText(R.string.admin_library_added, "Anime"),
                 viewModel.state.value.valueOrNull!!
                     .message,
             )

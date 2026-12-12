@@ -3,6 +3,7 @@ package dev.beam.android.feature.settings
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.FakeServerRepository
 import dev.beam.android.core.testing.FakeSessionRepository
@@ -169,7 +170,10 @@ class SettingsTest {
             assertFalse("so the viewer is not sent away as though it were", model.state.value.isSignedOut)
             val error = model.state.value.error
             assertNotNull("and is told", error)
-            assertTrue(error!!.startsWith("Could not sign out everywhere."))
+            assertEquals(
+                R.string.settings_sign_out_everywhere_failed,
+                (error as UiText.Resource).id,
+            )
 
             model.clearError()
             assertNull(model.state.value.error)
@@ -287,9 +291,15 @@ class SettingsTest {
         }
 
     @Test
-    fun `every preference label reads as words rather than an enum name`() {
-        ThemeMode.entries.forEach { assertTrue(it.label().first().isUpperCase()) }
-        PaletteSource.entries.forEach { assertTrue(it.label().contains(' ')) }
-        QualityPreference.entries.forEach { assertTrue(it.label().contains(' ')) }
+    fun `every option of a preference has a label of its own`() {
+        // The rows cycle through their options in place, so two options
+        // sharing a label would look like a tap that did nothing.
+        val labels =
+            listOf(
+                ThemeMode.entries.map { it.label() },
+                PaletteSource.entries.map { it.label() },
+                QualityPreference.entries.map { it.label() },
+            )
+        labels.forEach { assertEquals(it.size, it.toSet().size) }
     }
 }

@@ -7,6 +7,9 @@ import dev.beam.android.core.ffi.repository.AdminRepository
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.model.LoadState
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.pluralText
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -45,7 +48,7 @@ public data class AdminUiState(
      */
     val scans: Map<String, ScanJob> = emptyMap(),
     /** The result of the last action, to show in a snackbar. */
-    val message: String? = null,
+    val message: UiText? = null,
     /** The days playback telemetry is shown for. */
     val telemetryRange: TelemetryRange = TelemetryRange.LAST_30_DAYS,
     /** Playback telemetry for [telemetryRange], or null before it loads or when it failed. */
@@ -54,7 +57,7 @@ public data class AdminUiState(
      * Why telemetry could not be loaded. A section of its own, so its failing
      * never takes the rest of the dashboard with it.
      */
-    val telemetryError: String? = null,
+    val telemetryError: UiText? = null,
 )
 
 /** The ranges of days the playback telemetry section offers. */
@@ -62,12 +65,12 @@ public enum class TelemetryRange(
     /** How many days, today included. */
     public val days: Long,
     /** What the picker shows. */
-    public val label: String,
+    public val label: UiText,
 ) {
-    LAST_7_DAYS(7, "7 days"),
-    LAST_30_DAYS(30, "30 days"),
-    LAST_90_DAYS(90, "90 days"),
-    LAST_365_DAYS(365, "1 year"),
+    LAST_7_DAYS(7, pluralText(R.plurals.admin_telemetry_range_days, 7)),
+    LAST_30_DAYS(30, pluralText(R.plurals.admin_telemetry_range_days, 30)),
+    LAST_90_DAYS(90, pluralText(R.plurals.admin_telemetry_range_days, 90)),
+    LAST_365_DAYS(365, pluralText(R.plurals.admin_telemetry_range_years, 1)),
     ;
 
     /**
@@ -171,7 +174,7 @@ public class AdminViewModel
                             scanningLibraryId = null,
                             message =
                                 outcome.fold(
-                                    onSuccess = { "Scan started." },
+                                    onSuccess = { uiText(R.string.admin_scan_started) },
                                     onFailure = { error -> scanFailureMessage(error) },
                                 ),
                         )
@@ -194,7 +197,11 @@ public class AdminViewModel
                 // reload, which replaces the whole state.
                 outcome.onFailure { error ->
                     val notDone =
-                        if (disabled) "The account could not be blocked." else "The account could not be unblocked."
+                        if (disabled) {
+                            uiText(R.string.admin_user_block_failed)
+                        } else {
+                            uiText(R.string.admin_user_unblock_failed)
+                        }
                     showMessage(mutationFailureMessage(error, notDone))
                 }
             }
@@ -213,10 +220,10 @@ public class AdminViewModel
                         state.copy(
                             message =
                                 outcome.fold(
-                                    onSuccess = { library -> "Added ${library.name}." },
+                                    onSuccess = { library -> uiText(R.string.admin_library_added, library.name) },
                                     onFailure = { error ->
                                         (error as? BeamException)?.toFailure()?.message
-                                            ?: "The library could not be added."
+                                            ?: uiText(R.string.admin_library_add_failed)
                                     },
                                 ),
                         )
@@ -231,13 +238,13 @@ public class AdminViewModel
                 val outcome = runCatching { admin.deleteLibrary(libraryId) }
                 reload()
                 outcome.onFailure { error ->
-                    showMessage(mutationFailureMessage(error, "The library could not be deleted."))
+                    showMessage(mutationFailureMessage(error, uiText(R.string.admin_library_delete_failed)))
                 }
             }
         }
 
         /** Put [message] in the snackbar, over whatever is on screen. */
-        private fun showMessage(message: String) {
+        private fun showMessage(message: UiText) {
             mutableState.update { it.mapValue { state -> state.copy(message = message) } }
         }
 
@@ -320,7 +327,7 @@ public class AdminViewModel
         }
 
         /** Telemetry for [range], or why it could not be had. */
-        private suspend fun loadTelemetry(range: TelemetryRange): Pair<PlaybackTelemetrySummary?, String?> {
+        private suspend fun loadTelemetry(range: TelemetryRange): Pair<PlaybackTelemetrySummary?, UiText?> {
             val (from, to) = range.bounds(LocalDate.now(ZoneOffset.UTC))
             return try {
                 admin.playbackTelemetry(from, to) to null
@@ -392,8 +399,8 @@ internal fun ScanJobState.isUnderWay(): Boolean = this == ScanJobState.QUEUED ||
  */
 private fun mutationFailureMessage(
     error: Throwable,
-    notDone: String,
-): String = listOfNotNull(notDone, (error as? BeamException)?.toFailure()?.message).joinToString(" ")
+    notDone: UiText,
+): UiText = UiText.Joined(listOfNotNull(notDone, (error as? BeamException)?.toFailure()?.message))
 
 /** The problem type the server answers a scan of a library already being scanned with. */
 private const val SCAN_IN_PROGRESS = "#library-scan-in-progress"
@@ -402,14 +409,14 @@ private const val SCAN_IN_PROGRESS = "#library-scan-in-progress"
  * Why a scan could not be started, for the operator. A scan already running
  * is not a failure of anything: the library is being scanned.
  */
-private fun scanFailureMessage(error: Throwable): String =
+private fun scanFailureMessage(error: Throwable): UiText =
     when {
         error is BeamException.Server && error.code.endsWith(SCAN_IN_PROGRESS) -> {
-            "A scan of this library is already running."
+            uiText(R.string.admin_scan_already_running)
         }
 
         else -> {
             (error as? BeamException)?.toFailure()?.message
-                ?: "The scan could not be started."
+                ?: uiText(R.string.admin_scan_start_failed)
         }
     }

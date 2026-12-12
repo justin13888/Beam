@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared actions -->
+    <string name="admin_back">Back</string>
+    <string name="admin_refresh">Refresh</string>
+    <string name="admin_cancel">Cancel</string>
+    <string name="admin_delete">Delete</string>
+    <string name="admin_add">Add</string>
+    <string name="admin_save">Save</string>
+    <!-- A count shown as a whole percentage. -->
+    <string name="admin_percent">%d%%</string>
+
+    <!-- Dashboard -->
+    <string name="admin_section_server">Server</string>
+    <string name="admin_stat_libraries">Libraries</string>
+    <string name="admin_stat_files">Files</string>
+    <string name="admin_stat_users">Users</string>
+    <string name="admin_version">Version %s</string>
+    <!-- How long the server has been running, e.g. "Up 2h 3m". -->
+    <string name="admin_uptime">Up %s</string>
+    <string name="admin_section_metadata">Metadata</string>
+    <string name="admin_open_metadata">Fix matches and lock fields</string>
+    <string name="admin_open_metadata_summary">%1$d unmatched, %2$d failed</string>
+    <string name="admin_section_operations">Operations</string>
+    <string name="admin_page_logs">Logs</string>
+    <string name="admin_open_logs_summary">The server\'s operational log</string>
+    <string name="admin_page_events">Events</string>
+    <string name="admin_open_events_summary">Scans, enrichment and system events</string>
+    <string name="admin_page_library_telemetry">Library telemetry</string>
+    <string name="admin_open_library_telemetry_summary">The anonymous report this server would send</string>
+    <string name="admin_section_libraries">Libraries</string>
+    <string name="admin_add_library">Add a library</string>
+    <string name="admin_add_library_summary">A folder on the server, read but never written to.</string>
+    <string name="admin_section_users">Users</string>
+    <string name="admin_section_recent_activity">Recent activity</string>
+    <string name="admin_delete_library_title">Delete %s?</string>
+    <string name="admin_delete_library_body">Beam forgets everything it indexed from this library, and the watch history that goes with it. The files themselves are not touched.</string>
+
+    <!-- Library and user rows -->
+    <plurals name="admin_library_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <string name="admin_scan">Scan</string>
+    <string name="admin_library_name">Name</string>
+    <string name="admin_library_folder">Folder on the server</string>
+    <!-- An example path, as a placeholder in the folder field. -->
+    <string name="admin_library_folder_placeholder" translatable="false">/media/films</string>
+    <string name="admin_library_folder_help">As the server sees it. It must sit inside the server\'s permitted library root.</string>
+    <string name="admin_user_administrator">Administrator</string>
+    <string name="admin_user_blocked">Blocked</string>
+    <string name="admin_user_block">Block</string>
+    <string name="admin_user_unblock">Unblock</string>
+
+    <!-- Results of dashboard actions, shown in a snackbar -->
+    <string name="admin_scan_started">Scan started.</string>
+    <string name="admin_scan_already_running">A scan of this library is already running.</string>
+    <string name="admin_scan_start_failed">The scan could not be started.</string>
+    <string name="admin_user_block_failed">The account could not be blocked.</string>
+    <string name="admin_user_unblock_failed">The account could not be unblocked.</string>
+    <string name="admin_library_added">Added %s.</string>
+    <string name="admin_library_add_failed">The library could not be added.</string>
+    <string name="admin_library_delete_failed">The library could not be deleted.</string>
+
+    <!-- A library's latest scan, in a line -->
+    <string name="admin_scan_queued">Scan queued</string>
+    <string name="admin_scan_running_of">Scanning %1$d of %2$d</string>
+    <string name="admin_scan_running_so_far">Scanning, %d so far</string>
+    <!-- A finished scan, followed by what it changed, e.g. "Scanned · 12 added, 3 changed". -->
+    <string name="admin_scan_succeeded">Scanned · %s</string>
+    <string name="admin_scan_no_changes">no changes</string>
+    <string name="admin_scan_added">%d added</string>
+    <string name="admin_scan_changed">%d changed</string>
+    <string name="admin_scan_missing">%d missing</string>
+    <string name="admin_scan_failed_count">%d failed</string>
+    <string name="admin_scan_failed">Scan failed</string>
+    <string name="admin_scan_failed_reason">Scan failed: %s</string>
+
+    <!-- Playback telemetry -->
+    <plurals name="admin_telemetry_range_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="admin_telemetry_range_years">
+        <item quantity="one">%d year</item>
+        <item quantity="other">%d years</item>
+    </plurals>
+    <string name="admin_section_playback">Playback</string>
+    <string name="admin_telemetry_unavailable">Playback telemetry is unavailable</string>
+    <string name="admin_telemetry_off">Collection is off</string>
+    <string name="admin_telemetry_off_body">Clients report nothing until BEAM_PLAYBACK_TELEMETRY_ENABLED is set. Counts kept while it was on are still shown.</string>
+    <string name="admin_telemetry_started">Started</string>
+    <string name="admin_telemetry_failed">Failed</string>
+    <string name="admin_telemetry_stalls">Stalls</string>
+    <string name="admin_telemetry_switches">Switches</string>
+    <!-- A count of failures beside their rate, e.g. "4 · 12%". -->
+    <string name="admin_telemetry_failed_value">%1$d · %2$s</string>
+    <!-- The days telemetry covers and how long the server keeps it. -->
+    <plurals name="admin_telemetry_window">
+        <item quantity="one">%1$s to %2$s, UTC · kept %3$d day</item>
+        <item quantity="other">%1$s to %2$s, UTC · kept %3$d days</item>
+    </plurals>
+    <string name="admin_telemetry_by_video_codec">Failure rate by video codec</string>
+    <string name="admin_telemetry_by_audio_codec">Failure rate by audio codec</string>
+    <string name="admin_telemetry_by_client">Failure rate by client</string>
+    <string name="admin_telemetry_stalls_by_length">Stalls by length</string>
+    <string name="admin_telemetry_source_switches">Source switches</string>
+    <string name="admin_telemetry_no_switches">No source switches</string>
+    <string name="admin_telemetry_no_playback">No playback reported</string>
+    <string name="admin_telemetry_failed_to_start">%1$d of %2$d failed to start</string>
+    <!-- A source switch between two resolutions, e.g. "1080p to 720p". -->
+    <string name="admin_telemetry_switch">%1$s to %2$s</string>
+    <string name="admin_telemetry_switch_manual">chosen by the viewer</string>
+    <string name="admin_telemetry_switch_auto">after sustained stalling</string>
+    <string name="admin_client_android" translatable="false">Android</string>
+    <string name="admin_client_android_tv" translatable="false">Android TV</string>
+    <string name="admin_client_apple_ios">iPhone and iPad</string>
+    <string name="admin_client_apple_tvos" translatable="false">Apple TV</string>
+    <string name="admin_client_apple_macos" translatable="false">Mac</string>
+    <string name="admin_client_web_chromium">Chromium browsers</string>
+    <string name="admin_client_web_firefox" translatable="false">Firefox</string>
+    <string name="admin_client_web_safari" translatable="false">Safari</string>
+    <string name="admin_client_web_other">Other browsers</string>
+    <string name="admin_client_other">Other</string>
+    <string name="admin_height_sd" translatable="false">SD</string>
+    <string name="admin_height_hd" translatable="false">720p</string>
+    <string name="admin_height_fhd" translatable="false">1080p</string>
+    <string name="admin_height_uhd" translatable="false">4K</string>
+    <string name="admin_height_unknown">Unknown</string>
+    <string name="admin_rebuffer_under_1">Under 1 s</string>
+    <string name="admin_rebuffer_1_to_3">1 to 3 s</string>
+    <string name="admin_rebuffer_3_to_10">3 to 10 s</string>
+    <string name="admin_rebuffer_10_to_30">10 to 30 s</string>
+    <string name="admin_rebuffer_at_least_30">30 s or more</string>
+
+    <!-- Logs and events -->
+    <string name="admin_logs_empty">The server has logged nothing yet.</string>
+    <string name="admin_events_empty_title">No events</string>
+    <string name="admin_events_empty_body">Scans and enrichment report here as they happen.</string>
+    <string name="admin_event_source_library_scan">Library scan</string>
+    <string name="admin_event_source_server">Server</string>
+    <string name="admin_list_empty_title">Nothing here</string>
+    <string name="admin_list_loading_more">Loading more</string>
+    <!-- Fetches the next page; the counts are rows shown and rows in total. -->
+    <string name="admin_list_load_more">Load more (%1$d of %2$d)</string>
+    <string name="admin_level_info">Info</string>
+    <string name="admin_level_warning">Warning</string>
+    <string name="admin_level_error">Error</string>
+
+    <!-- Library telemetry preview -->
+    <string name="admin_library_telemetry_ranges_note">Every number is a range; no title, path or account is included.</string>
+    <string name="admin_library_telemetry_last_sent">Last sent %s.</string>
+    <string name="admin_library_telemetry_next_due">Next due %s.</string>
+    <string name="admin_library_telemetry_report_for">Report for %s</string>
+    <string name="admin_library_telemetry_libraries">Libraries</string>
+    <string name="admin_library_telemetry_movies">Movies</string>
+    <string name="admin_library_telemetry_shows">Shows</string>
+    <string name="admin_library_telemetry_seasons">Seasons</string>
+    <string name="admin_library_telemetry_episodes">Episodes</string>
+    <string name="admin_library_telemetry_movie_files">Movie files</string>
+    <string name="admin_library_telemetry_episode_files">Episode files</string>
+    <string name="admin_library_telemetry_unclassified_files">Unclassified files</string>
+    <string name="admin_library_telemetry_total_size">Total size</string>
+    <string name="admin_library_telemetry_containers">Containers</string>
+    <string name="admin_library_telemetry_video_codecs">Video codecs</string>
+    <string name="admin_library_telemetry_audio_codecs">Audio codecs</string>
+    <string name="admin_library_telemetry_subtitle_codecs">Subtitle codecs</string>
+    <string name="admin_library_telemetry_file_sizes">File sizes</string>
+    <!-- Heads the raw report body; the argument is its content type. -->
+    <string name="admin_library_telemetry_payload">Exactly what is sent (%s)</string>
+    <string name="admin_library_telemetry_not_sending">Not sending. Set BEAM_TELEMETRY_URL on the server to opt in; this is what it would send.</string>
+    <string name="admin_library_telemetry_sending_to">Sending to %s.</string>
+    <string name="admin_library_telemetry_configured_collector">the configured collector</string>
+    <string name="admin_count_none">None</string>
+    <string name="admin_count_1_to_9">1 to 9</string>
+    <string name="admin_count_10_to_99">10 to 99</string>
+    <string name="admin_count_100_to_999">100 to 999</string>
+    <string name="admin_count_1000_to_9999">1,000 to 9,999</string>
+    <string name="admin_count_at_least_10000">10,000 or more</string>
+    <string name="admin_file_size_under_1_gib">Under 1 GiB</string>
+    <string name="admin_file_size_1_to_4_gib">1 to 4 GiB</string>
+    <string name="admin_file_size_4_to_10_gib">4 to 10 GiB</string>
+    <string name="admin_file_size_10_to_25_gib">10 to 25 GiB</string>
+    <string name="admin_file_size_25_to_50_gib">25 to 50 GiB</string>
+    <string name="admin_file_size_at_least_50_gib">50 GiB or more</string>
+    <string name="admin_total_size_under_100_gib">Under 100 GiB</string>
+    <string name="admin_total_size_100_gib_to_1_tib">100 GiB to 1 TiB</string>
+    <string name="admin_total_size_1_to_10_tib">1 to 10 TiB</string>
+    <string name="admin_total_size_10_to_50_tib">10 to 50 TiB</string>
+    <string name="admin_total_size_at_least_50_tib">50 TiB or more</string>
+
+    <!-- Metadata list -->
+    <string name="admin_status_unmatched">Unmatched</string>
+    <string name="admin_status_failed">Failed</string>
+    <string name="admin_status_pending">Pending</string>
+    <string name="admin_status_enriched">Enriched</string>
+    <string name="admin_status_all">All</string>
+    <string name="admin_metadata_empty">No titles have this status.</string>
+    <!-- A title followed by its year, e.g. "Heat (1995)". -->
+    <string name="admin_title_with_year">%1$s (%2$d)</string>
+    <string name="admin_kind_movie">Movie</string>
+    <string name="admin_kind_show">Show</string>
+    <string name="admin_pinned_to">Pinned to %1$s by %2$s</string>
+    <string name="admin_pin_source_admin">an administrator</string>
+    <string name="admin_pin_source_nfo">an NFO file</string>
+    <string name="admin_pin_source_unknown">an unknown source</string>
+    <string name="admin_matched_to">Matched to %s</string>
+    <string name="admin_matched_to_with_confidence">Matched to %1$s (%2$d%% sure)</string>
+    <string name="admin_locked_fields_list">Locked: %s</string>
+    <string name="admin_field_title">Title</string>
+    <string name="admin_field_original_title">Original title</string>
+    <string name="admin_field_description">Description</string>
+    <string name="admin_field_year">Year</string>
+    <string name="admin_field_release_date">Release date</string>
+    <string name="admin_field_runtime">Runtime</string>
+    <string name="admin_field_poster">Poster</string>
+    <string name="admin_field_backdrop">Backdrop</string>
+    <string name="admin_field_rating">Rating</string>
+    <string name="admin_field_genres">Genres</string>
+
+    <!-- One title's fix-match and locks -->
+    <string name="admin_match_confirm_title">Match to %s?</string>
+    <string name="admin_match_confirm_body">Beam fetches %s for this title and keeps that match until it is cleared.</string>
+    <string name="admin_match">Match</string>
+    <string name="admin_clear_fixed_match">Clear fixed match</string>
+    <string name="admin_fix_match">Fix match</string>
+    <string name="admin_search">Search</string>
+    <string name="admin_year">Year</string>
+    <string name="admin_no_candidates">No candidates. Try other words or a year.</string>
+    <string name="admin_pick">Pick</string>
+    <string name="admin_locked_fields">Locked fields</string>
+    <string name="admin_candidate_score">%d%% match</string>
+    <string name="admin_match_fixed">Matched to %s. Its metadata is being fetched.</string>
+    <string name="admin_match_fix_failed">The match could not be fixed.</string>
+    <string name="admin_match_cleared">Fixed match cleared.</string>
+    <string name="admin_match_clear_failed">The match could not be cleared.</string>
+    <string name="admin_locks_saved">Locks saved.</string>
+    <string name="admin_locks_save_failed">The locks could not be saved.</string>
+    <string name="admin_search_no_provider">No metadata provider is configured on the server, so there is nothing to search.</string>
+    <string name="admin_search_provider_unavailable">The metadata provider did not answer. Try again shortly.</string>
+</resources>

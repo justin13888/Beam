@@ -1,5 +1,6 @@
 package dev.beam.android.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -36,6 +38,7 @@ import dev.beam.android.core.designsystem.supportsDynamicColor
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionState
@@ -115,12 +118,9 @@ internal fun SettingsScreen(
     removing?.let { server ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Forget ${server.displayName}?") },
+            title = { Text(stringResource(R.string.settings_forget_server_title, server.displayName)) },
             text = {
-                Text(
-                    "This device signs out of it and forgets it. Anything it had not " +
-                        "yet sent about where you got to is dropped.",
-                )
+                Text(stringResource(R.string.settings_forget_server_body))
             },
             confirmButton = {
                 TextButton(
@@ -128,9 +128,13 @@ internal fun SettingsScreen(
                         removing = null
                         onRemoveServer(server.id)
                     },
-                ) { Text("Forget") }
+                ) { Text(stringResource(R.string.settings_forget)) }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(
+                    onClick = { removing = null },
+                ) { Text(stringResource(R.string.settings_cancel)) }
+            },
         )
     }
     val preferences = state.preferences
@@ -138,12 +142,9 @@ internal fun SettingsScreen(
     if (confirmingSignOutEverywhere) {
         AlertDialog(
             onDismissRequest = { confirmingSignOutEverywhere = false },
-            title = { Text("Sign out everywhere?") },
+            title = { Text(stringResource(R.string.settings_sign_out_everywhere_title)) },
             text = {
-                Text(
-                    "Every device signed in as you will be signed out, including this " +
-                        "one. Downloads already on this device stay where they are.",
-                )
+                Text(stringResource(R.string.settings_sign_out_everywhere_body))
             },
             confirmButton = {
                 TextButton(
@@ -151,10 +152,12 @@ internal fun SettingsScreen(
                         confirmingSignOutEverywhere = false
                         onSignOutEverywhere()
                     },
-                ) { Text("Sign out everywhere") }
+                ) { Text(stringResource(R.string.settings_sign_out_everywhere)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmingSignOutEverywhere = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { confirmingSignOutEverywhere = false },
+                ) { Text(stringResource(R.string.settings_cancel)) }
             },
         )
     }
@@ -162,9 +165,9 @@ internal fun SettingsScreen(
     state.error?.let { error ->
         AlertDialog(
             onDismissRequest = onDismissError,
-            title = { Text("That did not work") },
-            text = { Text(error) },
-            confirmButton = { TextButton(onClick = onDismissError) { Text("OK") } },
+            title = { Text(stringResource(R.string.settings_error_title)) },
+            text = { Text(error.asString()) },
+            confirmButton = { TextButton(onClick = onDismissError) { Text(stringResource(R.string.settings_ok)) } },
         )
     }
 
@@ -173,14 +176,14 @@ internal fun SettingsScreen(
         contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge),
     ) {
         state.user?.let { user ->
-            item(key = "account-header") { SectionHeader(title = "Account") }
+            item(key = "account-header") { SectionHeader(title = stringResource(R.string.settings_account)) }
             item(key = "account") {
                 ListItem(
                     headlineContent = { Text(user.displayName) },
                     supportingContent = { Text(user.email ?: state.server?.baseUrl.orEmpty()) },
                     trailingContent = {
                         IconButton(onClick = onSignOut) {
-                            Icon(Icons.Rounded.Logout, contentDescription = "Sign out")
+                            Icon(Icons.Rounded.Logout, contentDescription = stringResource(R.string.settings_sign_out))
                         }
                     },
                 )
@@ -191,18 +194,23 @@ internal fun SettingsScreen(
         // against the chosen one, since everything on screen came from the
         // server it is leaving.
         item(key = "servers-header") {
-            SectionHeader(title = "Servers", actionLabel = "Add", onAction = onAddServer)
+            SectionHeader(
+                title = stringResource(R.string.settings_servers),
+                actionLabel = stringResource(R.string.settings_add),
+                onAction = onAddServer,
+            )
         }
         items(state.servers, key = { "server-${it.id}" }) { server ->
             ListItem(
                 headlineContent = { Text(server.displayName) },
                 supportingContent = {
+                    val notSignedIn = stringResource(R.string.settings_not_signed_in)
                     Text(
                         listOfNotNull(
                             server.baseUrl,
                             when (server.state) {
                                 is SessionState.Authenticated -> null
-                                else -> "Not signed in"
+                                else -> notSignedIn
                             },
                         ).joinToString(" · "),
                     )
@@ -213,7 +221,14 @@ internal fun SettingsScreen(
                 trailingContent = {
                     if (!server.isActive) {
                         IconButton(onClick = { removing = server }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Forget ${server.displayName}")
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription =
+                                    stringResource(
+                                        R.string.settings_forget_server_description,
+                                        server.displayName,
+                                    ),
+                            )
                         }
                     }
                 },
@@ -234,8 +249,8 @@ internal fun SettingsScreen(
         // ones they open constantly.
         item(key = "history") {
             ListItem(
-                headlineContent = { Text("Watch history") },
-                supportingContent = { Text("Everything you have watched, newest first.") },
+                headlineContent = { Text(stringResource(R.string.settings_watch_history)) },
+                supportingContent = { Text(stringResource(R.string.settings_watch_history_description)) },
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -249,8 +264,8 @@ internal fun SettingsScreen(
         if (state.user?.isAdmin == true) {
             item(key = "admin") {
                 ListItem(
-                    headlineContent = { Text("Administration") },
-                    supportingContent = { Text("Libraries, users, and server status.") },
+                    headlineContent = { Text(stringResource(R.string.settings_administration)) },
+                    supportingContent = { Text(stringResource(R.string.settings_administration_description)) },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -259,10 +274,10 @@ internal fun SettingsScreen(
             }
         }
 
-        item(key = "appearance-header") { SectionHeader(title = "Appearance") }
+        item(key = "appearance-header") { SectionHeader(title = stringResource(R.string.settings_appearance)) }
         item(key = "theme") {
             ChoiceRow(
-                title = "Theme",
+                title = R.string.settings_theme,
                 options = ThemeMode.entries,
                 selected = preferences.themeMode,
                 label = ThemeMode::label,
@@ -272,7 +287,7 @@ internal fun SettingsScreen(
         if (supportsDynamicColor) {
             item(key = "palette") {
                 ChoiceRow(
-                    title = "Colour",
+                    title = R.string.settings_colour,
                     options = PaletteSource.entries,
                     selected = preferences.paletteSource,
                     label = PaletteSource::label,
@@ -281,10 +296,10 @@ internal fun SettingsScreen(
             }
         }
 
-        item(key = "playback-header") { SectionHeader(title = "Playback") }
+        item(key = "playback-header") { SectionHeader(title = stringResource(R.string.settings_playback)) }
         item(key = "quality") {
             ChoiceRow(
-                title = "Preferred quality",
+                title = R.string.settings_preferred_quality,
                 options = QualityPreference.entries,
                 selected = preferences.quality,
                 label = QualityPreference::label,
@@ -293,7 +308,7 @@ internal fun SettingsScreen(
         }
         item(key = "autoplay") {
             SwitchRow(
-                title = "Play the next episode automatically",
+                title = R.string.settings_autoplay_next,
                 subtitle = null,
                 checked = preferences.autoPlayNext,
                 onChange = onAutoPlayNext,
@@ -301,13 +316,11 @@ internal fun SettingsScreen(
         }
         item(key = "software-decode") {
             SwitchRow(
-                title = "Allow software decoding",
+                title = R.string.settings_software_decode,
                 // The honest description, not a reassuring one: Beam never
                 // transcodes, so the alternative to software decoding is not
                 // playing the file at all.
-                subtitle =
-                    "Plays files this device has no hardware decoder for. " +
-                        "Expect stuttering and heavy battery use.",
+                subtitle = R.string.settings_software_decode_description,
                 checked = preferences.allowSoftwareDecode,
                 onChange = onAllowSoftwareDecode,
             )
@@ -316,48 +329,50 @@ internal fun SettingsScreen(
             languagePreferenceItems(languages = languages, onChange = onLanguagePreferences)
         }
 
-        item(key = "downloads-header") { SectionHeader(title = "Downloads") }
+        item(key = "downloads-header") { SectionHeader(title = stringResource(R.string.settings_downloads)) }
         item(key = "cellular") {
             SwitchRow(
-                title = "Download without Wi-Fi",
-                subtitle =
-                    "Media files are large. Leaving this off avoids using your " +
-                        "mobile data.",
+                title = R.string.settings_download_over_cellular,
+                subtitle = R.string.settings_download_over_cellular_description,
                 checked = preferences.downloadOverCellular,
                 onChange = onDownloadOverCellular,
             )
         }
 
         if (state.sessions.isNotEmpty()) {
-            item(key = "devices-header") { SectionHeader(title = "Signed-in devices") }
+            item(key = "devices-header") { SectionHeader(title = stringResource(R.string.settings_signed_in_devices)) }
             items(state.sessions, key = { it.id }) { session ->
                 ListItem(
                     headlineContent = { Text(session.ip) },
                     supportingContent = {
                         Text(
-                            "Last active " +
+                            stringResource(
+                                R.string.settings_last_active,
                                 DateFormat
                                     .getDateInstance()
                                     .format(Date(session.lastActiveUnix * MILLIS_PER_SECOND)),
+                            ),
                         )
                     },
                     trailingContent = {
                         TextButton(onClick = { onRevokeSession(session.id) }) {
-                            Text("Revoke")
+                            Text(stringResource(R.string.settings_revoke))
                         }
                     },
                 )
             }
             item(key = "sign-out-everywhere") {
                 ListItem(
-                    headlineContent = { Text("Sign out everywhere") },
+                    headlineContent = { Text(stringResource(R.string.settings_sign_out_everywhere)) },
                     modifier = Modifier.clickable { confirmingSignOutEverywhere = true },
                 )
             }
         }
 
         if (state.trustedCertificates.isNotEmpty()) {
-            item(key = "certificates-header") { SectionHeader(title = "Trusted certificates") }
+            item(
+                key = "certificates-header",
+            ) { SectionHeader(title = stringResource(R.string.settings_trusted_certificates)) }
             items(state.trustedCertificates, key = { it }) { fingerprint ->
                 ListItem(
                     headlineContent = {
@@ -373,9 +388,9 @@ internal fun SettingsScreen(
             }
             item(key = "forget-certificates") {
                 ListItem(
-                    headlineContent = { Text("Forget these certificates") },
+                    headlineContent = { Text(stringResource(R.string.settings_forget_certificates)) },
                     supportingContent = {
-                        Text("You will be asked again the next time this server connects.")
+                        Text(stringResource(R.string.settings_forget_certificates_description))
                     },
                     modifier = Modifier.clickable(onClick = onForgetCertificates),
                 )
@@ -386,18 +401,18 @@ internal fun SettingsScreen(
 
 @Composable
 private fun <T> ChoiceRow(
-    title: String,
+    @StringRes title: Int,
     options: List<T>,
     selected: T,
-    label: (T) -> String,
+    label: (T) -> Int,
     onSelect: (T) -> Unit,
 ) {
     // Cycles rather than opening a menu: every one of these has three options
     // at most, and a tap that changes the value immediately is less work than
     // a menu that has to be opened, read, and dismissed.
     ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(label(selected)) },
+        headlineContent = { Text(stringResource(title)) },
+        supportingContent = { Text(stringResource(label(selected))) },
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -410,14 +425,14 @@ private fun <T> ChoiceRow(
 
 @Composable
 private fun SwitchRow(
-    title: String,
-    subtitle: String?,
+    @StringRes title: Int,
+    @StringRes subtitle: Int?,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
     ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = subtitle?.let { { Text(it) } },
+        headlineContent = { Text(stringResource(title)) },
+        supportingContent = subtitle?.let { { Text(stringResource(it)) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
         modifier =
             Modifier

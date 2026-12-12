@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSizes
@@ -27,7 +28,11 @@ import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.designsystem.component.WatchProgressBar
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
+import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.asString
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import uniffi.beam_client_core.HistoryEntry
@@ -97,7 +102,7 @@ internal fun HistoryScreen(
 
         state.error != null -> {
             BeamErrorState(
-                message = state.error,
+                message = state.error.asString(),
                 onRetry = onRetry,
                 modifier = modifier,
             )
@@ -105,8 +110,8 @@ internal fun HistoryScreen(
 
         else -> {
             BeamEmptyState(
-                title = "Nothing watched yet",
-                description = "What you watch will be listed here so you can pick it back up.",
+                title = stringResource(R.string.history_empty_title),
+                description = stringResource(R.string.history_empty_description),
                 modifier = modifier,
             )
         }
@@ -120,10 +125,10 @@ private fun HistoryRow(
 ) {
     ListItem(
         headlineContent = {
-            Text(entry.media?.title ?: entry.episode?.title ?: "Unknown title")
+            Text(entry.media?.title ?: entry.episode?.title ?: stringResource(R.string.history_unknown_title))
         },
         supportingContent = {
-            Text(entry.statusLine())
+            Text(entry.statusLine().asString())
             entry.progressFraction?.takeIf { !entry.completed }?.let { fraction ->
                 WatchProgressBar(
                     progress = fraction.toFloat(),
@@ -147,15 +152,18 @@ private fun HistoryRow(
 }
 
 /** "Finished · 3 March", or "22 minutes left · 3 March". */
-internal fun HistoryEntry.statusLine(): String {
+internal fun HistoryEntry.statusLine(): UiText {
     val watched = DateFormat.getDateInstance().format(Date(updatedAtUnix * MILLIS_PER_SECOND))
     val progress =
-        if (completed) {
-            "Finished"
-        } else {
-            Format.remaining(positionSecs, durationSecs).ifEmpty { "In progress" }
+        when {
+            completed -> uiText(R.string.history_status_finished)
+
+            // Without a duration there is no time left to state.
+            durationSecs == null -> uiText(R.string.history_status_in_progress)
+
+            else -> Format.remaining(positionSecs, durationSecs)
         }
-    return "$progress · $watched"
+    return UiText.Joined(listOf(progress, watched.verbatim()), separator = " · ")
 }
 
 private const val MILLIS_PER_SECOND = 1_000L

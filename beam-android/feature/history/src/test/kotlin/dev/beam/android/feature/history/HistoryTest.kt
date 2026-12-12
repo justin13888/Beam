@@ -1,7 +1,9 @@
 package dev.beam.android.feature.history
 
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.ui.resolve
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,6 +18,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.HistoryPage
 import uniffi.beam_client_core.MediaKind
@@ -246,25 +251,6 @@ class HistoryTest {
         }
 
     @Test
-    fun `a finished entry says so rather than showing time remaining`() {
-        val entry = Fixtures.historyEntry().copy(completed = true)
-
-        assertTrue(entry.statusLine().startsWith("Finished"))
-    }
-
-    @Test
-    fun `an unfinished entry says how much is left`() {
-        val entry =
-            Fixtures.historyEntry().copy(
-                completed = false,
-                positionSecs = 600.0,
-                durationSecs = 3_600.0,
-            )
-
-        assertFalse(entry.statusLine().startsWith("Finished"))
-    }
-
-    @Test
     fun `a failed page is asked for again from the same cursor`() =
         runTest {
             // Advancing past a page that never arrived would skip every entry
@@ -314,4 +300,36 @@ class HistoryTest {
             endCursor = endCursor,
             hasNextPage = hasNextPage,
         )
+}
+
+/** The status line as the English resources phrase it. */
+@RunWith(RobolectricTestRunner::class)
+class HistoryStatusLineTest {
+    @Test
+    fun `a finished entry says so rather than showing time remaining`() {
+        val entry = Fixtures.historyEntry().copy(completed = true)
+
+        assertTrue(read(entry.statusLine()).startsWith("Finished · "))
+    }
+
+    @Test
+    fun `an unfinished entry says how much is left`() {
+        val entry =
+            Fixtures.historyEntry().copy(
+                completed = false,
+                positionSecs = 600.0,
+                durationSecs = 3_600.0,
+            )
+
+        assertTrue(read(entry.statusLine()).startsWith("50m left · "))
+    }
+
+    @Test
+    fun `an entry with no known duration is in progress`() {
+        val entry = Fixtures.historyEntry().copy(completed = false, durationSecs = null)
+
+        assertTrue(read(entry.statusLine()).startsWith("In progress · "))
+    }
+
+    private fun read(text: UiText): String = text.resolve(RuntimeEnvironment.getApplication().resources)
 }

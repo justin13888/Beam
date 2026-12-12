@@ -15,7 +15,6 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.scheduler.Requirements
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -51,12 +50,6 @@ class DownloadReportsTest {
         assertEquals(10uL, report.downloadedBytes)
         assertEquals(ITEM, report.itemId)
         assertEquals(400uL, download(Download.STATE_DOWNLOADING, length = 400L).toReport(0).totalBytes)
-    }
-
-    @Test
-    fun `only a failure carries a message`() {
-        assertTrue(download(Download.STATE_FAILED).toReport(0).failureMessage!!.contains("retry"))
-        assertNull(download(Download.STATE_DOWNLOADING).toReport(0).failureMessage)
     }
 
     @Test

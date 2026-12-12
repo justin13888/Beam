@@ -1,5 +1,6 @@
 package dev.beam.android.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
@@ -15,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.SubtitleMode
@@ -30,17 +32,17 @@ internal fun LazyListScope.languagePreferenceItems(
 ) {
     item(key = "audio-languages") {
         LanguageListRow(
-            title = "Audio languages",
+            title = R.string.settings_audio_languages,
             languages = languages.audioLanguages,
-            whenEmpty = "The file's own default",
+            whenEmpty = R.string.settings_languages_file_default,
             onChange = { onChange(languages.copy(audioLanguages = it)) },
         )
     }
     item(key = "subtitle-mode") {
         // Cycles, as every three-way choice on this screen does.
         ListItem(
-            headlineContent = { Text("Subtitles") },
-            supportingContent = { Text(languages.subtitleMode.label()) },
+            headlineContent = { Text(stringResource(R.string.settings_subtitles)) },
+            supportingContent = { Text(stringResource(languages.subtitleMode.label())) },
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -53,19 +55,20 @@ internal fun LazyListScope.languagePreferenceItems(
     }
     item(key = "subtitle-languages") {
         LanguageListRow(
-            title = "Subtitle languages",
+            title = R.string.settings_subtitle_languages,
             languages = languages.subtitleLanguages,
-            whenEmpty = "The file's own default",
+            whenEmpty = R.string.settings_languages_file_default,
             onChange = { onChange(languages.copy(subtitleLanguages = it)) },
         )
     }
 }
 
-internal fun SubtitleMode.label(): String =
+@StringRes
+internal fun SubtitleMode.label(): Int =
     when (this) {
-        SubtitleMode.OFF -> "Off"
-        SubtitleMode.FORCED_ONLY -> "Only for foreign dialogue"
-        SubtitleMode.ON -> "Always on"
+        SubtitleMode.OFF -> R.string.settings_subtitle_mode_off
+        SubtitleMode.FORCED_ONLY -> R.string.settings_subtitle_mode_forced_only
+        SubtitleMode.ON -> R.string.settings_subtitle_mode_on
     }
 
 /**
@@ -77,15 +80,17 @@ internal fun parseLanguages(text: String): List<String> = text.split(',').map { 
 
 @Composable
 private fun LanguageListRow(
-    title: String,
+    @StringRes title: Int,
     languages: List<String>,
-    whenEmpty: String,
+    @StringRes whenEmpty: Int,
     onChange: (List<String>) -> Unit,
 ) {
     var editing by remember { mutableStateOf(false) }
     ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(if (languages.isEmpty()) whenEmpty else languages.joinToString(", ")) },
+        headlineContent = { Text(stringResource(title)) },
+        supportingContent = {
+            Text(if (languages.isEmpty()) stringResource(whenEmpty) else languages.joinToString(", "))
+        },
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -95,13 +100,13 @@ private fun LanguageListRow(
         var text by remember { mutableStateOf(languages.joinToString(", ")) }
         AlertDialog(
             onDismissRequest = { editing = false },
-            title = { Text(title) },
+            title = { Text(stringResource(title)) },
             text = {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Most preferred first") },
-                    supportingText = { Text("Codes or names, separated by commas: ja, English") },
+                    label = { Text(stringResource(R.string.settings_languages_editor_label)) },
+                    supportingText = { Text(stringResource(R.string.settings_languages_editor_hint)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
@@ -112,9 +117,13 @@ private fun LanguageListRow(
                         editing = false
                         onChange(parseLanguages(text))
                     },
-                ) { Text("Save") }
+                ) { Text(stringResource(R.string.settings_save)) }
             },
-            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(
+                    onClick = { editing = false },
+                ) { Text(stringResource(R.string.settings_cancel)) }
+            },
         )
     }
 }

@@ -15,6 +15,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -75,10 +77,10 @@ internal fun PlayerSettingsContent(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge),
     ) {
-        item(key = "subtitles-header") { SectionHeader(title = "Subtitles") }
+        item(key = "subtitles-header") { SectionHeader(title = stringResource(R.string.player_subtitles)) }
         item(key = "subtitles-off") {
             ChoiceRow(
-                label = "Off",
+                label = stringResource(R.string.player_subtitles_off),
                 selected = playback.subtitleTracks.none { it.isSelected },
                 onClick = { onSubtitle(null) },
             )
@@ -88,14 +90,14 @@ internal fun PlayerSettingsContent(
         }
 
         if (playback.audioTracks.size > 1) {
-            item(key = "audio-header") { SectionHeader(title = "Audio") }
+            item(key = "audio-header") { SectionHeader(title = stringResource(R.string.player_audio)) }
             items(playback.audioTracks, key = { "audio-${it.id}" }) { track ->
                 TrackRow(track = track, onClick = { onAudio(track.id) })
             }
         }
 
         if (sources.size > 1) {
-            item(key = "versions-header") { SectionHeader(title = "Version") }
+            item(key = "versions-header") { SectionHeader(title = stringResource(R.string.player_version)) }
             items(sources, key = { "source-${it.fileId}" }) { source ->
                 ChoiceRow(
                     label = sourceLabel(source),
@@ -106,10 +108,15 @@ internal fun PlayerSettingsContent(
             }
         }
 
-        item(key = "speed-header") { SectionHeader(title = "Speed") }
+        item(key = "speed-header") { SectionHeader(title = stringResource(R.string.player_speed)) }
         items(PLAYBACK_SPEEDS, key = { "speed-$it" }) { speed ->
             ChoiceRow(
-                label = if (speed == 1f) "Normal" else "${speed}x",
+                label =
+                    if (speed == 1f) {
+                        stringResource(R.string.player_speed_normal)
+                    } else {
+                        stringResource(R.string.player_speed_multiplier, speed.toString())
+                    },
                 selected = playback.speed == speed,
                 onClick = { onSpeed(speed) },
             )
@@ -124,7 +131,7 @@ private fun TrackRow(
 ) {
     ChoiceRow(
         label = track.label,
-        supporting = if (track.isSupported) null else "Not supported on this device",
+        supporting = if (track.isSupported) null else stringResource(R.string.player_track_unsupported),
         selected = track.isSelected,
         enabled = track.isSupported,
         onClick = onClick,
@@ -167,14 +174,16 @@ private fun ChoiceRow(
  * What a version is called: its resolution, codec and HDR format, which are
  * what tell two versions of one title apart, and how many parts it plays.
  */
+@Composable
 internal fun sourceLabel(source: MediaSourceView): String {
     val resolution = Format.resolution(source.width, source.height).takeIf { it.isNotEmpty() }
     val codec = source.videoCodec?.uppercase()
     val parts =
         source.parts.size
             .takeIf { it > 1 }
-            ?.let { "$it parts" }
-    return listOfNotNull(resolution, codec, source.hdrFormat, parts).joinToString(" · ").ifEmpty { "Version" }
+            ?.let { pluralStringResource(R.plurals.player_source_parts, it, it) }
+    val fallback = stringResource(R.string.player_version)
+    return listOfNotNull(resolution, codec, source.hdrFormat, parts).joinToString(" · ").ifEmpty { fallback }
 }
 
 /**

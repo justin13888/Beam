@@ -20,6 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.ui.Format
 import uniffi.beam_client_core.MediaSourceView
@@ -52,7 +54,7 @@ internal fun SourcePicker(
     ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             Text(
-                text = "Choose a source",
+                text = stringResource(R.string.detail_choose_source),
                 style = MaterialTheme.typography.titleLarge,
                 modifier =
                     Modifier.padding(
@@ -137,28 +139,34 @@ internal fun MediaSourceView.describe(): String =
     ).joinToString(" · ")
 
 /** The second line: bitrate, HDR, and how many audio tracks. */
-internal fun MediaSourceView.detailLine(): String? =
-    listOfNotNull(
+@Composable
+internal fun MediaSourceView.detailLine(): String? {
+    val trackCount = audioTracks.size
+    val audioTracksLabel =
+        if (trackCount > 1) pluralStringResource(R.plurals.detail_source_audio_tracks, trackCount, trackCount) else null
+    return listOfNotNull(
         Format.bitrate(bitRate).takeIf(String::isNotEmpty),
         hdrFormat?.uppercase(),
-        audioTracks.size.takeIf { it > 1 }?.let { "$it audio tracks" },
+        audioTracksLabel,
     ).joinToString(" · ").takeIf(String::isNotBlank)
+}
 
+@Composable
 private fun playabilityNote(
     selection: SourceSelection?,
     isSelected: Boolean,
 ): String =
     when {
         !isSelected -> {
-            "Playable"
+            stringResource(R.string.detail_source_playable)
         }
 
         selection?.playability is Playability.Software -> {
-            "Plays in software on this device, which uses more battery"
+            stringResource(R.string.detail_source_software)
         }
 
         else -> {
-            "Plays with hardware decoding"
+            stringResource(R.string.detail_source_hardware)
         }
     }
 

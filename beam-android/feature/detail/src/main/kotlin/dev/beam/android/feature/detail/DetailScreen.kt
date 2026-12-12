@@ -38,6 +38,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -51,8 +53,12 @@ import dev.beam.android.core.designsystem.component.MetaBadgeRow
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.resolve
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.MediaSourceView
 
@@ -100,12 +106,13 @@ internal fun DetailScreen(
 ) {
     val content = state.valueOrNull
     val snackbarHost = remember { SnackbarHostState() }
+    val resources = LocalResources.current
 
     // Shown once and then cleared, so a configuration change does not replay a
     // confirmation the viewer has already read.
     LaunchedEffect(content?.message) {
         content?.message?.let { message ->
-            snackbarHost.showSnackbar(message)
+            snackbarHost.showSnackbar(message.resolve(resources))
             onMessageShown()
         }
     }
@@ -133,7 +140,7 @@ internal fun DetailScreen(
 
         state is LoadState.Failure -> {
             BeamErrorState(
-                message = state.message,
+                message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
                 modifier = modifier,
             )
@@ -206,9 +213,9 @@ private fun DetailContent(
                     labels =
                         listOfNotNull(
                             summary.year?.toString(),
-                            Format.runtime(summary.runtimeMinutes).takeIf(String::isNotEmpty),
-                            summary.tmdbRating?.let { "$it%" },
-                            watchedLabel(state),
+                            Format.runtime(summary.runtimeMinutes).asString().takeIf(String::isNotEmpty),
+                            summary.tmdbRating?.let { stringResource(R.string.detail_rating_percent, it.toLong()) },
+                            watchedLabel(state)?.asString(),
                         ),
                 )
             }
@@ -230,9 +237,7 @@ private fun DetailContent(
                     // Said plainly rather than buried in the picker: the
                     // viewer is about to start something that will stutter and
                     // drain the battery, and the alternative is one tap away.
-                    text =
-                        "This file plays in software on this device. Playback may " +
-                            "stutter and will use more battery.",
+                    text = stringResource(R.string.detail_software_warning),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = BeamSpacing.Medium),
@@ -273,7 +278,7 @@ private fun DetailContent(
                         FilterChip(
                             selected = season.seasonNumber == state.selectedSeason,
                             onClick = { onSelectSeason(season.seasonNumber) },
-                            label = { Text("Season ${season.seasonNumber}") },
+                            label = { Text(stringResource(R.string.detail_season, season.seasonNumber.toLong())) },
                         )
                     }
                 }
@@ -287,9 +292,17 @@ private fun DetailContent(
                         .firstOrNull { it.seasonNumber == state.selectedSeason }
                         ?.takeIf { it.id.isNotEmpty() }
                 SectionHeader(
-                    title = "Episodes",
+                    title = stringResource(R.string.detail_episodes),
                     actionLabel =
-                        season?.let { if (it.played) "Mark season unwatched" else "Mark season watched" },
+                        season?.let {
+                            stringResource(
+                                if (it.played) {
+                                    R.string.detail_mark_season_unwatched
+                                } else {
+                                    R.string.detail_mark_season_watched
+                                },
+                            )
+                        },
                     onAction = season?.let { shown -> { onSetWatched(shown.id, !shown.played) } },
                 )
             }
@@ -329,13 +342,15 @@ private fun Actions(
             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
             Text(
                 text =
-                    when {
-                        playable == null -> "Unavailable"
-                        state.playsOffline && state.canResume -> "Resume offline"
-                        state.playsOffline -> "Play offline"
-                        state.canResume -> "Resume"
-                        else -> "Play"
-                    },
+                    stringResource(
+                        when {
+                            playable == null -> R.string.detail_action_unavailable
+                            state.playsOffline && state.canResume -> R.string.detail_action_resume_offline
+                            state.playsOffline -> R.string.detail_action_play_offline
+                            state.canResume -> R.string.detail_action_resume
+                            else -> R.string.detail_action_play
+                        },
+                    ),
                 modifier = Modifier.padding(start = BeamSpacing.Small),
             )
         }
@@ -343,7 +358,7 @@ private fun Actions(
         // Starting over stays an explicit choice: Play resumes, this does not.
         if (playable != null && state.canResume) {
             OutlinedButton(onClick = { state.play(fromBeginning = true)?.let(onPlay) }) {
-                Icon(Icons.Rounded.Replay, contentDescription = "Play from beginning")
+                Icon(Icons.Rounded.Replay, contentDescription = stringResource(R.string.detail_play_from_beginning))
             }
         }
 
@@ -353,13 +368,13 @@ private fun Actions(
             OutlinedButton(
                 onClick = { onDownload(source.fileId, state.summary.title, null) },
             ) {
-                Icon(Icons.Rounded.Download, contentDescription = "Download for offline")
+                Icon(Icons.Rounded.Download, contentDescription = stringResource(R.string.detail_download_for_offline))
             }
         }
 
         if (state.sources.size > 1) {
             OutlinedButton(onClick = onPickSource) {
-                Icon(Icons.Rounded.Tune, contentDescription = "Choose a source")
+                Icon(Icons.Rounded.Tune, contentDescription = stringResource(R.string.detail_choose_source))
             }
         }
 
@@ -368,7 +383,8 @@ private fun Actions(
         OutlinedButton(onClick = { onSetWatched(state.summary.id, !played) }) {
             Icon(
                 imageVector = if (played) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
-                contentDescription = if (played) "Mark unwatched" else "Mark watched",
+                contentDescription =
+                    stringResource(if (played) R.string.detail_mark_unwatched else R.string.detail_mark_watched),
             )
         }
     }
@@ -379,15 +395,19 @@ private fun Actions(
  * finished series, "3 of 12 watched" for a series under way, nothing for one
  * not started.
  */
-internal fun watchedLabel(state: DetailUiState): String? {
+internal fun watchedLabel(state: DetailUiState): UiText? {
     val summary = state.summary
     return when {
         summary.played -> {
-            "Watched"
+            uiText(R.string.detail_watched)
         }
 
         summary.watchedEpisodeCount > 0u && summary.episodeCount > 0u -> {
-            "${summary.watchedEpisodeCount} of ${summary.episodeCount} watched"
+            uiText(
+                R.string.detail_watched_progress,
+                summary.watchedEpisodeCount.toLong(),
+                summary.episodeCount.toLong(),
+            )
         }
 
         else -> {
@@ -409,13 +429,13 @@ private fun EpisodeRow(
 
     ListItem(
         headlineContent = {
-            Text("${episode.episodeNumber}. ${episode.title}")
+            Text(stringResource(R.string.detail_episode_heading, episode.episodeNumber.toLong(), episode.title))
         },
         supportingContent = {
             Text(
                 text =
                     episode.description?.takeIf(String::isNotBlank)
-                        ?: if (hasFile) "" else "Not available on this server",
+                        ?: if (hasFile) "" else stringResource(R.string.detail_episode_unavailable),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -440,11 +460,14 @@ private fun EpisodeRow(
                         imageVector =
                             if (episode.played) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
                         contentDescription =
-                            if (episode.played) {
-                                "Mark episode ${episode.episodeNumber} unwatched"
-                            } else {
-                                "Mark episode ${episode.episodeNumber} watched"
-                            },
+                            stringResource(
+                                if (episode.played) {
+                                    R.string.detail_mark_episode_unwatched
+                                } else {
+                                    R.string.detail_mark_episode_watched
+                                },
+                                episode.episodeNumber.toLong(),
+                            ),
                         tint =
                             if (episode.played) {
                                 MaterialTheme.colorScheme.primary

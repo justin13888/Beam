@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.UserPreferences
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
@@ -243,8 +244,9 @@ class DetailTest {
             testScheduler.advanceUntilIdle()
 
             assertTrue(downloads.enqueued.isEmpty())
-            assertNotNull(
+            assertEquals(
                 "a silent tap that does nothing reads as a broken button",
+                uiText(R.string.detail_download_needs_sign_in),
                 model.state.value.valueOrNull
                     ?.message,
             )
@@ -259,7 +261,8 @@ class DetailTest {
             model.download("file-9", "Arrival")
             testScheduler.advanceUntilIdle()
 
-            assertNotNull(
+            assertEquals(
+                uiText(R.string.detail_download_started, "Arrival"),
                 model.state.value.valueOrNull
                     ?.message,
             )
@@ -351,10 +354,10 @@ class DetailTest {
         fun label(summary: uniffi.beam_client_core.MediaSummary) =
             watchedLabel(DetailUiState(detail = Fixtures.movieDetail(summary)))
 
-        assertEquals("Watched", label(Fixtures.movie(played = true)))
+        assertEquals(uiText(R.string.detail_watched), label(Fixtures.movie(played = true)))
         assertNull("nothing to say about a title not started", label(Fixtures.movie()))
         assertEquals(
-            "3 of 12 watched",
+            uiText(R.string.detail_watched_progress, 3L, 12L),
             label(Fixtures.show(episodeCount = 12u).copy(watchedEpisodeCount = 3u)),
         )
     }
