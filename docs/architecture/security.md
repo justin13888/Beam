@@ -282,6 +282,57 @@ longer than an honest file of the same size.
   paths are excluded on purpose. Enforced since [#69](https://github.com/justin13888/beam/issues/69);
   tunable via `BEAM_RATE_LIMIT_*` (see [configuration](../operations/configuration.md)).
 
+## Response headers
+
+`Strict-Transport-Security` and a `Content-Security-Policy` are each the operator's to switch on
+(issue #526), and both are off by default: the usual deployment sends them from its reverse proxy,
+and a second copy of a policy is one more to keep in agreement.
+
+- **HSTS.** `BEAM_HSTS_MAX_AGE_SECS` (and `BEAM_HSTS_INCLUDE_SUBDOMAINS`) make the server send the
+  header on every response -- the API, `/metrics`, `/openapi`, and refusals and unknown paths
+  alike. Only over HTTPS, as RFC 6797 section 7.2 requires: the server never terminates TLS, so
+  "over HTTPS" is what a trusted proxy's `X-Forwarded-Proto` says, and where no trusted proxy says
+  anything, `BEAM_SERVER_URL`'s scheme -- the rule the session cookie's `Secure` already follows.
+  A proxy nobody listed in `BEAM_TRUSTED_PROXIES` is not believed, so a client cannot switch the
+  header on or off by writing the field itself. A policy is per host, so in the same-origin
+  deployment it covers the web client too.
+- **CSP.** `BEAM_CONTENT_SECURITY_POLICY` is sent, as written, on every response the server sends.
+  For the API alone the strict choice is `default-src 'none'; frame-ancestors 'none'`.
+- **The web client's CSP is not a toggle.** The `beam-web` image's Caddy configuration always sends
+  `Content-Security-Policy` (scripts and styles from its own origin only, connections, images and
+  media to the API origin it was built against, no framing), with `X-Content-Type-Options`,
+  `X-Frame-Options: DENY` and `Referrer-Policy`. It is derived from `C_STREAM_SERVER_URL` at build
+  time, so it cannot disagree with what the bundle requests. It sends no HSTS: Caddy there serves
+  plain HTTP behind the proxy.
+
+Neither header is in the OpenAPI document: whether either is sent is deployment configuration, and
+the document may not depend on that (ADR-0010) -- the reason the CORS headers are not described
+either.
+
+## Security review (issue #526)
+
+A bounded review of the trust boundaries against ADR-0003, ADR-0016, ADR-0017 and ADR-0022 and the
+model above, over seven named attacks. Each is closed by a change with a test that fails on the code
+before it, or by a test pinning the reason it does not apply. What the review found beyond those
+seven is filed rather than fixed here.
+
+| Attack | Verdict | Evidence |
+|---|---|---|
+| Session fixation | **Not vulnerable; hardened.** The callback always mints a fresh opaque token, so a value planted in the cookie is never adopted. It used to leave the session the browser presented alive, though: a session someone planted, or the one a previous user of a shared browser left, outlived the sign-in that replaced it. The callback now ends it before minting (a store failure is a 500 that mints nothing). | `auth_tests`: `signing_in_mints_a_fresh_session_and_ends_the_one_the_browser_held`, `a_sign_in_whose_held_session_cannot_be_ended_is_500_and_mints_nothing` |
+| CSRF by method or content type | **Not vulnerable.** Every unsafe method is origin-checked, not only `POST`; `Origin: null` (sandboxed frames, `data:` documents) is refused, not read as no origin; and every body is read as JSON, so the three content types a form or an unpreflighted `fetch` can send are a 415 before any handler runs. | `middleware_tests`: `every_unsafe_method_is_checked`, `a_null_origin_is_refused`, `a_write_with_a_form_or_text_body_is_refused_and_changes_nothing` |
+| Open redirect in the login flow | **Not vulnerable.** The `redirect` is reduced to a path at login, and the callback's `Location` is always `BEAM_WEB_URL` followed by that path, so no value can change the host. The device flow redirects nowhere: its verification URI is the IdP's. | `auth_tests`: `a_hostile_redirect_lands_on_the_web_root_after_callback` |
+| Path traversal and symlink escape | **Not vulnerable.** A library root is canonicalised and must stay beneath `BEAM_VIDEO_DIR` (`OsPathValidator`); delivery never takes a path from a client and opens files beneath the root following no link (above). | `library_tests`: `symlink_pointing_outside_root_is_rejected` and its neighbours; `stream_tests`: `a_video_replaced_by_a_link_is_not_followed`, `a_folder_above_a_video_replaced_by_a_link_is_not_followed` |
+| IDOR on user-scoped resources | **Not vulnerable.** No user-scoped operation takes a user id: progress, history, lists, preferences and sessions are keyed by the caller's session, a session id names one only within the caller's own, and a subtitle id only within its file. `/v1/admin` operations all demand the admin scope. | `session_tests`: `one_user_cannot_revoke_another_users_session_by_its_id`; `playback_tests` and `lists_tests` (one viewer's state is not another's); `contract_tests` (every `/v1/admin` operation requires `admin`) |
+| Timing-unsafe comparisons | **Not exploitable; hardened.** Session tokens and device handles are looked up by their SHA-256, and a grant's tag is checked with `verify_slice`, so none is compared in memory. The one that was, the login `state` against its cookie, used `!=`; it is now `opaque_token::matches`, a constant-time comparison. | `opaque_token`: `a_secret_matches_only_itself`; `auth_tests`' state-mismatch cases |
+| Grant replay across users | **Not vulnerable beyond what ADR-0022 accepts.** A grant names one file and one user and is signed over both, so it cannot be moved to another file (404) or re-signed for another user (401); every use is held to the issuing user's current policy and their `disabled` flag; and a request that also carries a session is the session's. A leaked grant URL fetching its one file for up to four hours is the residual risk ADR-0022 records. | `stream_tests`: `a_tampered_grant_is_401`, `a_grant_for_one_file_is_not_found_for_another`, `a_grant_of_a_disabled_user_is_401_until_re_enabled`, `a_request_with_both_a_cookie_and_a_grant_is_the_sessions`; `access_tests`: `a_grant_is_held_to_its_users_access_on_every_request` |
+
+Filed as follow-up:
+
+- [#539](https://github.com/justin13888/beam/issues/539): neither cookie name carries the
+  `__Host-` prefix, so a page on a sibling subdomain can toss a `beam_oidc_state` (login CSRF into
+  the attacker's account) or a `beam_session` into a victim's browser. Renaming them is a breaking
+  change to the device grant's clients.
+
 ## Threat model notes
 
 **Why a cookie works for the `<video>` tag.** Range-request fetches from a player are subresource
