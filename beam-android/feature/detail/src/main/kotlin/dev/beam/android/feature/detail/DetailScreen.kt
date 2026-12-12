@@ -274,7 +274,10 @@ private fun DetailContent(
                     contentPadding = PaddingValues(BeamSpacing.Medium),
                     horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
                 ) {
-                    items(state.seasons, key = { it.seasonNumber }) { season ->
+                    // A Long, not the season's UInt: a lazy list saves its
+                    // items' state under their keys, and a key must be a type
+                    // a Bundle can hold, which an unsigned boxed value is not.
+                    items(state.seasons, key = { it.seasonNumber.toLong() }) { season ->
                         FilterChip(
                             selected = season.seasonNumber == state.selectedSeason,
                             onClick = { onSelectSeason(season.seasonNumber) },
