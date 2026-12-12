@@ -1,4 +1,7 @@
-# The smallest install the schema accepts: a public URL and a database.
+# The smallest install the chart renders: an image tag (required until a
+# release is published), a public URL and a database.
+image:
+  tag: v0.0.0-ci
 server:
   publicUrl: http://beam.example.test
 database:

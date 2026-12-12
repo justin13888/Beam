@@ -63,11 +63,19 @@ app.kubernetes.io/component: web
 {{- end }}
 
 {{/*
-The server image. The default tag is the one release.yml publishes for the
-release this chart version belongs to.
+The server image. image.tag is required: no release has been published yet,
+so the `v<appVersion>` tag release.yml would publish for this chart does not
+exist, and defaulting to it would leave the pod in ImagePullBackOff (#447).
+The guard is unconditional -- release-please bumps appVersion but leaves this
+template alone -- so the first release PR must remove it, restoring
+`default (printf "v%s" .Chart.AppVersion) .Values.image.tag` as the tag, or
+the chart keeps requiring an explicit tag after images exist.
 */}}
 {{- define "beam.image" -}}
-{{- printf "%s:%s" .Values.image.repository (default (printf "v%s" .Chart.AppVersion) .Values.image.tag) }}
+{{- if not .Values.image.tag }}
+{{- fail "image.tag is required: no Beam release has been published yet, so the chart has no image to default to. Build and push beam-server/Containerfile and set image.repository and image.tag; see docs/operations/deployment.md (Kubernetes, Images)" }}
+{{- end }}
+{{- printf "%s:%s" .Values.image.repository .Values.image.tag }}
 {{- end }}
 
 {{/*

@@ -19,8 +19,10 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/justin13888/beam-server
-  # Empty means `v<appVersion>`, the tag release.yml publishes for this chart's
-  # release.
+  # Required. No release has been published yet, so there is no
+  # `v<appVersion>` image to default to and the chart refuses to render with
+  # this empty: build and push beam-server/Containerfile and set the tag (and
+  # repository) to that image. See docs/operations/deployment.md (Images).
   tag: ""
   pullPolicy: IfNotPresent
 

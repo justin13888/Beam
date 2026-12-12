@@ -46,7 +46,10 @@
       "required": ["repository"],
       "properties": {
         "repository": { "$ref": "#/definitions/nonEmptyString" },
-        "tag": { "type": "string" },
+        "tag": {
+          "type": "string",
+          "description": "Required while no release is published; the chart refuses an empty tag with a message pointing at docs/operations/deployment.md, which the schema cannot carry."
+        },
         "pullPolicy": { "$ref": "#/definitions/pullPolicy" }
       }
     },
