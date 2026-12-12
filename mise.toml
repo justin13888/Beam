@@ -768,6 +768,23 @@ esac
 cargo test --package beam-server --features "$features" --test e2e_server -- ${usage_filter:+"$usage_filter"}
 '''
 
+[tasks."ops:backup-drill"]
+description = "Opt-in drill: dump a seeded database with the chart's backup script, restore it fresh, migrate it and serve it back (needs a container runtime)"
+depends = ["deps:ffmpeg-build"]
+# The restore runbook (docs/operations/backup-restore.md), proven (#525): the
+# server is filled through its API -- two users, a catalogue, watch progress
+# -- the database is dumped by the script the Helm chart's backup CronJob
+# runs, restored into a fresh database with the runbook's pg_restore, brought
+# up to date with `beam-migration up`, and served again, and everything reads
+# back as it was. The case is the `#[ignore]`d `backup` module of the
+# e2e-server tier; scripts/backup-drill.sh composes Postgres and Dex for it as
+# `beam-backup-drill` (Postgres on BEAM_BACKUP_DRILL_POSTGRES_PORT, default
+# 55432) and is the hook it dumps and restores through.
+#
+# Deliberately outside `ci`, like `e2e:server`, whose needs it shares: a
+# container runtime (NFR-201), an FFmpeg CLI with libx264, and Dex's port 5556.
+run = "scripts/backup-drill.sh"
+
 [tasks."rust:coverage:report"]
 description = "Report per-file line/region/function coverage with no threshold (calibration)"
 depends = ["deps:ffmpeg-build"]
