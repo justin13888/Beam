@@ -285,12 +285,13 @@ export function catalogue(session) {
 
   // Search terms: words the catalogue's titles really hold, so a search
   // answers with rows as a person's would, plus prefixes of them.
-  const words = [];
+  const words = new Set();
   for (const movie of movies) {
     for (const word of String(movie.title.original).split(/\s+/)) {
-      if (word.length >= 4 && words.length < 200) words.push(word);
+      if (word.length >= 4) words.add(word);
     }
   }
+  if (words.size < 10) throw new Error(`the catalogue's titles hold only ${words.size} words`);
 
   return {
     stream: {
@@ -299,7 +300,7 @@ export function catalogue(session) {
       duration: streamSource.duration_secs,
     },
     progressFiles,
-    words,
+    words: [...words],
   };
 }
 
