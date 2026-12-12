@@ -2,6 +2,7 @@
 //! of the trait's file for size.
 
 use super::*;
+use crate::models::enrichment::MetadataField;
 use crate::models::file::MediaFileContent;
 use crate::models::watch_state::WatchTarget;
 use crate::repositories::WatchStateRepository;

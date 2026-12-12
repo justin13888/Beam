@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::models::file::{
     CreateMediaFile, FileClassification, FileRelink, LibraryFilePosition, MediaFile,
-    UpdateMediaFile, displaced_path,
+    UpdateMediaFile,
 };
 
 /// Persistence for indexed media files.
@@ -116,7 +116,7 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     /// Point each row of `relinks` at the path its file now has -- moved,
     /// renamed, or swapped with another (issue #180) -- recording the size and
     /// modification time found there and clearing `missing_since`; and move
-    /// each row of `displaced` to its [`displaced_path`], stamping it missing
+    /// each row of `displaced` to its [`displaced_path`](crate::models::file::displaced_path), stamping it missing
     /// at `at` unless it already is. All or nothing.
     ///
     /// Everything else about a relinked row, its id above all, is kept, so
@@ -160,7 +160,7 @@ pub fn file_named_twice(id: Uuid) -> DbErr {
 pub mod in_memory {
     use super::*;
     use crate::models::file::{
-        FileIdentity, FileStatus, MediaFileContent, ProbeUpdate, mtime_as_stored,
+        FileIdentity, FileStatus, MediaFileContent, ProbeUpdate, displaced_path, mtime_as_stored,
     };
     use std::collections::HashMap;
     use std::path::Path;
