@@ -169,25 +169,50 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         return options
     }
 
+    /// The cookie-name prefix whose rules (`Secure`, host-only, `Path=/`) a
+    /// cookie store may enforce (ADR-0023).
+    static let hostCookiePrefix = "__Host-"
+
     /// Parse a `Cookie:` header value into cookies scoped to `url`.
+    ///
+    /// The core presents the session as `__Host-beam_session`. Over HTTPS
+    /// that cookie is rebuilt to the prefix's own rules -- `Secure`,
+    /// host-only (an origin URL, no explicit domain), `Path=/` -- so a loader
+    /// that enforces them keeps it rather than dropping it and getting a 401.
+    /// Over plain HTTP no cookie can meet those rules, so the prefix is
+    /// dropped and the cookie goes out as `beam_session`, the name a
+    /// plain-HTTP server accepts (its `cookie_secure` is off, the default for
+    /// an `http://` server URL). That is the cookie this engine sent before
+    /// the rename.
     static func cookies(from headerValue: String, url: URL) -> [HTTPCookie] {
-        guard let host = url.host() else { return [] }
+        guard url.host() != nil else { return [] }
+        let isHTTPS = url.scheme?.lowercased() == "https"
         return headerValue.split(separator: ";").compactMap { pair in
             let trimmed = pair.trimmingCharacters(in: .whitespaces)
             guard let separator = trimmed.firstIndex(of: "=") else { return nil }
-            let name = String(trimmed[trimmed.startIndex..<separator])
+            var name = String(trimmed[trimmed.startIndex..<separator])
             let value = String(trimmed[trimmed.index(after: separator)...])
             guard !name.isEmpty, !value.isEmpty else { return nil }
-            return HTTPCookie(properties: [
+            var properties: [HTTPCookiePropertyKey: Any] = [
                 .name: name,
                 .value: value,
-                .domain: host,
+                .originURL: url,
                 .path: "/",
-                // Not `.secure`: a self-hosted server on a LAN is routinely
-                // plain HTTP, and marking the cookie secure would silently
-                // drop it there.
                 .version: "0",
-            ])
+            ]
+            if name.hasPrefix(Self.hostCookiePrefix) {
+                if isHTTPS {
+                    properties[.secure] = "TRUE"
+                } else {
+                    // Not `.secure`: a self-hosted server on a LAN is
+                    // routinely plain HTTP, and a secure cookie would never
+                    // be sent there.
+                    name = String(name.dropFirst(Self.hostCookiePrefix.count))
+                    guard !name.isEmpty else { return nil }
+                    properties[.name] = name
+                }
+            }
+            return HTTPCookie(properties: properties)
         }
     }
 
