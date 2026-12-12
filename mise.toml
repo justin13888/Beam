@@ -2400,7 +2400,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an explicit image tag, chart and app versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, an explicit image tag, chart and app versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2500,6 +2500,15 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      values -- a scenario every gate here renders -- pin the image tag of
 #      the chart version they install, and leave Helm hooks enabled, so the
 #      migration Job still runs under Flux.
+#  22. A backup CronJob renders only when the scenario sets backup.enabled,
+#      and then exactly one (issue #525): on the scenario's schedule and time
+#      zone, never two runs at once, `pg_dump --format=custom` from
+#      backup.image, reading the server's database secretKeyRef, keeping
+#      backup.keep dumps, and writing to /backups on a claim that is either
+#      backup.persistence.existingClaim or one the chart renders and Helm
+#      keeps on uninstall. Its pod mounts no service-account token, and 4, 16
+#      and 18 hold for it like every other pod. The schema refuses keep 0 and
+#      an empty schedule.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2601,6 +2610,26 @@ if helm template beam "$chart" -f "$base" --set migrations.job.enabled=true > /d
   status=1
 else
   echo "ok    the chart refuses the migration Job with an inline database.url"
+fi
+
+# 22, refusal half: a backup that keeps nothing, or has no schedule, must not
+# render; an existing claim replaces the one the chart would create.
+for setting in backup.keep=0 backup.schedule=; do
+  if helm template beam "$chart" -f "$base" --set backup.enabled=true --set "$setting" > /dev/null 2>&1; then
+    echo "FAIL  the chart renders the backup CronJob with $setting"
+    status=1
+  else
+    echo "ok    the chart refuses the backup CronJob with $setting"
+  fi
+done
+if existing="$(helm template beam "$chart" -f "$base" --set backup.enabled=true \
+  --set backup.persistence.existingClaim=beam-dumps --show-only templates/backup-cronjob.yaml 2> /dev/null)" \
+  && printf '%s' "$existing" | grep -q 'claimName: beam-dumps' \
+  && ! printf '%s' "$existing" | grep -q '^kind: PersistentVolumeClaim'; then
+  echo "ok    the backup CronJob writes to backup.persistence.existingClaim and renders no claim of its own"
+else
+  echo "FAIL  the backup CronJob does not write to backup.persistence.existingClaim alone"
+  status=1
 fi
 
 # 19: an empty image.tag must not render, and the refusal must point at the
@@ -2779,6 +2808,10 @@ for (const scenario of scenarios.sort()) {
     .filter((doc) => doc && typeof doc === "object");
   const tag = `[${scenario}]`;
   const component = (doc) => doc.metadata?.labels?.["app.kubernetes.io/component"];
+  // Every object that runs a pod, and the template of that pod: a CronJob has
+  // it one level further down, in its jobTemplate.
+  const isWorkload = (d) => d.kind === "Deployment" || d.kind === "Job" || d.kind === "CronJob";
+  const podTemplate = (d) => (d.kind === "CronJob" ? d.spec?.jobTemplate?.spec?.template : d.spec?.template) ?? {};
 
   // 1.
   const servers = rendered.filter((d) => d.kind === "Deployment" && component(d) === "server");
@@ -2843,8 +2876,8 @@ for (const scenario of scenarios.sort()) {
 
   // 4.
   check(pod.securityContext?.runAsNonRoot === true, `${tag} the server pod runs as non-root`);
-  for (const d of rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job"))
-    for (const c of d.spec?.template?.spec?.containers ?? []) {
+  for (const d of rendered.filter(isWorkload))
+    for (const c of podTemplate(d).spec?.containers ?? []) {
       check(c.securityContext?.readOnlyRootFilesystem === true, `${tag} ${d.metadata.name}/${c.name} has a read-only root filesystem`);
       check(c.securityContext?.allowPrivilegeEscalation === false, `${tag} ${d.metadata.name}/${c.name} cannot escalate privileges`);
     }
@@ -2855,8 +2888,8 @@ for (const scenario of scenarios.sort()) {
   // outside the restricted profile, a trade the operator makes (ADR-0018,
   // media volume modes). A scenario with no such library is fully restricted.
   const libraryVolumes = new Set(libraryMounts.map((m) => m.name));
-  for (const d of rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job")) {
-    const spec = d.spec?.template?.spec ?? {};
+  for (const d of rendered.filter(isWorkload)) {
+    const spec = podTemplate(d).spec ?? {};
     const broken = restrictedViolations(spec);
     if (component(d) === "web") {
       // The web client mounts no library, so it has no allowance at all; and
@@ -3071,8 +3104,8 @@ for (const scenario of scenarios.sort()) {
         : e.operator === "NotIn" ? !e.values.includes(labels?.[e.key])
         : e.operator === "Exists" ? labels?.[e.key] !== undefined
         : labels?.[e.key] === undefined);
-  const podLabels = (d) => d.spec?.template?.metadata?.labels ?? {};
-  const workloads = rendered.filter((d) => d.kind === "Deployment" || d.kind === "Job");
+  const podLabels = (d) => podTemplate(d).metadata?.labels ?? {};
+  const workloads = rendered.filter(isWorkload);
 
   // 17.
   const wantPdb = (values.podDisruptionBudget?.enabled ?? defaults.podDisruptionBudget?.enabled) === true;
@@ -3112,7 +3145,7 @@ for (const scenario of scenarios.sort()) {
       check(types.includes("Ingress") && types.includes("Egress"), `${tag} the policy for ${d.metadata.name} restricts ingress and egress`);
       // Ingress: only the ports the pod serves on, from exactly the peers the
       // scenario lists (any source when it lists none).
-      const served = new Set((d.spec?.template?.spec?.containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => p.containerPort)));
+      const served = new Set((podTemplate(d).spec?.containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => p.containerPort)));
       for (const rule of policy.spec?.ingress ?? []) {
         const ports = rule.ports ?? [];
         check(
@@ -3147,6 +3180,53 @@ for (const scenario of scenarios.sort()) {
           `${tag} ${d.metadata.name} may reach PostgreSQL on ${dbPort} at the peers networkPolicy.egress.database.to lists`,
         );
       }
+    }
+  }
+
+  // 22.
+  const backupSetting = (key) => values.backup?.[key] ?? defaults.backup?.[key];
+  const wantBackup = backupSetting("enabled") === true;
+  const cronJobs = rendered.filter((d) => d.kind === "CronJob");
+  check(cronJobs.length === (wantBackup ? 1 : 0), `${tag} ${wantBackup ? "exactly one" : "no"} backup CronJob renders (found ${cronJobs.length})`);
+  const backupClaims = rendered.filter((d) => d.kind === "PersistentVolumeClaim" && component(d) === "backup");
+  if (!wantBackup) check(backupClaims.length === 0, `${tag} no backup claim renders without backup.enabled (found ${backupClaims.length})`);
+  for (const cron of cronJobs) {
+    const name = cron.metadata.name;
+    check(cron.spec?.schedule === backupSetting("schedule"), `${tag} CronJob ${name} runs on backup.schedule (got ${JSON.stringify(cron.spec?.schedule)})`);
+    const wantZone = backupSetting("timeZone") || undefined;
+    check(cron.spec?.timeZone === wantZone, `${tag} CronJob ${name} runs in backup.timeZone (want ${JSON.stringify(wantZone)}, got ${JSON.stringify(cron.spec?.timeZone)})`);
+    check(cron.spec?.concurrencyPolicy === "Forbid", `${tag} CronJob ${name} never runs two dumps at once`);
+    const cronPod = podTemplate(cron).spec ?? {};
+    const containers = cronPod.containers ?? [];
+    check(containers.length === 1, `${tag} CronJob ${name} has one container (found ${containers.length})`);
+    const dump = containers[0];
+    const image = { ...defaults.backup?.image, ...values.backup?.image };
+    check(dump?.image === `${image.repository}:${image.tag}`, `${tag} CronJob ${name} runs backup.image (got ${JSON.stringify(dump?.image)})`);
+    check(
+      (dump?.args ?? []).some((a) => /\bpg_dump --format=custom\b/.test(a)),
+      `${tag} CronJob ${name} runs pg_dump --format=custom`,
+    );
+    const serverDb = databaseRef(main, "BEAM_DATABASE_URL");
+    check(
+      serverDb !== undefined && Bun.deepEquals(databaseRef(dump, "DATABASE_URL"), serverDb),
+      `${tag} CronJob ${name} reads the server database Secret (server ${JSON.stringify(serverDb)}, backup ${JSON.stringify(databaseRef(dump, "DATABASE_URL"))})`,
+    );
+    const keep = (dump?.env ?? []).find((e) => e.name === "BEAM_BACKUP_KEEP")?.value;
+    check(keep === String(backupSetting("keep")), `${tag} CronJob ${name} keeps backup.keep dumps (want ${backupSetting("keep")}, got ${JSON.stringify(keep)})`);
+    check(cronPod.automountServiceAccountToken === false, `${tag} CronJob ${name} mounts no service-account token`);
+    const mount = (dump?.volumeMounts ?? []).find((m) => m.mountPath === "/backups");
+    const claimName = (cronPod.volumes ?? []).find((v) => v.name === mount?.name)?.persistentVolumeClaim?.claimName;
+    const existingClaim = values.backup?.persistence?.existingClaim ?? defaults.backup?.persistence?.existingClaim;
+    if (existingClaim) {
+      check(claimName === existingClaim, `${tag} CronJob ${name} writes /backups to backup.persistence.existingClaim (got ${JSON.stringify(claimName)})`);
+      check(backupClaims.length === 0, `${tag} no backup claim renders beside an existing one (found ${backupClaims.length})`);
+    } else {
+      const claim = backupClaims.find((c) => c.metadata.name === claimName);
+      check(claim !== undefined && backupClaims.length === 1, `${tag} CronJob ${name} writes /backups to the one claim the chart renders (claim ${JSON.stringify(claimName)})`);
+      check(
+        claim?.metadata?.annotations?.["helm.sh/resource-policy"] === "keep",
+        `${tag} the backup claim survives an uninstall (helm.sh/resource-policy: keep)`,
+      );
     }
   }
 }

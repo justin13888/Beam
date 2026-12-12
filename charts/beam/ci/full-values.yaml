@@ -138,5 +138,15 @@ networkPolicy:
 migrations:
   job:
     enabled: true
+# Nightly dumps in the operator's own zone, a fortnight kept, on a claim the
+# chart creates.
+backup:
+  enabled: true
+  schedule: "30 2 * * *"
+  timeZone: Europe/London
+  keep: 14
+  persistence:
+    storageClass: backup-hdd
+    size: 50Gi
 imagePullSecrets:
   - name: ghcr

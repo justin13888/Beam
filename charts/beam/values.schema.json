@@ -467,6 +467,50 @@
         }
       }
     },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "schedule": {
+          "$ref": "#/definitions/nonEmptyString",
+          "description": "A cron schedule, e.g. \"0 3 * * *\"."
+        },
+        "timeZone": {
+          "type": "string",
+          "description": "An IANA zone name for schedule, or empty for the controller's zone."
+        },
+        "keep": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many dumps to keep, newest first; at least the one just written."
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "$ref": "#/definitions/nonEmptyString" },
+            "tag": { "$ref": "#/definitions/nonEmptyString" },
+            "pullPolicy": { "$ref": "#/definitions/pullPolicy" }
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingClaim": { "type": "string" },
+            "storageClass": { "type": "string" },
+            "size": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$" },
+            "accessModes": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "enum": ["ReadWriteOnce", "ReadWriteOncePod", "ReadWriteMany"] }
+            }
+          }
+        },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
     "podDisruptionBudget": {
       "type": "object",
       "additionalProperties": false,
