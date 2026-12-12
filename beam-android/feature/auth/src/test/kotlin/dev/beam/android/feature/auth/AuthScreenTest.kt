@@ -3,7 +3,9 @@ package dev.beam.android.feature.auth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.LargestFontScale
@@ -48,53 +50,35 @@ class AuthScreenTest {
 
     @Test
     fun `a device code waiting for approval passes the accessibility checks`() {
-        composeRule.setScreen {
-            Auth(
-                AuthUiState(
-                    devicePrompt =
-                        DeviceLoginPrompt(
-                            deviceHandle = "handle-1",
-                            userCode = "BCDF-GHJK",
-                            verificationUri = "https://idp.test/device",
-                            verificationUriComplete = null,
-                            expiresInSecs = 600uL,
-                            intervalSecs = 5u,
-                        ),
-                ),
-            )
-        }
+        composeRule.setScreen { Auth(devicePrompt) }
 
         composeRule.assertAccessible()
     }
 
     @Test
-    fun `the certificate prompt passes the accessibility checks`() {
-        composeRule.setScreen {
-            Auth(
-                addressForm.copy(
-                    pendingTrust =
-                        PendingTrust(
-                            serverId = "https-beam-local-8000",
-                            host = "beam.local",
-                            details =
-                                CertificateDetails(
-                                    sha256Fingerprint = "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89",
-                                    spkiSha256Base64 = "c3BraQ==",
-                                    subject = "CN=beam.local",
-                                    issuer = "CN=beam.local",
-                                    notBeforeUnix = 0L,
-                                    notAfterUnix = 1_893_456_000L,
-                                    subjectAltNames = listOf("beam.local"),
-                                    serialHex = "01",
-                                    isSelfSigned = true,
-                                    isExpired = false,
-                                ),
-                        ),
-                ),
-            )
-        }
+    fun `a device code waiting for approval at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Auth(devicePrompt) }
 
         composeRule.assertAccessible()
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/auth-device-prompt-font-scale-2.png")
+    }
+
+    @Test
+    fun `the certificate prompt passes the accessibility checks`() {
+        composeRule.setScreen { Auth(certificatePrompt) }
+
+        composeRule.assertAccessible()
+    }
+
+    // The prompt is a dialog, a window of its own, so the reference is of the
+    // whole screen rather than of the screen's root alone.
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun `the certificate prompt at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Auth(certificatePrompt) }
+
+        composeRule.assertAccessible()
+        captureScreenRoboImage("src/test/screenshots/auth-certificate-prompt-font-scale-2.png")
     }
 
     @Composable
@@ -122,5 +106,40 @@ class AuthScreenTest {
                 ),
             address = "beam.local:8000",
             error = "Could not reach the server.".verbatim(),
+        )
+
+    private val devicePrompt =
+        AuthUiState(
+            devicePrompt =
+                DeviceLoginPrompt(
+                    deviceHandle = "handle-1",
+                    userCode = "BCDF-GHJK",
+                    verificationUri = "https://idp.test/device",
+                    verificationUriComplete = null,
+                    expiresInSecs = 600uL,
+                    intervalSecs = 5u,
+                ),
+        )
+
+    private val certificatePrompt =
+        addressForm.copy(
+            pendingTrust =
+                PendingTrust(
+                    serverId = "https-beam-local-8000",
+                    host = "beam.local",
+                    details =
+                        CertificateDetails(
+                            sha256Fingerprint = "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89",
+                            spkiSha256Base64 = "c3BraQ==",
+                            subject = "CN=beam.local",
+                            issuer = "CN=beam.local",
+                            notBeforeUnix = 0L,
+                            notAfterUnix = 1_893_456_000L,
+                            subjectAltNames = listOf("beam.local"),
+                            serialHex = "01",
+                            isSelfSigned = true,
+                            isExpired = false,
+                        ),
+                ),
         )
 }

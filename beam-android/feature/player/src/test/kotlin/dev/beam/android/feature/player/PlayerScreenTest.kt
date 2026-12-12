@@ -61,6 +61,14 @@ class PlayerScreenTest {
     }
 
     @Test
+    fun `the up-next prompt and a downgrade notice at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Controls(state = withEverything) }
+
+        composeRule.assertAccessible()
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/player-up-next-font-scale-2.png")
+    }
+
+    @Test
     fun `a screen reader reads the controls in order, not corner to corner`() {
         composeRule.setScreen { Controls(state = withEverything) }
 
@@ -113,22 +121,33 @@ class PlayerScreenTest {
 
     @Test
     fun `the player settings pass the accessibility checks`() {
-        composeRule.setScreen {
-            PlayerSettingsContent(
-                playback = playing.playback,
-                sources =
-                    listOf(
-                        Fixtures.source(fileId = "uhd"),
-                        Fixtures.source(fileId = "hd", width = 1920u, height = 1080u),
-                    ),
-                onSubtitle = {},
-                onAudio = {},
-                onSource = {},
-                onSpeed = {},
-            )
-        }
+        composeRule.setScreen { Settings() }
 
         composeRule.assertAccessible()
+    }
+
+    @Test
+    fun `the player settings at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Settings() }
+
+        composeRule.assertAccessible()
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/player-settings-font-scale-2.png")
+    }
+
+    @Composable
+    private fun Settings() {
+        PlayerSettingsContent(
+            playback = playing.playback,
+            sources =
+                listOf(
+                    Fixtures.source(fileId = "uhd"),
+                    Fixtures.source(fileId = "hd", width = 1920u, height = 1080u),
+                ),
+            onSubtitle = {},
+            onAudio = {},
+            onSource = {},
+            onSpeed = {},
+        )
     }
 
     @Composable

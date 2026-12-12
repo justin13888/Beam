@@ -11,9 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +95,19 @@ class ScreenChecksTest {
         }
 
         composeRule.assertNoClippedText()
+    }
+
+    @Test
+    fun `a dialog is drawn at the screen's font scale, not the host's`() {
+        var dialogFontScale = 0f
+        composeRule.setScreen(fontScale = LargestFontScale) {
+            Dialog(onDismissRequest = {}) { dialogFontScale = LocalDensity.current.fontScale }
+        }
+        composeRule.waitForIdle()
+
+        // A dialog is a window of its own, with a density of its own: unless
+        // the font scale reaches it, every dialog and sheet is checked at 1.
+        assertEquals(LargestFontScale, dialogFontScale)
     }
 
     @Test

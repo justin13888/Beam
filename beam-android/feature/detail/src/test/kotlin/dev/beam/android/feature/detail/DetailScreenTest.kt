@@ -3,7 +3,9 @@ package dev.beam.android.feature.detail
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.LargestFontScale
@@ -47,6 +49,17 @@ class DetailScreenTest {
         composeRule.setScreen { Detail(isPickingSource = true) }
 
         composeRule.assertAccessible()
+    }
+
+    // The picker is a bottom sheet, a window of its own, so the reference is of
+    // the whole screen rather than of the page's root alone.
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun `the source picker at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Detail(isPickingSource = true) }
+
+        composeRule.assertAccessible()
+        captureScreenRoboImage("src/test/screenshots/detail-source-picker-font-scale-2.png")
     }
 
     @Composable

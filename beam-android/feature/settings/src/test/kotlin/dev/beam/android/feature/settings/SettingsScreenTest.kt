@@ -3,7 +3,9 @@ package dev.beam.android.feature.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.LargestFontScale
@@ -49,9 +51,20 @@ class SettingsScreenTest {
 
     @Test
     fun `the error dialog passes the accessibility checks`() {
-        composeRule.setScreen { Settings(populated.copy(error = "Could not sign out.".verbatim())) }
+        composeRule.setScreen { Settings(withError) }
 
         composeRule.assertAccessible()
+    }
+
+    // The dialog is a window of its own, so the reference is of the whole
+    // screen rather than of the screen's root alone.
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun `the error dialog at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Settings(withError) }
+
+        composeRule.assertAccessible()
+        captureScreenRoboImage("src/test/screenshots/settings-error-font-scale-2.png")
     }
 
     @Composable
@@ -95,4 +108,6 @@ class SettingsScreenTest {
                 ),
             languages = LanguagePreferences(listOf("eng", "fra"), listOf("eng"), SubtitleMode.FORCED_ONLY),
         )
+
+    private val withError = populated.copy(error = "Could not sign out.".verbatim())
 }

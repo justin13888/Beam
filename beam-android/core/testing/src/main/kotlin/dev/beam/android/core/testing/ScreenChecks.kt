@@ -37,6 +37,7 @@ import org.hamcrest.Description
 import org.hamcrest.Matcher
 import org.hamcrest.TypeSafeMatcher
 import org.junit.Assert.assertTrue
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 
 /**
@@ -80,6 +81,10 @@ public fun ComposeContentTestRule.setScreen(
         ImageLoader.Builder(ApplicationProvider.getApplicationContext()).serviceLoaderEnabled(false).build(),
     )
     turnOnScreenReader()
+    // The override below reaches only the screen's own window. A dialog or a
+    // bottom sheet is a window of its own, which takes its density from the
+    // device configuration, so the device is set to the same font scale.
+    RuntimeEnvironment.setFontScale(fontScale)
     setContent {
         DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
             BeamTheme(darkTheme = darkTheme, dynamicColor = false) {
