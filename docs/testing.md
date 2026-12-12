@@ -414,7 +414,9 @@ What it covers, file by file under `beam-server/tests/e2e_server/`:
   garbage and sparse files, Unicode and invalid-UTF-8 names, deep trees, NAS housekeeping folders,
   and symbolic links that loop, dangle or escape. Every video is a hard link to one of a few
   one-second sources in the corpus's own hidden `.sources/` folder, so the tree costs about 2 MB.
-  `scripts/gen-media-corpus.sh -s SEED -n SCALE OUT` builds one by hand.
+  `scripts/gen-media-corpus.sh -s SEED -n SCALE OUT` builds one by hand. The case is not
+  `#[ignore]`d: it runs in the tier's full run, and so in every required `server-e2e` CI job,
+  which it lengthens by about eight minutes, because a case run only by name is one nothing runs.
 
 **The source media is never written (FR-202).** The library is a `FixtureLibrary`
 (`beam-test-support/src/e2e/library.rs`): every directory, file and link in it is recorded as the

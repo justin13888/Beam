@@ -44,6 +44,12 @@ mod playback;
 mod preferences;
 #[path = "e2e_server/reconciliation.rs"]
 mod reconciliation;
+// `scan_at_scale` is not `#[ignore]`d: it runs in the tier's full run, and so
+// in every required `server-e2e` CI job, which it lengthens by about eight
+// minutes. A case run only by name is a case nothing runs, and what it guards
+// -- classification at scale, a bounded scan, flat memory, no panic on a
+// messy tree -- regresses silently; the tier is already opt-in for local
+// runs, so the cost lands on CI alone, well inside the job's timeout.
 #[path = "e2e_server/scale.rs"]
 mod scale;
 #[path = "e2e_server/scan.rs"]
