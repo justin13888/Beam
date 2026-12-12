@@ -26,6 +26,22 @@ async fn probe_safe() -> NoContent {
     NoContent
 }
 
+/// The same route on the other three unsafe methods Beam's operations use.
+#[kynos::put("/thing", operation_id = "csrfProbePut")]
+async fn probe_put() -> NoContent {
+    NoContent
+}
+
+#[kynos::patch("/thing", operation_id = "csrfProbePatch")]
+async fn probe_patch() -> NoContent {
+    NoContent
+}
+
+#[kynos::delete("/thing", operation_id = "csrfProbeDelete")]
+async fn probe_delete() -> NoContent {
+    NoContent
+}
+
 fn client(extra_allowed_origins: Option<&str>) -> TestClient<AppState> {
     let state = make_app_state_with(|config| {
         config.web_url = "http://localhost:5173".to_owned();
@@ -36,7 +52,13 @@ fn client(extra_allowed_origins: Option<&str>) -> TestClient<AppState> {
     // Mounted the way every `/v1` operation is, so the safe-method case below
     // tests the scoping the served router uses rather than a copy of it.
     let service = Router::new()
-        .group(v1_group().mount(kynos::routes![probe, probe_safe]))
+        .group(v1_group().mount(kynos::routes![
+            probe,
+            probe_safe,
+            probe_put,
+            probe_patch,
+            probe_delete,
+        ]))
         .build(state)
         .expect("the probe router describes itself");
 
@@ -166,4 +188,77 @@ async fn the_rejection_is_a_declared_problem_document() {
         .assert_problem_type(
             "https://beam.justinchung.net/reference/errors/#cross-origin-rejected",
         );
+}
+
+// ── The CSRF review of issue #526 ────────────────────────────────────────────
+//
+// Each case below is a way round a same-origin check that the review looked
+// for and found closed. They pass on the code the review read; they are here
+// so a change that opens one fails.
+
+/// Every unsafe method is checked, not only `POST`: a cross-site page can send
+/// `PUT`, `PATCH` and `DELETE` with `fetch`, and Beam's operations use all
+/// three to change state.
+#[tokio::test]
+async fn every_unsafe_method_is_checked() {
+    let client = client(None);
+    for (method, request) in [
+        ("PUT", client.put("/thing")),
+        ("PATCH", client.patch("/thing")),
+        ("DELETE", client.delete("/thing")),
+    ] {
+        let status = request
+            .header("Origin", "http://evil.example.com")
+            .send()
+            .await
+            .status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+    }
+}
+
+/// `Origin: null` is what a browser sends from a sandboxed frame, a `data:`
+/// document and after some cross-origin redirects -- every one of them a page
+/// an attacker can build. It is refused, not read as no origin at all.
+#[tokio::test]
+async fn a_null_origin_is_refused() {
+    let client = client(None);
+    assert_eq!(
+        post_with(&client, "Origin", "null").await,
+        StatusCode::FORBIDDEN
+    );
+}
+
+/// The content-type half of CSRF. An HTML form can send only
+/// `application/x-www-form-urlencoded`, `multipart/form-data` and
+/// `text/plain`, and so can a `fetch` that is to skip the preflight. Every
+/// operation that reads a body reads it as JSON, so even a request the origin
+/// check let through -- here one with no `Origin` at all, carrying the session
+/// -- is refused before the handler and changes nothing.
+#[tokio::test]
+async fn a_write_with_a_form_or_text_body_is_refused_and_changes_nothing() {
+    let state = crate::routes::test_support::make_app_state();
+    let client = crate::routes::test_support::signed_in_client(state).await;
+    let preferences = "/v1/me/language-preferences";
+    let body = r#"{"audio_languages":["fr"],"subtitle_languages":["fr"],"subtitle_mode":"always"}"#;
+
+    for media_type in [
+        "text/plain",
+        "application/x-www-form-urlencoded",
+        "multipart/form-data; boundary=x",
+    ] {
+        client
+            .put(preferences)
+            .body(media_type, body)
+            .send()
+            .await
+            .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+
+    let stored: serde_json::Value = client
+        .get(preferences)
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert_eq!(stored["audio_languages"], serde_json::json!([]), "{stored}");
 }
