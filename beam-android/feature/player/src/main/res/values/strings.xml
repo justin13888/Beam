@@ -12,6 +12,12 @@
     <string name="player_undo">Undo</string>
     <string name="player_up_next">Up next</string>
     <string name="player_not_now">Not now</string>
+    <!-- What a screen reader says for the up-next prompt's play button: "Play Return". -->
+    <string name="player_play_next">Play %1$s</string>
+    <!-- What a screen reader calls the seek bar. -->
+    <string name="player_position">Playback position</string>
+    <!-- The seek bar's position, read aloud: "20:34 of 1:45:00". -->
+    <string name="player_position_of">%1$s of %2$s</string>
 
     <!-- The playback settings sheet. -->
     <string name="player_subtitles">Subtitles</string>

@@ -1,0 +1,186 @@
+package dev.beam.android.feature.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.beam.android.core.media.player.PlaybackFailure
+import dev.beam.android.core.media.player.PlaybackUiState
+import dev.beam.android.core.media.player.TrackOption
+import dev.beam.android.core.model.verbatim
+import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.testing.LargestFontScale
+import dev.beam.android.core.testing.assertAccessible
+import dev.beam.android.core.testing.screenReaderOrder
+import dev.beam.android.core.testing.setScreen
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The player's controls and its settings sheet, put through the screen checks.
+ *
+ * The controls are drawn over black, as [PlayerRoute] draws them: the video
+ * surface is a platform view a JVM test cannot render, and black is what is
+ * behind the controls before the first frame and in every letterbox.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w400dp-h800dp-xhdpi")
+class PlayerScreenTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `the player controls pass the accessibility checks`() {
+        composeRule.setScreen { Controls() }
+
+        composeRule.assertAccessible()
+    }
+
+    @Test
+    fun `the player controls at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Controls() }
+
+        composeRule.assertAccessible()
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/player-font-scale-2.png")
+    }
+
+    @Test
+    fun `the up-next prompt and a downgrade notice pass the accessibility checks`() {
+        composeRule.setScreen { Controls(state = withEverything) }
+
+        composeRule.assertAccessible()
+    }
+
+    @Test
+    fun `a screen reader reads the controls in order, not corner to corner`() {
+        composeRule.setScreen { Controls(state = withEverything) }
+
+        val read = composeRule.screenReaderOrder()
+
+        // Laid out, settings shares the top edge with close and would be read
+        // second, and the up-next card above the seek bar would come before it.
+        val expected =
+            listOf(
+                "Close the player",
+                "Part 1 of 2",
+                DOWNGRADE,
+                "Undo",
+                "Back 10 seconds",
+                "Pause",
+                "Forward 30 seconds",
+                "Playback position",
+                "Up next",
+                "Return",
+                "Not now",
+                "Play Return",
+                "Playback settings",
+            )
+        assertEquals(expected, read.filter { it in expected })
+    }
+
+    @Test
+    fun `a playback failure is read before the controls`() {
+        composeRule.setScreen {
+            Controls(
+                state =
+                    playing.copy(
+                        playback =
+                            playing.playback.copy(
+                                error =
+                                    PlaybackFailure(
+                                        message = FAILURE.verbatim(),
+                                        isRetryable = false,
+                                        suggestsAnotherSource = true,
+                                    ),
+                            ),
+                    ),
+            )
+        }
+
+        val read = composeRule.screenReaderOrder()
+
+        assertEquals(listOf(FAILURE, "Choose another source", "Close the player"), read.take(3))
+    }
+
+    @Test
+    fun `the player settings pass the accessibility checks`() {
+        composeRule.setScreen {
+            PlayerSettingsContent(
+                playback = playing.playback,
+                sources =
+                    listOf(
+                        Fixtures.source(fileId = "uhd"),
+                        Fixtures.source(fileId = "hd", width = 1920u, height = 1080u),
+                    ),
+                onSubtitle = {},
+                onAudio = {},
+                onSource = {},
+                onSpeed = {},
+            )
+        }
+
+        composeRule.assertAccessible()
+    }
+
+    @Composable
+    private fun Controls(state: PlayerScreenState = playing) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            PlayerControls(
+                state = state,
+                onTogglePlayPause = {},
+                onSeek = {},
+                onRewind = {},
+                onFastForward = {},
+                onOpenSettings = {},
+                onClose = {},
+                onPlayNext = {},
+                onDismissNext = {},
+                onUndoDowngrade = {},
+            )
+        }
+    }
+
+    private val playing =
+        PlayerScreenState(
+            playback =
+                PlaybackUiState(
+                    isPlaying = true,
+                    positionMs = 1_234_000L,
+                    durationMs = 6_300_000L,
+                    partIndex = 0,
+                    partCount = 2,
+                    audioTracks =
+                        listOf(
+                            TrackOption(id = "a1", label = "English 5.1", isSelected = true),
+                            TrackOption(id = "a2", label = "French stereo"),
+                        ),
+                    subtitleTracks =
+                        listOf(
+                            TrackOption(id = "s1", label = "English"),
+                            TrackOption(id = "s2", label = "English (SDH)"),
+                        ),
+                ),
+        )
+
+    /** Playing, with a downgrade notice and the up-next prompt both showing. */
+    private val withEverything =
+        playing.copy(
+            upNext = Fixtures.episode(id = "episode-2", number = 2u, title = "Return"),
+            isOfferingNext = true,
+            downgrade = SourceDowngrade(message = DOWNGRADE.verbatim(), fromFileId = "uhd"),
+        )
+
+    private companion object {
+        const val DOWNGRADE = "Switched to 1080p to stop the stalling"
+        const val FAILURE = "This device cannot decode this file."
+    }
+}
