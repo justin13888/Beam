@@ -143,6 +143,70 @@ macro_rules! applied_nfo_repository_contract {
             assert_eq!(fixture.repo().find_by_path(&path).await.unwrap(), None);
         }
 
+        /// A name need not be valid UTF-8 (issue #541). Recording it returns
+        /// its row, which reads back at exactly its path and is updated in
+        /// place by the next record; two names differing only in their
+        /// invalid bytes are two rows, and both lie beneath their directory.
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn a_path_that_is_not_utf8_records_and_reads_back_exactly() {
+            use ::std::os::unix::ffi::OsStrExt;
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let library = fixture.new_library().await;
+            let dir = PathBuf::from(format!("/videos/{}", Uuid::new_v4()));
+            let named = |name: &[u8]| dir.join(::std::ffi::OsStr::from_bytes(name));
+            let record = |path: PathBuf| RecordAppliedNfo {
+                path,
+                ..nfo(library, "unused", "unused.nfo")
+            };
+            let (ff, fe) = (record(named(b"a\xff.nfo")), record(named(b"a\xfe.nfo")));
+
+            let first = repo
+                .record_by_path(ff.clone())
+                .await
+                .expect("a non-UTF-8 path is readable after its record");
+            assert_records(&ff, &first);
+            let second = repo
+                .record_by_path(fe.clone())
+                .await
+                .expect("a name differing only in its invalid bytes is its own row");
+            assert_records(&fe, &second);
+            assert_ne!(first.id, second.id, "distinct names never share a row");
+            assert_eq!(
+                repo.find_by_path(&ff.path).await.unwrap().map(|r| r.id),
+                Some(first.id)
+            );
+            assert_eq!(
+                repo.find_by_path(&fe.path).await.unwrap().map(|r| r.id),
+                Some(second.id)
+            );
+
+            let edited = RecordAppliedNfo {
+                size_bytes: 64,
+                ..ff.clone()
+            };
+            let updated = repo.record_by_path(edited.clone()).await.unwrap();
+            assert_eq!(updated.id, first.id, "the row at the path is kept in place");
+            assert_records(&edited, &updated);
+
+            let mut listed: Vec<PathBuf> = repo
+                .find_all_by_library(library)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
+            listed.sort();
+            let mut expected = vec![ff.path.clone(), fe.path.clone()];
+            expected.sort();
+            assert_eq!(
+                listed, expected,
+                "each row reads back at exactly its own path"
+            );
+            assert_eq!(repo.delete_beneath(library, &dir).await.unwrap(), 2);
+        }
+
         /// The records beneath a directory are those whose path continues it
         /// by whole components, at any depth -- another library's never. A
         /// `_` or `%` in the directory's name is itself, not a wildcard.
