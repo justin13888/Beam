@@ -63,6 +63,9 @@ internal fun SourcePicker(
                         bottom = BeamSpacing.Small,
                     ),
             )
+            // The selection reason and each rejection's detail are the client
+            // core's English, shown verbatim: the core gives no structured
+            // form to phrase them from resources yet (#544).
             selection?.reason?.takeIf(String::isNotBlank)?.let { reason ->
                 Text(
                     text = reason,

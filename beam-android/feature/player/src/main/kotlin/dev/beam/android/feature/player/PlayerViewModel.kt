@@ -332,6 +332,9 @@ public class PlayerViewModel
                 ) {
                     return@launch
                 }
+                // The core phrases this reason in English and gives no
+                // machine-readable form to phrase it from here, so it is shown
+                // verbatim until it does (#544).
                 mutableState.update {
                     it.copy(
                         downgrade = SourceDowngrade(message = selection.reason.verbatim(), fromFileId = request.fileId),
