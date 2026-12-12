@@ -258,6 +258,7 @@ pub async fn browse(client: &api::Client, query: Option<&str>) -> Vec<Title> {
             year_to: None,
             query: query.map(str::to_owned),
             min_rating: None,
+            library_id: None,
         };
         let page = client
             .browse_media(params)

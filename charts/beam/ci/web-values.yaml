@@ -1,5 +1,7 @@
 # The web client served from the same origin as the API, inline secrets, no
 # persistence, and NetworkPolicies on their defaults.
+image:
+  tag: v0.0.0-ci
 server:
   publicUrl: https://beam.example.test
 database:

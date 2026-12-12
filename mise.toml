@@ -598,6 +598,18 @@ depends = ["deps:ffmpeg-build"]
 env = { CARGO_INCREMENTAL = "0" }
 run = 'cargo test --workspace ${BEAM_CARGO_FEATURES:+--features "$BEAM_CARGO_FEATURES"}'
 
+# The server end-to-end tier (`e2e:server`) sits behind `beam-server/e2e-server`,
+# a feature `rust:clippy` and `rust:test` never enable, so its helpers drifted
+# out of compiling against the generated client with nothing in `ci` noticing
+# (#517). This lints the tier, warnings denied, without running it: compiling
+# needs no Postgres, Dex or container runtime (NFR-201), so it belongs in `ci`
+# while running the tier stays opt-in.
+[tasks."rust:check:e2e"]
+description = "Lint the server end-to-end tier's tests with clippy, warnings denied, without running them"
+depends = ["deps:ffmpeg-build"]
+env = { CARGO_INCREMENTAL = "0" }
+run = 'cargo clippy --package beam-server --tests --features "beam-server/e2e-server${BEAM_CARGO_FEATURES:+,$BEAM_CARGO_FEATURES}" -- -D warnings'
+
 # Quick local checks of a change, which no hook runs (#478): clippy and the
 # tests over only the workspace members the given files belong to and the
 # members that depend on them, as scripts/affected-rust-packages.sh selects. A change that touches a
@@ -2322,7 +2334,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, and an opt-in migration Job that shares the server's image, database Secret and security settings"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, and an explicit image tag"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2352,7 +2364,8 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      outage into a restart loop that fixes nothing.
 #   6. An Ingress routes the server only under /v1: never `/` or `/metrics`.
 #   7. The chart refuses to render with its defaults (no database, no
-#      public URL) rather than rendering a server that cannot start.
+#      public URL, no image tag) rather than rendering a server that cannot
+#      start.
 #   8. Unless the scenario sets rateLimit.trustForwardedFor, the rate limiter
 #      trusts X-Forwarded-For only when an Ingress routes to a ClusterIP
 #      server Service: through a NodePort or LoadBalancer a client reaches the
@@ -2408,6 +2421,10 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      the migration Job may reach PostgreSQL at the listed peers; only the
 #      server carries egress.extra; the web client may reach nothing.
 #      Without it, none renders.
+#  19. The chart refuses an empty image.tag with a message pointing at
+#      docs/operations/deployment.md, and renders the server from exactly the
+#      repository and tag it is given (issue #447): no release is published,
+#      so the `v<appVersion>` default would name an image that does not exist.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2420,7 +2437,7 @@ trap 'rm -rf "$out"' EXIT
 
 status=0
 if helm template beam "$chart" > /dev/null 2>&1; then
-  echo "FAIL  the chart renders with its default values; it must require a database and server.publicUrl"
+  echo "FAIL  the chart renders with its default values; it must require a database, server.publicUrl and image.tag"
   status=1
 else
   echo "ok    the chart refuses to render with its default values"
@@ -2509,6 +2526,26 @@ if helm template beam "$chart" -f "$base" --set migrations.job.enabled=true > /d
   status=1
 else
   echo "ok    the chart refuses the migration Job with an inline database.url"
+fi
+
+# 19: an empty image.tag must not render, and the refusal must point at the
+# deployment docs; a tag that is set must reach the server's image verbatim.
+if refusal="$(helm template beam "$chart" -f "$base" --set image.tag= 2>&1 > /dev/null)"; then
+  echo "FAIL  the chart renders with an empty image.tag, naming an image no release has published"
+  status=1
+elif ! printf '%s' "$refusal" | grep -q 'docs/operations/deployment.md'; then
+  echo "FAIL  the chart refuses an empty image.tag without pointing at docs/operations/deployment.md: $refusal"
+  status=1
+else
+  echo "ok    the chart refuses an empty image.tag, pointing at docs/operations/deployment.md"
+fi
+if helm template beam "$chart" -f "$base" --set image.repository=registry.example.test/beam-server \
+  --set image.tag=v9.8.7 --show-only templates/deployment.yaml 2> /dev/null \
+  | grep -q 'image: "registry.example.test/beam-server:v9.8.7"'; then
+  echo "ok    the chart renders the server from the image.repository and image.tag it is given"
+else
+  echo "FAIL  the chart does not render the server from the image.repository and image.tag it is given"
+  status=1
 fi
 
 cp "$chart/values.yaml" "$out/chart-defaults.yaml"
@@ -3500,6 +3537,7 @@ description = "Run every check that CI enforces, except coverage and image build
 depends = [
     "rust:fmt",
     "rust:clippy",
+    "rust:check:e2e",
     "rust:test",
     "rust:deny",
     "rust:lockfile",

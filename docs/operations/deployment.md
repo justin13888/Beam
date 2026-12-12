@@ -327,9 +327,14 @@ without `metrics.enabled`:
 
 The metric families these rely on are [NFR-408](../requirements/non-functional.md#nfr-4xx--operability).
 
-**Images.** `image.tag` defaults to `v<appVersion>`, the tag the release that carries the chart
-publishes. No release has been cut yet, so until one is, build and push `beam-server/Containerfile`
-yourself and set `image.repository` and `image.tag`.
+**Images.** `image.tag` is required. No release has been cut yet, so the `v<appVersion>` tag a
+release would publish for the chart names an image that does not exist, and defaulting to it would
+leave the pod in `ImagePullBackOff`; the chart refuses to render with `image.tag` empty instead,
+pointing here. Build and push `beam-server/Containerfile` yourself and set `image.repository` and
+`image.tag` to that image. The refusal in `beam.image` (`charts/beam/templates/_helpers.tpl`) is
+unconditional -- release-please bumps `appVersion` but not the template -- so the first release
+pull request must remove it and restore `v<appVersion>` as the default tag, or the chart keeps
+requiring an explicit tag after the images exist.
 
 The chart is gated by `mise run helm:lint`, `helm:template` (kubeconform against Kubernetes 1.29 and
 1.37), and `check:chart-invariants`, which asserts over the rendered manifests for every scenario in
@@ -344,8 +349,9 @@ grace period outlasts `BEAM_SHUTDOWN_TIMEOUT_SECS`, the `watch` and `scan` value
 they name, only a `hostPath` library that opts in carries `mountPropagation`, and the migration Job
 renders only when enabled and shares the server's image, database Secret and security settings --
 and that the chart refuses to render a library on a source it cannot make read-only, or with mount
-propagation off a `hostPath` or in any mode but `HostToContainer`, or the migration Job with an
-inline `database.url`. It also asserts the `ServiceMonitor`, `PrometheusRule` and dashboard each
+propagation off a `hostPath` or in any mode but `HostToContainer`, the migration Job with an
+inline `database.url`, or an empty `image.tag` (pointing here), while a tag that is set reaches the
+server's image verbatim. It also asserts the `ServiceMonitor`, `PrometheusRule` and dashboard each
 render only when enabled, and first runs `check:chart-rules`, which checks the rendered rule with
 `promtool check rules` and runs the alert unit tests in
 `charts/beam/ci/prometheusrule-test.yaml` with `promtool test rules`. All three run in

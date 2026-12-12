@@ -1,5 +1,7 @@
 # An ingress in front of a NodePort Service, and metrics on: clients can reach the server
 # without the ingress, so X-Forwarded-For must not be trusted by default.
+image:
+  tag: v0.0.0-ci
 server:
   publicUrl: https://beam.example.test
 database:
