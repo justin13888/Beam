@@ -3404,9 +3404,10 @@ depends = ["android:sdk"]
 # workflow sets, the bundle Play would receive, and bundletool -- which is what
 # Play runs -- turning it into the split APKs this device would be served.
 #
-# Needs a booted device or emulator (`android:avd` creates them; start one with
-# `$ANDROID_SDK_ROOT/emulator/emulator -avd <name>`), so like `android:avd` it
-# is a manual tier outside `ci`. It uninstalls any `dev.beam.android` already on
+# Needs a booted device or emulator that adb is authorised on, so like
+# `android:avd` it is a manual tier outside `ci`. A headless emulator has to run
+# a `google_apis` image: a Play Store image's adbd ignores the host key the
+# emulator hands it and waits for a confirmation nobody can click. It uninstalls any `dev.beam.android` already on
 # the device: a release build signed by another key cannot be updated in place.
 # The debug build's `.debug` application id is untouched.
 tools = { "github:google/bundletool" = "1.18.3" }
@@ -3415,6 +3416,10 @@ set -eu
 adb="$ANDROID_SDK_ROOT/platform-tools/adb"
 if [ "$("$adb" get-state 2>/dev/null)" != "device" ]; then
     echo "android:release:smoke: no device attached. Boot an emulator from 'mise run android:avd' first." >&2
+    exit 1
+fi
+if [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" != "1" ]; then
+    echo "android:release:smoke: the device is attached but has not finished booting." >&2
     exit 1
 fi
 bundletool="$(find "$(mise where github:google/bundletool)" -name 'bundletool-all-*.jar' | head -n1)"
