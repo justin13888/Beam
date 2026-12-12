@@ -5,6 +5,8 @@
 # hostPaths, which have no readOnly field and whose type the chart pins to
 # Directory -- one opting in to HostToContainer mount propagation, one not --
 # and every watcher and settle value moved off its default.
+image:
+  tag: v0.0.0-ci
 server:
   publicUrl: https://beam.example.test
   podSecurityContext:
