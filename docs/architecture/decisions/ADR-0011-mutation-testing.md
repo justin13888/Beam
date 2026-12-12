@@ -97,8 +97,9 @@ tests.
 
 **Costs.** Two more pinned tools (`cargo-mutants`, `cargo-nextest`) and a `mutants` crate dependency,
 which is MIT with no dependencies. A scheduled workflow that consumes real runner time; the documented
-downgrade is to move the full matrix to weekly and let the per-pull-request `--in-diff` job carry the
-day-to-day signal. Contributors will see advisory failures they are not required to act on, which is
+downgrade -- move the full matrix to weekly and let the per-pull-request `--in-diff` job carry the
+day-to-day signal -- was taken in issue #527, once the workspace passed ~7,000 mutants and a full run
+reached ~70 runner-hours. Contributors will see advisory failures they are not required to act on, which is
 a deliberate trade against the friction of a blocking gate. `pg-integration` means one CI job that
 does need infrastructure -- acceptable precisely because it is opt-in and separate, which is what
 keeps NFR-201 true rather than aspirational.

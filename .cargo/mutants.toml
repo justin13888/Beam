@@ -71,11 +71,12 @@ copy_target = true
 
 # Floor on the auto-derived test timeout (baseline duration x 5).
 #
-# The hermetic suite finishes in seconds, so the derived timeout would be a
-# handful of seconds -- far too tight once several build dirs compete for the
-# same cores, and it would report flaky TIMEOUTs where the truth is MISSED or
-# CAUGHT. 60s sits well above any observed run and still kills a genuinely hung
-# mutant quickly.
+# A floor matters only where the baseline is quick: a derived timeout of a few
+# seconds would report flaky TIMEOUTs where the truth is MISSED or CAUGHT once
+# several build dirs compete for the same cores. The whole-workspace suite now
+# takes ~60s on a hosted runner, so the derived value (~300s) is normally above
+# this floor. The sharded run skips the baseline and has no derived value at
+# all; `rust:mutants:shard` passes --timeout itself (issue #527).
 #
 # Mutants will hang in this tree. beam-index/src/runtime.rs and
 # beam-server/src/db.rs contain debounce and retry loops whose exit conditions
