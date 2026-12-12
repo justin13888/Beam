@@ -799,10 +799,10 @@ depends = ["deps:ffmpeg-build"]
 # why it differs from compose's defaults; `mise run perf:server load` runs
 # only the three-minute load profile, `... soak` only the soak.
 #
-# Deliberately outside `ci`, like `e2e:server`: it needs a container runtime
+# Deliberately outside `ci` and every CI job: it needs a container runtime
 # (NFR-201), an FFmpeg CLI with libx264 for the media it renders, and Dex's
-# port 5556; and it takes over half an hour on a host it measures, so its
-# bounds mean something only where that host is known.
+# port 5556; it takes over half an hour; and its bounds were measured on one
+# host, so they mean something only where that host's capacity is known.
 #
 # k6 is pinned for this task alone rather than in [tools], so the many jobs
 # that never load-test do not download it.
