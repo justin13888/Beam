@@ -29,8 +29,16 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 // core and extracts its symbols with the same toolchain that
                 // produced it, rather than AGP's default NDK -- which the
                 // mise-owned SDK does not carry. Unset outside mise (an IDE
-                // sync), where AGP's own resolution is left alone.
-                providers.environmentVariable("ANDROID_NDK_HOME").orNull?.let { ndkPath = it }
+                // sync), where AGP's own resolution is left alone. The version
+                // has to be named too: AGP checks ndkPath against its own
+                // default ndkVersion, and on a mismatch packages the library
+                // unstripped with no symbols extracted. It is read from the
+                // NDK's own source.properties, so mise.toml stays the only
+                // place the NDK is pinned.
+                providers.environmentVariable("ANDROID_NDK_HOME").orNull?.let { ndkHome ->
+                    ndkPath = ndkHome
+                    ndkVersion = ndkRevision(ndkHome)
+                }
 
                 val releaseSigning = releaseSigning()
                 if (releaseSigning != null) {
@@ -93,6 +101,22 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 add("coreLibraryDesugaring", libs.findLibrary("android.desugarJdkLibs").get())
             }
         }
+}
+
+/** `Pkg.Revision` from an NDK's `source.properties`, which is its full version. */
+private fun Project.ndkRevision(ndkHome: String): String {
+    val properties =
+        providers
+            .fileContents(objects.fileProperty().fileValue(java.io.File(ndkHome, "source.properties")))
+            .asText
+            .get()
+    return properties
+        .lineSequence()
+        .map { it.split('=', limit = 2) }
+        .firstOrNull { it.size == 2 && it[0].trim() == "Pkg.Revision" }
+        ?.get(1)
+        ?.trim()
+        ?: error("$ndkHome/source.properties names no Pkg.Revision")
 }
 
 /** The upload key the release build is signed with. Never committed. */
