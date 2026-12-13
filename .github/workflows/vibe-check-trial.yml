@@ -1,0 +1,48 @@
+# Non-required, side-by-side trial of vibe-check v0.2.0-rc.3 next to ci.yml.
+# It gates nothing: ci.yml's `CI` aggregator stays the required check. Whether
+# vibe-check can replace the existing CI is tracked by the issue
+# "Replace existing CI with vibe-check". Checks are configured in vibe-check.toml.
+name: vibe-check trial
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+concurrency:
+  group: vibe-check-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  vibe-check:
+    name: vibe-check (trial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # Link the system FFmpeg setup-ffmpeg provides, as ci.yml's Rust jobs do,
+      # rather than mise.toml's local-dev prebuilt-ffmpeg default.
+      BEAM_CARGO_FEATURES: ""
+      # vibe-check passes only allowlisted variables (MISE_* among them) to its
+      # checks, so the FFmpeg environment comes from mise.vibe-check-trial.toml.
+      MISE_ENV: vibe-check-trial
+      # Every `mise exec` vibe-check makes installs all of mise.toml's tools,
+      # and the first run's biome probe failed with a bare "mise ERROR". None of
+      # these feed a check vibe-check runs (Android, Helm, mutants, fuzz,
+      # hooks, the vendored-FFmpeg assembler), so they are not installed here.
+      MISE_DISABLE_TOOLS: java,ktlint,cargo:cargo-ndk,github:sourcefrog/cargo-mutants,github:rust-fuzz/cargo-fuzz,aqua:helm/helm,aqua:yannh/kubeconform,aqua:prometheus/prometheus,conda:nasm,hk,aqua:yonaskolb/XcodeGen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Install the rust-toolchain.toml toolchain up front: vibe-check's parallel
+      # checks otherwise race rustup's first-time component install.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      # The same apt packages and system FFmpeg ci.yml's Rust jobs build against.
+      - uses: ./.github/actions/install-rust-build-deps
+      - uses: ./.github/actions/setup-ffmpeg
+      - uses: getkono/vibe-check@40403e38b4d810c90c491ac21a7865d6d673ecba # v0.2.0-rc.3
