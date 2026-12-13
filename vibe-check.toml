@@ -1,0 +1,53 @@
+# vibe-check configuration (side-by-side trial; see .github/workflows/vibe-check-trial.yml).
+# Mirrors .github/workflows/ci.yml: every key is documented by `vibe-check schema`.
+version = 1
+
+# fuzz/ is its own nightly-only workspace, excluded from the root workspace.
+ignore-paths = ["fuzz"]
+
+[rust]
+fmt = true
+clippy = true
+# rust:coverage runs the suite through cargo llvm-cov (cargo test), not nextest.
+test = "cargo"
+# CI sets BEAM_CARGO_FEATURES="" and links the system FFmpeg: default features.
+features = "default"
+# No rustdoc gate in CI.
+docs = false
+# rust:deny is `cargo deny check` (bans, licenses, sources, advisories).
+deny = true
+advisories = true
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+# rust:coverage gates --fail-under-lines 81 (plus regions 81, functions 73).
+coverage = 81
+
+[js]
+package-manager = "bun"
+check = "biome"
+# beam-web's tsc needs src/api.gen.ts, which is gitignored and generated from
+# openapi.json by `mise run codegen:openapi:web`; vibe-check has no pre-step.
+typecheck = "none"
+# The root package has no `test` script (tests are `bun run test:coverage`
+# fanned out to workspaces), and scoping beam-web separately makes two
+# `bun install`s race over one workspace's node_modules.
+test = "none"
+
+[repo]
+# commits:check runs convco over the pull request's commits.
+commits = "conventional"
+# No actionlint, zizmor, shellcheck, taplo or typos gate in CI.
+actions = []
+shell = []
+toml = "none"
+typos = false
+# Supply-chain advisories are rust:deny's job; CI has no other dependency scan.
+deps = "none"
+
+[baseline]
+# vibe-check runs biome 2.6.10 from its tool map; the repository pins biome
+# 2.5.11 in package.json, which reports nothing. 2.6's noNestedComponentDefinitions
+# fires once on beam-web/src/test/harness.tsx. Pre-existing findings only.
+"js.biome" = true
