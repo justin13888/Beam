@@ -46,8 +46,16 @@ typos = false
 # Supply-chain advisories are rust:deny's job; CI has no other dependency scan.
 deps = "none"
 
-[baseline]
-# vibe-check runs biome 2.6.10 from its tool map; the repository pins biome
-# 2.5.11 in package.json, which reports nothing. 2.6's noNestedComponentDefinitions
-# fires once on beam-web/src/test/harness.tsx. Pre-existing findings only.
-"js.biome" = true
+# ci.yml `rust-lockfile`: `cargo metadata --locked` fails when Cargo.lock is stale.
+[[repo.freshness]]
+name = "cargo-lock"
+command = ["mise", "exec", "--", "cargo", "metadata", "--locked", "--format-version", "1"]
+
+# ci.yml `openapi`: the same `mise run codegen:openapi:check`, which compares
+# the router's export with the committed spec in a temp file and fails on a
+# difference. A regenerating command would rewrite beam-web/openapi.json in the
+# shared working tree while the other checks build, and leave it truncated on
+# a failed compile.
+[[repo.freshness]]
+name = "openapi"
+command = ["mise", "run", "codegen:openapi:check"]
