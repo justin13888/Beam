@@ -472,8 +472,14 @@ async fn device_sign_in(base_url: &str, browser: &Browser, account: Account) -> 
 /// the process: wait until Dex serves its discovery document, then sign in as
 /// the administrator and delete the library the deployment declares over the
 /// shared directory, `declared` -- every test's library is inside it, and the
-/// server refuses a root that overlaps another. The deployment creates it
-/// again whenever the server starts, so each process deletes it once.
+/// server refuses a root that overlaps another. A server that starts over a
+/// database holding no library inside the shared directory creates it again,
+/// so each process deletes it once, if it is there. Once earlier tests have
+/// stored libraries inside it, a restarted server's re-declaration -- the
+/// upgraded pod's in `k8s:smoke` -- is refused as an overlap and logged at
+/// error level by `bootstrap::declare_libraries` ("Declared library ... was
+/// not created"). That line in the smoke's printed server log is expected,
+/// not the failure: the boot goes on and there is nothing to delete.
 ///
 /// On a thread and runtime of its own, for the reason `database::sweep_once`
 /// gives.
