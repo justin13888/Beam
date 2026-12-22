@@ -455,8 +455,10 @@ impl RejectionReason {
 /// Within this crate it is built only through [`Self::new`], so `reason` and
 /// `detail` are always the ones `cause` implies. The fields stay public
 /// because a `uniffi::Record` crosses the FFI as plain data: Kotlin and Swift
-/// can construct one directly (a test fixture may leave `detail` empty), so a
-/// binding must phrase from `cause` and never rely on `detail`.
+/// can construct one directly, and a test fixture may leave `detail` empty. A
+/// localised screen phrases from `cause`; `detail` is the English fallback for
+/// logs and for a screen with no localisation yet (the Apple picker), which
+/// must tolerate it being empty.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct RejectedSource {
     /// Which file.
