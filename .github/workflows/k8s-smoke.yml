@@ -1,0 +1,70 @@
+name: Kubernetes smoke
+
+# The Helm chart on a real Kubernetes API (#521): `mise run k8s:smoke` builds
+# the server image, installs the chart into a throwaway k3d cluster, runs the
+# e2e-server tests that hold against a deployed server through its ingress,
+# upgrades the release and checks it rolls and serves again. Nightly rather
+# than per pull request: it builds the whole server image and makes a cluster,
+# and ci.yml's helm-chart job already renders and validates every scenario --
+# smoke-values.yaml included -- on each chart change. Not a merge gate, and
+# ci-ok in ci.yml must not depend on it.
+#
+# As with ci.yml, the job body is a `mise run <task>`; the commands live in
+# mise.toml and scripts/k8s-smoke.sh (ADR-0009).
+
+on:
+  schedule:
+    # 04:30 UTC daily, clear of mutants.yml's weekly 03:00 start. GitHub
+    # disables `schedule` after 60 days without repo activity, which is why
+    # workflow_dispatch is also wired up.
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  k8s-smoke:
+    name: Chart installs, migrates, serves and upgrades in k3d
+    runs-on: ubuntu-latest
+    # A backstop for a run that hangs. A cold build compiles FFmpeg and the
+    # release server inside the Containerfile, which alone can take most of
+    # an hour.
+    timeout-minutes: 150
+    env:
+      # The e2e-server tests link the system FFmpeg setup-ffmpeg provides, as
+      # ci.yml's server-e2e job does.
+      BEAM_CARGO_FEATURES: ""
+      # The runner has podman as well as docker; docker is the engine its
+      # daemon serves, and the one release.yml builds images with.
+      BEAM_CONTAINER: docker
+      # check:ffmpeg-build's layer cache, read so the image build does not
+      # recompile FFmpeg. Never saved from here: that job owns the entry.
+      BEAM_CONTAINER_CACHE_DIR: /tmp/ffmpeg-builder-cache
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: ""
+      - uses: ./.github/actions/install-rust-build-deps
+      # Also puts the FFmpeg CLI, with libx264, on PATH: the tier renders its
+      # fixture media with it.
+      - uses: ./.github/actions/setup-ffmpeg
+      # The default `docker` driver cannot read a local cache; this container
+      # driver can. Same builder ci.yml's ffmpeg-build job uses.
+      - uses: docker/setup-buildx-action@v4
+
+      # Keyed exactly as ci.yml's ffmpeg-build job saves it. A miss is a
+      # cold, slower build, never a failure.
+      - name: Restore the ffmpeg-builder layers
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BEAM_CONTAINER_CACHE_DIR }}
+          key: ffmpeg-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('beam-server/Containerfile') }}
+
+      - run: mise run k8s:smoke

@@ -812,6 +812,34 @@ arg "[profile]" help="all (default), load or soak"
 '''
 run = 'scripts/perf/run.sh ${usage_profile:-all}'
 
+[tasks."k8s:smoke"]
+description = "Opt-in: install the Helm chart into a throwaway k3d cluster, run e2e-server tests through its ingress, upgrade it and check again (needs a container runtime)"
+depends = ["deps:ffmpeg-build"]
+# The chart on a real Kubernetes API (#521): helm:template and kubeconform
+# prove it renders, and this proves it installs, runs its migration hook Job,
+# passes readiness, serves through the ingress and survives `helm upgrade` --
+# the path FluxCD drives. scripts/k8s-smoke.sh builds beam-server/Containerfile
+# locally, imports it into a k3d cluster with no registry, installs Postgres
+# and Dex from charts/beam/k8s-smoke and the chart with
+# charts/beam/ci/smoke-values.yaml, runs the e2e-server tests that hold against
+# a shared deployed server (the tier's deployed mode, BEAM_E2E_SERVER_URL),
+# upgrades, checks the Deployment rolled to a new pod, signs in again, and
+# deletes the cluster whatever happened. It never touches ~/.kube/config.
+#
+# Deliberately outside `ci` and the pre-push hook: it needs a container
+# runtime (NFR-201), builds the whole server image and takes the better part
+# of an hour on a cold cache. .github/workflows/k8s-smoke.yml runs it nightly.
+# Like the e2e-server tier it needs an FFmpeg CLI with libx264, and it takes
+# the host ports 8000 (Dex's registered callback) and 5557 (the smoke's Dex,
+# beside a `dev:up` one on 5556). Rootless podman can run it only where the
+# user's systemd slice delegates the cpuset controller, which k3s requires.
+#
+# k3d and kubectl are pinned for this task alone rather than in [tools], as
+# k6 is for perf:server, so jobs that never make a cluster do not download
+# them.
+tools = { "aqua:k3d-io/k3d" = "5.9.0", "aqua:kubernetes/kubectl" = "1.37.2" }
+run = "scripts/k8s-smoke.sh"
+
 [tasks."rust:coverage:report"]
 description = "Report per-file line/region/function coverage with no threshold (calibration)"
 depends = ["deps:ffmpeg-build"]

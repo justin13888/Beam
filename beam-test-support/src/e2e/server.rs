@@ -134,6 +134,47 @@ impl Drop for ServerProcess {
     }
 }
 
+/// A `beam-server` the suite did not start: one a deployment runs, reached
+/// at its public URL (the tier's deployed mode, [`super::stack`]).
+///
+/// Nothing about it is the suite's to change -- not its environment, its
+/// port, its database or its lifetime -- so this is only where it is.
+#[derive(Debug)]
+pub struct DeployedServer {
+    base_url: String,
+}
+
+impl DeployedServer {
+    /// Wait until the server at `base_url` answers `GET /v1/health`, for as
+    /// long as a starting server is given.
+    pub async fn attach(base_url: &str) -> Self {
+        let base_url = base_url.trim_end_matches('/').to_owned();
+        let health = format!("{base_url}/v1/health");
+        let http = reqwest::Client::new();
+        wait::until(
+            "the deployed server to answer its health check",
+            STARTUP_BOUND,
+            || {
+                let request = http.get(&health).send();
+                async move {
+                    match request.await {
+                        Ok(response) if response.status().is_success() => Ok(()),
+                        Ok(response) => Err(format!("status {}", response.status())),
+                        Err(error) => Err(error.to_string()),
+                    }
+                }
+            },
+        )
+        .await;
+        Self { base_url }
+    }
+
+    /// Where the server is reached, without a trailing slash.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+}
+
 /// The last `lines` lines of the file at `path`.
 fn tail(path: &Path, lines: usize) -> String {
     let Ok(file) = File::open(path) else {

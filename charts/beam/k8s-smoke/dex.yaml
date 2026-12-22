@@ -1,0 +1,78 @@
+# The Dex `mise run k8s:smoke` signs in through: the `dex` service of
+# compose.dependencies.yaml, as manifests. Same image, and the same
+# dex/config.yaml -- its static client and users are the accounts the e2e tier
+# signs in as -- loaded by scripts/k8s-smoke.sh into the `dex-config`
+# ConfigMap with only the issuer changed, to http://dex.beam.localhost:5557/dex.
+#
+# One issuer string has to work from the suite on the host and from the
+# beam-server pod (openidconnect checks the discovery document's issuer
+# against BEAM_OIDC_ISSUER byte for byte), so this keeps compose's trick: on
+# the host `dex.beam.localhost` is loopback (RFC 6761) and k3d publishes this
+# Service's port there; inside the cluster the script's `k3d cluster create
+# --host-alias` maps the name to this Service's fixed ClusterIP, through
+# CoreDNS's NodeHosts. Port 5557 rather than compose's 5556, so the smoke can
+# run beside a `mise run dev:up` Dex. The ClusterIP, the port and the issuer
+# are one fact in three places: the script names the same three values.
+#
+# Never part of the packaged chart (.helmignore).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  labels:
+    app.kubernetes.io/name: dex
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dex
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dex
+    spec:
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.45.1
+          command: ["dex", "serve", "/etc/dex/config.yaml"]
+          ports:
+            - name: http
+              containerPort: 5556
+          readinessProbe:
+            # Under the issuer's path prefix, as compose's health check.
+            httpGet:
+              path: /dex/healthz
+              port: http
+            periodSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex
+              readOnly: true
+            - name: data
+              mountPath: /var/dex
+      volumes:
+        - name: config
+          configMap:
+            name: dex-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  labels:
+    app.kubernetes.io/name: dex
+spec:
+  # A LoadBalancer so k3s's service load balancer listens on the node, where
+  # the cluster's `-p 5557:5557@loadbalancer` reaches it from the host.
+  type: LoadBalancer
+  # Fixed, inside k3s's default service range (10.43.0.0/16), for the
+  # --host-alias the cluster is created with before this Service exists.
+  clusterIP: 10.43.255.56
+  selector:
+    app.kubernetes.io/name: dex
+  ports:
+    - name: http
+      port: 5557
+      targetPort: http

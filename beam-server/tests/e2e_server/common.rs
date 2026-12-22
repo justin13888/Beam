@@ -94,7 +94,9 @@ impl Admin {
     pub async fn create_library(&self, name: &str, root: &str) -> Uuid {
         let body = api::types::CreateLibraryRequest {
             name: name.to_owned(),
-            root_path: root.to_owned(),
+            // `root` is under the stack's tree, which in the tier's deployed
+            // mode is not the server's whole video directory.
+            root_path: self.stack.library_root(root),
         };
         self.api
             .create_library(&body)
