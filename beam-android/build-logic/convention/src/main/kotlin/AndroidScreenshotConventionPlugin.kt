@@ -26,6 +26,15 @@ class AndroidScreenshotConventionPlugin : Plugin<Project> {
             // producing a useful diff.
             extension.testOptions.unitTests.isIncludeAndroidResources = true
 
+            // The screen matrix draws every screen under the `ar-XB`
+            // right-to-left pseudo-locale (#532). The app's debug build
+            // generates it (#529), but a module's unit tests merge only the
+            // module's own resources, so without this each module's strings
+            // would fall back to English under `ar-XB` and the reference would
+            // show a mirrored layout of unmirrored text. Debug only, as in the
+            // app: the screenshot tasks run the debug variant.
+            extension.buildTypes.getByName("debug").isPseudoLocalesEnabled = true
+
             // One shared `robolectric.properties` rather than a copy per module:
             // the API level it pins is a property of the Robolectric version,
             // not of any one module, and a per-module copy would drift.
