@@ -77,9 +77,17 @@ deps() {
 }
 
 # What every number this run prints was measured under: NFR-308's baselines
-# are recorded with it, and a run on a busier host is read against it.
+# are recorded with it, and a run on a busier host is read against it. The
+# load average alone misleads: it counts tasks blocked on I/O, and two runs at
+# the same load average measured an order of magnitude apart. CPU pressure
+# (PSI, the share of the last 60 s some runnable task waited for a CPU) is
+# what a latency moves with, so it is printed where the kernel offers it.
 conditions() {
-    echo "host: $(nproc) CPUs, load average $(cut -d' ' -f1-3 /proc/loadavg) ($1)"
+    pressure=""
+    if [ -r /proc/pressure/cpu ]; then
+        pressure=", CPU pressure $(sed -n 's/^some .*avg60=\([0-9.]*\).*/\1/p' /proc/pressure/cpu)% over 60 s"
+    fi
+    echo "host: $(nproc) CPUs, load average $(cut -d' ' -f1-3 /proc/loadavg)$pressure ($1)"
 }
 
 # --- The library -------------------------------------------------------------

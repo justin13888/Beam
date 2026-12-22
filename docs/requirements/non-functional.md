@@ -164,7 +164,11 @@ requirements (referenced below as FR-xxx).
   (Dex's own pages excluded). Growth compares the median of the soak's last minute of samples
   with the first minute after its warm-up (a sixth of the soak, at most five minutes). The task
   runs outside `ci`: a bound means something only on a host whose capacity is known, so
-  re-measure the baseline before holding a different host to it.
+  re-measure the baseline before holding a different host to it. The same goes for the reference
+  host when other work saturates it: the task prints the host's CPU pressure beside each profile,
+  and a run where runnable tasks waited for a CPU most of the time (2026-12-21: 82% of the minute,
+  swap in heavy use) misses every latency bound several times over, measuring the host's other
+  work rather than Beam.
 
   Each latency bound is twice its baseline, rounded up to 10 ms. A load baseline is the worst p95
   of three runs and a soak baseline that of one, all on 2026-12-12 on the reference host -- 16
