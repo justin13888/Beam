@@ -130,6 +130,9 @@ time it runs: the JS tasks -- including the `pre-commit` hook's biome step -- in
 set by `mise.toml` rather than read from `ANDROID_HOME`, so no `beam-android/local.properties` is
 needed; to share the SDK with Android Studio, point Studio at the same directory. The first
 Android run downloads about 2 GB; `mise run android:avd` adds the emulator on top, about 10 GB more.
+It creates the `medium_phone` and `medium_tablet` AVDs on the pinned `google_apis` system image,
+which adb can drive without an on-screen confirmation; on a headless Linux host, boot one with
+`"$ANDROID_SDK_ROOT/emulator/emulator" -avd medium_phone -no-window -gpu guest`.
 
 `mise.toml` is the single source of truth for every command CI and the git hooks run. `mise tasks`
 lists them; `mise run ci` runs everything CI does except coverage and image builds. See
