@@ -452,8 +452,11 @@ impl RejectionReason {
 
 /// A source that was considered and set aside, with the reason.
 ///
-/// Built only through [`Self::new`], so `reason` and `detail` are always the
-/// ones `cause` implies.
+/// Within this crate it is built only through [`Self::new`], so `reason` and
+/// `detail` are always the ones `cause` implies. The fields stay public
+/// because a `uniffi::Record` crosses the FFI as plain data: Kotlin and Swift
+/// can construct one directly (a test fixture may leave `detail` empty), so a
+/// binding must phrase from `cause` and never rely on `detail`.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct RejectedSource {
     /// Which file.
