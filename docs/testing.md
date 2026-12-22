@@ -484,6 +484,19 @@ nothing unless the `e2e-server` feature is on. CI runs it in the `server-e2e` jo
 requires. Dex's static client registers only `http://localhost:8000/v1/auth/callback`, so the
 browser sign-in test takes port 8000, and a `dev:up` Dex on 5556 has to be stopped first.
 
+The tier also has a **deployed mode**, for the server a deployment runs rather than one it starts.
+With `BEAM_E2E_SERVER_URL` set, a test attaches to that server; `BEAM_E2E_LIBRARY_DIR` is a host
+directory the server also sees, as the library `BEAM_E2E_LIBRARY` names, and each test's fixture
+tree is a directory of its own inside it. The server, its database and its settings are the
+deployment's and are shared by every test, so a test that sets the server's environment, restarts
+it, reads its log or data directory, or queries its database panics in this mode rather than
+passing untested, and only tests whose assertions hold on a server earlier tests have used run this
+way. `mise run k8s:smoke` uses it to run a named handful -- browser and device sign-in, a refused
+scan, language preferences over SQL, and a ranged download -- through the ingress of the Helm chart
+installed into k3d, before and after a `helm upgrade`
+([deployment](operations/deployment.md#kubernetes-helm)). The chart declares that library at boot,
+and every test's library would sit inside it, so the first test of a process deletes it.
+
 Two gaps are deliberate:
 
 - **No metadata provider is reached.** Enrichment would fetch from TMDB or AniList over the
