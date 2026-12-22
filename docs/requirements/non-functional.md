@@ -153,6 +153,50 @@ requirements (referenced below as FR-xxx).
   mostly-unchanged library remain fast.
 - **NFR-307**: Scan and enrichment progress (FR-208, FR-309) MUST be reported over SSE rather than
   client-side polling, avoiding repeated request/response overhead during long-running operations.
+- **NFR-308**: Under concurrent load and a 30-minute soak, the server MUST stay within the bounds
+  below ([#524](https://github.com/justin13888/beam/issues/524)). `mise run perf:server` measures
+  them (`scripts/perf/`): k6 drives range streams with seek storms, browse and search while the
+  ~13,000-entry `gen-media-corpus.sh` library rescans, device sign-in and sign-out churn, and
+  continue-watching progress writes against the release `beam-server` over a composed Postgres and
+  Dex -- a three-minute `load` profile, then the same workloads at a lighter rate for 30 minutes
+  while `/metrics` is sampled every 15 s. The task reads this table and fails when a bound is
+  missed; there is no second copy. Latencies are p95 of the requests each workload makes to Beam
+  (Dex's own pages excluded). Growth compares the median of the soak's last minute of samples
+  with the first minute after its warm-up (a sixth of the soak, at most five minutes). The task
+  runs outside `ci`: a bound means something only on a host whose capacity is known, so
+  re-measure the baseline before holding a different host to it. The same goes for the reference
+  host when other work saturates it: the task prints the host's CPU pressure beside each profile,
+  and a run where runnable tasks waited for a CPU most of the time (2026-12-21: 82% of the minute,
+  swap in heavy use) misses every latency bound several times over, measuring the host's other
+  work rather than Beam.
+
+  Each latency bound is twice its baseline, rounded up to 10 ms. A load baseline is the worst p95
+  of three runs and a soak baseline that of one, all on 2026-12-12 on the reference host -- 16
+  CPUs and 91 GiB, shared with other builds -- at a 1-minute load average of 33-61 while the load
+  profile ran and between 61 and 2 across the soak. A count whose baseline is zero is bounded at
+  zero. Growth was negative across the baseline soak (memory and descriptors ended below where
+  they stood once warm), so twice it bounds nothing: resident memory takes the 64 MiB the
+  `scan_at_scale` case already allows a rescan, and descriptors 16, the swing the baseline
+  soak itself showed between samples.
+
+  | Bound | Limit | Baseline | What it bounds |
+  |---|---|---|---|
+  | `load_stream_seek_p95_ms` | 60 | 28.3 | a 256 KiB range after a seek, 16 viewers seeking at once |
+  | `load_browse_p95_ms` | 120 | 57.3 | a browse page, during the rescan |
+  | `load_search_p95_ms` | 140 | 68.0 | a search page, during the rescan |
+  | `load_auth_p95_ms` | 190 | 90.4 | Beam's side of a device sign-in, session use and sign-out |
+  | `load_progress_p95_ms` | 230 | 114.8 | a progress report |
+  | `soak_stream_seek_p95_ms` | 30 | 14.8 | as `load_stream_seek_p95_ms`, over the soak |
+  | `soak_browse_p95_ms` | 70 | 30.8 | as `load_browse_p95_ms`, over the soak |
+  | `soak_search_p95_ms` | 90 | 41.2 | as `load_search_p95_ms`, over the soak |
+  | `soak_auth_p95_ms` | 130 | 63.7 | as `load_auth_p95_ms`, over the soak |
+  | `soak_progress_p95_ms` | 190 | 93.1 | as `load_progress_p95_ms`, over the soak |
+  | `soak_rss_growth_mib` | 64 | -73.0 | resident memory growth across the soak, MiB |
+  | `soak_fd_growth` | 16 | -16 | open file descriptor growth across the soak |
+  | `soak_db_pool_in_use_peak_pct` | 50 | 25 | the most of the pool any sample found in use, percent |
+  | `soak_db_acquire_timeouts` | 0 | 0 | database pool acquires that timed out |
+  | `failed_checks_pct` | 0 | 0 | requests answered other than as the contract says, percent |
+  | `dropped_iterations` | 0 | 0 | arrivals a scenario could not start for want of a free user |
 
 ## NFR-4xx — Operability
 

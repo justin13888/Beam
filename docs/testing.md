@@ -496,6 +496,45 @@ Two gaps are deliberate:
   observed through an explicit scan, so a test waits on a job the server reports rather than on a
   debounce timer it cannot see.
 
+## The load and soak tier
+
+Every tier above proves an answer is right for one caller. None watches the server under
+contention: streams, scans and the database pool competing for the same process, or the process
+over half an hour. `mise run perf:server` does, and holds it to the bounds NFR-308 records
+(`docs/requirements/non-functional.md`) -- the task reads that table, so the requirement is the
+only copy of each number.
+
+`scripts/perf/run.sh` composes Postgres and Dex as their own project (`beam-perf`), from empty
+volumes, and runs the release `beam-server` on the host over them with `/metrics` on and the rate
+limiter, the watcher and AniList off -- the limiter would answer one address's load with `429`s,
+and AniList would put the internet in the measurement. The library is the `gen-media-corpus.sh`
+tree `scan_at_scale` uses beside one two-minute 720p film, both built once under `target/perf/`.
+k6 (pinned on the task) then runs, from `scripts/perf/`:
+
+- **`setup.js`** -- creates both libraries and waits out their first scans. It enforces nothing.
+- **`load.js`** -- three minutes of all four workloads at once: 16 viewers seeking through the film
+  in bursts of 256 KiB ranges and reading on from where they land; browse pages and searches at
+  20 a second while the corpus rescans every file (`run.sh` moves their modification times first,
+  so NFR-306 skips none); device sign-ins through Dex's real pages, each followed by session use
+  and a sign-out the next request must see; and progress reports at 20 a second with the
+  continue-watching shelf read beside them.
+- **`soak.js`** -- the same workloads at a lighter rate for 30 minutes, a rescan every five, and
+  a sampler reading `/metrics` every 15 s: resident memory and open file descriptors must stay within
+  NFR-308's growth bounds, no pool acquire may time out, and the pool must never be sampled past its
+  bound in use.
+
+Every request is checked against the contract as well as timed, and a wrong answer fails the run
+as surely as a slow one. `mise run perf:server load` runs the load profile alone,
+`BEAM_PERF_LOAD_DURATION` and `BEAM_PERF_SOAK_DURATION` shorten a look, and
+`BEAM_PERF_INJECT_STALL_MS` stops the server for that many milliseconds of every 250 while the
+scenarios run -- the slowdown that proves the bounds bite.
+
+The bounds are about twice a baseline measured on one host, recorded beside each with the load
+that host was under, so they catch a server that got twice as slow, not one that got a little
+slower. That is the trade the tier makes to stay green on a shared machine. It needs a container
+runtime, an FFmpeg CLI and Dex's port 5556, and it is only meaningful on a host whose capacity is
+known, so it sits outside `ci` (NFR-201) and, unlike `e2e:server`, no CI job runs it.
+
 ## Contract testing
 
 Clients are generated from the server's OpenAPI document, so the generator's output is what checks
