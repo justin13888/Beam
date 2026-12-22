@@ -141,12 +141,6 @@ struct SourceRow: View {
                 // HEVC stream is a hot phone and a flat battery, and the
                 // viewer is the one who should decide whether that is worth it.
                 BeamBadge(detail, systemImage: "cpu", emphasis: .caution)
-            case .unsupported(let reason, let detail):
-                BeamBadge(
-                    detail.isEmpty ? String(describing: reason) : detail,
-                    systemImage: "exclamationmark.triangle",
-                    emphasis: .unavailable
-                )
             case nil:
                 EmptyView()
             }

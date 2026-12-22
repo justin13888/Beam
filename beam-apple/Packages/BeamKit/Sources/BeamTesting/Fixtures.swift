@@ -106,19 +106,20 @@ public enum Fixtures {
             source: source ?? Self.source(),
             playability: .hardware,
             audioTrackIndex: 0,
-            reason: "Hardware decoding",
+            reason: .highest,
             rejected: rejected
         )
     }
 
-    /// A source the device cannot play, with the reason.
+    /// A source the device cannot play, with the reason. The detail is the
+    /// text the snapshot references were recorded with.
     public static func rejection(
-        fileId: String = "file-2",
-        reason: RejectionReason = .videoCodecUnsupported
+        fileId: String = "file-2"
     ) -> RejectedSource {
         RejectedSource(
             fileId: fileId,
-            reason: reason,
+            reason: .videoCodecUnsupported,
+            cause: .videoCodecUnsupported(codec: "VC1"),
             detail: "This device cannot decode VC-1"
         )
     }

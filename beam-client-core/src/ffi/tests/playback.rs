@@ -576,7 +576,7 @@ async fn a_downgrade_falls_back_from_the_server_sources_to_the_lighter_file() {
     );
     assert_eq!(
         downgrade.reason,
-        "Switched to 720p because playback kept stalling"
+        crate::SelectionReason::Downgraded { height: Some(720) }
     );
 }
 
