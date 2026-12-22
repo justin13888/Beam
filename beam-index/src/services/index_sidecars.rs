@@ -217,7 +217,7 @@ impl LocalIndexService {
         let owner = match match_sidecar(path, &candidates) {
             Some((video, info)) => self
                 .file_repo
-                .find_by_path(&video.to_string_lossy())
+                .find_by_path(video)
                 .await?
                 .filter(|file| file.missing_since.is_none())
                 .map(|file| (file.id, info)),
@@ -313,11 +313,7 @@ impl LocalIndexService {
         let Some(repo) = &self.sidecar_repo else {
             return Ok(());
         };
-        let Some(file) = self
-            .file_repo
-            .find_by_path(&video.to_string_lossy())
-            .await?
-        else {
+        let Some(file) = self.file_repo.find_by_path(video).await? else {
             return Ok(());
         };
         let adjacent = self.adjacent_subtitles(library, video);

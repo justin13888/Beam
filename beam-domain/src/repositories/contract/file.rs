@@ -287,12 +287,94 @@ macro_rules! file_repository_contract {
             assert!(second.is_err(), "a second row for a path must be refused");
             let stored = fixture
                 .repo()
-                .find_by_path(&first.path.to_string_lossy())
+                .find_by_path(&first.path)
                 .await
                 .unwrap()
                 .expect("the first row is still there");
             assert_eq!(stored.id, first.id);
             assert_eq!(stored.hash, first.hash);
+        }
+
+        /// A name need not be valid UTF-8 (issue #541). Its row reads back
+        /// at exactly its path, so a rescan finds it unchanged, and two
+        /// names differing only in their invalid bytes are two rows -- each
+        /// found by its own path, beneath its directory, and through a
+        /// relink to another such name.
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn a_path_that_is_not_utf8_reads_back_exactly_and_never_shares_a_row() {
+            use ::std::os::unix::ffi::OsStrExt;
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let library = fixture.new_library().await;
+            let dir = PathBuf::from(format!("/videos/{library}/{}", Uuid::new_v4()));
+            let named = |name: &[u8]| dir.join(::std::ffi::OsStr::from_bytes(name));
+            let (ff, fe, moved) = (named(b"a\xff.mkv"), named(b"a\xfe.mkv"), named(b"b\xfd.mkv"));
+            let mut rows = Vec::new();
+            for path in [&ff, &fe] {
+                let movie_entry_id = fixture.new_movie_entry(library).await;
+                let created = repo
+                    .create(CreateMediaFile {
+                        library_id: library,
+                        path: path.clone(),
+                        hash: (Uuid::new_v4().as_u128() as u64) >> 1,
+                        size_bytes: 1024,
+                        mtime: None,
+                        identity: None,
+                        mime_type: None,
+                        duration: None,
+                        container_format: None,
+                        content: Some(MediaFileContent::movie(movie_entry_id)),
+                        status: FileStatus::Known,
+                        classifier_version: 0,
+                        container_tags: None,
+                    })
+                    .await
+                    .expect("a second name that differs only in its invalid bytes is its own row");
+                assert_eq!(&created.path, path);
+                rows.push(created);
+            }
+            let (first, second) = (&rows[0], &rows[1]);
+
+            assert_eq!(at_path(&fixture, &ff).await.map(|f| f.id), Some(first.id));
+            assert_eq!(at_path(&fixture, &fe).await.map(|f| f.id), Some(second.id));
+            let mut listed: Vec<PathBuf> = repo
+                .find_all_by_library_including_missing(library)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|f| f.path)
+                .collect();
+            listed.sort();
+            let mut expected = vec![ff.clone(), fe.clone()];
+            expected.sort();
+            assert_eq!(listed, expected, "each row reads back at exactly its own path");
+            assert_eq!(
+                sorted(ids(&repo.find_beneath_including_missing(library, &dir).await.unwrap())),
+                sorted(vec![first.id, second.id])
+            );
+            assert_eq!(
+                sorted(ids(&repo.find_all_under(library, &dir).await.unwrap())),
+                sorted(vec![first.id, second.id])
+            );
+
+            // `first` moves to a third such name, displacing nothing; then
+            // `second` takes `first`'s old one and `first`'s row is pushed
+            // aside -- both written through the relink's parking steps.
+            repo.relink(vec![to(first, &moved, 2048, None)], Vec::new(), at(0))
+                .await
+                .expect("relink to a name that is not UTF-8");
+            assert_eq!(at_path(&fixture, &moved).await.map(|f| f.id), Some(first.id));
+            assert!(at_path(&fixture, &ff).await.is_none());
+            repo.relink(vec![to(second, &moved, 1024, None)], vec![first.id], at(10))
+                .await
+                .expect("relink displacing a row whose path is not UTF-8");
+            assert_eq!(at_path(&fixture, &moved).await.map(|f| f.id), Some(second.id));
+            assert_eq!(
+                at_path(&fixture, &displaced_path(&moved, first.id)).await.map(|f| f.id),
+                Some(first.id),
+                "the displaced row is parked beside the exact path it held"
+            );
         }
 
         /// An mtime is kept in whole microseconds, as `files.mtime`'s
@@ -871,7 +953,7 @@ macro_rules! file_repository_contract {
             repo.mark_missing(vec![missing.id], at(0)).await.unwrap();
 
             let by_path = repo
-                .find_by_path(&missing.path.to_string_lossy())
+                .find_by_path(&missing.path)
                 .await
                 .unwrap()
                 .expect("a missing file is still found by its path");
@@ -927,7 +1009,7 @@ macro_rules! file_repository_contract {
             );
 
             let stored = repo
-                .find_by_path(&file.path.to_string_lossy())
+                .find_by_path(&file.path)
                 .await
                 .unwrap()
                 .unwrap();
@@ -973,7 +1055,7 @@ macro_rules! file_repository_contract {
             assert_eq!(repo.mark_missing(vec![file.id], at(60)).await.unwrap(), 1);
 
             let stored = repo
-                .find_by_path(&file.path.to_string_lossy())
+                .find_by_path(&file.path)
                 .await
                 .unwrap()
                 .unwrap();
@@ -1001,7 +1083,7 @@ macro_rules! file_repository_contract {
             );
 
             assert!(
-                repo.find_by_path(&missing.path.to_string_lossy())
+                repo.find_by_path(&missing.path)
                     .await
                     .unwrap()
                     .is_none(),
@@ -1067,7 +1149,7 @@ macro_rules! file_repository_contract {
         async fn at_path(fixture: &impl FileRepositoryFixture, path: &::std::path::Path) -> Option<MediaFile> {
             fixture
                 .repo()
-                .find_by_path(&path.to_string_lossy())
+                .find_by_path(&path)
                 .await
                 .unwrap()
         }

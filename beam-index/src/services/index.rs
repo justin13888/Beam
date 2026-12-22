@@ -987,7 +987,7 @@ impl LocalIndexService {
                 if !done.insert(path.clone()) {
                     continue;
                 }
-                let Some(file) = self.file_repo.find_by_path(&path.to_string_lossy()).await? else {
+                let Some(file) = self.file_repo.find_by_path(path).await? else {
                     continue;
                 };
                 let Some(MediaFileContent::Movie {
@@ -2047,13 +2047,11 @@ impl LocalIndexService {
             return Ok(ReconcileOutcome::Done);
         };
 
-        let path_str = path.to_string_lossy().to_string();
-
         // Only a file awaiting reclassification needs the identity passes;
         // asking for any other would retry a failing pass on every watcher
         // event. They hold the catalog gate exclusively, so they are asked
         // for before this event takes the gate itself.
-        let reclassify = match self.file_repo.find_by_path(&path_str).await? {
+        let reclassify = match self.file_repo.find_by_path(&path).await? {
             Some(existing) if awaits_reclassification(&existing) => {
                 self.identity_passes_done_now().await
             }
@@ -2188,7 +2186,6 @@ impl LocalIndexService {
         reclassify: bool,
         inodes: Inodes,
     ) -> Result<FileOutcome, IndexError> {
-        let path_str = path.to_string_lossy().to_string();
         // A file the policy keeps out of the library is not indexed. One that
         // was -- a `.nfo` from before issue #182, a sample renamed into place
         // -- is marked missing, exactly as a full scan would leave it. A
@@ -2199,7 +2196,7 @@ impl LocalIndexService {
                 .disposition(relative_to(&library.root_path, path)),
             PathDisposition::Media | PathDisposition::DiscStream(_)
         ) {
-            if let Some(file) = self.file_repo.find_by_path(&path_str).await?
+            if let Some(file) = self.file_repo.find_by_path(path).await?
                 && file.missing_since.is_none()
             {
                 info!("Marking excluded file missing: {}", path.display());
@@ -2210,7 +2207,7 @@ impl LocalIndexService {
             return Ok(FileOutcome::Unchanged);
         }
 
-        match self.file_repo.find_by_path(&path_str).await? {
+        match self.file_repo.find_by_path(path).await? {
             Some(existing) => {
                 // New content that another row of the library records, where
                 // that row may have moved: a swap, a rotation, a rename onto
@@ -2313,7 +2310,7 @@ impl LocalIndexService {
             return Ok(());
         }
         let now = self.clock.now();
-        if let Some(file) = self.file_repo.find_by_path(&path.to_string_lossy()).await? {
+        if let Some(file) = self.file_repo.find_by_path(path).await? {
             if file.missing_since.is_none() {
                 info!("Marking deleted file missing: {}", path.display());
                 self.file_repo.mark_missing(vec![file.id], now).await?;
@@ -2493,7 +2490,7 @@ impl LocalIndexService {
             .file_repo
             .find_beneath_including_missing(library.id, dir)
             .await?;
-        if let Some(replaced) = self.file_repo.find_by_path(&dir.to_string_lossy()).await? {
+        if let Some(replaced) = self.file_repo.find_by_path(dir).await? {
             rows.push(replaced);
         }
         let now = self.clock.now();

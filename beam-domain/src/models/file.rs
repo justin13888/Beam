@@ -326,7 +326,7 @@ impl From<beam_entity::files::Model> for MediaFile {
         Self {
             id: model.id,
             library_id: model.library_id,
-            path: PathBuf::from(model.file_path),
+            path: crate::utils::path_text::from_text(&model.file_path),
             hash: model.hash_xxh3 as u64,
             size_bytes: model.file_size as u64,
             mtime: model.mtime.map(|d| d.with_timezone(&Utc)),

@@ -22,8 +22,10 @@ impl SqlAppliedNfoRepository {
     }
 }
 
+/// The stored text of `path`: lossless, whatever bytes it holds (issue
+/// #541).
 fn path_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    beam_domain::utils::path_text::to_text(path)
 }
 
 #[async_trait]
@@ -40,12 +42,12 @@ impl AppliedNfoRepository for SqlAppliedNfoRepository {
             content_hash,
             change_stamp,
         } = record;
-        let path = path_text(&path);
+        let stored_path = path_text(&path);
         let now = Utc::now();
         let active = applied_nfo::ActiveModel {
             id: Set(Uuid::new_v4()),
             library_id: Set(library_id),
-            path: Set(path.clone()),
+            path: Set(stored_path),
             size_bytes: Set(i64::try_from(size_bytes).unwrap_or(i64::MAX)),
             content_hash: Set(content_hash),
             change_stamp: Set(change_stamp),
@@ -70,7 +72,9 @@ impl AppliedNfoRepository for SqlAppliedNfoRepository {
             .exec_without_returning(self.db.as_ref())
             .await?;
 
-        self.find_by_path(Path::new(&path)).await?.ok_or_else(|| {
+        // Read back by the path itself: `find_by_path` encodes it, so passing
+        // the stored text would encode it twice and miss a non-UTF-8 name.
+        self.find_by_path(&path).await?.ok_or_else(|| {
             DbErr::RecordNotFound(format!(
                 "applied NFO {path:?} is not readable after its record"
             ))

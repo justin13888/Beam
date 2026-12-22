@@ -847,7 +847,7 @@ async fn scanning_a_library_answers_202_with_a_queued_job_that_then_succeeds() {
     assert!(
         fixture
             .file_repo
-            .find_by_path(&video.to_string_lossy())
+            .find_by_path(&video)
             .await
             .unwrap()
             .is_some(),
@@ -915,7 +915,7 @@ async fn creating_a_library_scans_what_its_root_already_holds() {
     assert!(
         fixture
             .file_repo
-            .find_by_path(&video.to_string_lossy())
+            .find_by_path(&video)
             .await
             .unwrap()
             .is_some(),

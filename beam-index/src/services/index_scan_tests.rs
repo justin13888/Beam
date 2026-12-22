@@ -225,10 +225,7 @@ impl Harness {
     }
 
     async fn row(&self, path: &Path) -> Option<MediaFile> {
-        self.file_repo
-            .find_by_path(&path.to_string_lossy())
-            .await
-            .unwrap()
+        self.file_repo.find_by_path(path).await.unwrap()
     }
 
     /// Wait -- on the job, not a clock -- until the library's latest job

@@ -41,7 +41,7 @@ async fn create_persists_a_file_and_reads_it_back_by_path() {
         .expect("inserting a file must work against the real schema");
 
     let found = repo
-        .find_by_path(&path.to_string_lossy())
+        .find_by_path(&path)
         .await
         .unwrap()
         .expect("the file just written is readable by path");
