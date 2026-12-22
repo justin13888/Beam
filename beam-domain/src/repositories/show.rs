@@ -6,7 +6,7 @@ use uuid::Uuid;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::models::catalog::ShowChildCounts;
-use crate::models::enrichment::{FieldLocks, MetadataField};
+use crate::models::enrichment::FieldLocks;
 use crate::models::pin::{PinSource, ProviderPin};
 use crate::models::show::{CreateEpisode, CreateShow, Episode, Season, Show};
 use crate::providers::enrichment::{SeasonEnrichment, ShowEnrichment};

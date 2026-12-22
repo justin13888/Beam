@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -49,6 +51,7 @@ import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.Artwork
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
+import dev.beam.android.core.designsystem.component.MetaBadge
 import dev.beam.android.core.designsystem.component.MetaBadgeRow
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.LoadState
@@ -199,7 +202,11 @@ private fun DetailContent(
                 modifier = Modifier.padding(BeamSpacing.Medium),
                 verticalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
             ) {
-                Text(text = summary.title, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = summary.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 if (!summary.originalTitle.isNullOrBlank() &&
                     summary.originalTitle != summary.title
                 ) {
@@ -261,9 +268,9 @@ private fun DetailContent(
                     contentPadding = PaddingValues(horizontal = BeamSpacing.Medium),
                     horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
                 ) {
-                    items(summary.genres, key = { it }) { genre ->
-                        AssistChip(onClick = {}, label = { Text(genre) })
-                    }
+                    // A caption, not a chip: a chip with nothing to do is a
+                    // button a screen reader announces and that does nothing.
+                    items(summary.genres, key = { it }) { genre -> MetaBadge(text = genre) }
                 }
             }
         }
@@ -274,7 +281,10 @@ private fun DetailContent(
                     contentPadding = PaddingValues(BeamSpacing.Medium),
                     horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
                 ) {
-                    items(state.seasons, key = { it.seasonNumber }) { season ->
+                    // A Long, not the season's UInt: a lazy list saves its
+                    // items' state under their keys, and a key must be a type
+                    // a Bundle can hold, which an unsigned boxed value is not.
+                    items(state.seasons, key = { it.seasonNumber.toLong() }) { season ->
                         FilterChip(
                             selected = season.seasonNumber == state.selectedSeason,
                             onClick = { onSelectSeason(season.seasonNumber) },
@@ -327,12 +337,15 @@ private fun Actions(
     onSetWatched: (id: String, watched: Boolean) -> Unit,
 ) {
     val playable = state.selection?.source
-    Row(
+    // A flow, so at a large font scale the icon buttons move to a line of their
+    // own instead of squeezing Play until its label breaks mid-word.
+    FlowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = BeamSpacing.Medium),
         horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
+        verticalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
     ) {
         Button(
             onClick = { state.play()?.let(onPlay) },

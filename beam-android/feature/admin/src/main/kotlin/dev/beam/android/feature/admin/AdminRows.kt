@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -43,7 +45,9 @@ internal fun StatCard(
     value: String,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier) {
+    // One stop for a screen reader, "412, Files", rather than a bare number
+    // and then, separately, what it counts.
+    Card(modifier = modifier.semantics(mergeDescendants = true) {}) {
         Column(
             modifier =
                 Modifier
@@ -95,9 +99,20 @@ internal fun LibraryRow(
             if (isStartingScan) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
             } else {
+                // Named for the library to a screen reader, so each row's
+                // buttons are not one more "Scan" and "Delete" among many.
+                val scanLibrary = stringResource(R.string.admin_scan_library, library.name)
+                val deleteLibrary = stringResource(R.string.admin_delete_library, library.name)
                 Row {
-                    TextButton(onClick = onScan, enabled = !underWay) { Text(stringResource(R.string.admin_scan)) }
-                    TextButton(onClick = onDelete) { Text(stringResource(R.string.admin_delete)) }
+                    TextButton(
+                        onClick = onScan,
+                        enabled = !underWay,
+                        modifier = Modifier.semantics { contentDescription = scanLibrary },
+                    ) { Text(stringResource(R.string.admin_scan)) }
+                    TextButton(
+                        onClick = onDelete,
+                        modifier = Modifier.semantics { contentDescription = deleteLibrary },
+                    ) { Text(stringResource(R.string.admin_delete)) }
                 }
             }
         },
@@ -197,7 +212,15 @@ internal fun UserRow(
             )
         },
         trailingContent = {
-            TextButton(onClick = { onSetDisabled(user.id, !user.disabled) }) {
+            val named =
+                stringResource(
+                    if (user.disabled) R.string.admin_user_unblock_named else R.string.admin_user_block_named,
+                    user.displayName,
+                )
+            TextButton(
+                onClick = { onSetDisabled(user.id, !user.disabled) },
+                modifier = Modifier.semantics { contentDescription = named },
+            ) {
                 Text(stringResource(if (user.disabled) R.string.admin_user_unblock else R.string.admin_user_block))
             }
         },

@@ -50,6 +50,10 @@
         <item quantity="other">%d files</item>
     </plurals>
     <string name="admin_scan">Scan</string>
+    <!-- What a screen reader says for a library's actions, named for the
+         library so the buttons on each row can be told apart: "Scan Films". -->
+    <string name="admin_scan_library">Scan %1$s</string>
+    <string name="admin_delete_library">Delete %1$s</string>
     <string name="admin_library_name">Name</string>
     <string name="admin_library_folder">Folder on the server</string>
     <!-- An example path, as a placeholder in the folder field. -->
@@ -59,6 +63,9 @@
     <string name="admin_user_blocked">Blocked</string>
     <string name="admin_user_block">Block</string>
     <string name="admin_user_unblock">Unblock</string>
+    <!-- What a screen reader says for an account's action: "Block Ada Lovelace". -->
+    <string name="admin_user_block_named">Block %1$s</string>
+    <string name="admin_user_unblock_named">Unblock %1$s</string>
 
     <!-- Results of dashboard actions, shown in a snackbar -->
     <string name="admin_scan_started">Scan started.</string>
@@ -252,7 +259,14 @@
     <string name="admin_year">Year</string>
     <string name="admin_no_candidates">No candidates. Try other words or a year.</string>
     <string name="admin_pick">Pick</string>
+    <!-- What a screen reader says for the fix-match search button, which shares
+         its visible "Search" with the field beside it. -->
+    <string name="admin_search_matches">Search for a match</string>
+    <!-- What a screen reader says for a candidate's pick button: "Pick Dark (2017)". -->
+    <string name="admin_pick_candidate">Pick %1$s</string>
     <string name="admin_locked_fields">Locked fields</string>
+    <!-- What a screen reader says for a field's lock, checked when locked: "Lock Year". -->
+    <string name="admin_lock_field">Lock %1$s</string>
     <string name="admin_candidate_score">%d%% match</string>
     <string name="admin_match_fixed">Matched to %s. Its metadata is being fetched.</string>
     <string name="admin_match_fix_failed">The match could not be fixed.</string>

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::models::file::{
     CreateMediaFile, FileClassification, FileRelink, LibraryFilePosition, MediaFile,
-    UpdateMediaFile, displaced_path,
+    UpdateMediaFile,
 };
 
 /// Persistence for indexed media files.
@@ -31,8 +31,10 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     /// Visible read: `None` for a missing file.
     async fn find_by_id(&self, id: Uuid) -> Result<Option<MediaFile>, DbErr>;
     /// Reconcile read: returns the row for `path` whether or not it is
-    /// missing, so the indexer can restore it under the same id.
-    async fn find_by_path(&self, path: &str) -> Result<Option<MediaFile>, DbErr>;
+    /// missing, so the indexer can restore it under the same id. The path
+    /// is matched exactly, byte for byte, whether or not it is valid UTF-8
+    /// (issue #541).
+    async fn find_by_path(&self, path: &Path) -> Result<Option<MediaFile>, DbErr>;
     /// Visible read: every present file whose content hash matches, across
     /// every library. Used for duplicate detection.
     async fn find_by_hash(&self, hash: u64) -> Result<Vec<MediaFile>, DbErr>;
@@ -41,8 +43,9 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     /// Visible read: one page of the library's present files, ordered by
     /// stored path, then id -- at most `limit` of them, strictly after
     /// `after` in that order, or from the first when `None` (issue #190).
-    /// Paths compare as the database compares text; a path that is valid
-    /// UTF-8 is all the indexer stores.
+    /// Paths compare by their stored text
+    /// ([`crate::utils::path_text::to_text`]), as the database compares the
+    /// column.
     async fn find_page_by_library(
         &self,
         library_id: Uuid,
@@ -116,7 +119,7 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     /// Point each row of `relinks` at the path its file now has -- moved,
     /// renamed, or swapped with another (issue #180) -- recording the size and
     /// modification time found there and clearing `missing_since`; and move
-    /// each row of `displaced` to its [`displaced_path`], stamping it missing
+    /// each row of `displaced` to its [`displaced_path`](crate::models::file::displaced_path), stamping it missing
     /// at `at` unless it already is. All or nothing.
     ///
     /// Everything else about a relinked row, its id above all, is kept, so
@@ -160,7 +163,7 @@ pub fn file_named_twice(id: Uuid) -> DbErr {
 pub mod in_memory {
     use super::*;
     use crate::models::file::{
-        FileIdentity, FileStatus, MediaFileContent, ProbeUpdate, mtime_as_stored,
+        FileIdentity, FileStatus, MediaFileContent, ProbeUpdate, displaced_path, mtime_as_stored,
     };
     use std::collections::HashMap;
     use std::path::Path;
@@ -195,13 +198,13 @@ pub mod in_memory {
                 .cloned())
         }
 
-        async fn find_by_path(&self, path: &str) -> Result<Option<MediaFile>, DbErr> {
+        async fn find_by_path(&self, path: &Path) -> Result<Option<MediaFile>, DbErr> {
             Ok(self
                 .files
                 .lock()
                 .unwrap()
                 .values()
-                .find(|f| f.path == Path::new(path))
+                .find(|f| f.path == path)
                 .cloned())
         }
 
@@ -235,7 +238,7 @@ pub mod in_memory {
         ) -> Result<Vec<MediaFile>, DbErr> {
             // By the path's text, as Postgres compares the column -- not by
             // `PathBuf`'s component order, which puts `/a/b` before `/a-b`.
-            let key = |path: &Path, id: Uuid| (path.to_string_lossy().into_owned(), id);
+            let key = |path: &Path, id: Uuid| (crate::utils::path_text::to_text(path), id);
             let after = after.map(|position| key(&position.path, position.id));
             let mut page: Vec<MediaFile> = self
                 .files

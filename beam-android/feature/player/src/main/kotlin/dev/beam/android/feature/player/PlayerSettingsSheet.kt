@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SectionHeader
+import dev.beam.android.core.designsystem.component.SheetDragHandle
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.TrackOption
 import dev.beam.android.core.ui.Format
@@ -49,7 +50,7 @@ internal fun PlayerSettingsSheet(
     onSpeed: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, dragHandle = { SheetDragHandle() }) {
         PlayerSettingsContent(
             playback = playback,
             sources = sources,

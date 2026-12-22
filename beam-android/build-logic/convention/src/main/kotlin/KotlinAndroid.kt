@@ -1,4 +1,5 @@
 import com.android.build.api.dsl.CommonExtension
+import com.android.build.api.dsl.Lint
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalogsExtension
@@ -54,26 +55,49 @@ internal fun Project.configureKotlinAndroid(extension: CommonExtension) {
     extension.testOptions.unitTests.isIncludeAndroidResources = true
     configureRobolectricOffline(extension)
 
-    extension.lint.warningsAsErrors = true
-    extension.lint.checkDependencies = true
+    configureLint(extension.lint)
+
+    extensions.configure(KotlinAndroidProjectExtension::class.java) {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_21)
+            freeCompilerArgs.addAll("-opt-in=kotlin.RequiresOptIn")
+        }
+    }
+}
+
+/**
+ * The Lint options every module shares, Android or plain JVM.
+ *
+ * One function rather than a copy per convention, so a JVM module's Lint
+ * (`com.android.lint`, applied by [JvmLibraryConventionPlugin]) cannot drift
+ * from an Android module's.
+ */
+internal fun Project.configureLint(lint: Lint) {
+    // Any Lint warning fails the build, with no baseline file anywhere: a
+    // baseline is a list of warnings the build has agreed to stop reporting,
+    // and a release-quality app has none (#530). `abortOnError` and
+    // `checkReleaseBuilds` are AGP's defaults today, set here so a default
+    // that ever changes cannot quietly turn `android:lint` advisory or drop
+    // the fatal-issue pass `assembleRelease` runs (`lintVitalRelease`).
+    lint.warningsAsErrors = true
+    lint.abortOnError = true
+    lint.checkReleaseBuilds = true
+    lint.checkDependencies = true
     // Dependency freshness is dependabot's job, not the build's: a lint
     // failure on a day-old release would block unrelated work.
-    extension.lint.disable += setOf("GradleDependency", "AndroidGradlePluginVersion")
+    lint.disable += setOf("GradleDependency", "AndroidGradlePluginVersion")
     // Every user-visible string lives in resources (#529). `HardcodedText` and
     // `SetTextI18n` are lint's own rules for XML layouts and `TextView`, and
     // `ComposeHardcodedText` (`:lint`) is the same rule for composables, which
     // is where nearly all of this app's text is. Errors outright rather than
     // warnings that `warningsAsErrors` happens to promote, so a module that
     // ever relaxed that flag would still refuse a hard-coded string.
-    extension.lint.error += setOf("HardcodedText", "SetTextI18n", "ComposeHardcodedText")
-    dependencies {
-        add("lintChecks", project(":lint"))
-    }
-
-    extensions.configure(KotlinAndroidProjectExtension::class.java) {
-        compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_21)
-            freeCompilerArgs.addAll("-opt-in=kotlin.RequiresOptIn")
+    lint.error += setOf("HardcodedText", "SetTextI18n", "ComposeHardcodedText")
+    // `:lint` cannot load its own checks into its own Lint: that would make
+    // the module a dependency of itself.
+    if (path != ":lint") {
+        dependencies {
+            add("lintChecks", project(":lint"))
         }
     }
 }

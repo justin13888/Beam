@@ -69,7 +69,7 @@ proptest! {
         for path in candidates {
             let beneath = path.starts_with(&dir) && path != dir;
             prop_assert_eq!(
-                like(&pattern, &path.to_string_lossy()),
+                like(&pattern, &beam_domain::utils::path_text::to_text(&path)),
                 beneath,
                 "{:?} against {:?} ({:?})", path, dir, pattern
             );

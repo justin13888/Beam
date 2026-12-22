@@ -229,10 +229,7 @@ impl Harness {
     }
 
     async fn row(&self, path: &Path) -> Option<MediaFile> {
-        self.file_repo
-            .find_by_path(&path.to_string_lossy())
-            .await
-            .unwrap()
+        self.file_repo.find_by_path(path).await.unwrap()
     }
 
     async fn present(&self, path: &Path) -> MediaFile {
@@ -307,3 +304,9 @@ mod planner;
 /// moves, swaps and rotations keep each file's row.
 #[path = "index_relink_integration_tests.rs"]
 mod integration;
+
+/// The scan and the watcher over files whose names are not valid UTF-8
+/// (issue #541).
+#[cfg(unix)]
+#[path = "index_non_utf8_tests.rs"]
+mod non_utf8;

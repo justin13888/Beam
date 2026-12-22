@@ -1,7 +1,9 @@
+import com.android.build.api.dsl.Lint
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.kotlin.dsl.configure
+import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 /**
@@ -15,6 +17,13 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) =
         with(target) {
             pluginManager.apply("org.jetbrains.kotlin.jvm")
+            // Without Lint's own plugin a JVM module is an opaque jar to the
+            // Android modules' `checkDependencies` Lint, so a warning in
+            // `:core:model`'s sources could never fail `android:lint`. With
+            // it, the app's `lintDebug` analyses this module's sources too,
+            // under the same options as every Android module.
+            pluginManager.apply("com.android.lint")
+            configureLint(extensions.getByType<Lint>())
 
             extensions.configure<KotlinJvmProjectExtension> {
                 jvmToolchain {

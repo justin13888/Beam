@@ -215,5 +215,69 @@ macro_rules! sidecar_subtitle_repository_contract {
             let path = PathBuf::from(format!("/videos/{}/None.srt", Uuid::new_v4()));
             assert_eq!(fixture.repo().find_by_path(&path).await.unwrap(), None);
         }
+
+        /// A name need not be valid UTF-8 (issue #541). Upserting it returns
+        /// its row, which reads back at exactly its path and is updated in
+        /// place by the next upsert; two names differing only in their
+        /// invalid bytes are two rows.
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn a_path_that_is_not_utf8_upserts_and_reads_back_exactly() {
+            use ::std::os::unix::ffi::OsStrExt;
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let library = fixture.new_library().await;
+            let video = fixture.new_video_file(library).await;
+            let dir = PathBuf::from(format!("/videos/{}", Uuid::new_v4()));
+            let named = |name: &[u8]| dir.join(::std::ffi::OsStr::from_bytes(name));
+            let upsert = |path: PathBuf| UpsertSidecarSubtitle {
+                path,
+                ..subtitle(library, video, "unused", "unused.srt")
+            };
+            let (ff, fe) = (upsert(named(b"a\xff.srt")), upsert(named(b"a\xfe.srt")));
+
+            let first = repo
+                .upsert_by_path(ff.clone())
+                .await
+                .expect("a non-UTF-8 path is readable after its upsert");
+            assert_records(&ff, &first);
+            let second = repo
+                .upsert_by_path(fe.clone())
+                .await
+                .expect("a name differing only in its invalid bytes is its own row");
+            assert_records(&fe, &second);
+            assert_ne!(first.id, second.id, "distinct names never share a row");
+            assert_eq!(
+                repo.find_by_path(&ff.path).await.unwrap().map(|r| r.id),
+                Some(first.id)
+            );
+            assert_eq!(
+                repo.find_by_path(&fe.path).await.unwrap().map(|r| r.id),
+                Some(second.id)
+            );
+
+            let changed = UpsertSidecarSubtitle {
+                size_bytes: 64,
+                ..ff.clone()
+            };
+            let updated = repo.upsert_by_path(changed.clone()).await.unwrap();
+            assert_eq!(updated.id, first.id, "the row at the path is kept in place");
+            assert_records(&changed, &updated);
+
+            let mut listed: Vec<PathBuf> = repo
+                .find_by_file_id(video)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
+            listed.sort();
+            let mut expected = vec![ff.path.clone(), fe.path.clone()];
+            expected.sort();
+            assert_eq!(
+                listed, expected,
+                "each row reads back at exactly its own path"
+            );
+        }
     };
 }

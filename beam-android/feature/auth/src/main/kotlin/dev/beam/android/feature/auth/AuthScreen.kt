@@ -28,6 +28,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -104,6 +106,7 @@ internal fun AuthScreen(
             Text(
                 text = stringResource(R.string.auth_approve_device),
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = stringResource(R.string.auth_approve_device_instructions, devicePrompt.verificationUri),
@@ -157,6 +160,7 @@ internal fun AuthScreen(
         Text(
             text = stringResource(R.string.auth_connect_title),
             style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() },
         )
         Text(
             text = stringResource(R.string.auth_connect_description),

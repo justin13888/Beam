@@ -194,10 +194,13 @@ async fn scan_at_scale() {
     )
     .await;
     let rescan_took = rescan_started.elapsed();
-    // A file whose name is not valid UTF-8 is stored under a lossy path that
-    // never matches the one the walk yields, so every rescan relinks it
-    // rather than finding it unchanged (#541). Once that is fixed, every
-    // file is unchanged and `relinked_count` is 0.
+    // Every file is found as it was -- those whose names are not valid
+    // UTF-8 included: their paths are stored losslessly, so the walk's path
+    // matches their row rather than relinking it on every rescan (#541).
+    assert!(
+        expected.invalid_utf8_files > 0,
+        "the corpus holds names that are not valid UTF-8, or the rescan proves nothing of them"
+    );
     assert_eq!(
         (
             rescan.progress.unchanged_count,
@@ -207,15 +210,8 @@ async fn scan_at_scale() {
             rescan.progress.failed_count,
             rescan.progress.marked_missing_count,
         ),
-        (
-            expected.indexed_files - expected.invalid_utf8_files,
-            expected.invalid_utf8_files,
-            0,
-            0,
-            0,
-            0
-        ),
-        "a rescan of an unchanged corpus finds every file as it was, but for #541"
+        (expected.indexed_files, 0, 0, 0, 0, 0),
+        "a rescan of an unchanged corpus finds every file as it was"
     );
     let after_rescan = Metrics::read(&base).await;
 

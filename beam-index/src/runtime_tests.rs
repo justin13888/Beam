@@ -942,7 +942,7 @@ async fn a_reconcile_on_the_real_indexer_is_read_through_its_notification_servic
     assert!(
         stores
             .file_repo
-            .find_by_path(&path.to_string_lossy())
+            .find_by_path(&path)
             .await
             .unwrap()
             .is_some(),
@@ -1811,7 +1811,7 @@ mod local_index_service_adapter {
         watcher.demote_on_next_poll(library.id);
         clock.advance(Duration::from_secs(300));
 
-        let path = episode.to_string_lossy().to_string();
+        let path = episode.clone();
         // Bounded like `until`; the scan runs on the poller task.
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let mut indexed = false;
@@ -1868,7 +1868,7 @@ mod local_index_service_adapter {
             .await
             .unwrap();
         let row = file_repo
-            .find_by_path(&old.to_string_lossy())
+            .find_by_path(&old)
             .await
             .unwrap()
             .expect("indexed");
@@ -1899,7 +1899,7 @@ mod local_index_service_adapter {
         clock.advance(Duration::from_secs(2));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while file_repo
-            .find_by_path(&old.to_string_lossy())
+            .find_by_path(&old)
             .await
             .unwrap()
             .is_some_and(|row| row.missing_since.is_none())
@@ -1916,11 +1916,7 @@ mod local_index_service_adapter {
         clock.advance(Duration::from_secs(2));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let relinked = loop {
-            if let Some(found) = file_repo
-                .find_by_path(&new.to_string_lossy())
-                .await
-                .unwrap()
-            {
+            if let Some(found) = file_repo.find_by_path(&new).await.unwrap() {
                 break found;
             }
             assert!(std::time::Instant::now() < deadline, "never reconciled");
@@ -1929,13 +1925,7 @@ mod local_index_service_adapter {
 
         assert_eq!(relinked.id, row.id, "the renamed file kept its row");
         assert_eq!(relinked.missing_since, None);
-        assert!(
-            file_repo
-                .find_by_path(&old.to_string_lossy())
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(file_repo.find_by_path(&old).await.unwrap().is_none());
         tasks.abort();
     }
 
@@ -1995,7 +1985,7 @@ mod local_index_service_adapter {
             clock.waiter_count() == 3
         })
         .await;
-        let key = path.to_string_lossy().to_string();
+        let key = path.clone();
         assert!(
             file_repo.find_by_path(&key).await.unwrap().is_none(),
             "the startup scan left the file being written alone"
@@ -2046,11 +2036,7 @@ mod local_index_service_adapter {
         let path = temp.path().join("Movie.2019.mkv");
         std::fs::write(&path, b"not really a movie").unwrap();
         assert!(
-            file_repo
-                .find_by_path(&path.to_string_lossy())
-                .await
-                .unwrap()
-                .is_none(),
+            file_repo.find_by_path(&path).await.unwrap().is_none(),
             "nothing is indexed before the event"
         );
 
@@ -2060,11 +2046,7 @@ mod local_index_service_adapter {
             .unwrap();
 
         assert!(
-            file_repo
-                .find_by_path(&path.to_string_lossy())
-                .await
-                .unwrap()
-                .is_some(),
+            file_repo.find_by_path(&path).await.unwrap().is_some(),
             "the created file must be in the index after reconciliation"
         );
     }

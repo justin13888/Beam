@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::DbErr;
 use uuid::Uuid;
 
-use crate::models::enrichment::{FieldLocks, MetadataField};
+use crate::models::enrichment::FieldLocks;
 use crate::models::movie::{CreateMovie, CreateMovieEntry, Movie, MovieEntry};
 use crate::models::pin::{PinSource, ProviderPin};
 use crate::providers::enrichment::MovieEnrichment;
@@ -164,6 +164,7 @@ pub trait MovieRepository: Send + Sync + std::fmt::Debug {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod in_memory {
     use super::*;
+    use crate::models::enrichment::MetadataField;
     use crate::models::file::MediaFileContent;
     use crate::repositories::file::in_memory::InMemoryFileRepository;
     use std::collections::{HashMap, HashSet};

@@ -377,20 +377,16 @@ mod plans {
             "INSERT INTO genres (id, name, slug) \
              VALUES (gen_random_uuid(), 'Rare', 'rare'), (gen_random_uuid(), 'Common', 'common')"
                 .to_string(),
-            format!(
-                "INSERT INTO movie_genres (movie_id, genre_id) \
+            "INSERT INTO movie_genres (movie_id, genre_id) \
                  SELECT m.id, g.id FROM (SELECT id, title, row_number() OVER () AS n FROM movies) m, \
                         genres g \
                   WHERE (g.slug = 'rare' AND m.title LIKE 'Needle %') \
-                     OR (g.slug = 'common' AND m.n % 2 = 0)"
-            ),
-            format!(
-                "INSERT INTO show_genres (show_id, genre_id) \
+                     OR (g.slug = 'common' AND m.n % 2 = 0)".to_string(),
+            "INSERT INTO show_genres (show_id, genre_id) \
                  SELECT s.id, g.id FROM (SELECT id, title, row_number() OVER () AS n FROM shows) s, \
                         genres g \
                   WHERE (g.slug = 'rare' AND s.title LIKE 'Needle %') \
-                     OR (g.slug = 'common' AND s.n % 2 = 0)"
-            ),
+                     OR (g.slug = 'common' AND s.n % 2 = 0)".to_string(),
             "VACUUM ANALYZE movies, movie_entries, shows, seasons, episodes, files, genres, \
              movie_genres, show_genres"
                 .to_string(),

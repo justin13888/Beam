@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Logout
@@ -29,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -355,7 +358,11 @@ internal fun SettingsScreen(
                         )
                     },
                     trailingContent = {
-                        TextButton(onClick = { onRevokeSession(session.id) }) {
+                        val revoke = stringResource(R.string.settings_revoke_session, session.ip)
+                        TextButton(
+                            onClick = { onRevokeSession(session.id) },
+                            modifier = Modifier.semantics { contentDescription = revoke },
+                        ) {
                             Text(stringResource(R.string.settings_revoke))
                         }
                     },
@@ -430,14 +437,18 @@ private fun SwitchRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
+    // One switch, not a row and a switch: the whole row toggles, so it is the
+    // row a screen reader announces -- its title, "switch", on or off -- and
+    // the switch inside it is drawn only, rather than being a second control
+    // that says nothing about what it switches.
     ListItem(
         headlineContent = { Text(stringResource(title)) },
         supportingContent = subtitle?.let { { Text(stringResource(it)) } },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable { onChange(!checked) },
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
     )
 }
 
