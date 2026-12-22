@@ -8,6 +8,7 @@ import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.Fixtures
 import uniffi.beam_client_core.Playability
+import uniffi.beam_client_core.SelectionReason
 import uniffi.beam_client_core.SourceSelection
 
 // What PlayerTest, PlayerUpNextTest and PlayerSourceSwitchTest share: the
@@ -51,7 +52,7 @@ internal fun smallerSource() =
         source = Fixtures.source(fileId = "file-sd", width = 854u, height = 480u),
         playability = Playability.Hardware,
         audioTrackIndex = null,
-        reason = DOWNGRADE_REASON,
+        reason = SelectionReason.Downgraded(height = 480u),
         rejected = emptyList(),
     )
 
@@ -63,5 +64,3 @@ internal fun request() =
         fileId = "file-1",
         title = "Arrival",
     )
-
-internal const val DOWNGRADE_REASON = "Switched to 480p because playback kept stalling"
