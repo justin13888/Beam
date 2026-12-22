@@ -65,6 +65,35 @@ impl FixtureLibrary {
             .prefix("beam-e2e-library-")
             .tempdir()
             .expect("create the library directory");
+        Self::over(dir)
+    }
+
+    /// A tree inside `parent`, a directory a deployed server also sees, for
+    /// the tier's deployed mode ([`super::stack`]). Its own directory is
+    /// opened to everyone (`0755`, where a temporary directory is `0700`):
+    /// the server reads it as a different user from the suite's.
+    pub fn new_in(parent: &Path) -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("beam-e2e-library-")
+            .tempdir_in(parent)
+            .unwrap_or_else(|e| panic!("create a library directory in {}: {e}", parent.display()));
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("open {} to the server: {e}", dir.path().display()));
+        Self::over(dir)
+    }
+
+    /// The name of the directory holding `video_dir/` and `outside/`, inside
+    /// whichever parent it was made in.
+    pub fn dir_name(&self) -> String {
+        self.dir
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a temporary directory has a UTF-8 name")
+            .to_owned()
+    }
+
+    fn over(dir: TempDir) -> Self {
         fs::create_dir(dir.path().join("video_dir")).expect("create the video directory");
         fs::create_dir(dir.path().join("outside")).expect("create the outside directory");
         let library = Self {
