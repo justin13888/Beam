@@ -12,6 +12,10 @@ import SwiftUI
 /// viewer who can see "this rip is VC-1, which this device cannot decode" can
 /// act on it -- by picking another rip, or by adding one. A picker that
 /// silently omitted it would look like the file was missing.
+///
+/// A source the core set aside only because another suited the policy better
+/// (`RejectionCause.notBestMatch`) plays here, so it stays choosable: choosing
+/// it pins that file, which is what `QualityPolicy.specific` is for.
 public struct SourcePicker: View {
     private let sources: [MediaSourceView]
     private let selection: SourceSelection?
@@ -49,7 +53,7 @@ public struct SourcePicker: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(rejection != nil)
+                .disabled(!RejectedSource.isChoosable(rejection))
             }
         }
     }
@@ -67,6 +71,20 @@ public struct SourcePicker: View {
     }
 }
 
+extension RejectedSource {
+    /// Whether the viewer can choose a source with this rejection, or with
+    /// none.
+    ///
+    /// Keyed on the cause rather than on `RejectionReason.excludedByPolicy`:
+    /// that reason also covers `.noLongerAvailable`, a file that is gone and
+    /// so cannot be played however it is chosen.
+    static func isChoosable(_ rejection: RejectedSource?) -> Bool {
+        guard let rejection else { return true }
+        if case .notBestMatch = rejection.cause { return true }
+        return false
+    }
+}
+
 /// One file, with its badges.
 struct SourceRow: View {
     let source: MediaSourceView
@@ -74,11 +92,18 @@ struct SourceRow: View {
     let playability: Playability?
     let isChosen: Bool
 
+    /// The rejection that keeps this file from playing here, if any; a
+    /// policy's preference for another file is not one.
+    private var blockingRejection: RejectedSource? {
+        RejectedSource.isChoosable(rejection) ? nil : rejection
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: BeamTheme.Spacing.compact) {
             Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(
-                    rejection == nil ? BeamTheme.Colors.accent : BeamTheme.Colors.unavailable
+                    blockingRejection == nil
+                        ? BeamTheme.Colors.accent : BeamTheme.Colors.unavailable
                 )
 
             VStack(alignment: .leading, spacing: BeamTheme.Spacing.small) {
@@ -119,14 +144,14 @@ struct SourceRow: View {
         .padding(BeamTheme.Spacing.compact)
         .beamGlassPanel(
             shape: RoundedRectangle(cornerRadius: BeamTheme.Radius.medium, style: .continuous),
-            interactive: rejection == nil
+            interactive: blockingRejection == nil
         )
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private var statusBadge: some View {
-        if let rejection {
+        if let rejection = blockingRejection {
             BeamBadge(
                 rejection.detail,
                 systemImage: "exclamationmark.triangle",
