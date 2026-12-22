@@ -519,8 +519,8 @@ k6 (pinned on the task) then runs, from `scripts/perf/`:
   and a sign-out the next request must see; and progress reports at 20 a second with the
   continue-watching shelf read beside them.
 - **`soak.js`** -- the same workloads at a lighter rate for 30 minutes, a rescan every five, and
-  a sampler reading `/metrics` every 15 s: resident memory and open file descriptors must end where
-  they stood once warm, no pool acquire may time out, and the pool must never be sampled past its
+  a sampler reading `/metrics` every 15 s: resident memory and open file descriptors must stay within
+  NFR-308's growth bounds, no pool acquire may time out, and the pool must never be sampled past its
   bound in use.
 
 Every request is checked against the contract as well as timed, and a wrong answer fails the run
