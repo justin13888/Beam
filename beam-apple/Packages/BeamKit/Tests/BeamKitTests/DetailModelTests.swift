@@ -64,6 +64,46 @@ struct DetailModelTests {
         #expect(model.effectiveFileId == "file-1", "a rejected source was chosen")
     }
 
+    @Test("a version the policy did not pick can still be chosen")
+    func notBestMatchIsSelectable() async {
+        // The core reports every playable file it did not choose as a
+        // rejection, so "has a rejection" is not "cannot play" (#549).
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(.movie(summary: Fixtures.movie()), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        let best = Fixtures.source(fileId: "file-1")
+        let other = Fixtures.source(fileId: "file-2")
+        let gone = Fixtures.source(fileId: "file-3")
+        playback.setSources([best, other, gone], for: "movie-1")
+        playback.setSelection(
+            Fixtures.selection(
+                source: best,
+                rejected: [
+                    RejectedSource(
+                        fileId: "file-2",
+                        reason: .excludedByPolicy,
+                        cause: .notBestMatch,
+                        detail: ""
+                    ),
+                    RejectedSource(
+                        fileId: "file-3",
+                        reason: .excludedByPolicy,
+                        cause: .noLongerAvailable,
+                        detail: ""
+                    ),
+                ]
+            )
+        )
+
+        let model = makeModel(catalog: catalog, playback: playback)
+        await model.load()
+        model.choose(fileId: "file-3")
+        #expect(model.effectiveFileId == "file-1", "a file that is gone was chosen")
+
+        model.choose(fileId: "file-2")
+        #expect(model.effectiveFileId == "file-2")
+    }
+
     @Test("a playable source the viewer picks wins over the core's pick")
     func explicitChoiceWins() async {
         let catalog = FakeCatalogRepository()

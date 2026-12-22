@@ -88,12 +88,14 @@ public final class DetailModel {
 
     /// Choose a specific file, overriding the core's pick.
     ///
-    /// Only a source the core did not reject can be chosen: offering the
-    /// choice and then failing to play it would be worse than not offering it,
-    /// and the reason is already on screen beside it.
+    /// Only a source this device can play can be chosen: offering the choice
+    /// and then failing to play it would be worse than not offering it, and
+    /// the reason is already on screen beside it. A source the core set aside
+    /// only as not the best match does play, so it can be chosen.
     public func choose(fileId: String) {
+        let rejection = selection?.rejected.first { $0.fileId == fileId }
         guard sources.contains(where: { $0.fileId == fileId }),
-            selection?.rejected.contains(where: { $0.fileId == fileId }) != true
+            RejectedSource.isChoosable(rejection)
         else {
             return
         }
