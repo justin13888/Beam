@@ -130,14 +130,8 @@ public object ScreenshotMatrix {
      */
     public fun cases(states: Set<ScreenState> = ScreenState.entries.toSet()): List<ScreenshotCase> {
         val baseline = ScreenState.entries.filter { it in states }.map { ScreenshotCase(it, Baseline) }
-        val content =
-            if (ScreenState.Content in
-                states
-            ) {
-                ContentVariants.map { ScreenshotCase(ScreenState.Content, it) }
-            } else {
-                emptyList()
-            }
+        val hasContent = ScreenState.Content in states
+        val content = ContentVariants.filter { hasContent }.map { ScreenshotCase(ScreenState.Content, it) }
         return baseline + content
     }
 }
