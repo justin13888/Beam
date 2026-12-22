@@ -10,11 +10,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.beam.android.core.media.player.PlaybackFailure
-import dev.beam.android.core.media.player.PlaybackUiState
-import dev.beam.android.core.media.player.TrackOption
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.LargestFontScale
+import dev.beam.android.core.testing.ScreenState
 import dev.beam.android.core.testing.assertAccessible
 import dev.beam.android.core.testing.screenReaderOrder
 import dev.beam.android.core.testing.setScreen
@@ -31,6 +30,9 @@ import org.robolectric.annotation.Config
  * The controls are drawn over black, as [PlayerRoute] draws them: the video
  * surface is a platform view a JVM test cannot render, and black is what is
  * behind the controls before the first frame and in every letterbox.
+ *
+ * The controls' own references are [PlayerScreenshotTest]'s; the up-next
+ * prompt's and the settings sheet's are here.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w400dp-h800dp-xhdpi")
@@ -46,11 +48,10 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun `the player controls at the largest font scale`() {
+    fun `the player controls pass the accessibility checks at the largest font scale`() {
         composeRule.setScreen(fontScale = LargestFontScale) { Controls() }
 
         composeRule.assertAccessible()
-        composeRule.onRoot().captureRoboImage("src/test/screenshots/player-font-scale-2.png")
     }
 
     @Test
@@ -168,27 +169,7 @@ class PlayerScreenTest {
         }
     }
 
-    private val playing =
-        PlayerScreenState(
-            playback =
-                PlaybackUiState(
-                    isPlaying = true,
-                    positionMs = 1_234_000L,
-                    durationMs = 6_300_000L,
-                    partIndex = 0,
-                    partCount = 2,
-                    audioTracks =
-                        listOf(
-                            TrackOption(id = "a1", label = "English 5.1", isSelected = true),
-                            TrackOption(id = "a2", label = "French stereo"),
-                        ),
-                    subtitleTracks =
-                        listOf(
-                            TrackOption(id = "s1", label = "English"),
-                            TrackOption(id = "s2", label = "English (SDH)"),
-                        ),
-                ),
-        )
+    private val playing = playerIn(ScreenState.Content)
 
     /** Playing, with a downgrade notice and the up-next prompt both showing. */
     private val withEverything =

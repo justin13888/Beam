@@ -14,6 +14,7 @@ import org.junit.runner.Description
 import org.junit.runners.model.Statement
 import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.BeamException
+import java.util.TimeZone
 
 /**
  * The screen-level screenshot matrix (#532): every screen, in each of the
@@ -148,6 +149,10 @@ public object ScreenshotMatrix {
  * Order it before the compose rule (`@get:Rule(order = 0)`): the activity takes
  * its configuration when it starts, so qualifiers set afterwards would reach
  * the application but not the screen.
+ *
+ * The time zone is pinned to UTC for the test as well: screens show dates in
+ * the device's zone, so without it a reference recorded in one zone fails to
+ * verify in another, and the host would decide whether the build is green.
  */
 public class ScreenVariantRule(
     private val variant: ScreenVariant,
@@ -158,8 +163,14 @@ public class ScreenVariantRule(
     ): Statement =
         object : Statement() {
             override fun evaluate() {
-                RuntimeEnvironment.setQualifiers(variant.qualifiers)
-                base.evaluate()
+                val zone = TimeZone.getDefault()
+                TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+                try {
+                    RuntimeEnvironment.setQualifiers(variant.qualifiers)
+                    base.evaluate()
+                } finally {
+                    TimeZone.setDefault(zone)
+                }
             }
         }
 }

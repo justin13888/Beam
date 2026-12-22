@@ -7,8 +7,8 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.beam.android.core.model.verbatim
-import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.LargestFontScale
+import dev.beam.android.core.testing.ScreenState
 import dev.beam.android.core.testing.assertAccessible
 import dev.beam.android.core.testing.setScreen
 import org.junit.Rule
@@ -16,9 +16,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import uniffi.beam_client_core.LanguagePreferences
-import uniffi.beam_client_core.SessionState
-import uniffi.beam_client_core.SubtitleMode
 
 /**
  * Settings with every section shown -- an administrator, two servers, signed-in
@@ -26,7 +23,9 @@ import uniffi.beam_client_core.SubtitleMode
  * screen checks.
  *
  * Rendered on a tall screen so the whole list is composed and checked, not
- * just the part a phone shows before scrolling.
+ * just the part a phone shows before scrolling. That is also why its two
+ * references stay here rather than in [SettingsScreenshotTest]: they are the
+ * only ones of the whole list.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w400dp-h2400dp-xhdpi")
@@ -86,28 +85,7 @@ class SettingsScreenTest {
         )
     }
 
-    private val populated =
-        SettingsUiState(
-            server = Fixtures.server(),
-            user = Fixtures.user(),
-            sessions =
-                listOf(
-                    Fixtures.deviceSession(),
-                    Fixtures.deviceSession(id = "session-2", ip = "10.0.0.7"),
-                ),
-            trustedCertificates = listOf("AB:CD:EF:01:23:45:67:89"),
-            servers =
-                listOf(
-                    Fixtures.server(),
-                    Fixtures.server(
-                        id = "https-cabin-8000",
-                        displayName = "Cabin",
-                        isActive = false,
-                        state = SessionState.LoggedOut,
-                    ),
-                ),
-            languages = LanguagePreferences(listOf("eng", "fra"), listOf("eng"), SubtitleMode.FORCED_ONLY),
-        )
+    private val populated = settingsIn(ScreenState.Content)
 
     private val withError = populated.copy(error = "Could not sign out.".verbatim())
 }
