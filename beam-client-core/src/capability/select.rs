@@ -7,6 +7,7 @@
 //! Beam's answer to an unplayable file is "index a compatible version", it
 //! tells the operator exactly what to do about it.
 
+use super::reason::{RejectionCause, SelectionReason};
 use super::start_tracks::{StartTracks, start_tracks};
 use super::{AudioCodec, DeviceProfile, VideoCodec};
 use crate::error::BeamError;
@@ -450,17 +451,43 @@ impl RejectionReason {
 }
 
 /// A source that was considered and set aside, with the reason.
+///
+/// Within this crate it is built only through [`Self::new`], so `reason` and
+/// `detail` are always the ones `cause` implies. The fields stay public
+/// because a `uniffi::Record` crosses the FFI as plain data: Kotlin and Swift
+/// can construct one directly, and a test fixture may leave `detail` empty. A
+/// localised screen phrases from `cause`; `detail` is the English fallback for
+/// logs and for a screen with no localisation yet (the Apple picker), which
+/// must tolerate it being empty.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct RejectedSource {
     /// Which file.
     pub file_id: String,
-    /// Why, as a machine-readable reason.
+    /// Why, as the coarse machine-readable reason telemetry counts.
     pub reason: RejectionReason,
-    /// Why, phrased for a person.
+    /// Why, with the parameters a sentence about it names. This is what a
+    /// screen phrases from its own string resources.
+    pub cause: RejectionCause,
+    /// The cause in English, for an error's detail and for logs. Not UI
+    /// copy: no locale can change it.
     pub detail: String,
 }
 
-/// Whether, and how well, a source plays here.
+impl RejectedSource {
+    /// A rejection of `file_id` for `cause`.
+    #[must_use]
+    pub fn new(file_id: String, cause: RejectionCause) -> Self {
+        Self {
+            file_id,
+            reason: cause.reason(),
+            detail: cause.describe(),
+            cause,
+        }
+    }
+}
+
+/// How well a playable source plays here. A source that cannot play at all
+/// is a [`RejectionCause`] instead, from [`playability`].
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum Playability {
     /// Every stream has a hardware decoder.
@@ -469,13 +496,6 @@ pub enum Playability {
     /// surfacing: a 4K HEVC stream in software will stutter on most phones.
     Software {
         /// Which stream is the problem, phrased for a person.
-        detail: String,
-    },
-    /// Cannot be played here.
-    Unsupported {
-        /// The machine-readable reason.
-        reason: RejectionReason,
-        /// The reason, phrased for a person.
         detail: String,
     },
 }
@@ -507,15 +527,21 @@ pub struct SourceSelection {
     pub playability: Playability,
     /// Index into the chosen source's `audio_tracks`, where one was picked.
     pub audio_track_index: Option<u32>,
-    /// Why this source won, phrased for a person.
-    pub reason: String,
+    /// Why this source won, for each client to phrase in its own words.
+    pub reason: SelectionReason,
     /// Every source not chosen, each with its reason.
     pub rejected: Vec<RejectedSource>,
 }
 
 /// Judge one source against a device, in isolation.
-#[must_use]
-pub fn playability(source: &MediaSourceView, profile: &DeviceProfile) -> Playability {
+///
+/// # Errors
+///
+/// Returns the [`RejectionCause`] when the source cannot be played here.
+pub fn playability(
+    source: &MediaSourceView,
+    profile: &DeviceProfile,
+) -> Result<Playability, RejectionCause> {
     // Before the container check, because it would pass: a Blu-ray's clips
     // probe as `mpegts`, which ExoPlayer lists, but they are BDAV streams --
     // 192-byte packets, a timestamp before each -- and ExoPlayer's TS
@@ -524,57 +550,43 @@ pub fn playability(source: &MediaSourceView, profile: &DeviceProfile) -> Playabi
     // is left to the ordinary checks: its VOBs are plain MPEG program streams,
     // which a device either demuxes and decodes or does not.
     if source.disc_structure == Some(DiscStructure::BluRay) {
-        return Playability::Unsupported {
-            reason: RejectionReason::DiscStructureUnsupported,
-            detail: "Blu-ray disc folders cannot be played on this device".to_owned(),
-        };
+        return Err(RejectionCause::DiscStructureUnsupported);
     }
 
     let container = source.container.as_deref().unwrap_or_default();
     if !profile.supports_container(container) {
-        return Playability::Unsupported {
-            reason: RejectionReason::ContainerUnsupported,
-            detail: format!("This device cannot open {} files", container.to_uppercase()),
-        };
+        return Err(RejectionCause::ContainerUnsupported {
+            container: container.to_uppercase(),
+        });
     }
 
     let Some(raw_codec) = source.video_codec.as_deref() else {
-        return Playability::Unsupported {
-            reason: RejectionReason::NoVideoStream,
-            detail: "This file has no video stream".to_owned(),
-        };
+        return Err(RejectionCause::NoVideoStream);
     };
 
     let codec = VideoCodec::from_probe(raw_codec);
     let Some(decoder) = profile.video_decoder_for(codec) else {
-        return Playability::Unsupported {
-            reason: RejectionReason::VideoCodecUnsupported,
-            detail: format!("No {} decoder on this device", raw_codec.to_uppercase()),
-        };
+        return Err(RejectionCause::VideoCodecUnsupported {
+            codec: raw_codec.to_uppercase(),
+        });
     };
 
     let (width, height) = (source.width.unwrap_or(0), source.height.unwrap_or(0));
     if !decoder.accepts_size(width, height) {
-        return Playability::Unsupported {
-            reason: RejectionReason::ResolutionExceedsDecoder,
-            detail: format!(
-                "This device's {} decoder does not reach {width}x{height}",
-                raw_codec.to_uppercase()
-            ),
-        };
+        return Err(RejectionCause::ResolutionExceedsDecoder {
+            codec: raw_codec.to_uppercase(),
+            width,
+            height,
+        });
     }
 
     if let Some(bit_rate) = source.bit_rate
         && !decoder.accepts_bitrate(bit_rate)
     {
-        return Playability::Unsupported {
-            reason: RejectionReason::BitrateExceedsDecoder,
-            detail: format!(
-                "This device's {} decoder does not reach {} Mbps",
-                raw_codec.to_uppercase(),
-                bit_rate / 1_000_000
-            ),
-        };
+        return Err(RejectionCause::BitrateExceedsDecoder {
+            codec: raw_codec.to_uppercase(),
+            megabits_per_second: bit_rate / 1_000_000,
+        });
     }
 
     // HDR is only a hard failure when the decoder cannot handle the bit depth.
@@ -587,10 +599,9 @@ pub fn playability(source: &MediaSourceView, profile: &DeviceProfile) -> Playabi
             decoder.supports_hdr10 || decoder.supports_10_bit
         };
         if !handled {
-            return Playability::Unsupported {
-                reason: RejectionReason::HdrUnsupported,
-                detail: format!("This device cannot decode {hdr}"),
-            };
+            return Err(RejectionCause::HdrUnsupported {
+                hdr_format: hdr.to_owned(),
+            });
         }
     }
 
@@ -601,37 +612,31 @@ pub fn playability(source: &MediaSourceView, profile: &DeviceProfile) -> Playabi
                 .is_some()
         });
         if !any_audio {
-            let names: Vec<_> = source
-                .audio_tracks
-                .iter()
-                .map(|t| t.codec.to_uppercase())
-                .collect();
-            return Playability::Unsupported {
-                reason: RejectionReason::AudioCodecUnsupported,
-                detail: format!("No decoder for this file's audio ({})", names.join(", ")),
-            };
+            return Err(RejectionCause::AudioCodecUnsupported {
+                codecs: source
+                    .audio_tracks
+                    .iter()
+                    .map(|t| t.codec.to_uppercase())
+                    .collect(),
+            });
         }
     }
 
     if !decoder.is_hardware_accelerated {
         if !profile.allow_software_decode {
-            return Playability::Unsupported {
-                reason: RejectionReason::SoftwareDecodeDisabled,
-                detail: format!(
-                    "{} on this device is software-only, which is turned off",
-                    raw_codec.to_uppercase()
-                ),
-            };
+            return Err(RejectionCause::SoftwareDecodeDisabled {
+                codec: raw_codec.to_uppercase(),
+            });
         }
-        return Playability::Software {
+        return Ok(Playability::Software {
             detail: format!(
                 "{} decodes in software here and may stutter",
                 raw_codec.to_uppercase()
             ),
-        };
+        });
     }
 
-    Playability::Hardware
+    Ok(Playability::Hardware)
 }
 
 /// Choose a source, or explain why none can be played.
@@ -654,12 +659,8 @@ pub fn select_source(
 
     for source in sources {
         match playability(source, profile) {
-            Playability::Unsupported { reason, detail } => rejected.push(RejectedSource {
-                file_id: source.file_id.clone(),
-                reason,
-                detail,
-            }),
-            verdict => playable.push((source, verdict)),
+            Ok(verdict) => playable.push((source, verdict)),
+            Err(cause) => rejected.push(RejectedSource::new(source.file_id.clone(), cause)),
         }
     }
 
@@ -671,16 +672,15 @@ pub fn select_source(
                 source,
                 verdict.clone(),
                 profile,
-                "You chose this version",
+                SelectionReason::Chosen,
                 rejected,
             )),
             None => {
                 if !rejected.iter().any(|r| &r.file_id == file_id) {
-                    rejected.push(RejectedSource {
-                        file_id: file_id.clone(),
-                        reason: RejectionReason::ExcludedByPolicy,
-                        detail: "That version is no longer available".to_owned(),
-                    });
+                    rejected.push(RejectedSource::new(
+                        file_id.clone(),
+                        RejectionCause::NoLongerAvailable,
+                    ));
                 }
                 Err(rejected)
             }
@@ -715,18 +715,14 @@ pub fn select_source(
                         .expect("total")
                 })
                 .expect("pool is non-empty");
-            (
-                best.0,
-                best.1.clone(),
-                "Highest quality this device can play",
-            )
+            (best.0, best.1.clone(), SelectionReason::Highest)
         }
         QualityPolicy::Smallest => {
             let best = pool
                 .iter()
                 .min_by_key(|(source, _)| source.size_bytes)
                 .expect("pool is non-empty");
-            (best.0, best.1.clone(), "Smallest version, to save data")
+            (best.0, best.1.clone(), SelectionReason::Smallest)
         }
         QualityPolicy::MatchScreen => {
             let cap = profile.display_height;
@@ -748,11 +744,7 @@ pub fn select_source(
                             .expect("total")
                     })
                     .expect("pool is non-empty");
-                (
-                    best.0,
-                    best.1.clone(),
-                    "Lowest version above this screen's resolution",
-                )
+                (best.0, best.1.clone(), SelectionReason::LowestAboveScreen)
             } else {
                 let best = within
                     .iter()
@@ -762,7 +754,7 @@ pub fn select_source(
                             .expect("total")
                     })
                     .expect("non-empty");
-                (best.0, best.1.clone(), "Best match for this screen")
+                (best.0, best.1.clone(), SelectionReason::BestForScreen)
             }
         }
     };
@@ -771,11 +763,10 @@ pub fn select_source(
     // list it as an available alternative rather than dropping it.
     for (source, _) in &playable {
         if source.file_id != chosen.file_id {
-            rejected.push(RejectedSource {
-                file_id: source.file_id.clone(),
-                reason: RejectionReason::ExcludedByPolicy,
-                detail: "Available, but not the best match for this device".to_owned(),
-            });
+            rejected.push(RejectedSource::new(
+                source.file_id.clone(),
+                RejectionCause::NotBestMatch,
+            ));
         }
     }
 
@@ -795,7 +786,8 @@ pub fn select_source(
 /// up, the next sustained rebuffer steps down again.
 ///
 /// The selection's `rejected` list covers only the smaller candidates, and its
-/// `reason` says why playback switched, phrased for the viewer.
+/// `reason` is [`SelectionReason::Downgraded`], naming the new file's height
+/// where it is known.
 ///
 /// Returns `None` when `current_file_id` is not among `sources`, or when no
 /// smaller source plays here: the honest outcome then is to keep stalling on
@@ -818,11 +810,8 @@ pub fn select_downgrade(
         .collect();
 
     let mut selection = select_source(&cheaper, profile, &QualityPolicy::MatchScreen).ok()?;
-    selection.reason = match selection.source.height {
-        Some(height) if height > 0 => {
-            format!("Switched to {height}p because playback kept stalling")
-        }
-        _ => "Switched to a smaller version because playback kept stalling".to_owned(),
+    selection.reason = SelectionReason::Downgraded {
+        height: selection.source.height.filter(|height| *height > 0),
     };
     Some(selection)
 }
@@ -852,14 +841,14 @@ fn finish(
     source: &MediaSourceView,
     playability: Playability,
     profile: &DeviceProfile,
-    reason: &str,
+    reason: SelectionReason,
     rejected: Vec<RejectedSource>,
 ) -> SourceSelection {
     SourceSelection {
         source: source.clone(),
         playability,
         audio_track_index: choose_audio_track(source, profile),
-        reason: reason.to_owned(),
+        reason,
         rejected,
     }
 }
@@ -963,10 +952,163 @@ mod tests {
             .find(|r| r.file_id == "uhd")
             .expect("the 4K source is reported, not hidden");
         assert_eq!(uhd.reason, RejectionReason::VideoCodecUnsupported);
+        assert_eq!(
+            uhd.cause,
+            RejectionCause::VideoCodecUnsupported {
+                codec: "HEVC".to_owned()
+            },
+            "the cause names the codec, so a client can phrase it"
+        );
         assert!(
             uhd.detail.contains("HEVC"),
             "detail names the codec: {}",
             uhd.detail
+        );
+    }
+
+    /// Each cause carries what its sentence names, taken from the source and
+    /// not from the decoder: the client phrases the file's own figures.
+    #[test]
+    fn a_rejection_carries_the_figures_its_sentence_names() {
+        let reject = |source: MediaSourceView, profile: &DeviceProfile| {
+            select_source(&[source], profile, &QualityPolicy::Highest)
+                .expect_err("the only source cannot play")
+                .remove(0)
+        };
+        let fhd_hevc = DeviceProfileBuilder::new()
+            .hardware_video("video/hevc", 1920, 1080)
+            .hardware_audio("audio/mp4a-latm")
+            .build();
+
+        let too_large = reject(uhd_hevc(), &fhd_hevc);
+        assert_eq!(
+            too_large.cause,
+            RejectionCause::ResolutionExceedsDecoder {
+                codec: "HEVC".to_owned(),
+                width: 3840,
+                height: 2160,
+            }
+        );
+
+        let mut capped = DeviceProfileBuilder::budget_h264_only().build();
+        for decoder in &mut capped.video_decoders {
+            decoder.max_bitrate_bps = Some(5_000_000);
+        }
+        // 8.9 Mbps against a 5 Mbps decoder: rounded down, not up.
+        let mut heavy = hd_h264();
+        heavy.bit_rate = Some(8_900_000);
+        let heavy = reject(heavy, &capped);
+        assert_eq!(
+            heavy.cause,
+            RejectionCause::BitrateExceedsDecoder {
+                codec: "H264".to_owned(),
+                megabits_per_second: 8,
+            }
+        );
+
+        let avi = reject(
+            MediaSourceBuilder::new("avi").container("avi").build(),
+            &DeviceProfileBuilder::phone_h264_hevc()
+                .containers(&["mkv"])
+                .build(),
+        );
+        assert_eq!(
+            avi.cause,
+            RejectionCause::ContainerUnsupported {
+                container: "AVI".to_owned()
+            }
+        );
+
+        let silent = reject(
+            MediaSourceBuilder::new("dts")
+                .audio(&[("dts", Some("eng"), 6, true), ("truehd", None, 8, false)])
+                .build(),
+            &DeviceProfileBuilder::budget_h264_only().build(),
+        );
+        assert_eq!(
+            silent.cause,
+            RejectionCause::AudioCodecUnsupported {
+                codecs: vec!["DTS".to_owned(), "TRUEHD".to_owned()]
+            }
+        );
+
+        let hdr = reject(
+            MediaSourceBuilder::new("hdr")
+                .video("hevc", 3840, 2160)
+                .hdr("HDR10")
+                .build(),
+            &DeviceProfileBuilder::phone_h264_hevc().build(),
+        );
+        assert_eq!(
+            hdr.cause,
+            RejectionCause::HdrUnsupported {
+                hdr_format: "HDR10".to_owned()
+            }
+        );
+
+        let software_off = reject(
+            uhd_hevc(),
+            &DeviceProfileBuilder::new()
+                .software_video("video/hevc", 3840, 2160)
+                .hardware_audio("audio/mp4a-latm")
+                .build(),
+        );
+        assert_eq!(
+            software_off.cause,
+            RejectionCause::SoftwareDecodeDisabled {
+                codec: "HEVC".to_owned()
+            }
+        );
+
+        // Each rejection's reason and English are the ones its cause implies.
+        for rejection in [too_large, heavy, avi, silent, hdr, software_off] {
+            assert_eq!(rejection.reason, rejection.cause.reason());
+            assert_eq!(rejection.detail, rejection.cause.describe());
+        }
+    }
+
+    /// Each policy says which rule chose the source, so the picker can say
+    /// why in the viewer's language.
+    #[test]
+    fn a_selection_names_the_rule_that_chose_it() {
+        let sources = [uhd_hevc(), hd_h264(), sd_h264()];
+        let profile = DeviceProfileBuilder::phone_h264_hevc()
+            .display(1920, 1080)
+            .build();
+        let reason = |sources: &[MediaSourceView], profile: &DeviceProfile, policy| {
+            select_source(sources, profile, &policy)
+                .expect("a source")
+                .reason
+        };
+
+        assert_eq!(
+            reason(&sources, &profile, QualityPolicy::Highest),
+            SelectionReason::Highest
+        );
+        assert_eq!(
+            reason(&sources, &profile, QualityPolicy::Smallest),
+            SelectionReason::Smallest
+        );
+        assert_eq!(
+            reason(&sources, &profile, QualityPolicy::MatchScreen),
+            SelectionReason::BestForScreen
+        );
+        assert_eq!(
+            reason(
+                &sources,
+                &profile,
+                QualityPolicy::Specific {
+                    file_id: "sd".to_owned()
+                }
+            ),
+            SelectionReason::Chosen
+        );
+        let small_screen = DeviceProfileBuilder::phone_h264_hevc()
+            .display(640, 360)
+            .build();
+        assert_eq!(
+            reason(&sources, &small_screen, QualityPolicy::MatchScreen),
+            SelectionReason::LowestAboveScreen
         );
     }
 
@@ -976,9 +1118,13 @@ mod tests {
         let profile = DeviceProfileBuilder::phone_h264_hevc().build();
 
         let chosen = select_source(&sources, &profile, &QualityPolicy::Highest).expect("a source");
-        let reported: Vec<_> = chosen.rejected.iter().map(|r| r.file_id.as_str()).collect();
-        assert!(reported.contains(&"hd"));
-        assert!(reported.contains(&"sd"));
+        let reported: Vec<_> = chosen
+            .rejected
+            .iter()
+            .map(|r| (r.file_id.as_str(), &r.cause))
+            .collect();
+        assert!(reported.contains(&("hd", &RejectionCause::NotBestMatch)));
+        assert!(reported.contains(&("sd", &RejectionCause::NotBestMatch)));
     }
 
     #[test]
@@ -1078,6 +1224,7 @@ mod tests {
             .find(|r| r.file_id == "gone")
             .expect("the pick is named");
         assert_eq!(gone.reason, RejectionReason::ExcludedByPolicy);
+        assert_eq!(gone.cause, RejectionCause::NoLongerAvailable);
     }
 
     #[test]
@@ -1440,7 +1587,7 @@ mod tests {
         assert_eq!(chosen.source.file_id, "hd");
         assert_eq!(
             chosen.reason,
-            "Switched to 1080p because playback kept stalling"
+            SelectionReason::Downgraded { height: Some(1080) }
         );
     }
 
@@ -1575,7 +1722,8 @@ mod tests {
         let chosen = select_downgrade(&sources, "hd", &profile).expect("a smaller file");
         assert_eq!(
             chosen.reason,
-            "Switched to a smaller version because playback kept stalling"
+            SelectionReason::Downgraded { height: None },
+            "an unknown height is no height, not 0p"
         );
     }
 

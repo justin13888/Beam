@@ -2,6 +2,7 @@ package dev.beam.android.feature.detail
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -17,6 +18,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.beam_client_core.Playability
+import uniffi.beam_client_core.RejectedSource
+import uniffi.beam_client_core.RejectionCause
+import uniffi.beam_client_core.RejectionReason
+import uniffi.beam_client_core.SelectionReason
 import uniffi.beam_client_core.SourceSelection
 
 /**
@@ -51,6 +56,14 @@ class DetailScreenTest {
         composeRule.assertAccessible()
     }
 
+    @Test
+    fun `the source picker says why from resources, not from the core's English`() {
+        composeRule.setScreen { Detail(isPickingSource = true) }
+
+        composeRule.onNodeWithText("Highest quality this device can play").assertExists()
+        composeRule.onNodeWithText("No VC1 decoder on this device").assertExists()
+    }
+
     // The picker is a bottom sheet, a window of its own, so the reference is of
     // the whole screen rather than of the page's root alone.
     @OptIn(ExperimentalRoborazziApi::class)
@@ -66,6 +79,7 @@ class DetailScreenTest {
     private fun Detail(isPickingSource: Boolean = false) {
         val uhd = Fixtures.source(fileId = "uhd")
         val hd = Fixtures.source(fileId = "hd", width = 1920u, height = 1080u, videoCodec = "h264")
+        val vc1 = Fixtures.source(fileId = "vc1", width = 1920u, height = 1080u, videoCodec = "vc1")
         DetailScreen(
             state =
                 LoadState.Success(
@@ -87,14 +101,24 @@ class DetailScreenTest {
                                     ),
                             ),
                         selectedSeason = 1u,
-                        sources = listOf(uhd, hd),
+                        sources = listOf(uhd, hd, vc1),
                         selection =
                             SourceSelection(
                                 source = uhd,
                                 playability = Playability.Hardware,
                                 audioTrackIndex = null,
-                                reason = "The best file this device decodes in hardware",
-                                rejected = emptyList(),
+                                reason = SelectionReason.Highest,
+                                // The row reads the cause from resources; the
+                                // core's English detail is never shown.
+                                rejected =
+                                    listOf(
+                                        RejectedSource(
+                                            fileId = vc1.fileId,
+                                            reason = RejectionReason.VIDEO_CODEC_UNSUPPORTED,
+                                            cause = RejectionCause.VideoCodecUnsupported(codec = "VC1"),
+                                            detail = "",
+                                        ),
+                                    ),
                             ),
                         isPickingSource = isPickingSource,
                     ),

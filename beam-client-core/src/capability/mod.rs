@@ -17,11 +17,13 @@
 //! [ADR-0004]: ../../../docs/architecture/decisions/ADR-0004-never-transcode.md
 
 pub mod codec;
+pub mod reason;
 pub mod rebuffer;
 pub mod select;
 pub mod start_tracks;
 
 pub use codec::{AudioCodec, VideoCodec};
+pub use reason::{RejectionCause, SelectionReason};
 pub use rebuffer::RebufferDetector;
 pub use select::{
     MediaSourceView, Playability, QualityPolicy, RejectedSource, RejectionReason, SourceSelection,

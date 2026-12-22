@@ -27,7 +27,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SheetDragHandle
+import dev.beam.android.core.ffi.asUiText
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.RejectedSource
@@ -68,12 +70,11 @@ internal fun SourcePicker(
                             bottom = BeamSpacing.Small,
                         ).semantics { heading() },
             )
-            // The selection reason and each rejection's detail are the client
-            // core's English, shown verbatim: the core gives no structured
-            // form to phrase them from resources yet (#544).
-            selection?.reason?.takeIf(String::isNotBlank)?.let { reason ->
+            // The core says which rule chose the file, and why each other file
+            // was set aside; the words for both come from resources (#544).
+            selection?.reason?.let { reason ->
                 Text(
-                    text = reason,
+                    text = reason.asUiText().asString(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier =
@@ -96,7 +97,7 @@ internal fun SourcePicker(
                         supportingContent = {
                             Text(
                                 text =
-                                    rejection?.detail
+                                    rejection?.cause?.asUiText()?.asString()
                                         ?: source.detailLine()
                                         ?: playabilityNote(selection, isSelected),
                             )

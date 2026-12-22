@@ -21,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import uniffi.beam_client_core.Playability
+import uniffi.beam_client_core.SelectionReason
 import uniffi.beam_client_core.SourceSelection
 
 /** Which of a title's files the page treats as downloaded, and so offers to play offline. */
@@ -97,7 +98,7 @@ class DetailDownloadsTest {
             source = Fixtures.source(fileId = CHOSEN),
             playability = Playability.Hardware,
             audioTrackIndex = null,
-            reason = "",
+            reason = SelectionReason.Highest,
             rejected = emptyList(),
         )
 

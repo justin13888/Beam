@@ -30,6 +30,7 @@ import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.QualityPolicy
+import uniffi.beam_client_core.SelectionReason
 import uniffi.beam_client_core.SourceSelection
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -147,7 +148,7 @@ class DetailTest {
                             source = Fixtures.source(),
                             playability = Playability.Software("no hardware HEVC decoder"),
                             audioTrackIndex = null,
-                            reason = "Only a software decoder is available",
+                            reason = SelectionReason.Highest,
                             rejected = emptyList(),
                         )
                 }
@@ -170,7 +171,7 @@ class DetailTest {
                             source = Fixtures.source(),
                             playability = Playability.Hardware,
                             audioTrackIndex = null,
-                            reason = "",
+                            reason = SelectionReason.Highest,
                             rejected = emptyList(),
                         )
                 }
@@ -373,7 +374,7 @@ class DetailTest {
                         source = Fixtures.source(fileId = "uhd"),
                         playability = Playability.Hardware,
                         audioTrackIndex = null,
-                        reason = "",
+                        reason = SelectionReason.Highest,
                         rejected = emptyList(),
                     )
             }
@@ -421,7 +422,7 @@ class DetailTest {
                             source = Fixtures.source(fileId = "uhd"),
                             playability = Playability.Hardware,
                             audioTrackIndex = null,
-                            reason = "",
+                            reason = SelectionReason.Highest,
                             rejected = emptyList(),
                         )
                 }

@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.beam.android.core.ffi.asUiText
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
@@ -13,7 +14,6 @@ import dev.beam.android.core.media.session.PlayerProvider
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.uiText
-import dev.beam.android.core.model.verbatim
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -332,12 +332,10 @@ public class PlayerViewModel
                 ) {
                     return@launch
                 }
-                // The core phrases this reason in English and gives no
-                // machine-readable form to phrase it from here, so it is shown
-                // verbatim until it does (#544).
                 mutableState.update {
                     it.copy(
-                        downgrade = SourceDowngrade(message = selection.reason.verbatim(), fromFileId = request.fileId),
+                        downgrade =
+                            SourceDowngrade(message = selection.reason.asUiText(), fromFileId = request.fileId),
                     )
                 }
                 player.switchSource(selection.source.fileId, SwitchTrigger.AUTO)

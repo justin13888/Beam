@@ -67,8 +67,8 @@ pub mod trust;
 
 pub use capability::{
     AudioCodec, DecoderCapability, DeviceProfile, MediaSourceView, Playability, QualityPolicy,
-    RebufferDetector, RejectedSource, RejectionReason, SourceSelection, VideoCodec,
-    select_downgrade, select_source,
+    RebufferDetector, RejectedSource, RejectionCause, RejectionReason, SelectionReason,
+    SourceSelection, VideoCodec, select_downgrade, select_source,
 };
 pub use catalog::{
     AdminEvent, AdminLogEntry, AdminLogPage, AdminStatus, AdminUser, AdminUserPage, BrowseQuery,
