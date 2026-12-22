@@ -82,17 +82,6 @@ impl FixtureLibrary {
         Self::over(dir)
     }
 
-    /// The name of the directory holding `video_dir/` and `outside/`, inside
-    /// whichever parent it was made in.
-    pub fn dir_name(&self) -> String {
-        self.dir
-            .path()
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("a temporary directory has a UTF-8 name")
-            .to_owned()
-    }
-
     fn over(dir: TempDir) -> Self {
         fs::create_dir(dir.path().join("video_dir")).expect("create the video directory");
         fs::create_dir(dir.path().join("outside")).expect("create the outside directory");
