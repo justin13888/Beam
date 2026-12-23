@@ -1716,15 +1716,25 @@ run = [
 ]
 
 [tasks."android:avd"]
-description = "Create the phone and tablet emulator AVDs (idempotent)"
-# Creating the AVDs is not the same as being able to run one. On a headless
-# host the emulator may segfault during boot -- `qemu-system-x86 dumped core`
-# in the journal, with the X11/EGL/GLES modules loaded -- regardless of
-# `-no-window` and of `-gpu swiftshader_indirect`, `-gpu guest` or `-gpu off`.
-# Nothing in the app or these tasks causes it; it is the host's graphics stack.
-# CI never boots an emulator for exactly this class of reason: the Robolectric
-# and Roborazzi suites are the automated coverage, and a device is the manual
-# tier.
+description = "Create the phone and tablet emulator AVDs on the pinned system image (idempotent)"
+# Both AVDs run the `google_apis` image this task installs, never a Play Store
+# one (#546). A Play Store image is a production build (`ro.adb.secure=1`): its
+# adbd ignores the host key the emulator hands it and waits for an on-screen
+# confirmation, so a headless device stays `unauthorized` in `adb devices` and
+# nothing -- an install, `am start`, an instrumented or end-to-end test -- can
+# drive it. A `google_apis` image authorises adb on its own.
+#
+# Booting one headless, on a Linux host without a usable GPU:
+#
+#     "$ANDROID_SDK_ROOT/emulator/emulator" -avd medium_phone -no-window -gpu guest
+#
+# `-gpu guest` is the mode that boots and stays up through an install. With
+# `-gpu swiftshader_indirect` qemu dumps core during boot (`qemu-system-x86
+# dumped core` in the journal), and with `-gpu off` surfaceflinger aborts in
+# `GoldfishMapper::readFromHost` and restarts system_server under load. Those
+# are the host's graphics stack, not the app or these tasks. CI never boots an
+# emulator for exactly this class of reason: the Robolectric and Roborazzi
+# suites are the automated coverage, and a device is the manual tier.
 depends = ["android:sdk"]
 run = '''
 set -eu
@@ -1739,21 +1749,39 @@ case "$(uname -m)" in
     arm64|aarch64) system_image_abi="arm64-v8a" ;;
     *) system_image_abi="x86_64" ;;
 esac
+system_image="system-images/android-37.1/google_apis_ps16k/$system_image_abi"
 "$android" --no-metrics --sdk "$ANDROID_SDK_ROOT" sdk install \
-    emulator "system-images/android-37.1/google_apis_ps16k/$system_image_abi"
+    emulator "$system_image"
 
 # Both form factors, because #67 asks for phone *and* tablet and the adaptive
 # layouts are the part most likely to regress unnoticed on one of them.
 #
-# The new CLI chooses the system image for a profile itself; there is no flag
-# to pin one, so this deliberately does not try to.
-existing=$("$android" --no-metrics emulator list 2>/dev/null || true)
+# The new CLI's `android emulator create <profile>` chooses the system image
+# itself -- here a Play Store one, downloading ~3 GB more and leaving the image
+# installed above unused -- and has no flag to pin it. avdmanager, which
+# cmdline-tools still ships, takes the image as `-k`, in `;`-separated form.
+avdmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
+package=$(printf '%s' "$system_image" | tr '/' ';')
+
+# An AVD is current only if it already boots the pinned image: one an earlier
+# version of this task created on a Play Store image is replaced, not kept.
+avds=$("$avdmanager" list avd 2>/dev/null || true)
 for profile in medium_phone medium_tablet; do
-    if printf '%s' "$existing" | grep -q "$profile"; then
-        echo "AVD $profile already exists"
-    else
-        "$android" --no-metrics emulator create "$profile"
+    path=$(printf '%s\n' "$avds" | awk -v name="$profile" '
+        $1 == "Name:" { current = $2 }
+        $1 == "Path:" && current == name { print $2; exit }
+    ')
+    if [ -n "$path" ] && grep -qxF "image.sysdir.1=$system_image/" "$path/config.ini" 2>/dev/null; then
+        echo "AVD $profile already exists on $system_image"
+        continue
     fi
+    if [ -n "$path" ]; then
+        echo "AVD $profile is not on $system_image; recreating it"
+    fi
+    # avdmanager asks whether to create a custom hardware profile; the device
+    # definition already is one.
+    echo no | "$avdmanager" create avd --force \
+        -n "$profile" -k "$package" -d "$profile"
 done
 '''
 
