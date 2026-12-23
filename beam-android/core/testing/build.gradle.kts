@@ -24,6 +24,8 @@ dependencies {
     api(libs.kotlinx.coroutines.test)
     api(libs.androidx.compose.ui.test.junit4)
     api(libs.androidx.test.ext.junit)
+    // `PermissionPrompts` answers through an activity result registry.
+    api(libs.androidx.activity.compose)
 
     // `setScreen` installs an image loader that never reaches the network, so
     // a poster fails to its placeholder at once rather than whenever a DNS
