@@ -141,6 +141,13 @@ class PlayChangelogTest {
 
             * **player:** keep the subtitle track after a seek ([0a1b2c3](https://github.com/justin13888/beam/commit/0a1b2c3))
 
+            ## [0.1.10](https://github.com/justin13888/beam/compare/v0.1.1...v0.1.10) (2027-01-20)
+
+
+            ### Bug Fixes
+
+            * **server:** a fix that only 0.1.10 carries ([7c6d5e4](https://github.com/justin13888/beam/commit/7c6d5e4))
+
             ## [0.1.1](https://github.com/justin13888/beam/compare/v0.1.0...v0.1.1) (2027-01-15)
 
 
