@@ -11,6 +11,10 @@ plugins {
     // their tablet references are recorded here rather than in a feature (#533).
     id("beam.android.screenshot")
     alias(libs.plugins.play.publisher)
+    // Ships the baseline profile `:baselineprofile` generates (#535), and
+    // adds the `benchmarkRelease` and `nonMinifiedRelease` build types the
+    // benchmarks and the generator install.
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 // Gradle Play Publisher, for `android:publish:internal` alone. It reads the
@@ -30,6 +34,29 @@ android {
     defaultConfig {
         applicationId = "dev.beam.android"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+}
+
+// The release build packages the committed profile in
+// src/release/generated/baselineProfiles/, which `mise run android:baselineprofile`
+// regenerates on a device against the stack the browse journey signs in to.
+// Never during a build: `android:release` and the release workflow have
+// neither a device nor a stack.
+baselineProfile {
+    automaticGenerationDuringBuild = false
+    saveInSrc = true
+}
+
+// The build types the plugin derives from release for the generator and the
+// benchmarks are installed on a device, so they have to be signed by
+// something. Release is signed only where the four BEAM_ANDROID_* values are
+// set; these take the debug key everywhere, which no store ever sees. Run
+// after the plugin's own `finalizeDsl`, which is where it creates them.
+androidComponents {
+    finalizeDsl { extension ->
+        listOf("benchmarkRelease", "nonMinifiedRelease").forEach { name ->
+            extension.buildTypes.findByName(name)?.signingConfig = extension.signingConfigs.getByName("debug")
+        }
     }
 }
 
@@ -161,6 +188,11 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.okhttp)
     implementation(libs.androidx.glance.appwidget)
+    // Installs the baseline profile on first launch where Play's cloud
+    // profiles never reach -- the sideloaded APK on the GitHub Release -- and
+    // is what lets the benchmarks install it on demand.
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(projects.baselineprofile)
 
     testImplementation(projects.core.testing)
     // Renders the widget's Glance composition in a unit test, without a host.

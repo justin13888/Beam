@@ -91,6 +91,14 @@ androidxTestRunner = "1.7.0"
 # `InputManager.getInstance` -- gone from API 37 -- before every interaction.
 espresso = "3.7.0"
 uiautomator = "2.4.1"
+# The baseline profile and the macrobenchmarks (#535): `:baselineprofile`
+# generates the profile the release build ships, `:benchmark` measures cold
+# startup and the library grid's frames. The Gradle plugin and the macro
+# library are one androidx.benchmark release and move together;
+# profileinstaller is what installs the profile on a sideloaded APK, where
+# Play's cloud profiles never reach.
+benchmark = "1.5.0"
+profileinstaller = "1.4.1"
 # Mutation testing. Advisory, like cargo-mutants on the Rust side: the
 # `android:mutants` mise task sits outside `ci`. This is the Android fork of
 # gradle-pitest-plugin -- the upstream plugin only reads the `java` plugin's
@@ -183,6 +191,8 @@ androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 androidx-test-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
+androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmark" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 # Media3's own test players, on the media3 pin so they always match the
 # library under test: `TestExoPlayerBuilder` and the Robolectric runner helpers.
 androidx-media3-test-utils = { group = "androidx.media3", name = "media3-test-utils", version.ref = "media3" }
@@ -211,6 +221,8 @@ pitest-gradlePlugin = { group = "pl.droidsonroids.gradle", name = "gradle-pitest
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+android-test = { id = "com.android.test", version.ref = "agp" }
+androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "benchmark" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

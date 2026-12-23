@@ -56,6 +56,10 @@ gradlePlugin {
             id = "beam.android.nativecore"
             implementationClass = "AndroidNativeCoreConventionPlugin"
         }
+        register("androidTest") {
+            id = "beam.android.test"
+            implementationClass = "AndroidTestConventionPlugin"
+        }
         register("jvmLibrary") {
             id = "beam.jvm.library"
             implementationClass = "JvmLibraryConventionPlugin"
