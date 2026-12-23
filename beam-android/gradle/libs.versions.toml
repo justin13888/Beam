@@ -83,6 +83,9 @@ androidxTestExt = "1.3.0"
 # The instrumented end-to-end tier (`android:e2e`, #534): the runner that
 # drives it on a device, and UiAutomator for the system UI around the app.
 androidxTestRunner = "1.7.0"
+# Compose UI test idles through Espresso, and pulls in 3.5.0, which calls
+# `InputManager.getInstance` -- gone from API 37 -- before every interaction.
+espresso = "3.7.0"
 uiautomator = "2.4.1"
 # Mutation testing. Advisory, like cargo-mutants on the Rust side: the
 # `android:mutants` mise task sits outside `ci`. This is the Android fork of
@@ -167,6 +170,7 @@ okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3"
 okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version.ref = "okhttp" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExt" }
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
+androidx-test-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 # Media3's own test players, on the media3 pin so they always match the
 # library under test: `TestExoPlayerBuilder` and the Robolectric runner helpers.

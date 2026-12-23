@@ -3,6 +3,8 @@ package dev.beam.android.e2e
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 
 /**
  * The stack `scripts/android-e2e.sh` starts, as it tells the instrumentation.
@@ -94,6 +96,21 @@ internal class Screens(
         val file = "%s/%s-%02d-%s.png".format(E2eStack.screensDir, journey, step, name)
         shell("mkdir -p ${E2eStack.screensDir}")
         shell("screencap -p $file")
+    }
+}
+
+/**
+ * The screen as a journey failed on it, as `<test>-failed.png` beside the
+ * steps' screenshots: the first thing to look at, and what no stack trace
+ * says. Inside the compose rule, so the activity is still up when it is
+ * taken.
+ */
+class FailureScreen : TestWatcher() {
+    override fun failed(
+        e: Throwable?,
+        description: Description,
+    ) {
+        runCatching { shell("screencap -p ${E2eStack.screensDir}/${description.methodName}-failed.png") }
     }
 }
 

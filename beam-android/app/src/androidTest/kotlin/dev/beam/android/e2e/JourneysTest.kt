@@ -30,8 +30,11 @@ import dev.beam.android.R as AppR
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class JourneysTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule(order = 1)
+    val failureScreen = FailureScreen()
 
     private val dex = DexBrowser()
 

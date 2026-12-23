@@ -112,20 +112,34 @@ internal class AppDriver(
         capture("address")
         click(button(string(AuthR.string.auth_connect)))
 
-        val trust = button(string(AuthR.string.auth_trust_accept))
-        waitFor(trust, NETWORK_TIMEOUT_MS)
-        capture("certificate")
-        click(trust)
-
         // A phone has a browser, so sign-in opens it and offers the code as
-        // the second way in; without one the code comes first.
+        // the second way in; without one the code comes first. The
+        // certificate is asked about by the first request that meets it --
+        // the code's, here -- and accepting it starts sign-in over.
+        val trust = button(string(AuthR.string.auth_trust_accept))
         val withCode = button(string(AuthR.string.auth_sign_in_with_code))
-        waitUntil("the browser or the device code", NETWORK_TIMEOUT_MS) { exists(withCode) || exists(UserCode) }
-        if (exists(withCode)) {
-            capture("browser")
-            click(withCode)
+        var trusted = false
+        while (!exists(UserCode)) {
+            waitUntil("the browser, the certificate or the device code", NETWORK_TIMEOUT_MS) {
+                exists(trust) || exists(withCode) || exists(UserCode)
+            }
+            when {
+                exists(trust) -> {
+                    check(!trusted) { "the certificate was asked about again after it was accepted" }
+                    capture("certificate")
+                    click(trust)
+                    trusted = true
+                    waitUntil("the certificate prompt to close") { !exists(trust) }
+                }
+
+                exists(withCode) -> {
+                    capture(if (trusted) "browser-trusted" else "browser")
+                    click(withCode)
+                    waitUntil("the code or the certificate", NETWORK_TIMEOUT_MS) { exists(trust) || exists(UserCode) }
+                }
+            }
         }
-        waitFor(UserCode, NETWORK_TIMEOUT_MS)
+        check(trusted) { "the self-signed certificate was never asked about" }
         capture("code")
         val code =
             compose
