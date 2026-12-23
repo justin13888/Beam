@@ -634,7 +634,7 @@ interpreter, and macrobenchmarks time both against NFR-309's budgets
 - **`:benchmark:journeys`** -- what the viewer does: start the app, sign in, open a library and
   fling its grid to the end and back. It drives the release app from a process of its own through
   UiAutomator, finds each control by the app's own string resources, and approves the device
-  code at Dex's HTTP forms as the e2e journeys do.
+  code at Dex's HTTP forms through `:testing:dex`, the same `DexBrowser` the e2e journeys use.
 - **`:baselineprofile`** -- the generators, a cold start and the browse journey. `mise run
   android:baselineprofile` runs them and writes the profile to
   `beam-android/app/src/release/generated/baselineProfiles/`, which is committed. `android:release`
@@ -651,7 +651,10 @@ Both tasks use `scripts/android-e2e.sh`'s stack. The script runs with `--profile
 scrolls, and leaves the device's animations on. They therefore need everything the end-to-end
 tier needs, and until #552 is fixed an API 36 device as well. Like `perf:server`, a budget only
 means something on the host it was measured on, so both tasks sit outside `ci`. `android:test`
-compiles the two test modules, so renaming a resource they look up fails `ci`.
+compiles the two test modules, so a change to the API they call -- Macrobenchmark, UiAutomator,
+`:testing:dex` -- fails `ci`. A renamed string resource does not: the test APK has no `R` of the
+app's, so the journeys look each label up by its name at run time, and a rename fails only on the
+emulator, at the first step that needs it, naming the resource it could not find.
 
 ## Contract testing
 

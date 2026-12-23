@@ -3417,10 +3417,12 @@ wait_for = ["android:lint"]
 # `testDebugUnitTest` never reaches it.
 #
 # The baseline profile's generators and the macrobenchmarks (#535) are
-# compiled here for the same reason as the journeys: they find the app's
-# screens by its string resources' names, and only the opt-in
-# `android:baselineprofile` and `android:benchmark` run them. Those modules
-# have no debug variant, so their own build types are named.
+# compiled here too, since only the opt-in `android:baselineprofile` and
+# `android:benchmark` run them: a change to an API they call fails this task.
+# Unlike the journeys they cannot see the app's `R` -- each is its own test
+# APK -- so they look its strings up by name at run time, and a renamed
+# resource fails them only on the emulator. Those modules have no debug
+# variant, so their own build types are named.
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin :baselineprofile:compileNonMinifiedReleaseKotlin :benchmark:compileBenchmarkReleaseKotlin"
 
 [tasks."android:screenshot"]
