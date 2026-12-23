@@ -3974,7 +3974,15 @@ fi
 # system branches on idiom and the playback engines resolve different AVKit
 # types, so a suite that only ran on macOS would never have compiled the iOS
 # shell. The snapshot target is skipped here and owned by `apple:snapshot`,
-# which pins the one simulator its references were recorded on.
+# which needs the one simulator its references are checked on.
+#
+# Every `apple:*` task that takes an iOS destination pins the OS as well as the
+# device (#269). A name alone means `OS:latest`, so it stops resolving on a host
+# whose newest runtime has no iPhone 17 Pro, and drifts when a runner image
+# gains a runtime. 26.5, not the 26.0.1 that Xcode 26.0 ships, because it is
+# the runtime CI's passing snapshot runs used. On a host without it, install it
+# with `xcodebuild -downloadPlatform iOS -buildVersion 26.5`, or name another
+# simulator in BEAM_IOS_DESTINATION.
 xcrun xcodebuild test \
     -scheme BeamKit \
     -destination "platform=macOS" \
@@ -3982,13 +3990,44 @@ xcrun xcodebuild test \
 
 xcrun xcodebuild test \
     -scheme BeamKit \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
     -skip-testing:SnapshotTests
+'''
+
+[tasks."apple:snapshot:xcode"]
+description = "Stop unless the selected Xcode has the major version CI renders the snapshots with"
+hide = true
+# The references are tied to the Xcode that builds the views, not only to the
+# simulator: under Xcode 27 all of them differ even on an iOS 26 simulator
+# (#269). Left to run, that reads as four broken views, or records references
+# CI then rejects. A dependency of both snapshot tasks, so it stops them before
+# the cross-compile. The major is read from ci.yml, the only place that pins
+# Xcode, so there is no second copy to move.
+run = '''
+set -eu
+
+if [ "$(uname -s)" != "Darwin" ]; then
+    exit 0
+fi
+
+pinned=$(sed -n 's/^ *xcode-version: *"\([0-9][0-9]*\).*/\1/p' .github/workflows/ci.yml | sort -u)
+case "$pinned" in
+    "" | *[!0-9]*)
+        echo "apple:snapshot: expected one Xcode major in .github/workflows/ci.yml, found: ${pinned:-none}" >&2
+        exit 1
+        ;;
+esac
+selected=$(xcrun xcodebuild -version | sed -n 's/^Xcode \([0-9][0-9]*\).*/\1/p')
+if [ "$selected" != "$pinned" ]; then
+    echo "apple:snapshot: the snapshot references are rendered with Xcode $pinned, as CI pins it, but the selected Xcode is ${selected:-unknown}." >&2
+    echo "Every reference would differ whatever the change. Select Xcode $pinned with xcode-select or DEVELOPER_DIR, or leave this check to CI's apple-snapshot job." >&2
+    exit 1
+fi
 '''
 
 [tasks."apple:snapshot"]
 description = "Check the rendered screens against the recorded references"
-depends = ["core:apple"]
+depends = ["core:apple", "apple:snapshot:xcode"]
 # Every xcodebuild here shares one DerivedData, and two at once fail with
 # "unable to attach DB ... database is locked". `mise run ci` schedules
 # apple:test, apple:snapshot and apple:build together, so they are ordered
@@ -4009,13 +4048,13 @@ fi
 # equivalent of beam-android pinning Robolectric to one API level.
 xcrun xcodebuild test \
     -scheme BeamKit \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
     -only-testing:SnapshotTests
 '''
 
 [tasks."apple:snapshot:record"]
 description = "Re-record the snapshot references after an intended visual change"
-depends = ["core:apple"]
+depends = ["core:apple", "apple:snapshot:xcode"]
 dir = "beam-apple/Packages/BeamKit"
 run = '''
 set -eu
@@ -4041,7 +4080,7 @@ trap 'rm -f "$marker"' EXIT
 # actually happen.
 xcrun xcodebuild test \
     -scheme BeamKit \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
     -only-testing:SnapshotTests || true
 
 echo "References rewritten. Review \`git diff\` before committing them."
@@ -4066,7 +4105,7 @@ fi
 xcrun xcodebuild build \
     -project beam-apple/Beam.xcodeproj \
     -scheme "Beam (iOS)" \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
     CODE_SIGNING_ALLOWED=NO
 
 xcrun xcodebuild build \
