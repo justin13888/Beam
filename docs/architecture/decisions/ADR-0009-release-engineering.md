@@ -130,8 +130,13 @@ below the APK and bundle are unsigned, exactly as `ci` builds them; a release me
 - **`PLAY_SERVICE_ACCOUNT_JSON`** (optional) — the JSON key of a Google Cloud service account
   invited to the Play Console with release permission for the app. With it and the four above, the
   release workflow runs `android:publish:internal`, which uploads that same signed bundle to the
-  `internal` track. Play's API cannot create an app, so the first bundle is uploaded by hand in the
-  Play Console; every release after it is uploaded by the workflow.
+  `internal` track with the version's `changelogs/<versionCode>.txt` as its release notes, then the
+  store listing text and screenshots, all from `beam-android/fastlane/metadata/android/en-US/`
+  (the account therefore also needs the Console's store-presence permission). Every release runs
+  `android:play:stage` first, with or without this secret, which lists exactly those files and
+  writes the notes from `CHANGELOG.md` where they were not committed. Play's API cannot create an
+  app, so the first bundle is uploaded by hand in the Play Console; every release after it is
+  uploaded by the workflow.
 
 The four signing values reach Gradle as `BEAM_ANDROID_KEYSTORE` (a path),
 `BEAM_ANDROID_KEYSTORE_PASSWORD`, `BEAM_ANDROID_KEY_ALIAS` and `BEAM_ANDROID_KEY_PASSWORD`, from the
