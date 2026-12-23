@@ -4,8 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
+import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.media.player.PlaybackFailure
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.TrackOption
@@ -44,7 +44,7 @@ class PlayerScreenshotTest(
         composeRule.captureScreen("player", case) { state ->
             PlayerFrame(
                 posture = postureOf(case.variant.device),
-                modifier = Modifier.fillMaxSize().background(Color.Black),
+                modifier = Modifier.fillMaxSize().background(BeamVideoColors.Backdrop),
                 // Black, as before the first frame: the reference shows where
                 // the picture is given room, by where the controls are not.
                 video = { modifier -> Box(modifier) },

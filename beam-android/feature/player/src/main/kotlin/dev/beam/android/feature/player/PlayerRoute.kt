@@ -15,12 +15,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.model.PlaybackRequest
 import kotlinx.coroutines.delay
 
@@ -93,7 +93,7 @@ public fun PlayerRoute(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(BeamVideoColors.Backdrop)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { viewModel.setControlsVisible(!state.areControlsVisible) },

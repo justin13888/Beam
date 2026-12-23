@@ -6,13 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
@@ -32,8 +30,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.AdminUser
 import uniffi.beam_client_core.LibrarySummary
@@ -97,7 +95,7 @@ internal fun LibraryRow(
         },
         trailingContent = {
             if (isStartingScan) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                BeamInlineProgress()
             } else {
                 // Named for the library to a screen reader, so each row's
                 // buttons are not one more "Scan" and "Delete" among many.

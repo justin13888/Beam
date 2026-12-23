@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -36,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.ui.asString
 
 /**
@@ -69,7 +69,7 @@ internal fun PlayerControls(
     // theme the inherited content colour is a dark one, and dark icons on a
     // black frame are invisible. The cards that carry their own surface set
     // their own content colour.
-    CompositionLocalProvider(LocalContentColor provides Color.White) {
+    CompositionLocalProvider(LocalContentColor provides BeamVideoColors.OnVideo) {
         Box(
             modifier =
                 modifier

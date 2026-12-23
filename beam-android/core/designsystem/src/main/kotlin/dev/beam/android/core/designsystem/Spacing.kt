@@ -45,6 +45,15 @@ public object BeamSizes {
     /** Height of the backdrop behind a detail screen's header. */
     public val BackdropHeight: Dp = 260.dp
 
+    /** An icon that stands for a whole screen's state, as in an empty state. */
+    public val StateIcon: Dp = 48.dp
+
+    /** A progress indicator inline with text: in a button, a list row. */
+    public val InlineProgress: Dp = 20.dp
+
+    /** The stroke of an [InlineProgress]-sized indicator. */
+    public val InlineProgressStroke: Dp = 2.dp
+
     /** The 2:3 ratio posters are authored at. */
     public const val PosterAspectRatio: Float = 2f / 3f
 

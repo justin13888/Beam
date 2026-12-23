@@ -7,7 +7,12 @@ import com.android.tools.lint.detector.api.Issue
 
 /** The checks this module contributes to every Android module's lint. */
 public class BeamIssueRegistry : IssueRegistry() {
-    override val issues: List<Issue> = listOf(ComposeHardcodedTextDetector.ISSUE)
+    override val issues: List<Issue> =
+        listOf(
+            ComposeHardcodedTextDetector.ISSUE,
+            HardcodedDesignValueDetector.COLOR,
+            HardcodedDesignValueDetector.TEXT_SIZE,
+        )
 
     override val api: Int = CURRENT_API
 

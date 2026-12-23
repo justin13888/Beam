@@ -4,12 +4,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LibraryBooks
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
@@ -17,12 +15,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
+import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.UiText
@@ -76,10 +74,7 @@ internal fun LibrariesScreen(
                             // running, and the file count is mid-flight -- so the
                             // indicator is the honest thing to show beside it.
                             if (library.isScanning) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(SCAN_INDICATOR),
-                                    strokeWidth = 2.dp,
-                                )
+                                BeamInlineProgress()
                             }
                         },
                         modifier =
@@ -127,5 +122,3 @@ internal fun LibrarySummary.summaryLine(): UiText =
         // Saturated: a count past Int.MAX_VALUE still reads as many files.
         else -> pluralText(R.plurals.libraries_summary_files, size.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt())
     }
-
-private val SCAN_INDICATOR = 20.dp

@@ -32,10 +32,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.ui.asString
 
@@ -196,10 +196,7 @@ internal fun AuthScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (state.isConnecting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.padding(end = BeamSpacing.Small),
-                    strokeWidth = 2.dp,
-                )
+                BeamInlineProgress(modifier = Modifier.padding(end = BeamSpacing.Small))
             }
             Text(stringResource(if (state.isConnecting) R.string.auth_connecting else R.string.auth_connect))
         }

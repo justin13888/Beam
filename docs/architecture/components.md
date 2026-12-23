@@ -386,6 +386,11 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
   retried at the current interval, or after `Retry-After`; only a refusal, an expiry or an
   invalid flow ends it. See NFR-605 and
   [ADR-0017](decisions/ADR-0017-device-authorization-grant.md).
+- **`core:designsystem`** is the only place a colour or a text size is defined: the Material 3
+  colour schemes and type scale, and the few tokens with no Material role (`BeamVideoColors`,
+  `BeamTextStyles`, `BeamSizes`, `BeamAlpha`), plus the loading, empty and error state views every
+  screen uses. Beam's own lint (`beam-android/lint`) fails the build on a `Color(...)`, a named
+  `Color.*` constant or a literal `.sp` anywhere else, beside its rule against hard-coded text.
 
 **Testing:** JVM tests plus Roborazzi screenshot references, run under Robolectric. No emulator
 runs in CI.

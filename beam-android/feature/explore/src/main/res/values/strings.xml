@@ -7,8 +7,9 @@
     <string name="explore_clear_filters">Clear filters</string>
     <string name="explore_empty_title">Nothing to explore yet</string>
     <string name="explore_empty_description">Once your libraries have been scanned, everything you can watch will be here.</string>
-    <string name="explore_filter_films">Films</string>
-    <string name="explore_filter_series">Series</string>
+    <!-- The two media kinds, named as beam-web and the admin pages name them. -->
+    <string name="explore_filter_movies">Movies</string>
+    <string name="explore_filter_shows">Shows</string>
     <string name="explore_filter_clear">Clear</string>
     <!-- What a screen reader says for the sort chip, which shows only the
          field: "Sort by Title". -->
