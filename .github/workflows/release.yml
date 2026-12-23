@@ -399,11 +399,12 @@ jobs:
   # failure turns android-apk red without costing the GitHub Release its APK
   # and web assets. A failure before that upload leaves no artifact, so the
   # download below fails this job instead of attaching a partial release.
+  # `!cancelled()` rather than `always()`: a cancelled run attaches nothing.
   release-assets:
     name: Attach release assets
     needs: [release-please, openapi, android-apk]
     if: >-
-      always()
+      !cancelled()
       && needs.release-please.outputs.release_created == 'true'
       && needs.openapi.result == 'success'
       && (needs.android-apk.result == 'success' || needs.android-apk.result == 'failure')
