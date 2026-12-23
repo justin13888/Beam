@@ -94,3 +94,20 @@ public data class Player(
 /** Sign-in, shown when there is no session. */
 @Serializable
 public data object SignIn : Destination
+
+/**
+ * The tab whose list this destination is the detail of, or null where it
+ * takes the whole window.
+ *
+ * On a wide window the detail is laid beside its list rather than over it
+ * (#533): a library's contents beside the libraries, and watch history or the
+ * administrative area beside settings. A title's page and the player are not
+ * details of a list -- each is a place of its own, shown alone.
+ */
+public val Destination.detailOf: TopLevel?
+    get() =
+        when (this) {
+            is LibraryDetail -> TopLevel.Libraries
+            History, Admin -> TopLevel.Settings
+            is TopLevel, is MediaDetail, is Player, SignIn -> null
+        }

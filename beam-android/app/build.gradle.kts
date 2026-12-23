@@ -7,6 +7,9 @@ plugins {
     id("beam.android.nativecore")
     alias(libs.plugins.kotlin.serialization)
     id("beam.android.pitest")
+    // The list-detail layouts are laid out by the app's navigation host, so
+    // their tablet references are recorded here rather than in a feature (#533).
+    id("beam.android.screenshot")
     alias(libs.plugins.play.publisher)
 }
 
@@ -149,6 +152,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.compose.material3.adaptive.navigation.suite)
+    // Libraries and settings lay their detail beside the list on wide windows.
+    implementation(libs.androidx.compose.material3.adaptive.navigation3)
     implementation(libs.kotlinx.serialization.json)
     // Coil loads artwork through the same authenticated client the API uses,
     // so the app needs to name it. See BeamApplication.

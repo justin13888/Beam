@@ -758,6 +758,11 @@ every diff attributable to the axis that caused it. A screen with no such state 
 from the device, cannot fail to load -- declares only the states it has. Both devices are mdpi, so a
 1dp change is a 1px change: moving one list's padding by 1dp fails every one of its content
 references. Each case runs in UTC, so a date on screen does not depend on the host's zone.
+Two more devices sit outside the shared variants, for the screens laid out for them alone: a phone
+held sideways and a foldable half-open in the tabletop posture, which the player records. The
+list-detail layouts belong to the app's navigation host rather than any feature, so their tablet
+references are recorded by `BeamAppListDetailTest` in the app module, which drives the real
+activity at the matrix's tablet and phone sizes.
 
 The eight screens the Play listing shows also record their content state at the sizes Play's store
 screenshots take (`ScreenshotMatrix.StoreVariants`): a 1080 x 1920 phone and a 2560 x 1440 tablet.

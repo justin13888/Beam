@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import dev.beam.android.core.media.player.PlaybackFailure
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.TrackOption
+import dev.beam.android.core.testing.ScreenDevice
 import dev.beam.android.core.testing.ScreenState
 import dev.beam.android.core.testing.ScreenVariantRule
 import dev.beam.android.core.testing.ScreenshotCase
@@ -41,7 +42,13 @@ class PlayerScreenshotTest(
     @Test
     fun screenshot() {
         composeRule.captureScreen("player", case) { state ->
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            PlayerFrame(
+                posture = postureOf(case.variant.device),
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+                // Black, as before the first frame: the reference shows where
+                // the picture is given room, by where the controls are not.
+                video = { modifier -> Box(modifier) },
+            ) { modifier ->
                 PlayerControls(
                     state = playerIn(state),
                     onTogglePlayPause = {},
@@ -53,6 +60,8 @@ class PlayerScreenshotTest(
                     onPlayNext = {},
                     onDismissNext = {},
                     onUndoDowngrade = {},
+                    modifier = modifier,
+                    posture = postureOf(case.variant.device),
                 )
             }
         }
@@ -62,7 +71,32 @@ class PlayerScreenshotTest(
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun cases(): List<ScreenshotCase> =
-            ScreenshotMatrix.cases(setOf(ScreenState.Loading, ScreenState.Error, ScreenState.Content), store = true)
+            ScreenshotMatrix.cases(setOf(ScreenState.Loading, ScreenState.Error, ScreenState.Content), store = true) +
+                // The player is landscape-first, and the one screen laid out
+                // around a fold (#533): its content on a phone held sideways,
+                // and on a foldable half-open in the tabletop posture.
+                listOf(ScreenDevice.PhoneLandscape, ScreenDevice.Foldable).map { device ->
+                    ScreenshotCase(ScreenState.Content, ScreenshotMatrix.Baseline.copy(device = device))
+                }
+
+        /**
+         * The foldable half-open with its fold across the middle, in pixels --
+         * the matrix draws at mdpi, where a dp is a pixel. Every other device
+         * lies flat.
+         */
+        internal fun postureOf(device: ScreenDevice): PlayerPosture =
+            when (device) {
+                ScreenDevice.Foldable -> PlayerPosture.Tabletop(foldTop = FOLD, foldBottom = FOLD)
+
+                ScreenDevice.Phone,
+                ScreenDevice.Tablet,
+                ScreenDevice.PhoneLandscape,
+                ScreenDevice.StorePhone,
+                ScreenDevice.StoreTablet,
+                -> PlayerPosture.Flat
+            }
+
+        private const val FOLD = 420f
     }
 }
 

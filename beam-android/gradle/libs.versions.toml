@@ -49,6 +49,10 @@ navigation3 = "1.1.7"
 datastore = "1.2.1"
 glance = "1.2.0"
 media3 = "1.11.0"
+# Only for window-testing, which no BOM governs: the version the adaptive
+# artifacts resolve `androidx.window:window` to, so the test publisher drives
+# the same tracker the app reads. Moves when that resolution does.
+androidxWindow = "1.5.0"
 
 # DI
 hilt = "2.60.1"
@@ -110,6 +114,13 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 
 # Adaptive layouts, for the phone/tablet requirement in #67
 androidx-compose-material3-adaptive-navigation-suite = { group = "androidx.compose.material3", name = "material3-adaptive-navigation-suite", version.ref = "adaptiveNavigationSuite" }
+# The window's size class and posture, for the grid's columns and the player's
+# tabletop layout (#533). Unversioned: the Compose BOM governs the adaptive
+# artifacts, so they move together and with the scaffold below.
+androidx-compose-material3-adaptive = { group = "androidx.compose.material3.adaptive", name = "adaptive" }
+# `ListDetailSceneStrategy`: Navigation 3's scene over `ListDetailPaneScaffold`,
+# which lays the list and detail entries of the one back stack side by side.
+androidx-compose-material3-adaptive-navigation3 = { group = "androidx.compose.material3.adaptive", name = "adaptive-navigation3" }
 
 # Navigation 3
 androidx-navigation3-runtime = { group = "androidx.navigation3", name = "navigation3-runtime", version.ref = "navigation3" }
@@ -176,6 +187,9 @@ androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiaut
 # library under test: `TestExoPlayerBuilder` and the Robolectric runner helpers.
 androidx-media3-test-utils = { group = "androidx.media3", name = "media3-test-utils", version.ref = "media3" }
 androidx-media3-test-utils-robolectric = { group = "androidx.media3", name = "media3-test-utils-robolectric", version.ref = "media3" }
+# A fold published to the window under test (`WindowLayoutInfoPublisherRule`),
+# for driving the player route through a posture change (#533).
+androidx-window-testing = { group = "androidx.window", name = "window-testing", version.ref = "androidxWindow" }
 # Glance's unit-test host, on the glance pin for the same reason.
 androidx-glance-appwidget-testing = { group = "androidx.glance", name = "glance-appwidget-testing", version.ref = "glance" }
 

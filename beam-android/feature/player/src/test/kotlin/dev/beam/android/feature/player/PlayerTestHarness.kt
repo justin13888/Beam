@@ -23,16 +23,18 @@ internal fun viewModel(
         },
     preferences: FakePreferencesRepository = FakePreferencesRepository(),
     playback: FakePlaybackRepository = FakePlaybackRepository(),
-) = PlayerViewModel(
-    player = player,
     // Throws rather than returning a stub: the view model must not build a
     // decoder simply to exist, and only the video surface should ever ask
-    // for one. If this fires, that has regressed.
-    playerProvider =
+    // for one. If this fires, that has regressed. A test that composes the
+    // route, and so the video surface, passes a real one.
+    playerProvider: PlayerProvider =
         object : PlayerProvider {
             override fun exoPlayer(): androidx.media3.exoplayer.ExoPlayer =
                 error("the player screen must not construct a decoder to hold state")
         },
+) = PlayerViewModel(
+    player = player,
+    playerProvider = playerProvider,
     playback = playback,
     catalog = catalog,
     preferences = preferences,
