@@ -48,11 +48,18 @@ public class MainActivity : ComponentActivity() {
                 // for the local network permission (#552). An upgrade from a
                 // build that never asked is asked here, before the app shows.
                 LocalNetworkLaunchGate(isReady = state.isReady, isSignedIn = state.isSignedIn) {
-                    BeamApp(
-                        isSignedIn = state.isSignedIn,
-                        isAdmin = state.isAdmin,
-                        isSessionExpired = state.isSessionExpired,
-                    )
+                    // The shell picks its start destination in its first
+                    // composition, and the splash holds back drawing, not
+                    // composition. So it is not composed until the stored
+                    // session has been read: composed earlier, it would start
+                    // on sign-in and stay there once the session arrived (#553).
+                    if (state.isReady) {
+                        BeamApp(
+                            isSignedIn = state.isSignedIn,
+                            isAdmin = state.isAdmin,
+                            isSessionExpired = state.isSessionExpired,
+                        )
+                    }
                 }
             }
         }

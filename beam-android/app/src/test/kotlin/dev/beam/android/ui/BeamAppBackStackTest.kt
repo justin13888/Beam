@@ -21,6 +21,7 @@ import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeServerRepository
 import dev.beam.android.core.testing.Fixtures
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -103,6 +104,28 @@ class BeamAppBackStackTest {
             servers.expire(Fixtures.server().id)
 
             assertSignInIsTheWholeBackStack(scenario)
+        }
+    }
+
+    @Test
+    fun `a stored session restored after the first composition opens on home`() {
+        // On a phone the stored session is read from disk, which answers
+        // after the activity's first composition, not during it (#553). The
+        // yield resumes the restore on a later main-thread message, once the
+        // composition that asked for it has finished.
+        servers.beforeRestore = { yield() }
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.waitForIdle()
+
+            compose.onNodeWithText("Server address").assertDoesNotExist()
+            // The tab bar, which sign-in does not show, under home as the
+            // root rather than a screen pushed over sign-in.
+            compose.onNodeWithText("Settings").assertExists()
+            scenario.onActivity { activity ->
+                activity.onBackPressedDispatcher.onBackPressed()
+                assertTrue("back from home leaves the app", activity.isFinishing)
+            }
         }
     }
 
