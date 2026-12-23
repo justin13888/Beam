@@ -121,6 +121,34 @@ class PlayerScreenTest {
     }
 
     @Test
+    fun `a playback failure takes the place of the transport controls`() {
+        composeRule.setScreen {
+            Controls(
+                state =
+                    playing.copy(
+                        playback =
+                            playing.playback.copy(
+                                error = PlaybackFailure(message = FAILURE.verbatim(), isRetryable = true),
+                            ),
+                    ),
+            )
+        }
+
+        val read = composeRule.screenReaderOrder()
+
+        // Drawn, the row sat under the message in the centre of the screen.
+        assertEquals(emptyList<String>(), read.filter { it in TRANSPORT })
+        assertEquals(true, FAILURE in read)
+    }
+
+    @Test
+    fun `the transport controls show while playback has not failed`() {
+        composeRule.setScreen { Controls() }
+
+        assertEquals(TRANSPORT, composeRule.screenReaderOrder().filter { it in TRANSPORT })
+    }
+
+    @Test
     fun `the player settings pass the accessibility checks`() {
         composeRule.setScreen { Settings() }
 
@@ -182,5 +210,6 @@ class PlayerScreenTest {
     private companion object {
         const val DOWNGRADE = "Switched to 1080p to stop the stalling"
         const val FAILURE = "This device cannot decode this file."
+        val TRANSPORT = listOf("Back 10 seconds", "Pause", "Forward 30 seconds")
     }
 }

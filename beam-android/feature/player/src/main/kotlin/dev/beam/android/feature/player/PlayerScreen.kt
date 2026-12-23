@@ -10,10 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Forward30
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -176,35 +172,23 @@ private fun BoxScope.PlayerOverlay(
             )
         }
 
-        Row(
-            modifier =
-                Modifier
-                    .align(Alignment.Center)
-                    .semantics {
-                        isTraversalGroup = true
-                        traversalIndex = PlayerTraversal.TRANSPORT
-                    },
-            horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Large),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onRewind) {
-                Icon(Icons.Rounded.Replay10, contentDescription = stringResource(R.string.player_rewind))
-            }
-            IconButton(onClick = onTogglePlayPause) {
-                Icon(
-                    imageVector =
-                        if (playback.isPlaying) {
-                            Icons.Rounded.Pause
-                        } else {
-                            Icons.Rounded.PlayArrow
+        // A failure's message takes the centre the transport row would hold.
+        // The row is no use then: a failed player does not start again on
+        // resume, and a seek has nothing to move through.
+        if (playback.error == null) {
+            TransportRow(
+                isPlaying = playback.isPlaying,
+                onTogglePlayPause = onTogglePlayPause,
+                onRewind = onRewind,
+                onFastForward = onFastForward,
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .semantics {
+                            isTraversalGroup = true
+                            traversalIndex = PlayerTraversal.TRANSPORT
                         },
-                    contentDescription =
-                        stringResource(if (playback.isPlaying) R.string.player_pause else R.string.player_play),
-                )
-            }
-            IconButton(onClick = onFastForward) {
-                Icon(Icons.Rounded.Forward30, contentDescription = stringResource(R.string.player_fast_forward))
-            }
+            )
         }
 
         Scrubber(
