@@ -93,6 +93,10 @@ internal fun Project.configureLint(lint: Lint) {
     // warnings that `warningsAsErrors` happens to promote, so a module that
     // ever relaxed that flag would still refuse a hard-coded string.
     lint.error += setOf("HardcodedText", "SetTextI18n", "ComposeHardcodedText")
+    // Colours and text sizes come from `core/designsystem` (#536): a literal
+    // `Color(...)`, `Color.White` or `14.sp` in a screen escapes the theme and
+    // the type scale. Errors outright, for the same reason as above.
+    lint.error += setOf("HardcodedColor", "HardcodedTextSize")
     // `:lint` cannot load its own checks into its own Lint: that would make
     // the module a dependency of itself.
     if (path != ":lint") {
