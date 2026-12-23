@@ -9,7 +9,8 @@ public const val TARGET_PACKAGE: String = "dev.beam.android"
  * The stack `scripts/android-e2e.sh --profile` and `--benchmark` start, as
  * they tell the instrumentation: the same server, Dex and certificate the
  * end-to-end journeys use (`app/src/androidTest/.../E2eStack.kt`), with a
- * library large enough that its grid scrolls.
+ * library large enough that its grid scrolls. Dex's addresses and accounts
+ * are `:testing:dex`'s, which both read.
  *
  * Every address is the one the emulator dials: its host's loopback is
  * `10.0.2.2`.
@@ -30,15 +31,6 @@ public object Stack {
     /** The server the journeys sign in to. */
     public val server: String get() = required("beamServerA")
 
-    /** Dex, behind the same TLS terminator as the server. */
-    public val dex: String get() = argument("beamDex") ?: "https://10.0.2.2:5558"
-
-    /**
-     * Dex's issuer, which every address Dex hands out starts with -- and which
-     * the emulator cannot dial, so [DexApproval] swaps it for [dex].
-     */
-    public val issuer: String get() = argument("beamIssuer") ?: "http://dex.beam.localhost:5556/dex"
-
     /** The SHA-256 of the stack's one self-signed certificate, in hex. */
     public val certificateSha256: String get() = required("beamCertificateSha256")
 
@@ -50,10 +42,4 @@ public object Stack {
      * with: `Beam Benchmark 001` and on.
      */
     public const val CATALOGUE_TITLE_PREFIX: String = "Beam Benchmark"
-
-    /** Dex's static administrator, from `dex/config.yaml`. */
-    public const val ACCOUNT_EMAIL: String = "admin@beam.localhost"
-
-    /** That account's password, from the same file. */
-    public const val ACCOUNT_PASSWORD: String = "password"
 }

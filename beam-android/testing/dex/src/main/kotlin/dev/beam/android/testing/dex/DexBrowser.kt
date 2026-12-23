@@ -1,4 +1,4 @@
-package dev.beam.android.e2e
+package dev.beam.android.testing.dex
 
 import okhttp3.FormBody
 import okhttp3.HttpUrl
@@ -13,14 +13,17 @@ import okhttp3.Response
  * `GET` the page, `POST` the form it serves, follow each redirect by hand.
  *
  * Every address Dex hands out starts with its issuer, which resolves only on
- * the host, so each is moved onto [E2eStack.dex] before it is followed. That
+ * the host, so each is moved onto [DexStack.dex] before it is followed. That
  * is the one liberty taken; the forms and the redirects are Dex's own.
+ *
+ * [http] is [stackClient]'s: it must follow no redirect by itself, because
+ * every one is moved onto the reachable address before it is followed.
  */
-internal class DexBrowser(
-    private val http: OkHttpClient = stackClient(),
+public class DexBrowser(
+    private val http: OkHttpClient,
 ) {
-    private val issuer: HttpUrl = E2eStack.issuer.toHttpUrl()
-    private val reach: HttpUrl = E2eStack.dex.toHttpUrl()
+    private val issuer: HttpUrl = DexStack.issuer.toHttpUrl()
+    private val reach: HttpUrl = DexStack.dex.toHttpUrl()
     private val issuerPath: String = issuer.encodedPath.trimEnd('/')
 
     /** Approve the device sign-in showing [userCode], as [account]. */
@@ -164,6 +167,8 @@ internal class DexBrowser(
             ).execute()
 
     private companion object {
+        const val HTTP_OK = 200
+
         /** The most redirects one approval may take before it is a loop. */
         const val MAX_HOPS = 16
     }

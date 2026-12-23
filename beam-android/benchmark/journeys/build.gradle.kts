@@ -18,6 +18,7 @@ dependencies {
     api(libs.androidx.test.uiautomator)
     // `InstrumentationRegistry`, for the arguments the script passes.
     implementation(libs.androidx.test.runner)
-    // Approving a device sign-in at Dex, as the person at a browser would.
-    implementation(libs.okhttp)
+    // Approving a device sign-in at Dex, as the person at a browser would --
+    // the same flow the end-to-end journeys use.
+    implementation(projects.testing.dex)
 }

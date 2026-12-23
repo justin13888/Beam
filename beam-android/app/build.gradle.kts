@@ -212,4 +212,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.espresso.core)
     androidTestImplementation(libs.androidx.test.uiautomator)
+    // Approving the device sign-in at Dex, shared with `:benchmark:journeys`.
+    androidTestImplementation(projects.testing.dex)
 }

@@ -11,6 +11,9 @@ import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import dev.beam.android.testing.dex.ADMIN
+import dev.beam.android.testing.dex.DexBrowser
+import dev.beam.android.testing.dex.stackClient
 import java.util.regex.Pattern
 
 /**
@@ -66,7 +69,7 @@ public fun MacrobenchmarkScope.signedIn() {
 
             device.hasObject(code) -> {
                 check(!approved) { "the app asked for a second code after the first was approved" }
-                DexApproval().approve(device.findObject(code).text)
+                DexBrowser(stackClient(Stack.certificateSha256)).approve(device.findObject(code).text, ADMIN)
                 approved = true
                 check(device.wait(Until.hasObject(libraries), NETWORK_TIMEOUT_MS)) {
                     "the approved sign-in never reached the navigation"

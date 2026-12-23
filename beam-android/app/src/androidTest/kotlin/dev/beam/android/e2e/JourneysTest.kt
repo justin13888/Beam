@@ -5,6 +5,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.beam.android.MainActivity
+import dev.beam.android.testing.dex.ADMIN
+import dev.beam.android.testing.dex.DexBrowser
+import dev.beam.android.testing.dex.VIEWER
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.FixMethodOrder
@@ -36,7 +39,7 @@ class JourneysTest {
     @get:Rule(order = 1)
     val failureScreen = FailureScreen()
 
-    private val dex = DexBrowser()
+    private val dex = DexBrowser(e2eStackClient())
 
     private fun driver(journey: String): AppDriver = AppDriver(compose, Screens(journey))
 

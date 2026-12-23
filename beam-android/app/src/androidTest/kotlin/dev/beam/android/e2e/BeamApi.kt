@@ -1,6 +1,8 @@
 package dev.beam.android.e2e
 
 import android.os.SystemClock
+import dev.beam.android.testing.dex.Account
+import dev.beam.android.testing.dex.DexBrowser
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -23,7 +25,7 @@ import okhttp3.Response
 internal class BeamApi(
     private val baseUrl: String,
     private val account: Account,
-    private val http: OkHttpClient = stackClient(),
+    private val http: OkHttpClient = e2eStackClient(),
     private val dex: DexBrowser = DexBrowser(http),
 ) {
     private val session: String by lazy { signIn() }

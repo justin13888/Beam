@@ -28,15 +28,6 @@ internal object E2eStack {
     /** The second server, added and switched to by the multi-server journey. */
     val serverB: String get() = argument("beamServerB", "https://10.0.2.2:8444")
 
-    /** Dex, behind the same TLS terminator as the servers. */
-    val dex: String get() = argument("beamDex", "https://10.0.2.2:5558")
-
-    /**
-     * Dex's issuer, which every address Dex hands out starts with -- and which
-     * the emulator cannot dial, so [DexBrowser] swaps it for [dex].
-     */
-    val issuer: String get() = argument("beamIssuer", "http://dex.beam.localhost:5556/dex")
-
     /** The SHA-256 of the stack's one self-signed certificate, in hex. */
     val certificateSha256: String get() = argument("beamCertificateSha256")
 
@@ -55,18 +46,6 @@ internal object E2eStack {
     /** The library both servers declare (`BEAM_LIBRARIES`). */
     const val LIBRARY: String = "Films"
 }
-
-/** A Dex static user from `dex/config.yaml`. */
-internal data class Account(
-    val email: String,
-    val password: String,
-)
-
-/** The static user in the `beam-admin` group. */
-internal val ADMIN: Account = Account(email = "admin@beam.localhost", password = "password")
-
-/** The static user in no group. */
-internal val VIEWER: Account = Account(email = "user@beam.localhost", password = "password")
 
 /**
  * Run [command] as the device's shell user and return what it printed.

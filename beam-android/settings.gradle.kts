@@ -68,3 +68,7 @@ include(":lint")
 include(":baselineprofile")
 include(":benchmark")
 include(":benchmark:journeys")
+
+// Signing in at Dex as the person at a browser would, shared by the
+// end-to-end journeys and `:benchmark:journeys` so the flow has one copy.
+include(":testing:dex")
