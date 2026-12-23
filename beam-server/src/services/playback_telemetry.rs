@@ -386,10 +386,10 @@ pub fn build_report(
 
     // Largest first; ties keep the summary's key order, which a stable sort
     // preserves -- the summary arrives sorted by key.
-    starts.sort_by(|a, b| b.count.cmp(&a.count));
-    start_failures.sort_by(|a, b| b.count.cmp(&a.count));
-    rebuffers.sort_by(|a, b| b.event_count.cmp(&a.event_count));
-    source_switches.sort_by(|a, b| b.count.cmp(&a.count));
+    starts.sort_by_key(|row| std::cmp::Reverse(row.count));
+    start_failures.sort_by_key(|row| std::cmp::Reverse(row.count));
+    rebuffers.sort_by_key(|row| std::cmp::Reverse(row.event_count));
+    source_switches.sort_by_key(|row| std::cmp::Reverse(row.count));
 
     PlaybackTelemetryReport {
         enabled: config.enabled,

@@ -110,7 +110,7 @@ fn unmarked_utf16(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
     let sample = &bytes[..bytes.len().min(SAMPLE_BYTES) & !1];
     let units = sample.len() / 2;
     let (mut first_nul, mut second_nul) = (0_usize, 0_usize);
-    for unit in sample.chunks_exact(2) {
+    for unit in sample.as_chunks::<2>().0 {
         first_nul += usize::from(unit[0] == 0);
         second_nul += usize::from(unit[1] == 0);
     }

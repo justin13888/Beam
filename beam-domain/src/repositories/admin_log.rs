@@ -78,7 +78,7 @@ pub mod in_memory {
         async fn list(&self, limit: u64, offset: u64) -> Result<Vec<AdminLog>, DbErr> {
             let logs = self.logs.read();
             let mut sorted: Vec<AdminLog> = logs.clone();
-            sorted.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            sorted.sort_by_key(|entry| std::cmp::Reverse(entry.created_at));
             let start = offset as usize;
             let end = (offset + limit) as usize;
             Ok(sorted.into_iter().skip(start).take(end - start).collect())
@@ -96,7 +96,7 @@ pub mod in_memory {
                 .filter(|log| log.category == category)
                 .cloned()
                 .collect();
-            matching.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            matching.sort_by_key(|entry| std::cmp::Reverse(entry.created_at));
             Ok(matching
                 .into_iter()
                 .skip(offset as usize)

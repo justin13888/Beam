@@ -182,7 +182,7 @@ pub mod in_memory {
                 })
                 .copied()
                 .collect();
-            page.sort_by(|a, b| (b.added_at, b.id).cmp(&(a.added_at, a.id)));
+            page.sort_by_key(|entry| std::cmp::Reverse((entry.added_at, entry.id)));
             page.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
             Ok(page)
         }

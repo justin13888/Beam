@@ -606,7 +606,7 @@ impl PlaybackTelemetrySummary {
             })
             .collect();
         // Stable on the server's own order for equal counts.
-        switches.sort_by(|a, b| b.count.cmp(&a.count));
+        switches.sort_by_key(|row| std::cmp::Reverse(row.count));
 
         Self {
             enabled,

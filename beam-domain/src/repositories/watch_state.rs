@@ -455,7 +455,7 @@ pub mod in_memory {
                 })
                 .cloned()
                 .collect();
-            rows.sort_by(|a, b| (b.last_played_at, b.id).cmp(&(a.last_played_at, a.id)));
+            rows.sort_by_key(|row| std::cmp::Reverse((row.last_played_at, row.id)));
             rows.truncate(limit as usize);
             Ok(rows)
         }
