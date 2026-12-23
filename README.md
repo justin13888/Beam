@@ -119,7 +119,9 @@ macOS and Linux are the supported development platforms, and both follow the sam
    `rust-toolchain.toml`). On macOS, the Apple client also needs Xcode, which nothing can install
    for you.
 1. Clone repository
-2. `mise install && mise run setup` -- installs tools, JS dependencies, and the git hooks
+2. `mise install && mise run setup` -- installs tools, JS dependencies, and the git hooks, and
+   updates rustup's `stable`. Beam builds on the latest stable Rust, and rustup does not update an
+   installed `stable` by itself, so run `mise run rust:toolchain` after each new Rust release
 
 That is all the git hooks need. Anything heavier is provisioned by the task that uses it, the first
 time it runs: the JS tasks -- including the `pre-commit` hook's biome step -- install `node_modules`

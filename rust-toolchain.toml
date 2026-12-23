@@ -1,6 +1,10 @@
-# Floats on the latest stable release: a new Rust release is picked up with no
-# bump anywhere, and anything it breaks (a new lint, a changed diagnostic) is
-# fixed in-repo when it lands. No crate declares a `rust-version` floor.
+# Floats on the latest stable release: a new Rust release needs no bump in the
+# repo, and anything it breaks (a new lint, a changed diagnostic) is fixed
+# in-repo when it lands. rustup does not update a `stable` that already has the
+# components and targets below: `mise run rust:toolchain` does, and
+# `mise run setup` runs it. CI starts from an image without those targets, so
+# installing them brings it the latest release. No crate declares a
+# `rust-version` floor.
 [toolchain]
 channel = "stable"
 components = ["rustfmt", "clippy", "llvm-tools-preview"]
