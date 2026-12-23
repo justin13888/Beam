@@ -758,6 +758,11 @@ every diff attributable to the axis that caused it. A screen with no such state 
 from the device, cannot fail to load -- declares only the states it has. Both devices are mdpi, so a
 1dp change is a 1px change: moving one list's padding by 1dp fails every one of its content
 references. Each case runs in UTC, so a date on screen does not depend on the host's zone.
+Two more devices sit outside the shared variants, for the screens laid out for them alone: a phone
+held sideways and a foldable half-open in the tabletop posture, which the player records. The
+list-detail layouts belong to the app's navigation host rather than any feature, so their tablet
+references are recorded by `BeamAppListDetailTest` in the app module, which drives the real
+activity at the matrix's tablet and phone sizes.
 
 Run locally with `mise run rust:coverage`, `mise run ts:coverage`, `mise run android:test` and
 `mise run android:screenshot`. Both use the same commands CI

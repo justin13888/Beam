@@ -17,6 +17,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
+import androidx.window.core.layout.WindowSizeClass
+import androidx.window.core.layout.computeWindowSizeClass
 import dev.beam.android.core.designsystem.BeamSizes
 import dev.beam.android.core.designsystem.BeamSpacing
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -49,9 +52,10 @@ public fun MediaRow(
 /**
  * The catalog grid.
  *
- * Columns are sized rather than counted, so a phone, an unfolded foldable and
- * a tablet each get as many as fit at a legible poster width instead of the
- * same number stretched.
+ * Columns are counted by the width class of the room the grid is given --
+ * [mediaGridColumns] -- so a phone, an unfolded foldable and a tablet each get
+ * a deliberate number of columns rather than the same posters stretched, or as
+ * many minimum-width ones as happen to fit.
  *
  * @param onLoadMore called once when the end comes into view. Paging is driven
  *   from scroll position rather than from an "end of list" item so the next
@@ -87,7 +91,7 @@ public fun MediaGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = BeamSizes.GridPosterMinWidth),
+        columns = SizeClassColumns,
         modifier = modifier,
         state = state,
         contentPadding = contentPadding,
@@ -105,3 +109,50 @@ public fun MediaGrid(
 }
 
 private const val PrefetchDistance = 8
+
+/**
+ * How many columns the catalog grid lays out across [widthDp] of room, with
+ * [spacingDp] between columns.
+ *
+ * The count is chosen by the width class of that room, not of the window: in
+ * a two-pane layout the grid is given half an expanded window, and counting by
+ * the window would squeeze an expanded window's columns into a medium pane.
+ * It is then capped so no poster falls below [BeamSizes.GridPosterMinWidth],
+ * which is what keeps a narrow split-screen window legible, and never drops
+ * below one.
+ */
+internal fun mediaGridColumns(
+    widthDp: Float,
+    spacingDp: Float,
+): Int {
+    val sizeClass = WindowSizeClass.BREAKPOINTS_V2.computeWindowSizeClass(widthDp.coerceAtLeast(0f), 0f)
+    val byClass =
+        when {
+            sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXTRA_LARGE_LOWER_BOUND) -> 8
+            sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_LARGE_LOWER_BOUND) -> 6
+            sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND) -> 5
+            sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) -> 3
+            else -> 2
+        }
+    val minTile = BeamSizes.GridPosterMinWidth.value
+    val fitting = ((widthDp + spacingDp) / (minTile + spacingDp)).toInt()
+    return byClass.coerceAtMost(fitting).coerceAtLeast(1)
+}
+
+/**
+ * [mediaGridColumns], measured against the width the grid is actually laid out
+ * in, with the room left after the spacing shared out as [GridCells.Fixed]
+ * shares it: evenly, the remainder going to the leading columns.
+ */
+private object SizeClassColumns : GridCells {
+    override fun Density.calculateCrossAxisCellSizes(
+        availableSize: Int,
+        spacing: Int,
+    ): List<Int> {
+        val count = mediaGridColumns(widthDp = availableSize.toDp().value, spacingDp = spacing.toDp().value)
+        val room = (availableSize - spacing * (count - 1)).coerceAtLeast(0)
+        val base = room / count
+        val remainder = room % count
+        return List(count) { index -> base + if (index < remainder) 1 else 0 }
+    }
+}

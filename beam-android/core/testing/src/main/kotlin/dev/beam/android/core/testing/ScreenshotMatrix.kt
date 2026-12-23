@@ -66,6 +66,21 @@ public enum class ScreenDevice(
 
     /** A tablet held sideways: the expanded width class. */
     Tablet("tablet", "w1280dp-h800dp"),
+
+    /**
+     * A phone held sideways: the medium width class over a compact height,
+     * the shape a film is watched in. Not one of [ScreenshotMatrix.ContentVariants]
+     * -- a browsing screen in landscape is the tablet's case squeezed -- so
+     * only the screens built for landscape record it (#533).
+     */
+    PhoneLandscape("phone-landscape", "w800dp-h400dp"),
+
+    /**
+     * An inner foldable display, held with the fold across it: the medium
+     * width class. Recorded by the screens that lay themselves out around a
+     * fold, half-open in the tabletop posture (#533).
+     */
+    Foldable("foldable", "w700dp-h840dp"),
 }
 
 /**
