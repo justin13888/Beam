@@ -609,11 +609,10 @@ local-network server on Android 17, is fixed as above. The second, that the clie
 every MP4 and Matroska file the server had probed because it matched FFmpeg's demuxer list
 (`mov,mp4,m4a,3gp,3g2,mj2`) against single container names
 ([#554](https://github.com/justin13888/beam/issues/554)), is fixed too, so the fixtures are MP4.
-The tier works around the third until its fix lands:
-
-- A cold start with a stored session opens on sign-in, because the shell picks its start destination
-  before the session is read ([#553](https://github.com/justin13888/beam/issues/553)). Each journey
-  launches the app afresh, so each signs in again when it is asked to.
+The third, that a cold start with a stored session opened on sign-in because the shell picked its
+start destination before the session was read
+([#553](https://github.com/justin13888/beam/issues/553)), is also fixed. Each journey launches the
+app afresh over the session the first one stored, and fails if it meets sign-in instead of home.
 
 Every journey turns on software decoding in Settings first, as a viewer with no hardware decoder
 would: an emulator has none, and without it every title reads as unavailable.

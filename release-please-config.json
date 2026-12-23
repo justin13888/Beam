@@ -10,7 +10,9 @@
       "pull-request-title-pattern": "chore: release v${version}",
       "pull-request-header": "Merging this pull request releases the version below. It is kept up to date automatically as commits land on master.",
       "draft": false,
-      "prerelease": false,
+      "versioning": "prerelease",
+      "prerelease": true,
+      "prerelease-type": "rc.1",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": true,
       "extra-files": [
