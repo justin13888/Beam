@@ -1,0 +1,103 @@
+name: Android end-to-end
+
+# The app on an emulator against the real server stack (#534): `mise run
+# android:e2e` drives the instrumented journeys in
+# beam-android/app/src/androidTest -- device-code sign-in, browse, play and
+# resume, download and play offline, a second server -- against two host-run
+# servers over a composed Postgres and Dex (scripts/android-e2e.sh). Nightly
+# rather than per pull request, like k8s-smoke.yml: it boots an emulator, which
+# needs KVM and the better part of an hour, and the Robolectric and Roborazzi
+# jobs in ci.yml already cover every screen on each change. Not a merge gate,
+# and ci-ok in ci.yml must not depend on it.
+#
+# As with ci.yml, the job body is a `mise run <task>`; the commands live in
+# mise.toml and scripts/android-e2e.sh (ADR-0009). The emulator runner action
+# only boots the device: the task finds it attached and uses it.
+
+on:
+  schedule:
+    # 05:30 UTC daily, an hour after k8s-smoke.yml. GitHub disables `schedule`
+    # after 60 days without repo activity, which is why workflow_dispatch is
+    # also wired up.
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android-e2e:
+    name: Core journeys on an emulator against the real stack
+    runs-on: ubuntu-latest
+    # A backstop for a run that hangs: the cross-compiled core, the server and
+    # an emulator boot are each several minutes cold.
+    timeout-minutes: 120
+    env:
+      # The server links the system FFmpeg setup-ffmpeg provides, as ci.yml's
+      # server-e2e job does.
+      BEAM_CARGO_FEATURES: ""
+      # The runner has podman as well as docker, and scripts/compose.sh would
+      # pick podman; docker is the engine the runner's daemon serves.
+      BEAM_COMPOSE: docker compose
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: ""
+      - uses: ./.github/actions/install-rust-build-deps
+      # Also puts the FFmpeg CLI, with libx264, on PATH: the task renders its
+      # fixture media with it.
+      - uses: ./.github/actions/setup-ffmpeg
+      - uses: ./.github/actions/setup-android
+      - uses: gradle/actions/setup-gradle@v6
+
+      # Hosted Linux runners have KVM, but only root may open it until a udev
+      # rule says otherwise -- what the emulator runner action documents.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Boots its own SDK's emulator, separate from the one mise.toml pins, and
+      # runs the task once the device is up. A google_apis image, not a Play
+      # Store one: a Play image's adbd waits for a confirmation nobody can
+      # click (#546). API 36 rather than the 37 the app targets until #552:
+      # Android 17 keeps the app off the local network without
+      # ACCESS_LOCAL_NETWORK, which it does not yet ask for.
+      - name: Run the journeys
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: medium_phone
+          disable-animations: true
+          # `-gpu guest`, as scripts/android-e2e.sh boots its own AVD: the
+          # host-side renderers need a GPU stack a runner does not have.
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: mise run android:e2e
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-e2e-screens
+          path: beam-android/app/build/outputs/e2e-screens/
+          if-no-files-found: ignore
+
+      - name: Upload the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-e2e-reports
+          path: |
+            beam-android/app/build/reports/androidTests/
+            beam-android/app/build/e2e-stack/*.log
+          if-no-files-found: ignore

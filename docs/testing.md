@@ -548,6 +548,82 @@ slower. That is the trade the tier makes to stay green on a shared machine. It n
 runtime, an FFmpeg CLI and Dex's port 5556, and it is only meaningful on a host whose capacity is
 known, so it sits outside `ci` (NFR-201) and, unlike `e2e:server`, no CI job runs it.
 
+## The Android end-to-end tier
+
+The Android suite runs on the JVM: Robolectric and Roborazzi render every screen against the
+`:core:testing` fakes, so no automated test there signs in to a real server, plays a real file through
+Media3, or watches the app leave and come back. `beam-android/app/src/androidTest/` is the tier that
+does. The real app -- its Hilt graph, its Rust core, its player -- runs on an emulator against two real
+`beam-server`s, Postgres and Dex. Compose UI test drives the app's own screens, and UiAutomator drives
+what belongs to the system: leaving for the home screen and coming back. The device's shell cuts and
+restores the network.
+
+`JourneysTest` runs five journeys, in order:
+
+1. **Device-code sign-in** -- type the server's address, accept its self-signed certificate at the
+   trust-on-first-use prompt, choose "Sign in with a code", and approve the code the screen shows at
+   Dex's own HTTP forms as the static admin. Signed in is the catalog arriving, which the server
+   serves only to a session.
+2. **Browse** -- Libraries, the library, the title's card, its detail page.
+3. **Play, seek, background, resume** -- play, pause, skip forward twice, leave
+   for the home screen and come back. The player must be where it was left, and the server's
+   continue-watching shelf must hold that position, read by a second sign-in of the same person. So a
+   broken progress report fails the journey, which a check of the player alone would miss.
+4. **Download and play offline** -- download the title, wait for it under Downloads, cut every
+   network until the stack is out of reach, and play it from Downloads until the position moves.
+5. **Two servers** -- add a second server from Settings and sign in there as the viewer, see only its
+   catalog, switch back to the first and then to the second again, and see only each one's catalog.
+
+Each step's screenshot is written to `beam-android/app/build/outputs/e2e-screens/`, named for its
+journey and step (`3-resume-05-sought.png`), for the UX review. They are taken by the device's shell
+user, so they show the system UI too.
+
+`scripts/android-e2e.sh` builds the stack. It renders the fixture media with the FFmpeg CLI and
+composes Postgres, Dex and a TLS terminator from `beam-android/e2e/` as their own project
+(`beam-android-e2e`), from empty volumes. Then it starts two host-run servers, each over a database of
+its own with its own declared library, and waits until each has indexed its library. The emulator
+reaches its host on `10.0.2.2`, and Android refuses cleartext HTTP to anything but loopback, so the
+servers and Dex are reached through Traefik with a certificate the script signs itself for that
+address. That is also what a LAN server presents, so the trust prompt in journey 1 is the real one.
+The tests' own HTTP client trusts that one certificate by its fingerprint and nothing else.
+
+`mise run android:e2e` is the entry point. It uses the device adb already has, or boots the
+`medium_phone` AVD that `android:avd` creates, headless, and shuts it down afterwards. `mise run
+android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume` runs one journey, signing
+in first if it has to. The tier needs KVM, a container runtime, an FFmpeg CLI with libx264 and Dex's
+port 5556. Like `e2e:server` it is therefore outside `mise run ci` and the pre-push hook (NFR-201).
+Compiling the journeys needs none of that, so `android:test`, which `ci` runs, compiles them
+(`:app:compileDebugAndroidTestKotlin`): a product change that renames a string or content
+description the journeys name through `R` fails `ci` rather than the next nightly run.
+`.github/workflows/android-e2e.yml` runs it nightly on a KVM-enabled runner, booting the device with
+an emulator runner action. It is not a merge gate.
+
+The tier found three defects on its first runs, and works around each until its fix lands:
+
+- On Android 17 the app cannot reach a server on the local network, because it does not declare or
+  request `ACCESS_LOCAL_NETWORK` ([#552](https://github.com/justin13888/beam/issues/552)). The
+  journeys pass on an API 36 device -- the nightly job boots one -- and fail at sign-in on the API 37
+  AVD that `android:avd` creates.
+- A cold start with a stored session opens on sign-in, because the shell picks its start destination
+  before the session is read ([#553](https://github.com/justin13888/beam/issues/553)). Each journey
+  launches the app afresh, so each signs in again when it is asked to.
+- The client core rejects every MP4 and Matroska file the server has probed, because it matches
+  FFmpeg's demuxer list (`mov,mp4,m4a,3gp,3g2,mj2`) against single container names
+  ([#554](https://github.com/justin13888/beam/issues/554)). The fixture is MPEG-TS, which FFmpeg
+  names `mpegts` alone.
+
+Every journey turns on software decoding in Settings first, as a viewer with no hardware decoder
+would: an emulator has none, and without it every title reads as unavailable.
+
+Two gaps are deliberate:
+
+- **One device profile.** The journeys run on the phone AVD, so the tablet's adaptive layout --
+  the navigation rail in place of the bar -- is not driven on a device. `BEAM_ANDROID_E2E_AVD=medium_tablet`
+  points a local run at the tablet AVD.
+- **The emulator's decoders.** The fixture is H.264/AAC, which every emulator image decodes in
+  software. Whether a real device's HEVC, AV1 or HDR decoder behaves as it advertises is still the
+  hardware gap below.
+
 ## Contract testing
 
 Clients are generated from the server's OpenAPI document, so the generator's output is what checks
@@ -605,8 +681,8 @@ everything up to the trait boundary hermetically, and validate the real round-tr
   planner statistics, and its version-specific quirks.
 
 - **Hardware video decoding.** `beam-client-core`'s capability matching is table-tested against
-  synthetic `DeviceProfile`s, and the Android suite runs on the JVM, so no test in CI ever decodes
-  a frame. Whether a device's HEVC, AV1, HDR or passthrough audio decoder behaves as its
+  synthetic `DeviceProfile`s, and the Android suite runs on the JVM; only the nightly Android
+  end-to-end tier decodes a frame, in an emulator's software decoder. Whether a device's HEVC, AV1, HDR or passthrough audio decoder behaves as its
   `MediaCodecList` entry advertises can only be established on real hardware. This is the sharpest
   edge of the boundary: under direct play ([ADR-0004](architecture/decisions/ADR-0004-never-transcode.md))
   a wrong capability verdict is the difference between a title playing and a green screen, and the
@@ -614,7 +690,8 @@ everything up to the trait boundary hermetically, and validate the real round-tr
 - **The Android UI on a device.** Robolectric renders real pixels on the JVM, which is enough to
   catch a layout or colour regression, but not to catch a surface-lifecycle bug, a
   picture-in-picture transition, or a media session that misbehaves against a real notification
-  shade.
+  shade. The Android end-to-end tier covers the core journeys on an emulator, but only nightly,
+  and it does not open the notification shade or enter picture-in-picture.
 - **The Apple sample-buffer engine on real hardware.** `beam-apple`'s `SampleBufferEngine` demuxes
   Matroska in the core and feeds VideoToolbox itself ([ADR-0013](architecture/decisions/ADR-0013-apple-client-two-engines.md)),
   so it owns A/V synchronisation, seek accuracy and decoder configuration that `AVPlayer` would

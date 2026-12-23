@@ -1,0 +1,45 @@
+# Traefik's routes for the Android end-to-end tier: one TLS entrypoint per
+# backend, each passing everything through (compose.e2e.yaml says why).
+http:
+  routers:
+    server-a:
+      entryPoints: [server-a]
+      rule: PathPrefix(`/`)
+      service: server-a
+      tls: {}
+    server-b:
+      entryPoints: [server-b]
+      rule: PathPrefix(`/`)
+      service: server-b
+      tls: {}
+    dex:
+      entryPoints: [dex]
+      rule: PathPrefix(`/`)
+      service: dex
+      tls: {}
+  services:
+    # No response buffering, so a range stream reaches the player as it is
+    # read, as compose.beam.yaml configures the production route.
+    server-a:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8000
+        responseForwarding:
+          flushInterval: -1
+    server-b:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8001
+        responseForwarding:
+          flushInterval: -1
+    dex:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:5556
+
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/cert.pem
+        keyFile: /certs/key.pem
