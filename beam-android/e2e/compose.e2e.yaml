@@ -1,0 +1,44 @@
+# Compose override for the Android end-to-end tier (#534). Layered over
+# compose.dependencies.yaml by scripts/android-e2e.sh -- `mise run android:e2e`
+# is the only supported entry point -- which runs it as its own project,
+# `beam-android-e2e`, and tears it down afterwards.
+#
+# Deliberately not `include`d by compose.yaml: nothing here belongs in an
+# operator's stack, and `check:compose-invariants` reads exactly the files
+# compose.yaml includes.
+
+# podman-compose otherwise puts the project's containers in one pod, and a pod
+# shares one network namespace, which the terminator's host networking below
+# cannot be part of. Docker Compose ignores the extension.
+x-podman:
+  in_pod: false
+
+services:
+  # The TLS terminator in front of the two host-run servers and Dex.
+  #
+  # Android refuses cleartext HTTP to anything but loopback, and the emulator
+  # reaches its host through 10.0.2.2, so the app's player and the tests' own
+  # client can only reach the stack over TLS. The certificate is self-signed
+  # for 10.0.2.2 -- what a LAN server presents -- which is the trust prompt the
+  # sign-in journey answers. scripts/android-e2e.sh writes it, and the
+  # directory is BEAM_ANDROID_E2E_TLS_DIR.
+  #
+  # Traefik because compose.dependencies.yaml already pins it; on the host's
+  # network because the servers it fronts are host processes on loopback, which
+  # is also where the emulator's 10.0.2.2 lands. Every entrypoint is bound to
+  # 127.0.0.1, so nothing off this host reaches the stack.
+  e2e-tls:
+    image: docker.io/traefik:v3.7.12
+    profiles: [android-e2e]
+    network_mode: host
+    command:
+      - --entrypoints.server-a.address=127.0.0.1:8443
+      - --entrypoints.server-b.address=127.0.0.1:8444
+      - --entrypoints.dex.address=127.0.0.1:5558
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+    volumes:
+      # Relative to the first compose file, compose.dependencies.yaml, as every
+      # path in a layered project is. `z` for an SELinux host, as the Dex
+      # config's mount there explains.
+      - ./beam-android/e2e/traefik.yaml:/etc/traefik/dynamic.yaml:ro,z
+      - ${BEAM_ANDROID_E2E_TLS_DIR:?set by scripts/android-e2e.sh}:/certs:ro,z

@@ -3405,7 +3405,13 @@ wait_for = ["android:lint"]
 # `:lint:test` beside the Android modules' unit tests: `:lint` is a plain JVM
 # module holding Beam's own lint checks, so it has no debug variant for
 # `testDebugUnitTest` to reach.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test"
+#
+# `:app:compileDebugAndroidTestKotlin` compiles the emulator journeys
+# (src/androidTest, run only by the opt-in `android:e2e`) without a device.
+# They name the app's string resources and content descriptions through `R`,
+# so a product change that renames one breaks them; compiled here, that break
+# fails this task -- and so `ci` -- instead of waiting for the nightly run.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :app:compileDebugAndroidTestKotlin"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
@@ -3574,6 +3580,42 @@ printf '%s' "$launch" | grep -q "Status: ok" || {
     exit 1
 }
 echo "android:release:smoke: signed bundle installed and launched"
+'''
+
+[tasks."android:e2e"]
+description = "Opt-in tier: the app on an emulator through its core journeys against the real server stack (needs KVM and a container runtime)"
+depends = ["deps:ffmpeg-build", "android:sdk"]
+# The instrumented journeys in beam-android/app/src/androidTest (#534):
+# device-code sign-in with Dex approved through its own form, browse to a
+# title, play-seek-background-resume with the position read back from the
+# server, download and play with the network cut, and a second server added
+# and switched to and from. Each step's screenshot lands in
+# beam-android/app/build/outputs/e2e-screens/ for the UX review.
+#
+# scripts/android-e2e.sh says what the stack is: two host-run beam-server
+# processes over a composed Postgres and Dex (`beam-android-e2e`), FFmpeg-
+# rendered fixture media, and a TLS terminator with a self-signed certificate
+# the emulator reaches on 10.0.2.2. It uses the device adb already has, or
+# boots the AVD `android:avd` creates, headless, and shuts it down after.
+#
+# Deliberately outside `ci`, like `e2e:server`, whose needs it shares -- a
+# container runtime (NFR-201), an FFmpeg CLI with libx264, Dex's port 5556 --
+# and it needs KVM besides. `.github/workflows/android-e2e.yml` runs it
+# nightly. The optional argument narrows the run to one class or method:
+# `mise run android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume`.
+usage = '''
+arg "[test]" help="Run only this test class, or CLASS#method"
+'''
+run = '''
+set -eu
+# The FFmpeg toggle spelled for one package, as `e2e:server` spells it.
+features=""
+case "${BEAM_CARGO_FEATURES:-}" in
+    *prebuilt-ffmpeg*) features="beam-server/prebuilt-ffmpeg" ;;
+    *vendored-ffmpeg*) features="beam-server/vendored-ffmpeg" ;;
+esac
+cargo build --package beam-server --bin beam-server ${features:+--features "$features"}
+exec scripts/android-e2e.sh ${usage_test:+"$usage_test"}
 '''
 
 [tasks."android:mutants"]
