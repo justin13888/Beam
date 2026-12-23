@@ -35,6 +35,26 @@ class HardcodedDesignValueDetectorTest : LintDetectorTest() {
             .expectContains("Hardcoded colour Color.White")
     }
 
+    fun `test a platform colour constant or factory in a screen is an error`() {
+        lint()
+            .files(
+                kotlin(
+                    """
+                    package dev.beam.android.feature.player
+
+                    import android.graphics.Color
+
+                    val shutter = Color.BLACK
+                    val accent = Color.rgb(0, 104, 120)
+                    val named = Color.parseColor("#006878")
+                    val none = Color.TRANSPARENT
+                    """,
+                ).indented(),
+            ).run()
+            .expectErrorCount(3)
+            .expectContains("Hardcoded colour Color.BLACK")
+    }
+
     fun `test a literal text size in a screen is an error`() {
         lint()
             .files(

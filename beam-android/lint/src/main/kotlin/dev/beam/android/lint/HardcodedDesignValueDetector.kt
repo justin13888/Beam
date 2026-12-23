@@ -11,6 +11,7 @@ import com.android.tools.lint.detector.api.Severity
 import com.android.tools.lint.detector.api.SourceCodeScanner
 import com.intellij.psi.PsiClassOwner
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiMember
 import org.jetbrains.uast.UCallExpression
 import org.jetbrains.uast.UElement
 import org.jetbrains.uast.USimpleNameReferenceExpression
@@ -31,6 +32,11 @@ import org.jetbrains.uast.USimpleNameReferenceExpression
  * - [COLOR]: a `Color(...)` constructor call, or a named colour constant
  *   (`Color.Black`, `Color.Red`, ...). `Color.Transparent` and
  *   `Color.Unspecified` are not colours a person sees, and stay allowed.
+ *   The platform's `android.graphics.Color` is the same colour by another
+ *   route -- a `View` such as Media3's `PlayerView` takes an ARGB `Int` -- so
+ *   its constants (`Color.BLACK`, ...) and `Color.rgb`, `Color.argb` and
+ *   `Color.parseColor` are reported too; such a `View` takes a design system
+ *   token's `toArgb()`.
  * - [TEXT_SIZE]: a text unit made from a literal, `.sp` or `.em`.
  */
 public class HardcodedDesignValueDetector :
@@ -44,6 +50,16 @@ public class HardcodedDesignValueDetector :
         if (!filePackage.startsWith(BEAM_PACKAGE) || filePackage.startsWith(DESIGN_SYSTEM_PACKAGE)) return null
         return object : UElementHandler() {
             override fun visitCallExpression(node: UCallExpression) {
+                if (node.methodName in PLATFORM_COLOR_FACTORIES) {
+                    if (node.resolve()?.containingClassName() != PLATFORM_COLOR_CLASS) return
+                    context.report(
+                        COLOR,
+                        node,
+                        context.getLocation(node),
+                        "Hardcoded colour `Color.${node.methodName}`: use a `core/designsystem` token's `toArgb()`",
+                    )
+                    return
+                }
                 if (node.methodName != "Color") return
                 if (node.resolve()?.packageName() != GRAPHICS_PACKAGE) return
                 context.report(
@@ -64,6 +80,16 @@ public class HardcodedDesignValueDetector :
                             context.getLocation(node),
                             "Hardcoded colour `Color.$name`: use a `MaterialTheme.colorScheme` role " +
                                 "or a `core/designsystem` token",
+                        )
+                    }
+
+                    in PLATFORM_NAMED_COLORS -> {
+                        if (node.resolve()?.containingClassName() != PLATFORM_COLOR_CLASS) return
+                        context.report(
+                            COLOR,
+                            node,
+                            context.getLocation(node),
+                            "Hardcoded colour `Color.$name`: use a `core/designsystem` token's `toArgb()`",
                         )
                     }
 
@@ -102,6 +128,27 @@ public class HardcodedDesignValueDetector :
                 "Cyan",
                 "Magenta",
             )
+
+        private const val PLATFORM_COLOR_CLASS = "android.graphics.Color"
+
+        /** `android.graphics.Color`'s colour constants, less `TRANSPARENT`. */
+        private val PLATFORM_NAMED_COLORS =
+            setOf(
+                "BLACK",
+                "DKGRAY",
+                "GRAY",
+                "LTGRAY",
+                "WHITE",
+                "RED",
+                "GREEN",
+                "BLUE",
+                "YELLOW",
+                "CYAN",
+                "MAGENTA",
+            )
+
+        /** `android.graphics.Color`'s functions that make a colour from literal channels or a name. */
+        private val PLATFORM_COLOR_FACTORIES = setOf("rgb", "argb", "parseColor")
 
         private val TEXT_UNITS = setOf("sp", "em")
 
@@ -144,5 +191,7 @@ public class HardcodedDesignValueDetector :
             )
 
         private fun PsiElement.packageName(): String? = (containingFile as? PsiClassOwner)?.packageName
+
+        private fun PsiElement.containingClassName(): String? = (this as? PsiMember)?.containingClass?.qualifiedName
     }
 }
