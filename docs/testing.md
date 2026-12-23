@@ -682,6 +682,13 @@ from the device, cannot fail to load -- declares only the states it has. Both de
 1dp change is a 1px change: moving one list's padding by 1dp fails every one of its content
 references. Each case runs in UTC, so a date on screen does not depend on the host's zone.
 
+The eight screens the Play listing shows also record their content state at the sizes Play's store
+screenshots take (`ScreenshotMatrix.StoreVariants`): a 1080 x 1920 phone and a 2560 x 1440 tablet.
+`mise run android:play:screenshots` copies them, without their alpha channel, into the fastlane
+metadata, and `PlayStoreScreenshotsTest` fails while a store screenshot differs from its reference
+or breaks one of Play's size, ratio or count rules -- so re-recording a screen means running that
+task too.
+
 Run locally with `mise run rust:coverage`, `mise run ts:coverage`, `mise run android:test` and
 `mise run android:screenshot`. Both use the same commands CI
 does, and the Rust one vendors FFmpeg by default on hosts without the system development libraries

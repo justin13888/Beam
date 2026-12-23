@@ -45,9 +45,25 @@ tasks.register<PlayChangelogTask>("playChangelog") {
     )
 }
 
-// The Play listing's own test (PlayListingTest) reads what Play Console is
-// given outside the binary -- the fastlane metadata and the data-safety
-// answers -- and the release variant's merged manifest, which is the one Play
+// Play's store screenshots, from the screenshot matrix's store-size content
+// references (ScreenshotMatrix.StoreVariants): the eight screens a viewer
+// uses, in the order the listing shows them, on a phone and on a tablet. Play
+// takes at most eight of each. Admin and sign-in are left out; the listing
+// sells watching, not administering. Each of these screens' screenshot tests
+// asks the matrix for its store cases. `mise run android:play:screenshots`
+// runs it after a re-record.
+val storeScreens = listOf("home", "libraries", "explore", "detail", "player", "downloads", "history", "settings")
+tasks.register<PlayScreenshotsTask>("playScreenshots") {
+    features.set(rootProject.layout.projectDirectory.dir("feature"))
+    phone.set(storeScreens.map { "$it-content-store-phone" })
+    tablet.set(storeScreens.map { "$it-content-store-tablet" })
+    images.set(rootProject.layout.projectDirectory.dir("fastlane/metadata/android/en-US/images"))
+}
+
+// The Play listing's own tests (PlayListingTest, PlayStoreScreenshotsTest)
+// read what Play Console is given outside the binary -- the fastlane metadata,
+// the data-safety answers and the store screenshots' matrix references -- and
+// the release variant's merged manifest, which is the one Play
 // derives the app's permissions from: a library can add a permission the
 // app's own manifest never names. Declared as inputs so an edit to any of
 // them re-runs the test rather than leaving a cached pass.
@@ -61,6 +77,8 @@ androidComponents {
         val dataSafetyAnswers =
             rootProject.layout.projectDirectory.asFile.parentFile
                 .resolve("docs/android/data-safety.md")
+        val features = rootProject.layout.projectDirectory.dir("feature")
+        val storeReferences = fileTree(features) { include("*/src/test/screenshots/*-store-*.png") }
         tasks.withType<Test>().configureEach {
             inputs
                 .file(
@@ -69,6 +87,11 @@ androidComponents {
                 .withPathSensitivity(PathSensitivity.NONE)
             inputs.dir(playMetadata).withPropertyName("playMetadata").withPathSensitivity(PathSensitivity.RELATIVE)
             inputs.file(dataSafetyAnswers).withPropertyName("playDataSafety").withPathSensitivity(PathSensitivity.NONE)
+            inputs
+                .files(
+                    storeReferences,
+                ).withPropertyName("playStoreReferences")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
             // Passed as arguments of a provider rather than as system
             // properties, which Gradle would treat as inputs: an absolute path
             // in the cache key gives every checkout its own test cache entry.
@@ -82,6 +105,7 @@ androidComponents {
                             "-Dbeam.play.releaseManifest=${mergedManifest.get().asFile.absolutePath}",
                             "-Dbeam.play.metadata=${playMetadata.absolutePath}",
                             "-Dbeam.play.dataSafety=${dataSafetyAnswers.absolutePath}",
+                            "-Dbeam.play.features=${features.asFile.absolutePath}",
                         )
                 },
             )

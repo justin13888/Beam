@@ -3491,6 +3491,17 @@ depends = ["android:sdk"]
 # `android:test` (PlayListingTest) holds every changelog there to the limit.
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playChangelog"
 
+[tasks."android:play:screenshots"]
+description = "Copy the screenshot matrix's store-size references into the fastlane metadata as Play's store screenshots"
+depends = ["android:sdk"]
+# Writes fastlane/metadata/android/en-US/images/{phoneScreenshots,tenInchScreenshots}
+# from the `*-content-store-phone` and `*-content-store-tablet` references
+# (ScreenshotMatrix.StoreVariants), without their alpha channel, since Play
+# takes only JPEG or 24-bit PNG. Run it after `android:screenshot:record` and
+# commit the result: `android:test` (PlayStoreScreenshotsTest) fails while a
+# store screenshot differs from its reference.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playScreenshots"
+
 [tasks."android:release:smoke"]
 description = "Sign the release bundle with a throwaway key, install it on a running device and launch it"
 depends = ["android:sdk"]
