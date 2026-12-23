@@ -186,10 +186,13 @@ server_binary="$root/target/debug/beam-server"
 
 # serve NAME PORT PUBLIC_URL DATABASE VIDEOS: start one server on a cleared
 # environment, as beam-test-support's e2e stack does, so a developer's own
-# BEAM_* variables cannot change what the journeys test.
+# BEAM_* variables cannot change what the journeys test. LD_LIBRARY_PATH is
+# passed on when set: a server linked against a system FFmpeg outside the
+# loader's default paths, as CI's is, does not start without it.
 serve() {
     mkdir -p "$work/data-$1"
     env -i PATH="$PATH" HOME="$HOME" RUST_LOG="${RUST_LOG:-info}" \
+        ${LD_LIBRARY_PATH:+"LD_LIBRARY_PATH=$LD_LIBRARY_PATH"} \
         BEAM_BIND_ADDRESS="127.0.0.1:$2" \
         BEAM_SERVER_URL="$3" \
         BEAM_WEB_URL="$3" \
