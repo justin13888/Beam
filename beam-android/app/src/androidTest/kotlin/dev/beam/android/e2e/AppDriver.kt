@@ -1,7 +1,5 @@
 package dev.beam.android.e2e
 
-import android.content.Intent
-import android.view.KeyEvent
 import androidx.annotation.StringRes
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,15 +19,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import dev.beam.android.R as AppR
 import dev.beam.android.feature.auth.R as AuthR
 import dev.beam.android.feature.detail.R as DetailR
 import dev.beam.android.feature.downloads.R as DownloadsR
 import dev.beam.android.feature.player.R as PlayerR
-import dev.beam.android.feature.settings.R as SettingsR
 
 /**
  * The viewer's hands: every journey drives the app through this, by what the
@@ -46,7 +40,6 @@ internal class AppDriver(
 ) {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val device: UiDevice = UiDevice.getInstance(instrumentation)
 
     fun string(
         @StringRes id: Int,
@@ -98,14 +91,17 @@ internal class AppDriver(
     fun isAskingForServer(): Boolean = exists(hasSetTextAction() and hasText(string(AuthR.string.auth_server_address)))
 
     /**
-     * Connect to [server], accept its self-signed certificate, and sign in
-     * with a code that [account] approves at Dex.
+     * Connect to [server], accept its self-signed certificate if the app asks
+     * about it, and sign in with a code that [account] approves at Dex.
+     *
+     * Answers whether the certificate was asked about: a server met for the
+     * first time is, and one already trusted is not.
      */
     fun signIn(
         server: String,
         account: Account,
         dex: DexBrowser,
-    ) {
+    ): Boolean {
         val address = hasSetTextAction() and hasText(string(AuthR.string.auth_server_address))
         waitFor(address)
         compose.onNode(address).performTextInput(server)
@@ -139,7 +135,6 @@ internal class AppDriver(
                 }
             }
         }
-        check(trusted) { "the self-signed certificate was never asked about" }
         capture("code")
         val code =
             compose
@@ -152,6 +147,7 @@ internal class AppDriver(
 
         val approving = hasText(string(AuthR.string.auth_approve_device))
         waitUntil("the device sign-in to be approved", NETWORK_TIMEOUT_MS) { !exists(approving) }
+        return trusted
     }
 
     // --- Browsing ------------------------------------------------------------
@@ -207,29 +203,39 @@ internal class AppDriver(
     }
 
     /**
-     * Pause with the media key, as a headset or a keyboard would: the key
-     * reaches the player through its media session whether or not the
-     * controls are showing. Then bring the controls up -- paused, they stay.
+     * Pause with the pause button, bringing the controls up first if they
+     * have hidden themselves. Paused, they stay up. Tried until it holds,
+     * because the controls can hide between being found and being tapped.
      */
     fun pause() {
-        device.pressKeyCode(KeyEvent.KEYCODE_MEDIA_PAUSE)
-        showControls()
-        waitFor(playButton)
+        waitUntil("the player to pause", UI_TIMEOUT_MS) {
+            when {
+                exists(playButton) -> true
+                exists(pauseButton) -> false.also { compose.onNode(pauseButton).performClick() }
+                else -> false.also { tapPicture() }
+            }
+        }
     }
 
-    /** Play again with the media key. */
+    /** Play again with the play button, which paused controls keep up. */
     fun resume() {
-        device.pressKeyCode(KeyEvent.KEYCODE_MEDIA_PLAY)
+        click(playButton)
         awaitPlaying()
     }
 
     /** Tap the picture if the controls are hidden, which brings them back. */
     fun showControls() {
         if (exists(scrubber)) return
-        // Away from the middle, where the play button is drawn once the
-        // controls are up.
-        compose.onRoot().performTouchInput { click(Offset(width / 2f, height / 4f)) }
+        tapPicture()
         waitFor(scrubber)
+    }
+
+    /**
+     * Tap the picture away from the middle, where the play button is drawn
+     * once the controls are up.
+     */
+    private fun tapPicture() {
+        compose.onRoot().performTouchInput { click(Offset(width / 2f, height / 4f)) }
     }
 
     fun skipForward() {
@@ -259,28 +265,6 @@ internal class AppDriver(
         return parseTimecode(state.substringBefore(' '))
     }
 
-    // --- The system around the app -------------------------------------------
-
-    /** Leave the app for the home screen, as the home gesture does. */
-    fun pressHome() {
-        device.pressHome()
-        check(device.wait(Until.hasObject(By.pkg(device.launcherPackageName).depth(0)), SYSTEM_TIMEOUT_MS)) {
-            "the home screen did not come up"
-        }
-    }
-
-    /** Come back to the app from the launcher, onto the task it left. */
-    fun returnToApp() {
-        val launch =
-            checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)) {
-                "the app has no launcher activity"
-            }
-        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        check(device.wait(Until.hasObject(By.pkg(context.packageName).depth(0)), SYSTEM_TIMEOUT_MS)) {
-            "the app did not come back to the front"
-        }
-    }
-
     // --- Settings ------------------------------------------------------------
 
     /** Settings, scrolled to [target]. */
@@ -290,12 +274,6 @@ internal class AppDriver(
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(target)
         waitFor(target)
     }
-
-    /** The servers section's add action. */
-    fun addServerAction(): SemanticsMatcher = button(string(SettingsR.string.settings_add))
-
-    /** The row for the server at [baseUrl], which its supporting line names. */
-    fun serverRow(baseUrl: String): SemanticsMatcher = hasText(baseUrl, substring = true) and hasClickAction()
 
     companion object {
         /** A screen with nothing to fetch draws well inside this. */

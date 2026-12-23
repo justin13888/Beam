@@ -40,11 +40,19 @@ class JourneysTest {
 
     private fun driver(journey: String): AppDriver = AppDriver(compose, Screens(journey))
 
-    /** Signed in to server A, as the administrator. */
+    /**
+     * Signed in to server A, as the administrator.
+     *
+     * Each journey launches the activity afresh over the session the first
+     * one stored. That should open on Home, but the shell picks its start
+     * destination before the stored session is read and lands on sign-in
+     * (#553), so until that is fixed a journey signs in again when asked.
+     */
     private fun AppDriver.signedIn() {
         waitUntil("the app to open") { isAskingForServer() || exists(tab(AppR.string.nav_home)) }
         if (isAskingForServer()) signIn(E2eStack.serverA, ADMIN, dex)
         waitFor(tab(AppR.string.nav_home), AppDriver.NETWORK_TIMEOUT_MS)
+        allowSoftwareDecoding()
     }
 
     @Test
@@ -56,7 +64,10 @@ class JourneysTest {
         )
         app.capture("connect")
 
-        app.signIn(E2eStack.serverA, ADMIN, dex)
+        assertTrue(
+            "the self-signed certificate is asked about before it is trusted",
+            app.signIn(E2eStack.serverA, ADMIN, dex),
+        )
 
         // Signed in is the catalog arriving: the server answers it only to a
         // session, and this is the session the device grant minted.
@@ -93,9 +104,9 @@ class JourneysTest {
         val stopped = app.positionSecs()
         app.capture("sought")
 
-        app.pressHome()
+        pressHome()
         app.capture("home-screen")
-        app.returnToApp()
+        returnToApp()
         app.capture("returned")
 
         val restored = app.positionSecs()
@@ -166,7 +177,7 @@ class JourneysTest {
         app.openSettingsAt(app.addServerAction())
         app.capture("settings")
         app.click(app.addServerAction())
-        app.signIn(E2eStack.serverB, VIEWER, dex)
+        assertTrue("B's certificate is asked about on its own", app.signIn(E2eStack.serverB, VIEWER, dex))
 
         // Signed in to B is B's catalog, and none of A's.
         app.waitFor(app.card(E2eStack.TITLE_B), AppDriver.NETWORK_TIMEOUT_MS)

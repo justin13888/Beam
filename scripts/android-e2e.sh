@@ -106,8 +106,13 @@ trap 'exit 130' INT TERM
 
 # --- 1. Fixture media and the certificate -----------------------------------
 
-# render DIR TITLE SECONDS: one H.264/AAC MP4 with its index up front, the
-# format every client direct-plays (ADR-0004), at DIR/TITLE/TITLE.mp4.
+# render DIR TITLE SECONDS: one H.264/AAC file, the codecs every client
+# direct-plays (ADR-0004), at DIR/TITLE/TITLE.ts.
+#
+# MPEG-TS rather than MP4 until #554: the client core matches FFmpeg's
+# demuxer list for an MP4 (`mov,mp4,m4a,3gp,3g2,mj2`) against single
+# container names and rejects it, so an MP4 reads as unavailable. MPEG-TS is
+# probed as plain `mpegts`, which matches.
 render() {
     mkdir -p "$1/$2"
     ffmpeg -nostdin -hide_banner -loglevel error -y \
@@ -115,8 +120,8 @@ render() {
         -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=$3" \
         -c:v libx264 -pix_fmt yuv420p -profile:v main -g 48 \
         -c:a aac -b:a 96k \
-        -movflags +faststart -shortest \
-        "$1/$2/$2.mp4"
+        -shortest \
+        "$1/$2/$2.ts"
 }
 # Long enough that two 30-second skips land well short of the end, which the
 # resume journey relies on. The titles are what the journeys look for

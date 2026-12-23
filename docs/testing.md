@@ -555,7 +555,8 @@ The Android suite runs on the JVM: Robolectric and Roborazzi render every screen
 Media3, or watches the app leave and come back. `beam-android/app/src/androidTest/` is the tier that
 does. The real app -- its Hilt graph, its Rust core, its player -- runs on an emulator against two real
 `beam-server`s, Postgres and Dex. Compose UI test drives the app's own screens, and UiAutomator drives
-what belongs to the system: the home screen, the media keys, the network.
+what belongs to the system: leaving for the home screen and coming back. The device's shell cuts and
+restores the network.
 
 `JourneysTest` runs five journeys, in order:
 
@@ -564,7 +565,7 @@ what belongs to the system: the home screen, the media keys, the network.
    Dex's own HTTP forms as the static admin. Signed in is the catalog arriving, which the server
    serves only to a session.
 2. **Browse** -- Libraries, the library, the title's card, its detail page.
-3. **Play, seek, background, resume** -- play, pause with the media key, skip forward twice, leave
+3. **Play, seek, background, resume** -- play, pause, skip forward twice, leave
    for the home screen and come back. The player must be where it was left, and the server's
    continue-watching shelf must hold that position, read by a second sign-in of the same person. So a
    broken progress report fails the journey, which a check of the player alone would miss.
@@ -594,11 +595,22 @@ port 5556. Like `e2e:server` it is therefore outside `mise run ci` and the pre-p
 `.github/workflows/android-e2e.yml` runs it nightly on a KVM-enabled runner, booting the device with
 an emulator runner action. It is not a merge gate.
 
-The tier found a defect on its first run: on Android 17 the app cannot reach a server on the local
-network, because it does not declare or request `ACCESS_LOCAL_NETWORK`
-([#552](https://github.com/justin13888/beam/issues/552)). Until that lands, the journeys pass on an
-API 36 device -- the nightly job boots one -- and fail at sign-in on the API 37 AVD that `android:avd`
-creates.
+The tier found three defects on its first runs, and works around each until its fix lands:
+
+- On Android 17 the app cannot reach a server on the local network, because it does not declare or
+  request `ACCESS_LOCAL_NETWORK` ([#552](https://github.com/justin13888/beam/issues/552)). The
+  journeys pass on an API 36 device -- the nightly job boots one -- and fail at sign-in on the API 37
+  AVD that `android:avd` creates.
+- A cold start with a stored session opens on sign-in, because the shell picks its start destination
+  before the session is read ([#553](https://github.com/justin13888/beam/issues/553)). Each journey
+  launches the app afresh, so each signs in again when it is asked to.
+- The client core rejects every MP4 and Matroska file the server has probed, because it matches
+  FFmpeg's demuxer list (`mov,mp4,m4a,3gp,3g2,mj2`) against single container names
+  ([#554](https://github.com/justin13888/beam/issues/554)). The fixture is MPEG-TS, which FFmpeg
+  names `mpegts` alone.
+
+Every journey turns on software decoding in Settings first, as a viewer with no hardware decoder
+would: an emulator has none, and without it every title reads as unavailable.
 
 Two gaps are deliberate:
 
