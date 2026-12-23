@@ -375,7 +375,8 @@ jobs:
       # version's What's new from the fastlane metadata, writing
       # changelogs/<versionCode>.txt from CHANGELOG.md where nobody committed
       # it. After the artifact upload, so a listing that fails here still
-      # leaves the artifacts for the GitHub Release.
+      # leaves the artifacts for the GitHub Release: it fails this job and
+      # skips the Play upload, and release-assets attaches them regardless.
       - name: Show what Play is sent
         run: mise run android:play:stage
 
@@ -393,10 +394,19 @@ jobs:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: mise run android:publish:internal
 
+  # Runs even when android-apk failed, because its Play steps come after the
+  # android-release artifact upload: a listing, release-notes or Play upload
+  # failure turns android-apk red without costing the GitHub Release its APK
+  # and web assets. A failure before that upload leaves no artifact, so the
+  # download below fails this job instead of attaching a partial release.
   release-assets:
     name: Attach release assets
     needs: [release-please, openapi, android-apk]
-    if: needs.release-please.outputs.release_created == 'true'
+    if: >-
+      always()
+      && needs.release-please.outputs.release_created == 'true'
+      && needs.openapi.result == 'success'
+      && (needs.android-apk.result == 'success' || needs.android-apk.result == 'failure')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
