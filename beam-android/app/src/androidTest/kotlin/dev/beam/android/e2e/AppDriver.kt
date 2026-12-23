@@ -107,6 +107,9 @@ internal class AppDriver(
         compose.onNode(address).performTextInput(server)
         capture("address")
         click(button(string(AuthR.string.auth_connect)))
+        // On Android 17 connecting first asks for the local network
+        // permission, which the stack's 10.0.2.2 needs (#552).
+        allowLocalNetworkIfAsked()
 
         // A phone has a browser, so sign-in opens it and offers the code as
         // the second way in; without one the code comes first. The

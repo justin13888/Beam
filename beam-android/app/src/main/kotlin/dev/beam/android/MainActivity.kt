@@ -13,6 +13,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.beam.android.core.designsystem.BeamTheme
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.ThemeMode
+import dev.beam.android.core.ui.LocalNetworkLaunchGate
 import dev.beam.android.ui.BeamApp
 
 /** The only activity. */
@@ -42,11 +43,17 @@ public class MainActivity : ComponentActivity() {
                     },
                 dynamicColor = state.preferences.paletteSource == PaletteSource.Dynamic,
             ) {
-                BeamApp(
-                    isSignedIn = state.isSignedIn,
-                    isAdmin = state.isAdmin,
-                    isSessionExpired = state.isSessionExpired,
-                )
+                // A stored session opens straight onto home, whose first
+                // request would meet a local server before sign-in had asked
+                // for the local network permission (#552). An upgrade from a
+                // build that never asked is asked here, before the app shows.
+                LocalNetworkLaunchGate(isReady = state.isReady, isSignedIn = state.isSignedIn) {
+                    BeamApp(
+                        isSignedIn = state.isSignedIn,
+                        isAdmin = state.isAdmin,
+                        isSessionExpired = state.isSessionExpired,
+                    )
+                }
             }
         }
     }

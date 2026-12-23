@@ -37,7 +37,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.designsystem.component.SectionHeader
+import dev.beam.android.core.ui.LocalNetworkAccess
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.rememberLocalNetworkAccess
 
 /** Sign-in, wired to its view model. */
 @Composable
@@ -81,7 +83,13 @@ internal fun AuthScreen(
     modifier: Modifier = Modifier,
     onDeviceLoginCancelled: () -> Unit = {},
     onSignInWithCode: () -> Unit = {},
+    localNetwork: LocalNetworkAccess = rememberLocalNetworkAccess(),
 ) {
+    // Both ways of connecting ask for the local network permission first,
+    // where Android has one (#552), and connect whatever the answer.
+    val connect = { localNetwork.beforeConnecting(onConnect) }
+    val connectExisting = { serverId: String -> localNetwork.beforeConnecting { onConnectExisting(serverId) } }
+
     // A LaunchedEffect rather than a bare call: navigating from composition
     // fires again on every recomposition, and on configuration change it would
     // navigate a second time onto a destination already on the back stack.
@@ -186,12 +194,12 @@ internal fun AuthScreen(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Go,
                 ),
-            keyboardActions = KeyboardActions(onGo = { onConnect() }),
+            keyboardActions = KeyboardActions(onGo = { connect() }),
             modifier = Modifier.fillMaxWidth(),
         )
 
         Button(
-            onClick = onConnect,
+            onClick = connect,
             enabled = state.canConnect,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -223,7 +231,7 @@ internal fun AuthScreen(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { onConnectExisting(server.id) },
+                                .clickable { connectExisting(server.id) },
                     )
                 }
             }

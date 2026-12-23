@@ -40,10 +40,10 @@
 # headless on a Linux host without a usable GPU, where the host-side
 # renderers -- `swiftshader_indirect` among them -- segfault (`android:avd`).
 #
-# Until #552 lands, the app cannot reach a local-network server on Android 17,
-# so the journeys pass on an API 36 device and fail at sign-in on the API 37
-# AVD `android:avd` creates. Boot an API 36 emulator first and the script uses
-# it; the nightly job does exactly that.
+# On Android 17 -- the API 37 AVD `android:avd` creates -- the app asks for
+# the local network permission before it first connects (#552), and the
+# journeys allow it through UiAutomator. Boot an API 36 emulator first and the
+# script uses it instead, where nothing is asked; the nightly job does that.
 #
 # The optional argument narrows the run to a test class or method, as the
 # instrumentation runner's `class` argument takes it:
