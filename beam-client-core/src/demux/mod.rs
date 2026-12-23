@@ -33,6 +33,7 @@ mod progress;
 pub mod reader;
 
 pub use mkv::{
-    EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind, probe_containers,
+    EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind,
+    core_demuxes_container, probe_containers,
 };
 pub use reader::ByteSourceReader;

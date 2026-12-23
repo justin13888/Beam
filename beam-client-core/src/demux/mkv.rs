@@ -464,6 +464,24 @@ pub fn probe_containers() -> Vec<String> {
     vec!["mkv".to_owned(), "webm".to_owned(), "mka".to_owned()]
 }
 
+/// Whether this extractor, rather than the platform's own player, should open
+/// a source whose probed container is `container`.
+///
+/// `container` is what the server probed -- FFmpeg's comma-separated demuxer
+/// list, `matroska,webm` for Matroska and WebM alike -- or a single name such
+/// as a URL's extension. It is demuxed here when any of its names is one of
+/// [`probe_containers`], with `matroska` counting as `mkv`: the same rule
+/// [`crate::capability::DeviceProfile::supports_container`] applies, so a
+/// source selection picks as playable is routed to the engine that can open
+/// it. An unknown (empty) container is not claimed, because this extractor
+/// refuses anything that is not Matroska while the platform's player sniffs
+/// content.
+#[uniffi::export]
+#[must_use]
+pub fn core_demuxes_container(container: &str) -> bool {
+    crate::capability::container_lists_any(container, &probe_containers())
+}
+
 /// Classify a parser failure, consulting the reader's fault log first.
 ///
 /// An `IoError` here is ambiguous on its own: it is what the parser reports
@@ -975,6 +993,62 @@ mod tests {
             assert!(
                 MatroskaExtractor::open(Arc::new(InMemoryByteSource::new(bytes.to_vec()))).is_ok(),
                 "{extension} is reported but did not open"
+            );
+        }
+    }
+
+    #[test]
+    fn a_probed_demuxer_list_is_claimed_when_any_of_its_names_is_demuxed_here() {
+        // The server serves FFmpeg's demuxer list, never a bare extension, so
+        // a platform routing on the whole string would send every Matroska
+        // file to a player that cannot open it.
+        for (container, expected) in [
+            ("matroska,webm", true),
+            ("matroska", true),
+            ("MKV", true),
+            (".webm", true),
+            (" mka ", true),
+            ("mov,mp4,m4a,3gp,3g2,mj2", false),
+            ("mp4", false),
+            ("mpegts", false),
+            // Unknown: the platform's player sniffs content, this extractor
+            // refuses anything that is not Matroska.
+            ("", false),
+            (",", false),
+        ] {
+            assert_eq!(
+                core_demuxes_container(container),
+                expected,
+                "core_demuxes_container({container:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn engine_routing_agrees_with_source_selection_over_what_this_extractor_demuxes() {
+        // A source `select_source` picks as playable only because this
+        // extractor demuxes it must be routed here, or it fails at start. Both
+        // answers come from one rule; this pins that they still do.
+        let profile = crate::capability::builders::DeviceProfileBuilder::new()
+            .containers(
+                &probe_containers()
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            )
+            .build();
+        for container in [
+            "matroska,webm",
+            "matroska",
+            "mov,mp4,m4a,3gp,3g2,mj2",
+            "MKV",
+            ".mka",
+            "avi",
+        ] {
+            assert_eq!(
+                core_demuxes_container(container),
+                profile.supports_container(container),
+                "{container:?}"
             );
         }
     }

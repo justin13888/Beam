@@ -177,27 +177,47 @@ impl DeviceProfile {
     /// listing `mkv` -- see [`container_aliases`].
     #[must_use]
     pub fn supports_container(&self, container: &str) -> bool {
-        let names: Vec<&str> = container
-            .split(',')
-            .map(normalise_container)
-            .filter(|name| !name.is_empty())
-            .collect();
-        if names.is_empty() {
+        if container_names(container).next().is_none() {
             // Beam does not always know the container. Refusing to play on
             // that basis would be worse than trying: the extractor sniffs
             // content anyway.
             return true;
         }
-        self.supported_containers.iter().any(|known| {
-            let known = normalise_container(known);
-            names.iter().any(|name| {
-                name.eq_ignore_ascii_case(known)
-                    || container_aliases(name)
-                        .iter()
-                        .any(|alias| alias.eq_ignore_ascii_case(known))
-            })
-        })
+        container_lists_any(container, &self.supported_containers)
     }
+}
+
+/// Whether the probed `container` names any of `known`.
+///
+/// `container` is a single name or FFmpeg's comma-separated demuxer list, and
+/// it matches when any one of its names equals a `known` entry -- in any case,
+/// with or without a leading dot, and with FFmpeg's `matroska` also matching
+/// `mkv` (see [`container_aliases`]). An unknown container (empty, or only
+/// separators) names nothing, so it matches nothing: callers that would rather
+/// attempt such a file, as [`DeviceProfile::supports_container`] does, decide
+/// that before asking.
+///
+/// The one place the split and the alias live, so the core's source selection
+/// and a platform's engine routing ([`crate::demux::core_demuxes_container`])
+/// cannot disagree about what a probed list names.
+pub(crate) fn container_lists_any(container: &str, known: &[String]) -> bool {
+    known.iter().any(|known| {
+        let known = normalise_container(known);
+        container_names(container).any(|name| {
+            name.eq_ignore_ascii_case(known)
+                || container_aliases(name)
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(known))
+        })
+    })
+}
+
+/// The non-empty names in a probed container value, normalised.
+fn container_names(container: &str) -> impl Iterator<Item = &str> {
+    container
+        .split(',')
+        .map(normalise_container)
+        .filter(|name| !name.is_empty())
 }
 
 /// One container name, without surrounding whitespace or a leading dot.
