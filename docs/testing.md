@@ -592,6 +592,9 @@ The tests' own HTTP client trusts that one certificate by its fingerprint and no
 android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume` runs one journey, signing
 in first if it has to. The tier needs KVM, a container runtime, an FFmpeg CLI with libx264 and Dex's
 port 5556. Like `e2e:server` it is therefore outside `mise run ci` and the pre-push hook (NFR-201).
+Compiling the journeys needs none of that, so `android:test`, which `ci` runs, compiles them
+(`:app:compileDebugAndroidTestKotlin`): a product change that renames a string or content
+description the journeys name through `R` fails `ci` rather than the next nightly run.
 `.github/workflows/android-e2e.yml` runs it nightly on a KVM-enabled runner, booting the device with
 an emulator runner action. It is not a merge gate.
 

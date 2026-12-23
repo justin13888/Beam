@@ -3377,7 +3377,13 @@ wait_for = ["android:lint"]
 # `:lint:test` beside the Android modules' unit tests: `:lint` is a plain JVM
 # module holding Beam's own lint checks, so it has no debug variant for
 # `testDebugUnitTest` to reach.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test"
+#
+# `:app:compileDebugAndroidTestKotlin` compiles the emulator journeys
+# (src/androidTest, run only by the opt-in `android:e2e`) without a device.
+# They name the app's string resources and content descriptions through `R`,
+# so a product change that renames one breaks them; compiled here, that break
+# fails this task -- and so `ci` -- instead of waiting for the nightly run.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :app:compileDebugAndroidTestKotlin"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
