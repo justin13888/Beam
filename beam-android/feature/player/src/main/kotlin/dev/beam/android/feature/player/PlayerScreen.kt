@@ -58,6 +58,7 @@ internal fun PlayerControls(
     onDismissNext: () -> Unit,
     onUndoDowngrade: () -> Unit,
     modifier: Modifier = Modifier,
+    posture: PlayerPosture = PlayerPosture.Flat,
 ) {
     // A picture-in-picture window shows the picture and nothing else: it is
     // too small to touch, and the system draws its own controls over it.
@@ -79,6 +80,9 @@ internal fun PlayerControls(
         ) {
             PlayerOverlay(
                 state = state,
+                // Below the fold the controls cover nothing, so they stay:
+                // hiding them would leave half the screen black.
+                areControlsVisible = state.areControlsVisible || posture is PlayerPosture.Tabletop,
                 onTogglePlayPause = onTogglePlayPause,
                 onSeek = onSeek,
                 onRewind = onRewind,
@@ -96,6 +100,7 @@ internal fun PlayerControls(
 @Composable
 private fun BoxScope.PlayerOverlay(
     state: PlayerScreenState,
+    areControlsVisible: Boolean,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onRewind: () -> Unit,
@@ -133,7 +138,7 @@ private fun BoxScope.PlayerOverlay(
         }
     }
 
-    if (state.areControlsVisible) {
+    if (areControlsVisible) {
         IconButton(
             onClick = onClose,
             modifier =

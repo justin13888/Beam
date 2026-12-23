@@ -16,4 +16,6 @@ dependencies {
     implementation(projects.core.media)
     // The video surface itself. Only the player screen renders one.
     implementation(libs.androidx.media3.ui)
+    // The window's posture, for the tabletop layout on a half-open foldable.
+    implementation(libs.androidx.compose.material3.adaptive)
 }
