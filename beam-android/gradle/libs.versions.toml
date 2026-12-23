@@ -106,6 +106,9 @@ androidx-compose-material3-adaptive-navigation-suite = { group = "androidx.compo
 # tabletop layout (#533). Unversioned: the Compose BOM governs the adaptive
 # artifacts, so they move together and with the scaffold below.
 androidx-compose-material3-adaptive = { group = "androidx.compose.material3.adaptive", name = "adaptive" }
+# `ListDetailSceneStrategy`: Navigation 3's scene over `ListDetailPaneScaffold`,
+# which lays the list and detail entries of the one back stack side by side.
+androidx-compose-material3-adaptive-navigation3 = { group = "androidx.compose.material3.adaptive", name = "adaptive-navigation3" }
 
 # Navigation 3
 androidx-navigation3-runtime = { group = "androidx.navigation3", name = "navigation3-runtime", version.ref = "navigation3" }

@@ -11,6 +11,10 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
+import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
+import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,6 +52,7 @@ import dev.beam.android.feature.explore.ExploreRoute
 import dev.beam.android.feature.history.HistoryRoute
 import dev.beam.android.feature.home.HomeRoute
 import dev.beam.android.feature.libraries.LibrariesRoute
+import dev.beam.android.feature.libraries.LibraryDetailPlaceholder
 import dev.beam.android.feature.player.PlayerRoute
 import dev.beam.android.feature.settings.SettingsRoute
 import dev.beam.android.navigation.Admin
@@ -58,6 +63,7 @@ import dev.beam.android.navigation.MediaDetail
 import dev.beam.android.navigation.Player
 import dev.beam.android.navigation.SignIn
 import dev.beam.android.navigation.TopLevel
+import dev.beam.android.navigation.detailOf
 import kotlinx.serialization.KSerializer
 
 /**
@@ -126,6 +132,7 @@ public fun BeamApp(
     }
 }
 
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 private fun BeamNavDisplay(
     backStack: NavBackStack<NavKey>,
@@ -134,10 +141,25 @@ private fun BeamNavDisplay(
     modifier: Modifier = Modifier,
     onSelectTab: (TopLevel) -> Unit,
 ) {
+    // On a wide window a list and the detail opened from it share the window
+    // (#533); on a compact one the strategy declines and each entry has the
+    // window to itself, as before. Both are laid out from the one back stack,
+    // so resizing or folding the device mid-way re-lays the same history
+    // rather than losing the side that no longer fits: back from a detail is
+    // its list whichever way it was shown.
+    //
+    // Back pops until what is on screen changes, not until the scaffold's
+    // layout does. Under the default -- pop until the layout changes -- back
+    // from a library or from watch history walked straight past the list and
+    // out of the app on a wide window, as BeamAppListDetailTest shows.
+    val listDetail =
+        rememberListDetailSceneStrategy<NavKey>(backNavigationBehavior = BackNavigationBehavior.PopUntilContentChange)
+
     NavDisplay(
         backStack = backStack,
         modifier = modifier,
         onBack = { backStack.removeLastOrNull() },
+        sceneStrategies = listOf(listDetail),
         entryDecorators =
             listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),
@@ -148,7 +170,7 @@ private fun BeamNavDisplay(
             ),
         entryProvider =
             entryProvider {
-                entry<TopLevel> { destination ->
+                entry<TopLevel>(metadata = { it.paneMetadata() }) { destination ->
                     when (destination) {
                         TopLevel.Home -> {
                             HomeRoute(
@@ -169,7 +191,7 @@ private fun BeamNavDisplay(
 
                         TopLevel.Libraries -> {
                             LibrariesRoute(
-                                onOpenLibrary = { backStack.add(LibraryDetail(it)) },
+                                onOpenLibrary = { backStack.showDetail(LibraryDetail(it)) },
                             )
                         }
 
@@ -191,8 +213,8 @@ private fun BeamNavDisplay(
                                     backStack.clear()
                                     backStack.add(SignIn)
                                 },
-                                onOpenHistory = { backStack.add(History) },
-                                onOpenAdmin = { backStack.add(Admin) },
+                                onOpenHistory = { backStack.showDetail(History) },
+                                onOpenAdmin = { backStack.showDetail(Admin) },
                                 // Everything on the back stack came from the
                                 // server just left, so the app starts afresh
                                 // at home against the new one.
@@ -217,7 +239,7 @@ private fun BeamNavDisplay(
                     }
                 }
 
-                entry<LibraryDetail> {
+                entry<LibraryDetail>(metadata = { it.paneMetadata() }) {
                     // The library's contents are the catalog filtered to it, so
                     // the explore screen renders them rather than a near-duplicate
                     // screen existing solely to show a different query. Its view
@@ -227,11 +249,11 @@ private fun BeamNavDisplay(
                     }
                 }
 
-                entry<History> {
+                entry<History>(metadata = { it.paneMetadata() }) {
                     HistoryRoute(onOpenMedia = { backStack.add(MediaDetail(it)) })
                 }
 
-                entry<Admin> {
+                entry<Admin>(metadata = { it.paneMetadata() }) {
                     if (isAdmin) AdminRoute() else Box(Modifier.fillMaxSize())
                 }
 
@@ -263,6 +285,52 @@ private fun BeamNavDisplay(
                 }
             },
     )
+}
+
+/**
+ * Where [this] sits in a list-detail layout: the list pane of its tab's scene,
+ * the detail pane of the tab it is a [detailOf], or nowhere -- shown alone.
+ *
+ * Each tab is its own scene, keyed by the tab, so a detail is only ever laid
+ * beside the list it was opened from.
+ */
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+private fun Destination.paneMetadata(): Map<String, Any> {
+    val listOf = detailOf
+    return when {
+        listOf != null -> {
+            ListDetailSceneStrategy.detailPane(sceneKey = listOf)
+        }
+
+        // The libraries say what their detail pane is for until one is opened.
+        // Settings has no placeholder: its list is the screen, and opening
+        // nothing beside it leaves it the whole window.
+        this == TopLevel.Libraries -> {
+            ListDetailSceneStrategy.listPane(sceneKey = this, detailPlaceholder = { LibraryDetailPlaceholder() })
+        }
+
+        this == TopLevel.Settings -> {
+            ListDetailSceneStrategy.listPane(sceneKey = this)
+        }
+
+        else -> {
+            emptyMap()
+        }
+    }
+}
+
+/**
+ * Opens [detail], in place of any detail of the same list already open.
+ *
+ * Choosing a second library while the first is shown beside the list switches
+ * the pane to it, rather than stacking one detail on another for back to walk
+ * through. On a compact window the list is the top of the stack when it is
+ * tapped, so there is nothing to replace and this is a plain push.
+ */
+private fun NavBackStack<NavKey>.showDetail(detail: Destination) {
+    val list = checkNotNull(detail.detailOf) { "$detail is not the detail of a list" }
+    while ((lastOrNull() as? Destination)?.detailOf == list) removeLastOrNull()
+    add(detail)
 }
 
 /**
