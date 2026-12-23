@@ -59,3 +59,16 @@ include(":feature:admin")
 
 // Beam's own Android Lint checks, run by every Android module's lint.
 include(":lint")
+
+// The release build's baseline profile and the macrobenchmarks that measure
+// it (#535), both instrumented test modules aimed at `:app`. `:benchmark:journeys`
+// is what the viewer does in both -- start the app, sign in, scroll a library --
+// written once so the profile is generated from the same journeys the
+// benchmarks time. `mise run android:benchmark` runs them.
+include(":baselineprofile")
+include(":benchmark")
+include(":benchmark:journeys")
+
+// Signing in at Dex as the person at a browser would, shared by the
+// end-to-end journeys and `:benchmark:journeys` so the flow has one copy.
+include(":testing:dex")

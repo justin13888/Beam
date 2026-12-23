@@ -19,6 +19,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.beam.android.testing.dex.Account
+import dev.beam.android.testing.dex.DexBrowser
 import dev.beam.android.R as AppR
 import dev.beam.android.feature.auth.R as AuthR
 import dev.beam.android.feature.detail.R as DetailR

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The journeys approve a device sign-in at Dex from the test process. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- The app under test, whose string resources the journeys read their
+         labels from (Android 11's package visibility). -->
+    <queries>
+        <package android:name="dev.beam.android" />
+    </queries>
+</manifest>

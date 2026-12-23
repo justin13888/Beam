@@ -628,6 +628,38 @@ Two gaps are deliberate:
   software. Whether a real device's HEVC, AV1 or HDR decoder behaves as it advertises is still the
   hardware gap below.
 
+## The Android performance tier
+
+No tier above measures how fast the app is. The release build ships a baseline profile, so a
+viewer's first start and first scroll run code compiled ahead of time rather than in the
+interpreter, and macrobenchmarks time both against NFR-309's budgets
+([#535](https://github.com/justin13888/beam/issues/535)). Three modules sit beside `:app`:
+
+- **`:benchmark:journeys`** -- what the viewer does: start the app, sign in, open a library and
+  fling its grid to the end and back. It drives the release app from a process of its own through
+  UiAutomator, finds each control by the app's own string resources, and approves the device
+  code at Dex's HTTP forms through `:testing:dex`, the same `DexBrowser` the e2e journeys use.
+- **`:baselineprofile`** -- the generators, a cold start and the browse journey. `mise run
+  android:baselineprofile` runs them and writes the profile to
+  `beam-android/app/src/release/generated/baselineProfiles/`, which is committed. `android:release`
+  fails when that profile does not cover the app's start or the library grid, or when the bundle
+  or the APK does not carry a profile.
+- **`:benchmark`** -- cold startup with `StartupTimingMetric`, with the profile and with no
+  compilation for comparison, and the grid's frames with `FrameTimingMetric`. Both use the
+  profile in `Require` mode, so a build without one fails rather than timing the interpreter.
+  `mise run android:benchmark` runs them and then reads NFR-309's table, the only copy of each
+  budget, and fails when the run's `benchmarkData.json` misses one.
+
+Both tasks use `scripts/android-e2e.sh`'s stack. The script runs with `--profile` or
+`--benchmark`, which adds a catalogue of one-second titles to server A's library so the grid
+scrolls, and leaves the device's animations on. They therefore need everything the end-to-end
+tier needs, and until #552 is fixed an API 36 device as well. Like `perf:server`, a budget only
+means something on the host it was measured on, so both tasks sit outside `ci`. `android:test`
+compiles the two test modules, so a change to the API they call -- Macrobenchmark, UiAutomator,
+`:testing:dex` -- fails `ci`. A renamed string resource does not: the test APK has no `R` of the
+app's, so the journeys look each label up by its name at run time, and a rename fails only on the
+emulator, at the first step that needs it, naming the resource it could not find.
+
 ## Contract testing
 
 Clients are generated from the server's OpenAPI document, so the generator's output is what checks

@@ -3415,7 +3415,15 @@ wait_for = ["android:lint"]
 # `:build-logic:convention:test` runs the convention build's own tests (the
 # Play changelog renderer): it is an included build, so the main build's
 # `testDebugUnitTest` never reaches it.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin"
+#
+# The baseline profile's generators and the macrobenchmarks (#535) are
+# compiled here too, since only the opt-in `android:baselineprofile` and
+# `android:benchmark` run them: a change to an API they call fails this task.
+# Unlike the journeys they cannot see the app's `R` -- each is its own test
+# APK -- so they look its strings up by name at run time, and a renamed
+# resource fails them only on the emulator. Those modules have no debug
+# variant, so their own build types are named.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin :baselineprofile:compileNonMinifiedReleaseKotlin :benchmark:compileBenchmarkReleaseKotlin"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
@@ -3477,7 +3485,49 @@ depends = ["android:sdk"]
 # a second place for the profile to be chosen, and the two could disagree --
 # which is exactly the bug that made an earlier release APK carry debug
 # libraries.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS assembleRelease bundleRelease"
+#
+# Both then have to carry the baseline profile (#535), which nothing else
+# checks: a profile that stopped being packaged -- the plugin dropped, the
+# committed file moved -- still builds, and only shows as a slower start on
+# every device. The bundle carries it in its metadata, from which Play
+# compiles the app at install time, and the APK as the
+# `assets/dexopt/baseline.prof` profileinstaller installs on a sideload.
+#
+# The AndroidX libraries ship profiles of their own, so a packaged profile
+# alone does not show the app's is in it. The committed one has to name the
+# app's own classes too: it is what the plugin merges into the release
+# variant, and one generated without the browse journey's sign-in, or not at
+# all, does not.
+run = '''
+set -eu
+cd beam-android
+profile=app/src/release/generated/baselineProfiles/baseline-prof.txt
+grep -q '^[HSP]*Ldev/beam/android/MainActivity;->onCreate(' "$profile" 2>/dev/null || {
+    echo "android:release: $profile does not profile MainActivity's start; run 'mise run android:baselineprofile'" >&2
+    exit 1
+}
+grep -q '^[HSP]*Ldev/beam/android/feature/explore/' "$profile" || {
+    echo "android:release: $profile has nothing from the library grid; run 'mise run android:baselineprofile'" >&2
+    exit 1
+}
+./gradlew --max-workers=$BEAM_GRADLE_WORKERS assembleRelease bundleRelease
+aab=app/build/outputs/bundle/release/app-release.aab
+apk=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
+for entry in BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof \
+    BUNDLE-METADATA/com.android.tools.build.profiles/baseline.profm; do
+    unzip -l "$aab" | grep -q " $entry\$" || {
+        echo "android:release: $aab carries no $entry" >&2
+        exit 1
+    }
+done
+for entry in assets/dexopt/baseline.prof assets/dexopt/baseline.profm; do
+    unzip -l "$apk" | grep -q " $entry\$" || {
+        echo "android:release: $apk carries no $entry" >&2
+        exit 1
+    }
+done
+echo "android:release: the bundle and the APK carry the baseline profile"
+'''
 
 [tasks."android:publish:internal"]
 description = "Upload the release bundle android:release built to Play's internal track"
@@ -3613,7 +3663,7 @@ echo "android:release:smoke: signed bundle installed and launched"
 
 [tasks."android:e2e"]
 description = "Opt-in tier: the app on an emulator through its core journeys against the real server stack (needs KVM and a container runtime)"
-depends = ["deps:ffmpeg-build", "android:sdk"]
+depends = ["android:stack:server", "android:sdk"]
 # The instrumented journeys in beam-android/app/src/androidTest (#534):
 # device-code sign-in with Dex approved through its own form, browse to a
 # title, play-seek-background-resume with the position read back from the
@@ -3637,14 +3687,111 @@ arg "[test]" help="Run only this test class, or CLASS#method"
 '''
 run = '''
 set -eu
-# The FFmpeg toggle spelled for one package, as `e2e:server` spells it.
+exec scripts/android-e2e.sh ${usage_test:+"$usage_test"}
+'''
+
+[tasks."android:stack:server"]
+description = "Build the beam-server binary the emulator tiers run on the host"
+hide = true
+depends = ["deps:ffmpeg-build"]
+# Shared by `android:e2e`, `android:baselineprofile` and `android:benchmark`,
+# whose stack (scripts/android-e2e.sh) runs `target/debug/beam-server`. The
+# FFmpeg toggle spelled for one package, as `e2e:server` spells it.
+run = '''
+set -eu
 features=""
 case "${BEAM_CARGO_FEATURES:-}" in
     *prebuilt-ffmpeg*) features="beam-server/prebuilt-ffmpeg" ;;
     *vendored-ffmpeg*) features="beam-server/vendored-ffmpeg" ;;
 esac
-cargo build --package beam-server --bin beam-server ${features:+--features "$features"}
-exec scripts/android-e2e.sh ${usage_test:+"$usage_test"}
+exec cargo build --package beam-server --bin beam-server ${features:+--features "$features"}
+'''
+
+[tasks."android:baselineprofile"]
+description = "Opt-in tier: regenerate the release build's baseline profile on an emulator against the real server stack (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:sdk"]
+# `:baselineprofile`'s generators (#535) -- a cold start, and signing in to
+# browse and fling a library's grid -- on the device `android:e2e` would use,
+# against the same stack with a catalogue added for the grid to scroll
+# (scripts/android-e2e.sh --profile). The profile lands in
+# beam-android/app/src/release/generated/baselineProfiles/, which is
+# committed: every release build packages it, and `android:release` fails
+# when it does not. Rerun it and commit the result after a change to what
+# starts up or what the grid draws, then `android:benchmark` to see what it
+# bought.
+#
+# Outside `ci` for every reason `android:e2e` is, and the same caveat
+# applies: until #552, the API 37 AVD cannot reach the stack, so boot an
+# API 36 emulator first and the script uses it.
+run = '''
+set -eu
+exec scripts/android-e2e.sh --profile
+'''
+
+[tasks."android:benchmark"]
+description = "Opt-in tier: time cold startup and the library grid's frames on an emulator and hold them to NFR-309's budgets (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:sdk"]
+# `:benchmark`'s macrobenchmarks (#535) on the release app as R8 shrinks it,
+# with the committed baseline profile: cold startup (`StartupTimingMetric`),
+# with the profile and with no compilation for comparison, and the library
+# grid flung end to end (`FrameTimingMetric`), signed in to the stack
+# scripts/android-e2e.sh --benchmark starts. The results are then held to the
+# budgets in NFR-309 (docs/requirements/non-functional.md): this reads that
+# table, and there is no second copy. Each row names the test, the metric and
+# the statistic it bounds, read from the run's benchmarkData.json.
+#
+# Outside `ci`, like `android:e2e` and for the same reasons, and like
+# `perf:server` because a budget holds only on the host it was measured on:
+# an emulator's frame times are the host's as much as the app's. Re-measure
+# the baseline before holding a different host to it. The API 37 caveat of
+# `android:baselineprofile` applies.
+tools = { jq = "1.8.1" }
+run = '''
+set -eu
+results_dir=beam-android/benchmark/build/outputs/connected_android_test_additional_output
+rm -rf "$results_dir"
+scripts/android-e2e.sh --benchmark
+
+results=$(find "$results_dir" -name '*benchmarkData.json' | head -n1)
+[ -n "$results" ] || {
+    echo "android:benchmark: the run left no benchmarkData.json under $results_dir" >&2
+    exit 1
+}
+echo "android:benchmark: results in $results"
+
+# NFR-309's rows: | `bound` | `test` | `metric` | `statistic` | limit | baseline | what |
+rows=$(awk '
+    /^- \*\*NFR-309\*\*/ { on = 1; next }
+    on && /^- \*\*NFR-/ { exit }
+    on && /^ *\| `/ { print }
+' docs/requirements/non-functional.md | tr -d '`' | awk -F'|' '{
+    gsub(/ /, "", $2); gsub(/ /, "", $3); gsub(/ /, "", $4); gsub(/ /, "", $5); gsub(/ /, "", $6)
+    print $2, $3, $4, $5, $6
+}')
+[ -n "$rows" ] || {
+    echo "android:benchmark: NFR-309 in docs/requirements/non-functional.md records no budget" >&2
+    exit 1
+}
+
+status=0
+while read -r bound test metric statistic limit; do
+    value=$(jq -r --arg test "$test" --arg metric "$metric" --arg statistic "$statistic" '
+        [.benchmarks[] | select(.name == $test) | (.metrics[$metric] // .sampledMetrics[$metric])[$statistic]]
+        | first // empty
+    ' "$results")
+    if [ -z "$value" ]; then
+        echo "android:benchmark: $bound: $test reported no $metric $statistic" >&2
+        status=1
+    elif awk -v value="$value" -v limit="$limit" 'BEGIN { exit !(value <= limit) }'; then
+        printf 'android:benchmark: %s = %.1f, within %s\n' "$bound" "$value" "$limit"
+    else
+        printf 'android:benchmark: %s = %.1f, over its budget of %s\n' "$bound" "$value" "$limit" >&2
+        status=1
+    fi
+done <<EOF
+$rows
+EOF
+exit "$status"
 '''
 
 [tasks."android:mutants"]

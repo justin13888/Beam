@@ -14,7 +14,9 @@
 #   4. use the device adb already has, or boot the `medium_phone` AVD
 #      `android:avd` creates, headless, and shut it down afterwards
 #   5. run `:app:connectedDebugAndroidTest` and copy each step's screenshot to
-#      beam-android/app/build/outputs/e2e-screens/
+#      beam-android/app/build/outputs/e2e-screens/ -- or, with `--profile` or
+#      `--benchmark` (below), the baseline profile's generators or the
+#      macrobenchmarks
 #
 # Why TLS at all: Android refuses cleartext HTTP to anything but loopback, and
 # the emulator reaches its host through 10.0.2.2, so a plain-HTTP server is one
@@ -48,13 +50,31 @@
 # The optional argument narrows the run to a test class or method, as the
 # instrumentation runner's `class` argument takes it:
 # `mise run android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume`.
+#
+# The same stack serves the release build's baseline profile and its
+# macrobenchmarks (#535), whose browse journey signs in to server A and flings
+# its library's grid. A first argument of `--profile` or `--benchmark` runs
+# those instead of the journeys -- `mise run android:baselineprofile` and
+# `mise run android:benchmark` -- with a catalogue of short titles added to
+# server A's library so the grid has something to scroll, and with the
+# device's animations left on, since a fling with its animation scaled to
+# nothing is not the scroll a viewer sees.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 . scripts/compose.sh
 
+mode=journeys
+case "${1:-}" in
+    --profile) mode=profile; shift ;;
+    --benchmark) mode=benchmark; shift ;;
+esac
 filter=${1:-}
+# The titles rendered for the grid to scroll: several phone screens of
+# posters, so three flings down never reach its end.
+catalogue=0
+[ "$mode" = journeys ] || catalogue=${BEAM_ANDROID_BENCHMARK_TITLES:-60}
 work="$root/beam-android/app/build/e2e-stack"
 screens_out="$root/beam-android/app/build/outputs/e2e-screens"
 # Where the tests write their screenshots on the device: a directory the
@@ -128,6 +148,15 @@ render() {
 # (beam-android/app/src/androidTest/.../E2eStack.kt).
 render "$work/videos-a/Films" "Beam Android Journey (2026)" 180
 render "$work/videos-b/Films" "Beam Second Server (2025)" 30
+# The catalogue's titles are what `:benchmark:journeys` looks for
+# (`Stack.CATALOGUE_TITLE_PREFIX`); one second each, since only their posters
+# are ever on screen.
+n=1
+while [ "$n" -le "$catalogue" ]; do
+    title=$(printf 'Beam Benchmark %03d (%d)' "$n" $((1950 + n)))
+    render "$work/videos-a/Films" "$title" 1
+    n=$((n + 1))
+done
 
 # The certificate a LAN server would present: self-signed, for the address the
 # emulator dials. The core admits a pinned certificate only for a host it
@@ -200,16 +229,17 @@ until_ok() {
         sleep 1
     done
 }
+# indexed DATABASE FILES: whether that server has indexed at least FILES files.
 indexed() {
     count=$(stack exec -T postgres psql -U beam -d "$1" --no-psqlrc --tuples-only --no-align \
         -c "select count(*) from files" 2>/dev/null | tr -d '[:space:]')
-    [ "${count:-0}" -ge 1 ]
+    [ "${count:-0}" -ge "$2" ]
 }
 until_ok 180 "server A to answer through TLS" curl -fsk https://127.0.0.1:8443/v1/health
 until_ok 180 "server B to answer through TLS" curl -fsk https://127.0.0.1:8444/v1/health
 until_ok 30 "Dex to answer through TLS" curl -fsk https://127.0.0.1:5558/dex/healthz
-until_ok 180 "server A to index its library" indexed beam
-until_ok 180 "server B to index its library" indexed beam_b
+until_ok 180 "server A to index its library" indexed beam $((1 + catalogue))
+until_ok 180 "server B to index its library" indexed beam_b 1
 
 # --- 4. The device ----------------------------------------------------------
 
@@ -237,9 +267,13 @@ else
 fi
 export ANDROID_SERIAL="$serial"
 # The journeys wait on what is drawn, never on how long an animation takes;
-# turning animations off keeps a slow host from timing a wait out.
+# turning animations off keeps a slow host from timing a wait out. The
+# profile and the benchmarks put them back: a fling whose animation is scaled
+# to nothing draws a frame or two, not the scroll a viewer sees.
+animation_scale=0
+[ "$mode" = journeys ] || animation_scale=1
 for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-    "$adb" shell settings put global "$setting" 0
+    "$adb" shell settings put global "$setting" "$animation_scale"
 done
 "$adb" shell rm -rf "$screens_device"
 "$adb" shell mkdir -p "$screens_device"
@@ -257,8 +291,26 @@ if [ -n "$filter" ]; then
     set -- "$@" "-Pandroid.testInstrumentationRunnerArguments.class=$filter"
 fi
 
+case "$mode" in
+    journeys)
+        task=:app:connectedDebugAndroidTest
+        ;;
+    profile)
+        # Runs `:baselineprofile`'s generators on this device and copies the
+        # profile into app/src/release/generated/baselineProfiles/.
+        task=:app:generateBaselineProfile
+        ;;
+    benchmark)
+        # Macrobenchmark refuses an emulator unless told this is deliberate:
+        # its numbers are for comparing runs on one host, not for a phone.
+        set -- "$@" "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR"
+        task=:benchmark:connectedBenchmarkReleaseAndroidTest
+        ;;
+esac
+
 tests=0
-(cd beam-android && ./gradlew --max-workers="$BEAM_GRADLE_WORKERS" :app:connectedDebugAndroidTest "$@") || tests=$?
+(cd beam-android && ./gradlew --max-workers="$BEAM_GRADLE_WORKERS" "$task" "$@") || tests=$?
+[ "$mode" = journeys ] || exit "$tests"
 
 # Pulled whether the journeys passed or not: a failing step's screen is the
 # first thing to look at.
