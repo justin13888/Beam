@@ -13,6 +13,13 @@ export const site = {
 	description:
 		"Beam is a self-hosted media server for home labs and small teams. It streams your existing files to the browser without transcoding them.",
 	repo: "https://github.com/justin13888/beam",
+	/** Named as the contact on the privacy policy and the Play listing. */
+	maintainer: "Justin Chung",
+	/**
+	 * The privacy policy's route. Google Play's listing links here, so it must stay stable: Play
+	 * Console stores the absolute URL and does not follow a moved page for you.
+	 */
+	privacyPath: "/privacy/",
 	/**
 	 * Lives in `public/` rather than `src/assets/` on purpose. Astro content-hashes assets it
 	 * processes, and Starlight's `head` entries are static tag descriptors that cannot reference
