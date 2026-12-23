@@ -598,12 +598,16 @@ description the journeys name through `R` fails `ci` rather than the next nightl
 `.github/workflows/android-e2e.yml` runs it nightly on a KVM-enabled runner, booting the device with
 an emulator runner action. It is not a merge gate.
 
-The tier found three defects on its first runs, and works around each until its fix lands:
+On Android 17 the app asks for the local network permission before it first connects, which
+`10.0.2.2` needs ([#552](https://github.com/justin13888/beam/issues/552)); the journeys allow it
+through UiAutomator, at sign-in or, opened signed in without it, at launch. So the default
+`medium_phone` AVD, at API 37, takes that path, and the nightly job's API 36 device the one where
+nothing is asked.
 
-- On Android 17 the app cannot reach a server on the local network, because it does not declare or
-  request `ACCESS_LOCAL_NETWORK` ([#552](https://github.com/justin13888/beam/issues/552)). The
-  journeys pass on an API 36 device -- the nightly job boots one -- and fail at sign-in on the API 37
-  AVD that `android:avd` creates.
+The tier found three defects on its first runs. The first, that the app could not reach a
+local-network server on Android 17, is fixed as above; it works around the other two until their
+fixes land:
+
 - A cold start with a stored session opens on sign-in, because the shell picks its start destination
   before the session is read ([#553](https://github.com/justin13888/beam/issues/553)). Each journey
   launches the app afresh, so each signs in again when it is asked to.

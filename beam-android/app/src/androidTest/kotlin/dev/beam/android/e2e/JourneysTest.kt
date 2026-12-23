@@ -49,6 +49,12 @@ class JourneysTest {
      * (#553), so until that is fixed a journey signs in again when asked.
      */
     private fun AppDriver.signedIn() {
+        // Opened signed in without the local network permission, the app
+        // asks for it before it shows anything (#552).
+        waitUntil("the app to open") {
+            isAskingForServer() || exists(tab(AppR.string.nav_home)) || isPermissionPromptShown()
+        }
+        if (isPermissionPromptShown()) allowLocalNetworkIfAsked()
         waitUntil("the app to open") { isAskingForServer() || exists(tab(AppR.string.nav_home)) }
         if (isAskingForServer()) signIn(E2eStack.serverA, ADMIN, dex)
         waitFor(tab(AppR.string.nav_home), AppDriver.NETWORK_TIMEOUT_MS)
