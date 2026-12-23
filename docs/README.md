@@ -35,6 +35,9 @@ responsibility.
    - [`deployment.md`](operations/deployment.md) — compose topology and production guidance.
    - [`backup-restore.md`](operations/backup-restore.md) — database backups and the restore
      runbook `ops:backup-drill` proves.
+5. **[`android/`](android/)** — what the Android app tells Google Play.
+   - [`data-safety.md`](android/data-safety.md) — the Data safety form's answers and every
+     permission the release build requests, held to the merged manifest by a test.
 
 ## Conventions
 
