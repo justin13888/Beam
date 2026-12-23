@@ -1,0 +1,1 @@
+Baseline. Beam's pre-1.0 development predates automated release engineering; that history lives in the git log rather than here. Every release from this version onward is recorded in this file.

@@ -30,6 +30,21 @@ android {
     }
 }
 
+// Play's "What's new" for this version, from the section release-please wrote
+// in CHANGELOG.md, as the fastlane changelog named for its version code.
+// `mise run android:play:changelog` runs it; see that task for when.
+tasks.register<PlayChangelogTask>("playChangelog") {
+    val productVersion = checkNotNull(android.defaultConfig.versionName)
+    changelog.set(rootProject.layout.projectDirectory.file("../CHANGELOG.md"))
+    this.productVersion.set(productVersion)
+    releaseUrl.set("https://github.com/justin13888/beam/releases/tag/v$productVersion")
+    output.set(
+        rootProject.layout.projectDirectory.file(
+            "fastlane/metadata/android/en-US/changelogs/${checkNotNull(android.defaultConfig.versionCode)}.txt",
+        ),
+    )
+}
+
 // The Play listing's own test (PlayListingTest) reads what Play Console is
 // given outside the binary -- the fastlane metadata and the data-safety
 // answers -- and the release variant's merged manifest, which is the one Play
