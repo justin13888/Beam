@@ -68,7 +68,9 @@ jobs:
       # Boots its own SDK's emulator, separate from the one mise.toml pins, and
       # runs the task once the device is up. A google_apis image, not a Play
       # Store one: a Play image's adbd waits for a confirmation nobody can
-      # click (#546).
+      # click (#546). API 36 rather than the 37 the app targets until #552:
+      # Android 17 keeps the app off the local network without
+      # ACCESS_LOCAL_NETWORK, which it does not yet ask for.
       - name: Run the journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:

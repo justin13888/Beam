@@ -81,6 +81,22 @@ internal fun shell(command: String): String {
 }
 
 /**
+ * Cut every network the device has. The emulator's only way to its host is
+ * the network, so this is the stack gone as far as the app can tell.
+ */
+internal fun cutNetwork() {
+    shell("cmd connectivity airplane-mode enable")
+    shell("svc wifi disable")
+    shell("svc data disable")
+}
+
+internal fun restoreNetwork() {
+    shell("svc data enable")
+    shell("svc wifi enable")
+    shell("cmd connectivity airplane-mode disable")
+}
+
+/**
  * Each step's screenshot, named for its journey and its place in it:
  * `3-resume-05-sought.png`. Taken by the shell user, which sees what the
  * viewer sees -- the system UI included -- and writes where the file outlives

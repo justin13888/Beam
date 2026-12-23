@@ -130,7 +130,7 @@ class JourneysTest {
         app.capture("downloaded")
 
         try {
-            app.cutNetwork()
+            cutNetwork()
             eventually("the stack to be out of reach") { true.takeUnless { api.isReachable() } }
             app.capture("offline")
 
@@ -153,7 +153,7 @@ class JourneysTest {
             app.capture("played-offline")
             assertTrue("offline playback moved from $first s to $later s", later > first)
         } finally {
-            app.restoreNetwork()
+            restoreNetwork()
         }
         eventually("the stack to be back in reach", timeoutMs = 60_000) { true.takeIf { api.isReachable() } }
     }

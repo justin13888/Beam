@@ -594,6 +594,12 @@ port 5556. Like `e2e:server` it is therefore outside `mise run ci` and the pre-p
 `.github/workflows/android-e2e.yml` runs it nightly on a KVM-enabled runner, booting the device with
 an emulator runner action. It is not a merge gate.
 
+The tier found a defect on its first run: on Android 17 the app cannot reach a server on the local
+network, because it does not declare or request `ACCESS_LOCAL_NETWORK`
+([#552](https://github.com/justin13888/beam/issues/552)). Until that lands, the journeys pass on an
+API 36 device -- the nightly job boots one -- and fail at sign-in on the API 37 AVD that `android:avd`
+creates.
+
 Two gaps are deliberate:
 
 - **One device profile.** The journeys run on the phone AVD, so the tablet's adaptive layout --

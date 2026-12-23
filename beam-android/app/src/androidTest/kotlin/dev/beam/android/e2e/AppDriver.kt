@@ -281,22 +281,6 @@ internal class AppDriver(
         }
     }
 
-    /**
-     * Cut every network the device has. The emulator's only way to its host is
-     * the network, so this is the stack gone as far as the app can tell.
-     */
-    fun cutNetwork() {
-        shell("cmd connectivity airplane-mode enable")
-        shell("svc wifi disable")
-        shell("svc data disable")
-    }
-
-    fun restoreNetwork() {
-        shell("svc data enable")
-        shell("svc wifi enable")
-        shell("cmd connectivity airplane-mode disable")
-    }
-
     // --- Settings ------------------------------------------------------------
 
     /** Settings, scrolled to [target]. */
