@@ -97,6 +97,14 @@ public fun rememberLocalNetworkAccess(sdkInt: Int = Build.VERSION.SDK_INT): Loca
  * a local server before anything had asked. Whether to ask is settled once,
  * when [isReady] first holds; signing in later goes through sign-in's own
  * request, and is not asked about a second time here.
+ *
+ * The decision is per process, so a refusal is not remembered: the next cold
+ * start while signed in asks again. That is deliberate. Android shows a
+ * permission's prompt at most twice after refusals and answers every later
+ * request as refused without showing anything, so the gate costs a viewer who
+ * keeps refusing one more prompt, then nothing; and a refusal is no reason to
+ * stop asking a viewer whose server may be local, where Beam cannot work
+ * without the permission.
  */
 @Composable
 public fun LocalNetworkLaunchGate(
