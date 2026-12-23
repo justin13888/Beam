@@ -16,7 +16,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -32,10 +31,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.BeamTextStyles
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.designsystem.supportsDynamicColor
 import dev.beam.android.core.model.PaletteSource
@@ -385,10 +384,7 @@ internal fun SettingsScreen(
                     headlineContent = {
                         Text(
                             text = fingerprint,
-                            style =
-                                MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                ),
+                            style = BeamTextStyles.Code,
                         )
                     },
                 )

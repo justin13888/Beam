@@ -32,6 +32,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dev.beam.android.MainActivity
 import dev.beam.android.R
+import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import uniffi.beam_client_core.ContinueWatchingEntry
 
@@ -82,7 +83,7 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
                     .fillMaxSize()
                     .background(GlanceTheme.colors.widgetBackground)
                     .cornerRadius(16.dp)
-                    .padding(12.dp),
+                    .padding(BeamSpacing.Compact),
             verticalAlignment = Alignment.Top,
         ) {
             Text(
@@ -94,7 +95,7 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
                 Text(
                     text = context.getString(R.string.widget_empty),
                     style = TextStyle(color = GlanceTheme.colors.onSurface),
-                    modifier = GlanceModifier.padding(top = 8.dp),
+                    modifier = GlanceModifier.padding(top = BeamSpacing.Small),
                 )
                 return@Column
             }
@@ -104,7 +105,7 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
                     modifier =
                         GlanceModifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp)
+                            .padding(top = BeamSpacing.Small)
                             .clickable(actionStartActivity(MainActivity::class.java)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

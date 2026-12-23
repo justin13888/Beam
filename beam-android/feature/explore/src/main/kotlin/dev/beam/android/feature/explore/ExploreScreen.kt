@@ -189,7 +189,7 @@ private fun FilterBar(
                         MediaTypeFilter.MOVIE.takeIf { state.mediaType != it },
                     )
                 },
-                label = { Text(stringResource(R.string.explore_filter_films)) },
+                label = { Text(stringResource(R.string.explore_filter_movies)) },
             )
         }
         item(key = "type-show") {
@@ -200,7 +200,7 @@ private fun FilterBar(
                         MediaTypeFilter.SHOW.takeIf { state.mediaType != it },
                     )
                 },
-                label = { Text(stringResource(R.string.explore_filter_series)) },
+                label = { Text(stringResource(R.string.explore_filter_shows)) },
             )
         }
         items(state.genres, key = { "genre-$it" }) { genre ->

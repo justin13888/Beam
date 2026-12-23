@@ -12,13 +12,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.BeamTextStyles
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.designsystem.component.SectionHeader
@@ -131,8 +130,7 @@ private fun LazyListScope.previewSections(preview: LibraryTelemetryPreview) {
             SelectionContainer {
                 Text(
                     text = preview.payload,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = BeamTextStyles.Code,
                     modifier = Modifier.padding(BeamSpacing.Compact),
                 )
             }

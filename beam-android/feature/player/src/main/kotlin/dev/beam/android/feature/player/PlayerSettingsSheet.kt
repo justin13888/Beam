@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import dev.beam.android.core.designsystem.BeamAlpha
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.designsystem.component.SheetDragHandle
@@ -155,7 +156,7 @@ private fun ChoiceRow(
                     if (enabled) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = BeamAlpha.DisabledContent)
                     },
             )
         },
@@ -192,5 +193,3 @@ internal fun sourceLabel(source: MediaSourceView): String {
  * multi-part movie playing its second part is still that version playing.
  */
 internal fun MediaSourceView.holds(fileId: String): Boolean = this.fileId == fileId || parts.any { it.fileId == fileId }
-
-private const val DISABLED_ALPHA = 0.38f

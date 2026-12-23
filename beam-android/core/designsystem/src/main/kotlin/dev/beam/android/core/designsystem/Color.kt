@@ -99,3 +99,23 @@ internal val BeamDarkColors =
         outlineVariant = Color(0xFF3F484B),
         scrim = Color(0xFF000000),
     )
+
+/**
+ * Colours for what is drawn over video, which are the same in either theme:
+ * a frame is black wherever it is not picture, whatever the app's scheme, so
+ * a theme role (dark `onSurface` in the light theme) would put dark icons on
+ * a black frame.
+ */
+public object BeamVideoColors {
+    /** Behind the picture, where a letterboxed frame has none. */
+    public val Backdrop: Color = Color.Black
+
+    /** Controls and text drawn straight on the frame. */
+    public val OnVideo: Color = Color.White
+}
+
+/** Opacities with a meaning, so a screen does not pick its own. */
+public object BeamAlpha {
+    /** Content of a disabled control: the Material 3 disabled-content opacity. */
+    public const val DisabledContent: Float = 0.38f
+}

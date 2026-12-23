@@ -11,14 +11,13 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.BeamTextStyles
 import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.ui.asString
@@ -64,7 +63,7 @@ internal fun LogsScreen(
                 headlineContent = { Text(entry.message) },
                 supportingContent =
                     entry.details?.let { details ->
-                        { Text(details, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                        { Text(details, style = BeamTextStyles.Code) }
                     },
             )
         }

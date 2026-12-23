@@ -22,7 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import dev.beam.android.core.designsystem.BeamSizes
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.BeamTextStyles
 import dev.beam.android.core.designsystem.R
@@ -37,6 +37,18 @@ public fun BeamLoading(modifier: Modifier = Modifier) {
     ) {
         CircularProgressIndicator()
     }
+}
+
+/**
+ * A small spinner beside text for work in flight -- connecting, a scan
+ * running -- sized to sit in a button or a list row's trailing slot.
+ */
+@Composable
+public fun BeamInlineProgress(modifier: Modifier = Modifier) {
+    CircularProgressIndicator(
+        modifier = modifier.size(BeamSizes.InlineProgress),
+        strokeWidth = BeamSizes.InlineProgressStroke,
+    )
 }
 
 /**
@@ -117,7 +129,7 @@ private fun StateScaffold(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(BeamSizes.StateIcon),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(text = title, style = MaterialTheme.typography.titleMedium)

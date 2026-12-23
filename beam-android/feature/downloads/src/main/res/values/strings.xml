@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="downloads_empty_title">No downloads</string>
-    <string name="downloads_empty_description">Download a film or an episode and it will play here with no connection at all.</string>
+    <string name="downloads_empty_description">Download a movie or an episode and it will play here with no connection at all.</string>
     <string name="downloads_section_in_progress">In progress</string>
     <string name="downloads_section_failed">Failed</string>
     <string name="downloads_section_downloaded">Downloaded</string>
