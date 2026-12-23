@@ -3500,7 +3500,7 @@ run = '''
 set -eu
 cd beam-android
 profile=app/src/release/generated/baselineProfiles/baseline-prof.txt
-grep -q '^HSPLdev/beam/android/MainActivity;->onCreate' "$profile" 2>/dev/null || {
+grep -q '^[HSP]*Ldev/beam/android/MainActivity;->onCreate(' "$profile" 2>/dev/null || {
     echo "android:release: $profile does not profile MainActivity's start; run 'mise run android:baselineprofile'" >&2
     exit 1
 }
