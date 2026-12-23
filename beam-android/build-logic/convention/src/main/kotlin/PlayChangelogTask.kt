@@ -16,7 +16,10 @@ import org.gradle.api.tasks.TaskAction
  * name fastlane supply and F-Droid look a release's notes up by. Commit
  * hashes, issue links and markdown are dropped, since Play shows plain text,
  * and a section longer than Play's 500 characters keeps the lines that fit
- * and ends with a link to the full notes on the GitHub release.
+ * and ends with a link to the full notes on the GitHub release. Only
+ * release-please's grouped entries are notes: prose in a section is dropped,
+ * and a section with no entries -- the hand-written 0.1.0 baseline -- fails
+ * the task, since that release's notes are written by hand.
  *
  * Not cacheable, and its output is the one file rather than the directory:
  * the directory is committed source holding every other release's notes, and
@@ -67,6 +70,7 @@ fun renderPlayChangelog(
     val start = lines.indexOfFirst { isSectionFor(it, version) }
     require(start >= 0) { "CHANGELOG.md has no section for $version" }
     val rendered = mutableListOf<String>()
+    var items = 0
     var continues = false
     for (line in lines.drop(start + 1).takeWhile { !it.startsWith("## ") }) {
         val heading = line.startsWith("### ")
@@ -76,19 +80,25 @@ fun renderPlayChangelog(
             continues = false
             continue
         }
-        if (continues && !heading && !item) {
-            // A wrapped line of the same paragraph or item: Play wraps for
-            // itself, so it joins the line before.
-            rendered[rendered.lastIndex] = rendered.last() + " " + text
+        if (!heading && !item) {
+            // A wrapped line of the same item: Play wraps for itself, so it
+            // joins the line before. Prose outside any item is not one of
+            // release-please's entries -- the hand-written 0.1.0 baseline
+            // addresses readers of CHANGELOG.md, not Play's -- so it is
+            // dropped.
+            if (continues) rendered[rendered.lastIndex] = rendered.last() + " " + text
             continue
         }
         // A blank line before each group but the first, as release-please
         // separates them.
         if (heading && rendered.isNotEmpty()) rendered += ""
         rendered += text
-        continues = !heading
+        continues = item
+        if (item) items++
     }
-    require(rendered.isNotEmpty()) { "CHANGELOG.md's section for $version is empty" }
+    require(items > 0) {
+        "CHANGELOG.md's section for $version lists no changes; write its fastlane changelog by hand"
+    }
 
     val whole = rendered.joinToString("\n")
     if (characters(whole) <= PLAY_CHANGELOG_LIMIT) return whole
@@ -98,6 +108,8 @@ fun renderPlayChangelog(
         if (characters((kept + line).joinToString("\n") + footer) > PLAY_CHANGELOG_LIMIT) break
         kept += line
     }
+    // A group heading whose items were all cut would head nothing.
+    while (kept.isNotEmpty() && !kept.last().startsWith(ITEM)) kept.removeAt(kept.lastIndex)
     val head = kept.joinToString("\n").trimEnd()
     return if (head.isEmpty()) "Full notes: $releaseUrl" else head + footer
 }
@@ -116,9 +128,15 @@ private fun isSectionFor(
 
 private val COMMIT_LINK = Regex("""\s*\(\[[0-9a-f]{7,40}]\([^)]*\)\)""")
 private val ISSUE_LINK = Regex("""\s*\(\[#\d+]\([^)]*\)\)""")
-private val CLOSES = Regex(""",?\s*closes\s+\[#\d+]\([^)]*\)(,\s*\[#\d+]\([^)]*\))*""", RegexOption.IGNORE_CASE)
+
+// release-please separates several closed issues with a space (", closes
+// [#1](url) [#2](url)"); a comma is accepted too.
+private val CLOSES = Regex(""",?\s*closes\s+\[#\d+]\([^)]*\)(,?\s*\[#\d+]\([^)]*\))*""", RegexOption.IGNORE_CASE)
 private val LINK = Regex("""\[([^\]]*)]\([^)]*\)""")
 private val SPACES = Regex("""\s+""")
+
+/** How a release-please entry starts in Play's plain text. */
+private const val ITEM = "• "
 
 private fun plainText(line: String): String {
     var text =
@@ -132,7 +150,7 @@ private fun plainText(line: String): String {
     text =
         when {
             text.startsWith("### ") -> text.removePrefix("### ")
-            text.startsWith("* ") || text.startsWith("- ") -> "• " + text.drop(2)
+            text.startsWith("* ") || text.startsWith("- ") -> ITEM + text.drop(2)
             else -> text
         }
     return text.replace(SPACES, " ").trim()

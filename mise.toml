@@ -3411,7 +3411,11 @@ wait_for = ["android:lint"]
 # They name the app's string resources and content descriptions through `R`,
 # so a product change that renames one breaks them; compiled here, that break
 # fails this task -- and so `ci` -- instead of waiting for the nightly run.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :app:compileDebugAndroidTestKotlin"
+#
+# `:build-logic:convention:test` runs the convention build's own tests (the
+# Play changelog renderer): it is an included build, so the main build's
+# `testDebugUnitTest` never reaches it.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
@@ -3493,7 +3497,9 @@ depends = ["android:sdk"]
 # section release-please wrote for the version in version.txt: markdown, commit
 # hashes and issue links dropped, and cut to Play's 500 characters with a link
 # to the GitHub release when it is longer. Run it on the release-please branch
-# once that pull request is final, and commit the file with the release.
+# once that pull request is final, and commit the file with the release. A
+# section with no release-please entries (0.1.0's hand-written baseline) fails
+# it: write that release's file by hand.
 # `android:test` (PlayListingTest) holds every changelog there to the limit.
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playChangelog"
 

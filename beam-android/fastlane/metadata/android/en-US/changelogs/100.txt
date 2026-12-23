@@ -1,1 +1,8 @@
-Baseline. Beam's pre-1.0 development predates automated release engineering; that history lives in the git log rather than here. Every release from this version onward is recorded in this file.
+The first release of Beam for Android.
+• Sign in to your own Beam server and browse your libraries
+• Search, filter and sort everything you can watch
+• Watch with subtitles, audio track selection, picture-in-picture and resume
+• Download titles to watch offline
+• Use it on a phone or a tablet
+
+Beam is pre-alpha: expect rough edges and breaking changes between releases.

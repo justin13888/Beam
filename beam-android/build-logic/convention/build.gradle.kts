@@ -18,6 +18,8 @@ dependencies {
     compileOnly(libs.compose.gradlePlugin)
     compileOnly(libs.roborazzi.gradlePlugin)
     compileOnly(libs.pitest.gradlePlugin)
+
+    testImplementation(libs.junit)
 }
 
 gradlePlugin {
