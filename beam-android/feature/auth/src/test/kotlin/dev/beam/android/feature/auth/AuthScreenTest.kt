@@ -7,7 +7,6 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.beam.android.core.model.verbatim
-import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.LargestFontScale
 import dev.beam.android.core.testing.assertAccessible
 import dev.beam.android.core.testing.setScreen
@@ -17,7 +16,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.beam_client_core.CertificateDetails
-import uniffi.beam_client_core.DeviceLoginPrompt
 
 /**
  * Sign-in, in each of the states that draw their own screen -- the address
@@ -25,7 +23,9 @@ import uniffi.beam_client_core.DeviceLoginPrompt
  * put through the screen checks.
  *
  * The browser sign-in is not among them: it is a WebView, whose content is the
- * identity provider's page and not this app's to check.
+ * identity provider's page and not this app's to check. Its frame is recorded
+ * by [AuthScreenshotTest], as is the device code; the address form with an
+ * error and the certificate prompt keep their references here.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w400dp-h800dp-xhdpi")
@@ -56,11 +56,10 @@ class AuthScreenTest {
     }
 
     @Test
-    fun `a device code waiting for approval at the largest font scale`() {
+    fun `a device code waiting for approval passes the accessibility checks at the largest font scale`() {
         composeRule.setScreen(fontScale = LargestFontScale) { Auth(devicePrompt) }
 
         composeRule.assertAccessible()
-        composeRule.onRoot().captureRoboImage("src/test/screenshots/auth-device-prompt-font-scale-2.png")
     }
 
     @Test
@@ -97,29 +96,7 @@ class AuthScreenTest {
         )
     }
 
-    private val addressForm =
-        AuthUiState(
-            knownServers =
-                listOf(
-                    Fixtures.server(),
-                    Fixtures.server(id = "https-cabin-8000", displayName = "Cabin", isActive = false),
-                ),
-            address = "beam.local:8000",
-            error = "Could not reach the server.".verbatim(),
-        )
-
-    private val devicePrompt =
-        AuthUiState(
-            devicePrompt =
-                DeviceLoginPrompt(
-                    deviceHandle = "handle-1",
-                    userCode = "BCDF-GHJK",
-                    verificationUri = "https://idp.test/device",
-                    verificationUriComplete = null,
-                    expiresInSecs = 600uL,
-                    intervalSecs = 5u,
-                ),
-        )
+    private val addressForm = knownServersForm.copy(error = "Could not reach the server.".verbatim())
 
     private val certificatePrompt =
         addressForm.copy(

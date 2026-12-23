@@ -663,6 +663,25 @@ instantiate screens without asserting anything about them. The gate is that the 
 and the screenshot references both pass; screenshot diffs upload as CI artifacts on failure,
 because a failed screenshot check without the diff tells a reviewer only that something moved.
 
+**The screen matrix.** Every feature screen has references for the loading, empty, error and
+content states its state model can express, recorded by a `*ScreenshotTest` beside the screen
+through `ScreenshotMatrix` in `core/testing`. Each state is built from the `Fixtures` builders, and
+an error's message comes from the production mapping (`BeamException.toFailure()`), never from a
+live server. Four axes could multiply every state -- phone or tablet, light or dark, font scale 1.0
+or 2.0, left to right or the `ar-XB` right-to-left pseudo-locale -- and the matrix is pruned by one
+rule:
+
+- every state is recorded once at the baseline: phone, light, 1.0, left to right;
+- the content state is recorded again on each axis moved on its own: dark, tablet, 2.0, `ar-XB`.
+
+Loading, empty and error are design-system views a screen places, and how they react to an axis
+the design system's own references already show; content is where a screen's own layout lives, so
+it is where an axis can break something the baseline does not show. Moving one axis at a time keeps
+every diff attributable to the axis that caused it. A screen with no such state -- downloads, read
+from the device, cannot fail to load -- declares only the states it has. Both devices are mdpi, so a
+1dp change is a 1px change: moving one list's padding by 1dp fails every one of its content
+references. Each case runs in UTC, so a date on screen does not depend on the host's zone.
+
 Run locally with `mise run rust:coverage`, `mise run ts:coverage`, `mise run android:test` and
 `mise run android:screenshot`. Both use the same commands CI
 does, and the Rust one vendors FFmpeg by default on hosts without the system development libraries

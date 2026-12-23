@@ -184,13 +184,20 @@ internal fun levelLabel(level: LogLevel): Int =
         LogLevel.ERROR -> R.string.admin_level_error
     }
 
-private val instantFormat: DateTimeFormatter =
+/**
+ * The device's medium date-and-time format in its current zone and locale.
+ *
+ * Built per call rather than once: both are the device's at the moment of
+ * formatting, so a zone or language the user changes while the app runs is
+ * the one shown, not the one the process started in.
+ */
+private fun instantFormat(): DateTimeFormatter =
     DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
 
 /** A Unix timestamp as this device's local date and time. */
 internal fun formatUnix(
     unix: Long,
-    format: DateTimeFormatter = instantFormat,
+    format: DateTimeFormatter = instantFormat(),
 ): String = format.format(Instant.ofEpochSecond(unix))
 
 /**
@@ -199,7 +206,7 @@ internal fun formatUnix(
  */
 internal fun loggedAt(
     rfc3339: String,
-    format: DateTimeFormatter = instantFormat,
+    format: DateTimeFormatter = instantFormat(),
 ): String =
     try {
         format.format(OffsetDateTime.parse(rfc3339).toInstant())
