@@ -72,6 +72,9 @@ import kotlinx.serialization.KSerializer
  * Navigation 3 makes the back stack ordinary observable state, which is what
  * lets the tab bar, the detail pane and the player share one history rather
  * than each keeping its own and disagreeing about what "back" means.
+ *
+ * Compose it only once the stored session has been read: [isSignedIn] picks
+ * the start destination in the first composition and is not read for it again.
  */
 @Composable
 public fun BeamApp(

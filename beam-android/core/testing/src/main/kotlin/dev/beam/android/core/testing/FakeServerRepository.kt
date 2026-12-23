@@ -61,7 +61,16 @@ public class FakeServerRepository(
     /** Every server [selectServer] was asked for, in order. */
     public val selectCalls: MutableList<String> = mutableListOf()
 
+    /**
+     * Run by [restore] before it answers. Unset, it answers at once, which
+     * under `Dispatchers.Main.immediate` is before the caller's composition
+     * finishes; a phone reading its stored session from disk answers after
+     * it, which `{ yield() }` reproduces.
+     */
+    public var beforeRestore: (suspend () -> Unit)? = null
+
     override suspend fun restore(): List<ServerSummary> {
+        beforeRestore?.invoke()
         failWith?.let { throw it }
         return registry.also { published.tryEmit(it) }
     }

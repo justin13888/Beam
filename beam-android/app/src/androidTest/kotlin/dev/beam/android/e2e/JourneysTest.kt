@@ -24,8 +24,8 @@ import dev.beam.android.R as AppR
  * and Dex, started by `mise run android:e2e` (`scripts/android-e2e.sh`).
  *
  * Run in name order, as a viewer would meet them: the first signs in, and
- * the rest start signed in. Each still signs in itself when it finds the app
- * asking for a server, so any one of them runs alone.
+ * the rest start signed in on the session it stored. So a journey run alone
+ * needs `j1` run before it, in the same install.
  *
  * Every step is screenshotted for the UX review, into
  * `app/build/outputs/e2e-screens/`.
@@ -47,9 +47,9 @@ class JourneysTest {
      * Signed in to server A, as the administrator.
      *
      * Each journey launches the activity afresh over the session the first
-     * one stored. That should open on Home, but the shell picks its start
-     * destination before the stored session is read and lands on sign-in
-     * (#553), so until that is fixed a journey signs in again when asked.
+     * one stored, which has to open on Home: a journey that meets sign-in
+     * instead fails rather than signing in again, since a cold start that
+     * forgets its session is the bug (#553) this would otherwise hide.
      */
     private fun AppDriver.signedIn() {
         // Opened signed in without the local network permission, the app
@@ -59,8 +59,7 @@ class JourneysTest {
         }
         if (isPermissionPromptShown()) allowLocalNetworkIfAsked()
         waitUntil("the app to open") { isAskingForServer() || exists(tab(AppR.string.nav_home)) }
-        if (isAskingForServer()) signIn(E2eStack.serverA, ADMIN, dex)
-        waitFor(tab(AppR.string.nav_home), AppDriver.NETWORK_TIMEOUT_MS)
+        assertFalse("the stored session opens on home, not on sign-in (#553)", isAskingForServer())
         allowSoftwareDecoding()
     }
 
