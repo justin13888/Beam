@@ -18,4 +18,8 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     // The window's posture, for the tabletop layout on a half-open foldable.
     implementation(libs.androidx.compose.material3.adaptive)
+
+    // Folds the test's window half-open while the route is shown, so the
+    // re-layout is driven through `currentWindowAdaptiveInfo` itself.
+    testImplementation(libs.androidx.window.testing)
 }

@@ -49,6 +49,10 @@ navigation3 = "1.1.7"
 datastore = "1.2.1"
 glance = "1.2.0"
 media3 = "1.11.0"
+# Only for window-testing, which no BOM governs: the version the adaptive
+# artifacts resolve `androidx.window:window` to, so the test publisher drives
+# the same tracker the app reads. Moves when that resolution does.
+androidxWindow = "1.5.0"
 
 # DI
 hilt = "2.60.1"
@@ -183,6 +187,9 @@ androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiaut
 # library under test: `TestExoPlayerBuilder` and the Robolectric runner helpers.
 androidx-media3-test-utils = { group = "androidx.media3", name = "media3-test-utils", version.ref = "media3" }
 androidx-media3-test-utils-robolectric = { group = "androidx.media3", name = "media3-test-utils-robolectric", version.ref = "media3" }
+# A fold published to the window under test (`WindowLayoutInfoPublisherRule`),
+# for driving the player route through a posture change (#533).
+androidx-window-testing = { group = "androidx.window", name = "window-testing", version.ref = "androidxWindow" }
 # Glance's unit-test host, on the glance pin for the same reason.
 androidx-glance-appwidget-testing = { group = "androidx.glance", name = "glance-appwidget-testing", version.ref = "glance" }
 
