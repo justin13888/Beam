@@ -35,8 +35,10 @@
 # KVM for the emulator, and the host ports 8000, 8001, 8443, 8444, 5556 and
 # 5558 free -- Dex's 5556 is fixed by its issuer, so a running `dev:up` Dex has
 # to be stopped first. BEAM_ANDROID_E2E_POSTGRES_PORT moves Postgres (default
-# 55433). BEAM_ANDROID_E2E_GPU picks the emulator's renderer (default
-# `swiftshader_indirect`; `guest` where that crashes, see `android:avd`).
+# 55433). BEAM_ANDROID_E2E_AVD picks the AVD (default `medium_phone`), and
+# BEAM_ANDROID_E2E_GPU its renderer: `guest` by default, the mode that boots
+# headless on a Linux host without a usable GPU, where the host-side
+# renderers -- `swiftshader_indirect` among them -- segfault (`android:avd`).
 #
 # The optional argument narrows the run to a test class or method, as the
 # instrumentation runner's `class` argument takes it:
@@ -57,7 +59,7 @@ screens_device=/data/local/tmp/beam-e2e-screens
 adb="$ANDROID_SDK_ROOT/platform-tools/adb"
 emulator="$ANDROID_SDK_ROOT/emulator/emulator"
 avd=${BEAM_ANDROID_E2E_AVD:-medium_phone}
-gpu=${BEAM_ANDROID_E2E_GPU:-swiftshader_indirect}
+gpu=${BEAM_ANDROID_E2E_GPU:-guest}
 pg_port=${BEAM_ANDROID_E2E_POSTGRES_PORT:-55433}
 # Dex's issuer and static client, from dex/config.yaml; the OIDC settings are
 # the ones `dev:up` runs Dex with, and beam-test-support's e2e stack too.

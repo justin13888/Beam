@@ -6,6 +6,13 @@
 # Deliberately not `include`d by compose.yaml: nothing here belongs in an
 # operator's stack, and `check:compose-invariants` reads exactly the files
 # compose.yaml includes.
+
+# podman-compose otherwise puts the project's containers in one pod, and a pod
+# shares one network namespace, which the terminator's host networking below
+# cannot be part of. Docker Compose ignores the extension.
+x-podman:
+  in_pod: false
+
 services:
   # The TLS terminator in front of the two host-run servers and Dex.
   #
