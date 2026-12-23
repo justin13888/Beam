@@ -137,6 +137,44 @@ struct DetailModelTests {
         #expect(model.playbackRequest() == nil)
     }
 
+    @Test("nothing playable is explained by the core's rejection, not a generic line")
+    func unplayableReasonNamesTheRejection() async {
+        // A failed selection has no `SourceSelection` to read rejections off:
+        // the core's first one arrives as the detail of the `NotFound` it
+        // fails with, and the viewer should see that (#550).
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(.movie(summary: Fixtures.movie()), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        playback.setSources([Fixtures.source(fileId: "file-1", videoCodec: "vc1")], for: "movie-1")
+        let rejection = "This device cannot decode VC-1 video."
+        playback.failSelection(rejection: rejection)
+
+        let model = makeModel(catalog: catalog, playback: playback)
+        await model.load()
+
+        #expect(!model.hasPlayableSource)
+        #expect(model.unplayableReason == rejection)
+    }
+
+    @Test("an empty core rejection falls back to the generic line, not a blank reason")
+    func emptyRejectionFallsBackToGenericReason() async {
+        // The core emits an empty detail for a not-best-match rejection; a
+        // blank string would leave the viewer with no explanation at all.
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(.movie(summary: Fixtures.movie()), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        playback.setSources([Fixtures.source(fileId: "file-1", videoCodec: "vc1")], for: "movie-1")
+        playback.failSelection(rejection: "")
+
+        let model = makeModel(catalog: catalog, playback: playback)
+        await model.load()
+
+        #expect(!model.hasPlayableSource)
+        #expect(
+            model.unplayableReason == "No file behind this title can be played on this device."
+        )
+    }
+
     @Test("a show opens on its first season")
     func showOpensOnFirstSeason() async {
         let catalog = FakeCatalogRepository()
