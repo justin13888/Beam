@@ -1,0 +1,24 @@
+Beam is the Android app for Beam, a self-hosted media server for streaming your own video library to a variety of devices. It is built for home labs and small setups that want something modern and straightforward.
+
+Beam needs a Beam server. The app does not come with any content: it plays the files on a server you or someone you trust runs, and it signs in through that server's own identity provider.
+
+Your files, exactly as you encoded them
+Beam never transcodes on the fly. The server streams the original file, and where a title has several encoded versions the app picks the one that suits your device and connection. You can override that choice from the title's page.
+
+What you can do
+• Browse your libraries, with a home screen for what is new and what you were watching
+• Explore everything you can watch: search titles, filter films and series, and sort by title, year, rating, date added or runtime
+• Watch with subtitles, audio track selection, picture-in-picture and resume from where you stopped
+• Download titles to watch offline, and keep your progress in step when you reconnect
+• Pick up where you left off from the Continue watching home screen widget
+• See your watch history
+• Use the app on a phone or a tablet, in portrait or landscape
+• If you are an administrator, see the server's dashboard, events, logs and library statistics
+
+Private by design
+The app sends nothing to the developers of Beam. It has no analytics, no advertising, no crash reporting service and no update check. It talks only to the servers you add, and the data it keeps on your device stays out of backups.
+
+Free software
+Beam is free software, licensed under the GNU AGPL 3.0. The source code, the issue tracker and the documentation are on GitHub at github.com/justin13888/beam.
+
+Beam is pre-alpha. Expect rough edges and breaking changes between releases.

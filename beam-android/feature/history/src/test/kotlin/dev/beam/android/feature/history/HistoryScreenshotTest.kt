@@ -34,7 +34,7 @@ class HistoryScreenshotTest(
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun cases(): List<ScreenshotCase> = ScreenshotMatrix.cases()
+        fun cases(): List<ScreenshotCase> = ScreenshotMatrix.cases(store = true)
     }
 }
 

@@ -3411,7 +3411,11 @@ wait_for = ["android:lint"]
 # They name the app's string resources and content descriptions through `R`,
 # so a product change that renames one breaks them; compiled here, that break
 # fails this task -- and so `ci` -- instead of waiting for the nightly run.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :app:compileDebugAndroidTestKotlin"
+#
+# `:build-logic:convention:test` runs the convention build's own tests (the
+# Play changelog renderer): it is an included build, so the main build's
+# `testDebugUnitTest` never reaches it.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
@@ -3484,6 +3488,31 @@ depends = ["android:sdk"]
 # Play receives is byte for byte what the GitHub Release attaches. Gradle Play
 # Publisher reads the service account's key from ANDROID_PUBLISHER_CREDENTIALS.
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:publishReleaseBundle --artifact-dir \"$PWD/app/build/outputs/bundle/release\""
+
+[tasks."android:play:changelog"]
+description = "Write Play's What's new for version.txt's release from its CHANGELOG.md section"
+depends = ["android:sdk"]
+# Writes beam-android/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt,
+# the name fastlane supply and F-Droid look a release's notes up by, from the
+# section release-please wrote for the version in version.txt: markdown, commit
+# hashes and issue links dropped, and cut to Play's 500 characters with a link
+# to the GitHub release when it is longer. Run it on the release-please branch
+# once that pull request is final, and commit the file with the release. A
+# section with no release-please entries (0.1.0's hand-written baseline) fails
+# it: write that release's file by hand.
+# `android:test` (PlayListingTest) holds every changelog there to the limit.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playChangelog"
+
+[tasks."android:play:screenshots"]
+description = "Copy the screenshot matrix's store-size references into the fastlane metadata as Play's store screenshots"
+depends = ["android:sdk"]
+# Writes fastlane/metadata/android/en-US/images/{phoneScreenshots,tenInchScreenshots}
+# from the `*-content-store-phone` and `*-content-store-tablet` references
+# (ScreenshotMatrix.StoreVariants), without their alpha channel, since Play
+# takes only JPEG or 24-bit PNG. Run it after `android:screenshot:record` and
+# commit the result: `android:test` (PlayStoreScreenshotsTest) fails while a
+# store screenshot differs from its reference.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playScreenshots"
 
 [tasks."android:release:smoke"]
 description = "Sign the release bundle with a throwaway key, install it on a running device and launch it"
