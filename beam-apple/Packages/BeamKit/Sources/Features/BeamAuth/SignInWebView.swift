@@ -100,7 +100,8 @@ final class SignInCoordinator: NSObject, WKNavigationDelegate {
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies {
             [weak self] cookies in
             guard let self, !self.delivered else { return }
-            let pairs = cookies
+            let pairs =
+                cookies
                 .filter { self.matchesHost($0.domain) }
                 .map { (name: $0.name, value: $0.value) }
             guard let value = Self.sessionValue(in: pairs) else { return }
