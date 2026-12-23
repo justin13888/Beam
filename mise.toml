@@ -3530,14 +3530,54 @@ echo "android:release: the bundle and the APK carry the baseline profile"
 '''
 
 [tasks."android:publish:internal"]
-description = "Upload the release bundle android:release built to Play's internal track"
-depends = ["android:sdk"]
+description = "Upload the release bundle android:release built, its notes and the store listing to Play's internal track"
 # Run by the release workflow after `android:release`, and only when both the
 # signing secrets and the Play service account exist (ADR-0009). It uploads the
 # bundle already on disk (`--artifact-dir`) instead of building another, so what
 # Play receives is byte for byte what the GitHub Release attaches. Gradle Play
 # Publisher reads the service account's key from ANDROID_PUBLISHER_CREDENTIALS.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:publishReleaseBundle --artifact-dir \"$PWD/app/build/outputs/bundle/release\""
+#
+# The bundle goes with this version's "What's new" as the internal release's
+# notes, and `publishReleaseListing` sends the listing text and the store
+# screenshots, all from the fastlane metadata that `android:play:stage` lays
+# out and lists first (#555).
+depends = ["android:sdk", "android:play:stage"]
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:publishReleaseBundle --artifact-dir \"$PWD/app/build/outputs/bundle/release\" :app:publishReleaseListing"
+
+[tasks."android:play:stage"]
+description = "List the listing, store screenshots and release notes android:publish:internal would send Play"
+depends = ["android:sdk"]
+# The upload's dry run, needing no Play credentials: the release workflow runs
+# it whether or not PLAY_SERVICE_ACCOUNT_JSON exists, so its log shows what a
+# release sends, or would have. It runs Gradle Play Publisher's own resource
+# task over the fastlane metadata (`playListing` in app/build.gradle.kts) --
+# the directory the publish tasks read -- and fails when a file Play needs is
+# missing from it, so a layout that stopped matching fails here rather than as
+# a release with no notes. Where this version's changelogs/<versionCode>.txt
+# is not committed, it is written from CHANGELOG.md first.
+run = '''
+set -eu
+cd beam-android
+./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:generateReleasePlayResources
+res=app/build/generated/gpp/release/play
+for file in listings/en-US/title.txt listings/en-US/short-description.txt \
+    listings/en-US/full-description.txt release-notes/en-US/default.txt; do
+    [ -s "$res/$file" ] || {
+        echo "android:play:stage: $res/$file is missing or empty" >&2
+        exit 1
+    }
+done
+for kind in phone-screenshots large-tablet-screenshots; do
+    ls "$res/listings/en-US/graphics/$kind/"*.png >/dev/null 2>&1 || {
+        echo "android:play:stage: $res has no $kind" >&2
+        exit 1
+    }
+done
+echo "android:play:stage: what Play is sent, from $res:"
+(cd "$res" && find . -type f ! -name '*.index' | LC_ALL=C sort)
+echo "--- What's new ---"
+cat "$res/release-notes/en-US/default.txt"
+'''
 
 [tasks."android:play:changelog"]
 description = "Write Play's What's new for version.txt's release from its CHANGELOG.md section"
@@ -3547,7 +3587,9 @@ depends = ["android:sdk"]
 # section release-please wrote for the version in version.txt: markdown, commit
 # hashes and issue links dropped, and cut to Play's 500 characters with a link
 # to the GitHub release when it is longer. Run it on the release-please branch
-# once that pull request is final, and commit the file with the release. A
+# once that pull request is final, and commit the file with the release, so
+# F-Droid reads it too; where nobody did, `android:play:stage` runs it in the
+# release workflow, and Play still gets the notes (#555). A
 # section with no release-please entries (0.1.0's hand-written baseline) fails
 # it: write that release's file by hand.
 # `android:test` (PlayListingTest) holds every changelog there to the limit.

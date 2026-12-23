@@ -15,3 +15,7 @@ core/ffi/build/generated/
 # themselves are committed, the diffs are not.
 **/src/test/screenshots/*_compare.png
 **/src/test/screenshots/*_actual.png
+
+# Written by `:app:playListing` from the fastlane metadata, which is the
+# committed source of the Play listing (#555).
+app/src/release/play/

@@ -90,6 +90,52 @@ tasks.register<PlayScreenshotsTask>("playScreenshots") {
     images.set(rootProject.layout.projectDirectory.dir("fastlane/metadata/android/en-US/images"))
 }
 
+// What `android:publish:internal` sends Play besides the bundle (#555): the
+// listing text, the store screenshots and this version's "What's new", taken
+// from the fastlane metadata. That tree stays the one source -- F-Droid reads
+// it too -- so nothing is committed in Gradle Play Publisher's own layout.
+// This task lays the fastlane files out in that layout in src/release/play,
+// the release variant's directory the plugin reads (it reads only
+// src/<source set>/play, and takes no other path), which is gitignored and
+// rewritten whole before every resource pass.
+//
+// The notes are changelogs/<versionCode>.txt. Where that file is not
+// committed, `playChangelog` writes it from CHANGELOG.md first, so a release
+// whose notes nobody committed on the release-please branch still has them.
+// The existence check is a configuration input the configuration cache
+// records, so committing the file later is picked up.
+//
+// Sent as the release notes' `default.txt` rather than `internal.txt`, so a
+// change of `play.track` does not silently drop them. Play's 10-inch tablet
+// screenshots are Gradle Play Publisher's `large-tablet-screenshots`; its
+// `tablet-screenshots` are the 7-inch ones.
+val fastlaneListing = rootProject.layout.projectDirectory.dir("fastlane/metadata/android/en-US")
+val releaseNotesFile = fastlaneListing.file("changelogs/${checkNotNull(android.defaultConfig.versionCode)}.txt")
+val playChangelog = tasks.named<PlayChangelogTask>("playChangelog")
+val playListing =
+    tasks.register<Sync>("playListing") {
+        description = "Lay the fastlane listing out as Gradle Play Publisher reads it"
+        into(layout.projectDirectory.dir("src/release/play"))
+        from(fastlaneListing) {
+            include("title.txt", "short_description.txt", "full_description.txt")
+            rename("short_description.txt", "short-description.txt")
+            rename("full_description.txt", "full-description.txt")
+            into("listings/en-US")
+        }
+        from(fastlaneListing.dir("images/phoneScreenshots")) {
+            into("listings/en-US/graphics/phone-screenshots")
+        }
+        from(fastlaneListing.dir("images/tenInchScreenshots")) {
+            into("listings/en-US/graphics/large-tablet-screenshots")
+        }
+        from(if (releaseNotesFile.asFile.exists()) releaseNotesFile else playChangelog.flatMap { it.output }) {
+            rename { "default.txt" }
+            into("release-notes/en-US")
+        }
+    }
+// Registered by the plugin once the variants exist, hence by name and lazily.
+tasks.named { it == "generateReleasePlayResources" }.configureEach { dependsOn(playListing) }
+
 // The Play listing's own tests (PlayListingTest, PlayStoreScreenshotsTest)
 // read what Play Console is given outside the binary -- the fastlane metadata,
 // the data-safety answers and the store screenshots' matrix references -- and

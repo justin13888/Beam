@@ -290,7 +290,9 @@ jobs:
   # Signing and Play delivery are optional, and documented in ADR-0009. Without
   # the four ANDROID_* signing secrets the APK and bundle are unsigned, exactly
   # as `ci` builds them. Without PLAY_SERVICE_ACCOUNT_JSON as well, nothing is
-  # sent to Play. The R8 mapping and the native symbols are attached either way.
+  # sent to Play -- neither the bundle nor the fastlane listing, screenshots
+  # and release notes, which are only listed. The R8 mapping and the native
+  # symbols are attached either way.
   android-apk:
     name: Build the Android APK and App Bundle
     needs: [release-please]
@@ -368,10 +370,21 @@ jobs:
           path: dist/*
           retention-days: 1
 
+      # The Play upload's dry run, with or without PLAY_SERVICE_ACCOUNT_JSON:
+      # lays out and lists the listing text, the store screenshots and this
+      # version's What's new from the fastlane metadata, writing
+      # changelogs/<versionCode>.txt from CHANGELOG.md where nobody committed
+      # it. After the artifact upload, so a listing that fails here still
+      # leaves the artifacts for the GitHub Release: it fails this job and
+      # skips the Play upload, and release-assets attaches them regardless.
+      - name: Show what Play is sent
+        run: mise run android:play:stage
+
       # After the upload, so a Play failure still leaves the artifacts for the
       # GitHub Release. Only a signed bundle is worth sending: Play refuses an
       # unsigned one. Gradle configures the signing again to run the upload,
-      # so this step needs the same three passwords as the build.
+      # so this step needs the same three passwords as the build. It sends the
+      # bundle with the notes the step above listed, then the listing.
       - name: Upload to the Play internal track
         if: env.HAS_PLAY_SERVICE_ACCOUNT == 'true' && env.BEAM_ANDROID_KEYSTORE != ''
         env:
@@ -381,10 +394,20 @@ jobs:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: mise run android:publish:internal
 
+  # Runs even when android-apk failed, because its Play steps come after the
+  # android-release artifact upload: a listing, release-notes or Play upload
+  # failure turns android-apk red without costing the GitHub Release its APK
+  # and web assets. A failure before that upload leaves no artifact, so the
+  # download below fails this job instead of attaching a partial release.
+  # `!cancelled()` rather than `always()`: a cancelled run attaches nothing.
   release-assets:
     name: Attach release assets
     needs: [release-please, openapi, android-apk]
-    if: needs.release-please.outputs.release_created == 'true'
+    if: >-
+      !cancelled()
+      && needs.release-please.outputs.release_created == 'true'
+      && needs.openapi.result == 'success'
+      && (needs.android-apk.result == 'success' || needs.android-apk.result == 'failure')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
