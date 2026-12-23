@@ -10,6 +10,11 @@ import Testing
 /// to the core as if it were the server's would be a credential-confusion bug,
 /// so the domain check is the security-relevant part of the flow rather than
 /// an incidental filter.
+///
+/// On the main actor because `SignInCoordinator` is, through
+/// `WKNavigationDelegate`. Off it the compiler only warns, and the closure
+/// inside `sessionValue` traps at run time.
+@MainActor
 @Suite("Cookie lift")
 struct CookieLiftTests {
     private func coordinator(host: String) -> SignInCoordinator {
