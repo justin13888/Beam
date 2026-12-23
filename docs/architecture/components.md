@@ -359,7 +359,12 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
   core (`beam.android.nativecore`), never a Kotlin copy of it.
 - **Navigation** is Navigation 3: the back stack is ordinary observable state, so the tabs, the
   detail pages and the player share one history. Destinations are typed keys carrying their own
-  arguments, so a navigation call cannot lose or misspell one.
+  arguments, so a navigation call cannot lose or misspell one. On an expanded window Material 3
+  adaptive's `ListDetailSceneStrategy` lays a library beside the libraries list, and watch history
+  or the administrative area beside settings, from that same back stack (`Destination.detailOf`
+  says which destination is the detail of which tab), so a fold or resize re-lays the history
+  rather than losing a pane. The catalog grid counts its columns by the width class of the room it
+  is given, and the player splits around the fold in the tabletop posture.
 - **`core:media`** owns Media3. Playback and the API client are handed the same credential and
   trust decision by the core, because a mismatch surfaces as apparently corrupt media rather than
   as an auth error. Downloads go through Media3's `DownloadManager` so their bytes land in a cache
