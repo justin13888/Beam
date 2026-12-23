@@ -102,6 +102,10 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 
 # Adaptive layouts, for the phone/tablet requirement in #67
 androidx-compose-material3-adaptive-navigation-suite = { group = "androidx.compose.material3", name = "material3-adaptive-navigation-suite", version.ref = "adaptiveNavigationSuite" }
+# The window's size class and posture, for the grid's columns and the player's
+# tabletop layout (#533). Unversioned: the Compose BOM governs the adaptive
+# artifacts, so they move together and with the scaffold below.
+androidx-compose-material3-adaptive = { group = "androidx.compose.material3.adaptive", name = "adaptive" }
 
 # Navigation 3
 androidx-navigation3-runtime = { group = "androidx.navigation3", name = "navigation3-runtime", version.ref = "navigation3" }
