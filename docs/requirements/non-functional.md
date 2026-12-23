@@ -207,9 +207,10 @@ requirements (referenced below as FR-xxx).
   emulator signed in to the stack `android:e2e` starts, with 60 one-second titles added to its
   library. The task reads this table and fails when a budget is missed; there is no second copy.
   Each row names the test, the metric and the statistic it bounds in the run's
-  `benchmarkData.json`. Cold startup is process start to the first frame, which is sign-in: until
-  [#553](https://github.com/justin13888/beam/issues/553) is fixed, a cold start lands there even
-  with a stored session. A frame's duration is the CPU time it took to produce, and its overrun is
+  `benchmarkData.json`. Cold startup is process start to the first frame, which is home with a
+  stored session and sign-in without one. The baseline predates the fix for
+  [#553](https://github.com/justin13888/beam/issues/553), so every start in it landed on sign-in.
+  A frame's duration is the CPU time it took to produce, and its overrun is
   how far it missed its deadline, negative when it made it. A scroll iteration flings the grid to
   its end and back, about 450 frames.
 

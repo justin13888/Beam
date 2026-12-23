@@ -19,9 +19,9 @@ import java.util.regex.Pattern
 /**
  * Cold start to the first screen the app draws.
  *
- * Without a stored session that is sign-in; with one it should be Home, but
- * the shell still lands on sign-in first (#553). Either way it is the screen
- * a viewer waits for, and the one `StartupTimingMetric` times.
+ * Without a stored session that is sign-in; with one it is Home. Either way
+ * it is the screen a viewer waits for, and the one `StartupTimingMetric`
+ * times.
  */
 public fun MacrobenchmarkScope.startToFirstScreen() {
     pressHome()
