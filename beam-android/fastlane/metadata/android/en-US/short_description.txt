@@ -1,1 +1,1 @@
-Stream your own video library from your self-hosted Beam media server.
+A media server for streaming your own video library to a variety of devices.
