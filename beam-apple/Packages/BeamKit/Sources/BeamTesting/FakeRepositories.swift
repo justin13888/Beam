@@ -309,6 +309,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
     private struct State: FailureHolding {
         var sources: [String: [MediaSourceView]] = [:]
         var selection: SourceSelection?
+        var selectionFailure: BeamFailure?
         var continueWatching: [ContinueWatchingEntry] = []
         var history: [HistoryEntry] = []
         var reports: [(fileId: String, position: Double, forced: Bool)] = []
@@ -342,6 +343,20 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         state.withLock { $0.selection = selection }
     }
 
+    /// Make `selectSource` fail as the core does when nothing plays.
+    ///
+    /// The core raises `NotFound` with its first rejection's detail; this
+    /// throws that error flattened the way `BeamRepositories` flattens it, so
+    /// a screen sees exactly what production hands it.
+    public func failSelection(rejection detail: String) {
+        state.withLock {
+            $0.selection = nil
+            $0.selectionFailure = BeamFailure.from(
+                BeamError.NotFound(detail: detail, code: "about:blank")
+            )
+        }
+    }
+
     /// Every progress report made, in order.
     public func reports() -> [(fileId: String, position: Double, forced: Bool)] {
         state.withLock { $0.reports }
@@ -367,7 +382,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         try state.withLock { state in
             try state.check()
             guard let selection = state.selection else {
-                throw BeamFailure(message: "no playable source")
+                throw state.selectionFailure ?? BeamFailure(message: "no playable source")
             }
             return selection
         }
