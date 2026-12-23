@@ -1286,6 +1286,25 @@ mod tests {
     }
 
     #[test]
+    fn a_probed_mp4_or_matroska_file_is_playable_on_a_profile_naming_its_extension() {
+        // The container the server serves is FFmpeg's demuxer list. Matched
+        // against single names whole, every MP4 and Matroska file in a library
+        // read as undemuxable and its title as unavailable (#554).
+        for (probed, listed) in [("mov,mp4,m4a,3gp,3g2,mj2", "mp4"), ("matroska,webm", "mkv")] {
+            let source = MediaSourceBuilder::new("f").container(probed).build();
+            let profile = DeviceProfileBuilder::budget_h264_only()
+                .containers(&[listed])
+                .build();
+
+            let selection = select_source(&[source], &profile, &QualityPolicy::Highest)
+                .unwrap_or_else(|rejections| {
+                    panic!("{probed} on a profile listing {listed}: {rejections:?}")
+                });
+            assert_eq!(selection.source.file_id, "f");
+        }
+    }
+
+    #[test]
     fn a_blu_ray_folder_is_rejected_even_where_its_container_would_pass() {
         // The clips probe as `mpegts`, which the profile lists, and as H.264,
         // which it decodes: every ordinary check passes, and ExoPlayer would
