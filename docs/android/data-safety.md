@@ -68,6 +68,7 @@ manifest that adds it.
 |---|---|---|---|
 | `android.permission.INTERNET` | `app` | Reach the user's Beam servers and their identity provider | None on the device; carries the traffic described above |
 | `android.permission.ACCESS_NETWORK_STATE` | `app` | Send queued watch progress once the device is back online | Whether a network is available |
+| `android.permission.ACCESS_LOCAL_NETWORK` | `app` | Reach a Beam server on the local network, which Android 17 (API 37) allows only with this runtime permission; asked for before the first connection, and a refusal still reaches a server on a public address | None on the device; carries the traffic described above |
 | `android.permission.FOREGROUND_SERVICE` | `core/media` | Keep playback and downloads running while the app is in the background | None |
 | `android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK` | `core/media` | The foreground service type the playback service declares (API 34+) | None |
 | `android.permission.FOREGROUND_SERVICE_DATA_SYNC` | `core/media` | The foreground service type the download service declares (API 34+) | None |
