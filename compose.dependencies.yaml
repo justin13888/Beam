@@ -50,7 +50,11 @@ services:
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     profiles: [dev-idp]
     volumes:
-      - ./dex/config.yaml:/etc/dex/config.yaml:ro
+      # `z` relabels the file for containers on an SELinux host (Fedora's
+      # default podman setup); without it Dex is denied its own config and
+      # exits. Shared rather than private (`Z`) because `dev:up` and
+      # `e2e:server` each start a Dex over the same file. Ignored elsewhere.
+      - ./dex/config.yaml:/etc/dex/config.yaml:ro,z
       - dex:/var/dex
     # Fixed on both sides, unlike the `${*_HOST_PORT}` knobs on the other
     # services: 5556 is part of the issuer string (dex/config.yaml, dev:up), and

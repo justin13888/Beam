@@ -1,0 +1,60 @@
+# The PostgreSQL `mise run k8s:smoke` installs the chart against: the
+# `postgres` service of compose.dependencies.yaml, as manifests. Same image,
+# user, password and database, so the e2e tier's assumptions hold unchanged.
+# Throwaway by design -- an emptyDir, one replica, no probes beyond readiness
+# -- because the cluster it runs in lives for one smoke run. Applied into the
+# smoke's namespace by scripts/k8s-smoke.sh; never part of the packaged chart
+# (.helmignore).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/postgres:18.6
+          env:
+            - name: POSTGRES_USER
+              value: beam
+            - name: POSTGRES_PASSWORD
+              value: password
+            - name: POSTGRES_DB
+              value: beam
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "beam"]
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

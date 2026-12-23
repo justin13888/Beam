@@ -24,8 +24,51 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     versionCode = versionCodeFor(productVersion)
                 }
 
+                // The NDK mise pins (ANDROID_NDK_HOME, beside the one cargo-ndk
+                // compiles the core with), so the release build strips the
+                // core and extracts its symbols with the same toolchain that
+                // produced it, rather than AGP's default NDK -- which the
+                // mise-owned SDK does not carry. Unset outside mise (an IDE
+                // sync), where AGP's own resolution is left alone. The version
+                // has to be named too: AGP checks ndkPath against its own
+                // default ndkVersion, and on a mismatch packages the library
+                // unstripped with no symbols extracted. It is read from the
+                // NDK's own source.properties, so mise.toml stays the only
+                // place the NDK is pinned.
+                providers.environmentVariable("ANDROID_NDK_HOME").orNull?.let { ndkHome ->
+                    ndkPath = ndkHome
+                    ndkVersion = ndkRevision(ndkHome)
+                }
+
+                val releaseSigning = releaseSigning()
+                if (releaseSigning != null) {
+                    signingConfigs.create("release") {
+                        storeFile = file(releaseSigning.keystorePath)
+                        storePassword = releaseSigning.keystorePassword
+                        keyAlias = releaseSigning.keyAlias
+                        keyPassword = releaseSigning.keyPassword
+                    }
+                }
+
                 buildTypes {
                     release {
+                        // Unsigned when no keystore is configured, so `ci`
+                        // and a contributor's `android:release` need no
+                        // secret. Only the release workflow, and anyone who
+                        // sets the four BEAM_ANDROID_* values, gets a build
+                        // Play will accept.
+                        if (releaseSigning != null) {
+                            signingConfig = signingConfigs.getByName("release")
+                        }
+                        // Play vitals is the app's only crash reporting
+                        // (ADR-0019), and it can only symbolicate a native
+                        // frame in libbeam_client_core with the symbols the
+                        // bundle carries. FULL keeps the line tables the
+                        // release core is compiled with (`core:android`), not
+                        // only the symbol table. The packaged library is still
+                        // stripped; the symbols ride in the bundle's metadata
+                        // and in native-debug-symbols.zip.
+                        ndk.debugSymbolLevel = "FULL"
                         isMinifyEnabled = true
                         isShrinkResources = true
                         proguardFiles(
@@ -39,6 +82,13 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                         // being used to compare them.
                         applicationIdSuffix = ".debug"
                         versionNameSuffix = "-debug"
+                        // The en-XA (accented, ~30% longer) and ar-XB
+                        // (mirrored, right-to-left) pseudo-locales, selectable
+                        // in a debug build's language settings, so truncation
+                        // and RTL layout are exercised without a translation.
+                        // Release builds leave them out: they are not
+                        // languages anyone reads.
+                        isPseudoLocalesEnabled = true
                     }
                 }
 
@@ -52,6 +102,84 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
             }
         }
 }
+
+/** `Pkg.Revision` from an NDK's `source.properties`, which is its full version. */
+private fun Project.ndkRevision(ndkHome: String): String {
+    val properties =
+        providers
+            .fileContents(objects.fileProperty().fileValue(java.io.File(ndkHome, "source.properties")))
+            .asText
+            .get()
+    return properties
+        .lineSequence()
+        .map { it.split('=', limit = 2) }
+        .firstOrNull { it.size == 2 && it[0].trim() == "Pkg.Revision" }
+        ?.get(1)
+        ?.trim()
+        ?: error("$ndkHome/source.properties names no Pkg.Revision")
+}
+
+/** The upload key the release build is signed with. Never committed. */
+private class ReleaseSigning(
+    val keystorePath: String,
+    val keystorePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+)
+
+/**
+ * The release signing values, from the environment or, failing that, a Gradle
+ * property of the same name (`~/.gradle/gradle.properties` or `-P`).
+ *
+ * All four or none. None is the normal case -- `ci`, and every contributor --
+ * and yields an unsigned release build. Some but not all is a mistake, most
+ * likely a secret missing from the release workflow, and it fails here rather
+ * than quietly producing an unsigned bundle that Play then refuses.
+ *
+ * An empty value counts as unset: GitHub Actions expands a secret that does not
+ * exist to the empty string. The keystore is a path, never inline content; the
+ * release workflow decodes its base64 secret into a file first.
+ */
+private fun Project.releaseSigning(): ReleaseSigning? {
+    fun value(name: String): String? =
+        providers
+            .environmentVariable(name)
+            .orElse(providers.gradleProperty(name))
+            .orNull
+            ?.takeIf { it.isNotEmpty() }
+
+    val keystorePath = value(KEYSTORE)
+    val keystorePassword = value(KEYSTORE_PASSWORD)
+    val keyAlias = value(KEY_ALIAS)
+    val keyPassword = value(KEY_PASSWORD)
+
+    val present =
+        mapOf(
+            KEYSTORE to keystorePath,
+            KEYSTORE_PASSWORD to keystorePassword,
+            KEY_ALIAS to keyAlias,
+            KEY_PASSWORD to keyPassword,
+        )
+    val missing = present.filterValues { it == null }.keys
+    if (missing.size == present.size) return null
+    require(missing.isEmpty()) {
+        "Release signing is partly configured: set all of ${present.keys.joinToString()} " +
+            "or none of them. Missing: ${missing.joinToString()}."
+    }
+    require(file(keystorePath!!).isFile) { "$KEYSTORE names $keystorePath, which is not a file." }
+
+    return ReleaseSigning(
+        keystorePath = keystorePath,
+        keystorePassword = keystorePassword!!,
+        keyAlias = keyAlias!!,
+        keyPassword = keyPassword!!,
+    )
+}
+
+private const val KEYSTORE = "BEAM_ANDROID_KEYSTORE"
+private const val KEYSTORE_PASSWORD = "BEAM_ANDROID_KEYSTORE_PASSWORD"
+private const val KEY_ALIAS = "BEAM_ANDROID_KEY_ALIAS"
+private const val KEY_PASSWORD = "BEAM_ANDROID_KEY_PASSWORD"
 
 /** The single product version, from `version.txt` at the repository root. */
 private fun Project.productVersion(): String =

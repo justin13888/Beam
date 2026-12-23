@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Connecting to a server. -->
+    <string name="auth_connect_title">Connect to your Beam server</string>
+    <string name="auth_connect_description">Enter the address of the server you want to watch from.</string>
+    <string name="auth_server_address">Server address</string>
+    <!-- An example address; a hostname, not prose. -->
+    <string name="auth_server_address_placeholder" translatable="false">beam.example.com</string>
+    <string name="auth_connecting">Connecting</string>
+    <string name="auth_connect">Connect</string>
+    <string name="auth_recent_servers">Recent servers</string>
+    <string name="auth_forget_server_description">Forget %1$s</string>
+    <string name="auth_certificate_not_accepted">The server\'s certificate was not accepted, so it was not added.</string>
+
+    <!-- Signing in. -->
+    <string name="auth_sign_in_with_code">Sign in with a code</string>
+    <string name="auth_approve_device">Approve this device</string>
+    <string name="auth_approve_device_instructions">On a phone or computer, open %1$s and enter:</string>
+    <string name="auth_cancel">Cancel</string>
+
+    <!-- The certificate trust prompt. -->
+    <string name="auth_trust_title">Check this server\'s certificate</string>
+    <string name="auth_trust_self_signed">%1$s identified itself with a certificate it signed itself. That is normal for a server on your own network, and also what an impostor would do.</string>
+    <string name="auth_trust_unrecognised">%1$s presented a certificate your device does not recognise.</string>
+    <string name="auth_trust_expired">This certificate has expired.</string>
+    <string name="auth_trust_compare">Compare this with the fingerprint your server reports:</string>
+    <string name="auth_trust_issued_to">Issued to</string>
+    <string name="auth_trust_issued_by">Issued by</string>
+    <string name="auth_trust_valid_until">Valid until</string>
+    <string name="auth_trust_valid_for">Valid for</string>
+    <string name="auth_trust_decline">Don\'t connect</string>
+    <string name="auth_trust_accept">Trust this certificate</string>
+</resources>

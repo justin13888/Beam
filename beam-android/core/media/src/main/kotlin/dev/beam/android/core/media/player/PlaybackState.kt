@@ -1,6 +1,7 @@
 package dev.beam.android.core.media.player
 
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.UiText
 
 /** What the player is doing, as the UI needs to see it. */
 public data class PlaybackUiState(
@@ -88,7 +89,7 @@ public data class TrackOption(
 /** Why playback stopped. */
 public data class PlaybackFailure(
     /** What to show the viewer. */
-    val message: String,
+    val message: UiText,
     /** Whether retrying the same file could plausibly work. */
     val isRetryable: Boolean,
     /**

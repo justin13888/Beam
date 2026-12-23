@@ -18,7 +18,7 @@ use kynos::test::TestClient;
 use crate::models::search::{MediaConnection, PageInfo};
 use crate::models::{MediaMetadata, MediaSource, MediaSourceConnection, MovieMetadata, Title};
 use crate::routes::media::{browse_media, get_media_detail, get_media_sources};
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state};
 use crate::services::metadata::{
     BrowseRequest, DbMetadataService, MetadataError, MetadataRepositories, MetadataService,
 };
@@ -174,11 +174,15 @@ async fn session_for(state: &AppState, user_id: uuid::Uuid) -> String {
         .expect("the in-memory session store issues a session")
 }
 
-/// A client and a session cookie for it, for the authenticated cases.
-async fn signed_in(metadata: StubMetadataService) -> (TestClient<AppState>, String) {
-    let state = state_with(metadata);
+/// A client presenting a session, for the authenticated cases.
+async fn signed_in(metadata: StubMetadataService) -> TestClient<AppState> {
+    signed_in_over(state_with(metadata)).await
+}
+
+/// The routes over `state`, presenting a session for a new user.
+async fn signed_in_over(state: AppState) -> TestClient<AppState> {
     let token = seed_session(&state).await;
-    (client(state), token)
+    client(state).with_session(&token)
 }
 
 fn movie_metadata(id: &str, title: &str) -> MediaMetadata {
@@ -253,13 +257,9 @@ async fn a_known_id_yields_its_metadata() {
     let mut stub = StubMetadataService::default();
     stub.metadata
         .insert(MOVIE_ID.to_owned(), movie_metadata(MOVIE_ID, "The Matrix"));
-    let (client, token) = signed_in(stub).await;
+    let client = signed_in(stub).await;
 
-    let response = client
-        .get(&format!("/v1/media/{MOVIE_ID}"))
-        .cookie("beam_session", &token)
-        .send()
-        .await;
+    let response = client.get(&format!("/v1/media/{MOVIE_ID}")).send().await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let body: MediaMetadata = response.json();
@@ -268,11 +268,10 @@ async fn a_known_id_yields_its_metadata() {
 
 #[tokio::test]
 async fn an_unknown_id_is_a_404_problem_document() {
-    let (client, token) = signed_in(StubMetadataService::default()).await;
+    let client = signed_in(StubMetadataService::default()).await;
 
     client
         .get(&format!("/v1/media/{MOVIE_ID}"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
@@ -285,10 +284,10 @@ async fn an_unknown_id_is_a_404_problem_document() {
 /// is typed `Uuid`, so the two cannot drift apart again.
 #[tokio::test]
 async fn a_malformed_id_is_a_400_on_the_detail_and_sources_routes() {
-    let (client, token) = signed_in(StubMetadataService::default()).await;
+    let client = signed_in(StubMetadataService::default()).await;
 
     for path in ["/v1/media/not-a-uuid", "/v1/media/not-a-uuid/sources"] {
-        let response = client.get(path).cookie("beam_session", &token).send().await;
+        let response = client.get(path).send().await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
     }
 }
@@ -529,11 +528,10 @@ async fn a_playable_id_yields_its_stream_and_download_urls() {
     let mut stub = StubMetadataService::default();
     stub.sources
         .insert(MOVIE_ID.to_owned(), vec![movie_source(FILE_ID)]);
-    let (client, token) = signed_in(stub).await;
+    let client = signed_in(stub).await;
 
     let response = client
         .get(&format!("/v1/media/{MOVIE_ID}/sources"))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -600,11 +598,10 @@ async fn sources_carry_their_tracks_and_the_subtitle_files_beside_them() {
         })
         .await
         .unwrap();
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = signed_in_over(state_with_service(real_service(library))).await;
 
     let response = client
         .get(&format!("/v1/media/{movie}/sources"))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -723,11 +720,10 @@ async fn sources_carry_their_chapters_markers_and_trickplay_sheets() {
         })
         .await
         .unwrap();
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = signed_in_over(state_with_service(real_service(library))).await;
 
     let body: serde_json::Value = client
         .get(&format!("/v1/media/{movie}/sources"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -844,11 +840,10 @@ async fn sources_carry_the_markers_beam_keeps_over_the_chapters_ones() {
         })
         .await
         .unwrap();
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = signed_in_over(state_with_service(real_service(library))).await;
 
     let body: serde_json::Value = client
         .get(&format!("/v1/media/{movie}/sources"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -915,12 +910,11 @@ async fn sources_offer_no_trickplay_made_from_other_content_or_none_at_all() {
             .await
             .unwrap();
     }
-    let (client, token) = signed_in_to(real_service(library)).await;
+    let client = signed_in_over(state_with_service(real_service(library))).await;
 
     for movie in [stale_movie, empty_movie] {
         let body: serde_json::Value = client
             .get(&format!("/v1/media/{movie}/sources"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::OK)
@@ -992,30 +986,32 @@ async fn sources_name_the_callers_default_tracks() {
     let viewer = uuid::Uuid::new_v4();
     let token = session_for(&state, viewer).await;
     let other = session_for(&state, uuid::Uuid::new_v4()).await;
-    let client = client(state.clone());
-    let defaults = |token: String| {
-        let client = &client;
-        async move {
-            let body: serde_json::Value = client
-                .get(&format!("/v1/media/{movie}/sources"))
-                .cookie("beam_session", &token)
-                .send()
-                .await
-                .assert_status(StatusCode::OK)
-                .json();
-            let source = &body["items"][0];
-            (
-                source["default_audio_track_index"].clone(),
-                source["default_subtitle_track_index"].clone(),
-                source["parts"][0]["default_subtitle_track_index"].clone(),
-            )
-        }
-    };
+    let (viewing, other) = (
+        client(state.clone()).with_session(&token),
+        client(state.clone()).with_session(&other),
+    );
+    async fn defaults(
+        client: &TestClient<AppState>,
+        movie: uuid::Uuid,
+    ) -> (serde_json::Value, serde_json::Value, serde_json::Value) {
+        let body: serde_json::Value = client
+            .get(&format!("/v1/media/{movie}/sources"))
+            .send()
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+        let source = &body["items"][0];
+        (
+            source["default_audio_track_index"].clone(),
+            source["default_subtitle_track_index"].clone(),
+            source["parts"][0]["default_subtitle_track_index"].clone(),
+        )
+    }
 
     // Nothing set: the file's default audio, and the forced English track
     // beside it.
     assert_eq!(
-        defaults(token.clone()).await,
+        defaults(&viewing, movie).await,
         (
             serde_json::json!(0),
             serde_json::json!(0),
@@ -1030,7 +1026,7 @@ async fn sources_name_the_callers_default_tracks() {
         .await
         .unwrap();
     assert_eq!(
-        defaults(token.clone()).await,
+        defaults(&viewing, movie).await,
         (
             serde_json::json!(1),
             serde_json::json!(1),
@@ -1046,7 +1042,7 @@ async fn sources_name_the_callers_default_tracks() {
         .await
         .unwrap();
     assert_eq!(
-        defaults(token).await,
+        defaults(&viewing, movie).await,
         (
             serde_json::json!(1),
             serde_json::Value::Null,
@@ -1055,7 +1051,7 @@ async fn sources_name_the_callers_default_tracks() {
         "subtitles off"
     );
     assert_eq!(
-        defaults(other).await,
+        defaults(&other, movie).await,
         (
             serde_json::json!(0),
             serde_json::json!(0),
@@ -1170,8 +1166,8 @@ async fn each_part_names_its_default_subtitle_from_its_own_tracks() {
         .unwrap();
 
     let body: serde_json::Value = client(state)
+        .with_session(&token)
         .get(&format!("/v1/media/{}/sources", movie.id))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -1245,11 +1241,9 @@ async fn sources_whose_preferences_cannot_be_read_are_a_500() {
         crate::routes::test_support::state_with_language_preferences(Arc::new(Unreadable)),
         Arc::new(stub),
     );
-    let token = seed_session(&state).await;
-
-    client(state)
+    signed_in_over(state)
+        .await
         .get(&format!("/v1/media/{MOVIE_ID}/sources"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -1258,11 +1252,10 @@ async fn sources_whose_preferences_cannot_be_read_are_a_500() {
 
 #[tokio::test]
 async fn sources_for_an_unknown_id_are_a_404() {
-    let (client, token) = signed_in(StubMetadataService::default()).await;
+    let client = signed_in(StubMetadataService::default()).await;
 
     let response = client
         .get(&format!("/v1/media/{MOVIE_ID}/sources"))
-        .cookie("beam_session", &token)
         .send()
         .await;
 
@@ -1279,11 +1272,10 @@ async fn sources_for_a_show_id_are_a_400() {
         SHOW_ID.to_owned(),
         "sources are not available at the show level; use an episode id".to_owned(),
     );
-    let (client, token) = signed_in(stub).await;
+    let client = signed_in(stub).await;
 
     client
         .get(&format!("/v1/media/{SHOW_ID}/sources"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST)

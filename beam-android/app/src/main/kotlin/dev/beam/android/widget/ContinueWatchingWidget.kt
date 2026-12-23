@@ -8,6 +8,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -30,6 +31,8 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dev.beam.android.MainActivity
+import dev.beam.android.R
+import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import uniffi.beam_client_core.ContinueWatchingEntry
 
@@ -73,25 +76,26 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
     /** Internal rather than private only so `ContinueWatchingWidgetTest` can render it. */
     @Composable
     internal fun WidgetContent(entries: List<ContinueWatchingEntry>) {
+        val context = LocalContext.current
         Column(
             modifier =
                 GlanceModifier
                     .fillMaxSize()
                     .background(GlanceTheme.colors.widgetBackground)
                     .cornerRadius(16.dp)
-                    .padding(12.dp),
+                    .padding(BeamSpacing.Compact),
             verticalAlignment = Alignment.Top,
         ) {
             Text(
-                text = "Continue watching",
+                text = context.getString(R.string.widget_heading),
                 style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant),
             )
 
             if (entries.isEmpty()) {
                 Text(
-                    text = "Nothing in progress",
+                    text = context.getString(R.string.widget_empty),
                     style = TextStyle(color = GlanceTheme.colors.onSurface),
-                    modifier = GlanceModifier.padding(top = 8.dp),
+                    modifier = GlanceModifier.padding(top = BeamSpacing.Small),
                 )
                 return@Column
             }
@@ -101,12 +105,15 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
                     modifier =
                         GlanceModifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp)
+                            .padding(top = BeamSpacing.Small)
                             .clickable(actionStartActivity(MainActivity::class.java)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = entry.media?.title ?: entry.episode?.title ?: "Unknown title",
+                        text =
+                            entry.media?.title
+                                ?: entry.episode?.title
+                                ?: context.getString(R.string.widget_unknown_title),
                         style = TextStyle(color = GlanceTheme.colors.onSurface),
                         maxLines = 1,
                     )

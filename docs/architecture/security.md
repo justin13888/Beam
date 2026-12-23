@@ -3,7 +3,9 @@
 `beam-server` authenticates users via OIDC in the backend-for-frontend (BFF) pattern: the *server*
 holds the OIDC client credentials and performs the Authorization Code + PKCE exchange; the browser
 never sees an ID, access, or refresh token. The browser holds exactly one credential — the
-`beam_session` httpOnly, `SameSite=Lax` cookie — for everything, including video playback. A native
+session's httpOnly, `SameSite=Lax` cookie, `__Host-beam_session` where cookies are `Secure` and
+`beam_session` on a plain-HTTP deployment ([ADR-0023](decisions/ADR-0023-host-prefixed-cookies.md))
+— for everything, including video playback. A native
 client with no browser signs in by the device authorization grant, which the server also runs
 against the IdP itself, and holds the same opaque credential (see
 [below](#device-authorization-grant) and [ADR-0017](decisions/ADR-0017-device-authorization-grant.md)). See
@@ -13,8 +15,11 @@ against the IdP itself, and holds the same opaque credential (see
 ## OIDC / BFF flow
 
 1. **Login.** `GET /v1/auth/login` generates a PKCE verifier/challenge, `state`, and nonce, stores
-   them in the single-use `pending_auths` table (see `data-model.md`), and redirects the browser to
-   the configured issuer's authorization endpoint.
+   them in the single-use `pending_auths` table (see `data-model.md`), sets `state` as the
+   `__Host-beam_oidc_state` cookie (`beam_oidc_state` on a plain-HTTP deployment; `Path=/`), and
+   redirects the browser to the configured issuer's authorization endpoint. The callback reads the
+   state only under the name the deployment set, so a state planted by a sibling host under the
+   other name is not a login ([ADR-0023](decisions/ADR-0023-host-prefixed-cookies.md)).
 2. **IdP authentication.** The user authenticates at the IdP (dev: the opt-in Dex behind the
    `dev-idp` compose profile, started by `mise run dev:up`; prod: any OIDC-compliant IdP —
    Keycloak, Authentik, Authelia, a hosted provider). The IdP redirects back with an authorization
@@ -28,10 +33,12 @@ against the IdP itself, and holds the same opaque credential (see
    system trust store, and requests are bounded (10 s to connect, 30 s in total) so an IdP that
    stops answering cannot stall startup discovery or a login.
 4. **JIT provisioning.** A `users` row is looked up (or created) by `(oidc_issuer, oidc_subject)` —
-   there is no separate registration step. `is_admin` is recomputed here from the allowlist (below).
+   there is no separate registration step. `is_admin` is recomputed here from the verified ID token's admin claim (below).
 5. **Session creation.** An opaque, high-entropy token is generated; only its SHA-256 hash is stored
    in `sessions`; the cookie is set `HttpOnly`, `SameSite=Lax`, `Secure` per the resolution rules
    below. The IdP tokens are discarded — `beam-server` never talks to the IdP again mid-session.
+   A session the browser already presented is deleted first, so the sign-in replaces it rather
+   than leaving it alive beside the new one (issue #526).
 6. **Subsequent requests.** Middleware hashes the presented cookie value, looks it up by
    `token_hash`, checks expiry, slides the idle expiry forward, and attaches the resolved user to
    the request. No session token ever appears in a URL, query string, or `<video>` `src`.
@@ -84,7 +91,8 @@ behalf:
    this grant), the flow row is deleted
    with `DELETE ... RETURNING` (so one approval mints one session), and steps 4–5 of the browser
    flow run unchanged through the shared `complete_login`. The session value is returned in the
-   body; the client presents it as the `beam_session` cookie.
+   body; the client presents it as the `__Host-beam_session` cookie, which every deployment
+   accepts.
 
 **Phishing (RFC 8628 section 5.4).** Whoever starts a flow receives the session its user code
 approves, so an attacker can start a flow and try to talk a victim into entering the code. Beam caps
@@ -183,7 +191,7 @@ so the decision those make -- this user may have this file, and it is at this pa
 bounded in-process cache keyed by `(user, file)` for five seconds after it is resolved
 (`beam-server/src/services/stream_cache.rs`). What that does and does not relax:
 
-- **The session is not cached.** Every request still resolves `beam_session` against the store and
+- **The session is not cached.** Every request still resolves the session cookie against the store and
   slides its idle expiry, so a signed-out or revoked session is refused on its very next request,
   and session-touch semantics are unchanged.
 - **A policy change is immediate.** Replacing a user's policy forgets their cached grants, and a
@@ -211,9 +219,9 @@ carry each file's path relative to its library root, for display only — never 
 and never something a request resolves. The absolute path the delivery routes open stays in a
 server-internal type (`LocatedFile`) that cannot be serialized into a response.
 
-The indexer also *parses* files it did not write: the Kodi `.nfo` files beside the media (FR-219).
-Anyone who can drop a file into a library can hand Beam one, so an NFO is treated as hostile
-input. It is opened read-only, only when it is a regular file (a symbolic link is never followed:
+The indexer also *parses* files it did not write: the Kodi `.nfo` files beside the media. What an
+NFO decides is FR-219's; this section is the hostile-input handling. Anyone who can drop a file
+into a library can hand Beam one, so an NFO is treated as hostile input. It is opened read-only, only when it is a regular file (a symbolic link is never followed:
 it is refused at the stat, which follows no link beneath the library root, and the open itself
 follows none either, so a link swapped in between the two -- for the NFO or for a folder above it
 -- fails to open; it also
@@ -221,12 +229,16 @@ carries `O_NONBLOCK`, so a FIFO swapped in opens at once and is refused as not a
 instead of blocking the scan),
 and at most 1 MiB of it is read; bytes that are not UTF-8 are refused rather than guessed at; a
 document type declaration is refused before parsing, so no entity is ever expanded (the billion
-laughs); and the XML parser (`roxmltree`, which resolves no external resources) is capped at
-10 000 nodes. A rejected NFO is logged and ignored: the file is classified by its path. Subtitle
+laughs); an NFO whose XML holds more than 10 000 `=` -- every attribute has one -- is refused
+before parsing, because the parser checks an element's attributes for duplicates pair by pair and
+one element of tens of thousands took seconds (`MAX_NFO_ATTRIBUTES`); and the XML parser
+(`roxmltree`, which resolves no external resources) is capped at 10 000 nodes. `roxmltree` is
+required at 0.21.2 or later: 0.21.1 parsed nested elements by recursion, so about a thousand levels
+of nesting, well within the node cap, overflowed the scanner's stack. A rejected NFO is logged and ignored: the file is classified by its path. Subtitle
 files are only stat-ed and their names read; their contents are never opened by the indexer.
-The walk never follows a link, and every read of a library file resolves it beneath the root with
-no link followed at any component (issue #238): NFO reads, all file delivery, the indexer's hash
-and probe of a video, and every stat Beam records or compares with a row. A file that is only
+The rules for symbolic links -- which reads and stats must resolve beneath the root with no link
+followed, and what a path that meets one becomes -- are FR-212's (issue #238); what follows is how
+they are enforced. A file that is only
 stat'ed -- each entry the walk lists (a video's size, modification time and identity, a subtitle's
 size and modification time, an NFO's change stamp), each walked video a scan compares with its row,
 a subtitle on a watcher event -- is not opened: `beam_index::library_file::StatCursor` opens each
@@ -275,14 +287,67 @@ longer than an honest file of the same size.
 - Startup logs redact secrets: `ServerConfig` has a hand-written `Debug` impl that redacts
   credential fields, and destructures all fields so adding a config field without classifying it is
   a compile error.
-- Request handlers return `500` instead of panicking when expected injected state is missing —
-  a wiring bug degrades one request, not the process.
 - Rate limiting: in-process token buckets (see `beam-server/src/routes/rate_limit.rs`) guard the auth
   endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`), device-login polls
-  (`/v1/auth/device/token`, their own class) and the browse/search endpoint (`GET /v1/media`),
+  (`/v1/auth/device/token`, their own class) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
   keyed per client IP, returning `429` with a `Retry-After` header when exceeded. Streaming/download
   paths are excluded on purpose. Enforced since [#69](https://github.com/justin13888/beam/issues/69);
   tunable via `BEAM_RATE_LIMIT_*` (see [configuration](../operations/configuration.md)).
+
+## Response headers
+
+`Strict-Transport-Security` and a `Content-Security-Policy` are each the operator's to switch on
+(issue #526), and both are off by default: the usual deployment sends them from its reverse proxy,
+and a second copy of a policy is one more to keep in agreement.
+
+- **HSTS.** `BEAM_HSTS_MAX_AGE_SECS` (and `BEAM_HSTS_INCLUDE_SUBDOMAINS`) make the server send the
+  header on every response -- the API, `/metrics`, `/openapi`, and refusals and unknown paths
+  alike. Only over HTTPS, as RFC 6797 section 7.2 requires: the server never terminates TLS, so
+  "over HTTPS" is what a trusted proxy's `X-Forwarded-Proto` says, and where no trusted proxy says
+  anything, the rule the session cookie's `Secure` already follows (above): `BEAM_COOKIE_SECURE`
+  where it is set, otherwise `BEAM_SERVER_URL`'s scheme.
+  A proxy nobody listed in `BEAM_TRUSTED_PROXIES` is not believed, so a client cannot switch the
+  header on or off by writing the field itself. A policy is per host, so in the same-origin
+  deployment it covers the web client too.
+- **CSP.** `BEAM_CONTENT_SECURITY_POLICY` is sent, as written, on every response the server sends.
+  For the API alone the strict choice is `default-src 'none'; frame-ancestors 'none'`.
+- **The web client's CSP is not a toggle.** The `beam-web` image's Caddy configuration always sends
+  `Content-Security-Policy` (scripts and styles from its own origin only, connections, images and
+  media to the API origin it was built against, no framing), with `X-Content-Type-Options`,
+  `X-Frame-Options: DENY` and `Referrer-Policy`. It is derived from `C_STREAM_SERVER_URL` at build
+  time, so it cannot disagree with what the bundle requests. It sends no HSTS: Caddy there serves
+  plain HTTP behind the proxy.
+
+Neither header is in the OpenAPI document: whether either is sent is deployment configuration, and
+the document may not depend on that (ADR-0010) -- the reason the CORS headers are not described
+either.
+
+## Security review (issue #526)
+
+A bounded review of the trust boundaries against ADR-0003, ADR-0016, ADR-0017 and ADR-0022 and the
+model above, over seven named attacks. Each is closed by a change with a test that fails on the code
+before it, or by a test pinning the reason it does not apply. What the review found beyond those
+seven is filed rather than fixed here.
+
+| Attack | Verdict | Evidence |
+|---|---|---|
+| Session fixation | **Not vulnerable; hardened.** The callback always mints a fresh opaque token, so a value planted in the cookie is never adopted. It used to leave the session the browser presented alive, though: a session someone planted, or the one a previous user of a shared browser left, outlived the sign-in that replaced it. The callback now ends it before minting (a store failure is a 500 that mints nothing). | `auth_tests`: `signing_in_mints_a_fresh_session_and_ends_the_one_the_browser_held`, `a_sign_in_whose_held_session_cannot_be_ended_is_500_and_mints_nothing` |
+| CSRF by method or content type | **Not vulnerable.** Every unsafe method is origin-checked, not only `POST`; `Origin: null` (sandboxed frames, `data:` documents) is refused, not read as no origin; and every body is read as JSON, so the three content types a form or an unpreflighted `fetch` can send are a 415 before any handler runs. | `middleware_tests`: `every_unsafe_method_is_checked`, `a_null_origin_is_refused`, `a_write_with_a_form_or_text_body_is_refused_and_changes_nothing` |
+| Open redirect in the login flow | **Not vulnerable.** The `redirect` is reduced to a path at login, and the callback's `Location` is always `BEAM_WEB_URL` followed by that path, so no value can change the host. The device flow redirects nowhere: its verification URI is the IdP's. | `auth_tests`: `a_hostile_redirect_lands_on_the_web_root_after_callback` |
+| Path traversal and symlink escape | **Not vulnerable.** A library root is canonicalised and must stay beneath `BEAM_VIDEO_DIR` (`OsPathValidator`); delivery never takes a path from a client and opens files beneath the root following no link (above). | `library_tests`: `symlink_pointing_outside_root_is_rejected` and its neighbours; `stream_tests`: `a_video_replaced_by_a_link_is_not_followed`, `a_folder_above_a_video_replaced_by_a_link_is_not_followed` |
+| IDOR on user-scoped resources | **Not vulnerable.** No user-scoped operation takes a user id: progress, history, lists, preferences and sessions are keyed by the caller's session, a session id names one only within the caller's own, and a subtitle id only within its file. `/v1/admin` operations all demand the admin scope. | `session_tests`: `one_user_cannot_revoke_another_users_session_by_its_id`; `playback_tests` and `lists_tests` (one viewer's state is not another's); `contract_tests` (every `/v1/admin` operation requires `admin`) |
+| Timing-unsafe comparisons | **Not exploitable; hardened.** Session tokens and device handles are looked up by their SHA-256, and a grant's tag is checked with `verify_slice`, so none is compared in memory. The one that was, the login `state` against its cookie, used `!=`; it is now `opaque_token::matches`, a constant-time comparison. | `opaque_token`: `a_secret_matches_only_itself`; `auth_tests`' state-mismatch cases |
+| Grant replay across users | **Not vulnerable beyond what ADR-0022 accepts.** A grant names one file and one user and is signed over both, so it cannot be moved to another file (404) or re-signed for another user (401); every use is held to the issuing user's current policy and their `disabled` flag; and a request that also carries a session is the session's. A leaked grant URL fetching its one file for up to four hours is the residual risk ADR-0022 records. | `stream_tests`: `a_tampered_grant_is_401`, `a_grant_for_one_file_is_not_found_for_another`, `a_grant_of_a_disabled_user_is_401_until_re_enabled`, `a_request_with_both_a_cookie_and_a_grant_is_the_sessions`; `access_tests`: `a_grant_is_held_to_its_users_access_on_every_request` |
+
+Filed as follow-up:
+
+- [#539](https://github.com/justin13888/beam/issues/539), since fixed: neither cookie name carried
+  the `__Host-` prefix, so a page on a sibling subdomain could toss a `beam_oidc_state` (login CSRF
+  into the attacker's account) or a `beam_session` into a victim's browser. Where cookies are
+  `Secure` both are now `__Host-` cookies and the unprefixed names are refused
+  ([ADR-0023](decisions/ADR-0023-host-prefixed-cookies.md)); `auth_tests`:
+  `a_callback_presenting_only_an_unprefixed_state_cookie_is_refused_where_cookies_are_secure`,
+  `session_tests`: `only_a_plain_http_deployment_accepts_the_unprefixed_session_cookie`.
 
 ## Threat model notes
 

@@ -12,6 +12,8 @@ import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +43,7 @@ public data class DetailUiState(
     /** Files downloaded in full, so the action reads "Play offline"; read at each load. */
     val downloadedFileIds: Set<String> = emptySet(),
     /** What the last action reported, for a snackbar. */
-    val message: String? = null,
+    val message: UiText? = null,
 ) {
     /** The seasons, for a series; empty for a film. */
     public val seasons: List<uniffi.beam_client_core.SeasonSummary>
@@ -171,7 +173,9 @@ public class DetailViewModel
                 outcome.onFailure { error ->
                     setMessage(
                         (error as? BeamException)?.toFailure()?.message
-                            ?: if (watched) "It could not be marked watched." else "It could not be marked unwatched.",
+                            ?: uiText(
+                                if (watched) R.string.detail_watched_failed else R.string.detail_unwatched_failed,
+                            ),
                     )
                 }
                 if (outcome.isSuccess) reload()
@@ -254,7 +258,7 @@ public class DetailViewModel
             viewModelScope.launch {
                 val serverId = runCatching { servers.activeServer()?.id }.getOrNull()
                 if (serverId == null) {
-                    setMessage("Sign in before downloading.")
+                    setMessage(uiText(R.string.detail_download_needs_sign_in))
                     return@launch
                 }
                 val outcome =
@@ -273,10 +277,10 @@ public class DetailViewModel
                     }
                 setMessage(
                     outcome.fold(
-                        onSuccess = { "Downloading $title." },
+                        onSuccess = { uiText(R.string.detail_download_started, title) },
                         onFailure = { error ->
                             (error as? BeamException)?.toFailure()?.message
-                                ?: "The download could not be started."
+                                ?: uiText(R.string.detail_download_failed)
                         },
                     ),
                 )
@@ -286,7 +290,7 @@ public class DetailViewModel
         /** Dismiss whatever the last action reported. */
         public fun clearMessage(): Unit = setMessage(null)
 
-        private fun setMessage(message: String?) {
+        private fun setMessage(message: UiText?) {
             mutableState.update { current -> current.mapValue { it.copy(message = message) } }
         }
 

@@ -141,9 +141,10 @@ mise run rust:coverage:report           # the between-runs proxy
    upstream, then take the fix from a published release: Beam tracks both as crates.io version requirements, never
    git revisions. Until a release carries it, record the gap in a comment naming the issue.
 
-   Using a different *supported* API is not a workaround. When `kynos` accepted a route-level `tag = ...` and silently
-   dropped it, the fix was to declare the tags on group scopes -- where Kynos does read them -- and file the bug, not to
-   post-process the emitted document.
+   Using a different *supported* API is not a workaround. When `kynos` 0.1 accepted a route-level `tag = ...` and
+   silently dropped it, the fix was to declare the tags on group scopes -- where Kynos did read them -- and file the bug
+   (getkono/kynos#94), not to post-process the emitted document. Once a release applied route-level tags, routes went
+   back to naming their own.
 
 ## Where to look first
 
@@ -163,7 +164,7 @@ mise run ci        # everything CI enforces, except coverage and image builds
 mise tasks         # list every task
 ```
 
-Individual tasks, if you need them: `rust:fmt`, `rust:clippy`, `rust:test`, `rust:deny`,
+Individual tasks, if you need them: `rust:fmt`, `rust:clippy`, `rust:check:e2e`, `rust:test`, `rust:deny`,
 `rust:lockfile`, `rust:coverage`, `rust:coverage:report`, `ts:check`, `ts:typecheck`, `ts:test`,
 `docs:build`, `codegen:openapi`, `codegen:openapi:check`, `check:ffmpeg-version`, `check:build-commit`,
 `check:mutants-skip-fakes`, `check:file-size`, `check:compose-invariants`, `check:hook-git-env`, `helm:lint`,
@@ -191,9 +192,27 @@ step and a one-line change runs the full Rust, Android and Apple builds. Where S
 set `git config remote.origin.pushurl https://github.com/justin13888/Beam.git` and keep pushing to
 `origin`. The `default_branch` comment in `hk.pkl` and ADR-0009 have the detail (#282).
 
-The Rust tasks statically vendor an LGPL-only FFmpeg by default (via `ffmpeg-sys-next`'s `build`
-feature), so they compile on hosts without system FFmpeg development libraries -- no `.pc` files for
-`libavutil` etc., which is common outside CI/containers. This requires a `nasm` assembler on `PATH`.
-See [ADR-0007](docs/architecture/decisions/ADR-0007-vendored-ffmpeg-local-dev.md). CI and container
-builds dynamically link a system FFmpeg instead, by setting `BEAM_CARGO_FEATURES=""`; do the same in
-a gitignored `mise.local.toml` if your host has the development libraries.
+The Rust tasks statically link an LGPL-only FFmpeg by default (`prebuilt-ffmpeg`), which
+`deps:ffmpeg-build` compiles **once per host** into `~/.cache/beam/ffmpeg` and every checkout links,
+so they compile on hosts without system FFmpeg development libraries -- no `.pc` files for
+`libavutil` etc., which is common outside CI/containers. The first build needs a `nasm` assembler on
+`PATH` (mise provides it). See [ADR-0007](docs/architecture/decisions/ADR-0007-vendored-ffmpeg-local-dev.md).
+CI and container builds dynamically link a system FFmpeg instead, by setting `BEAM_CARGO_FEATURES=""`;
+do the same in a gitignored `mise.local.toml` if your host has the development libraries.
+
+Many worktrees can build at once on one host without slowing each other to a crawl, provided cargo
+and Gradle run through mise (`mise run ...`, or a shell with mise activated):
+
+* **One job budget.** `CARGO_MAKEFLAGS` names a host-wide jobserver (`scripts/build-jobserver.sh`)
+  holding `nproc` tokens, which every cargo, build script and nested cargo draws from. Concurrent
+  worktrees share the cores instead of each assuming it owns all of them. `BEAM_BUILD_TOKENS` sets
+  the size, and `0` opts out. Gradle cannot join it, so the Android tasks pass
+  `--max-workers=$BEAM_GRADLE_WORKERS` (default 4).
+* **One compile cache.** `SCCACHE_BASEDIRS` makes rustc cache keys independent of the checkout path,
+  and the `ci` tasks build with `CARGO_INCREMENTAL=0` because sccache skips incremental compiles. So
+  a fresh worktree mostly fetches from sccache instead of compiling.
+* **One FFmpeg.** Built once per host as above. The `rust:mutants*` tasks use the
+  `mutation-testing-prebuilt` feature set for the same reason.
+
+Each worktree still has its own `target/` (10-16 GB). Delete it once the worktree's branch has
+landed.

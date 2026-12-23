@@ -1,0 +1,83 @@
+# Coverage-guided fuzz targets for the parsers that read hostile bytes (#522):
+# what a user who can write to a library root controls (NFO, DVD IFO, Blu-ray
+# MPLS, subtitle files and their names) and what a client controls (`Range`).
+#
+# Run through `mise run rust:fuzz`, never `cargo test`: libFuzzer needs a
+# nightly toolchain and sanitizer flags, so this crate is its own workspace,
+# excluded from the root one, and `cargo test --workspace` never builds it
+# (NFR-201). The property tests beside each parser are the gate; these are
+# advisory, like the mutation runs (ADR-0011).
+#
+# No Cargo.lock is committed here: `rust:fuzz` seeds one from the workspace's,
+# so the targets build against the versions the server ships.
+[package]
+name = "beam-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+beam-domain = { path = "../beam-domain" }
+beam-index = { path = "../beam-index" }
+# Only the range engine: `Range::parse` and `select` are what the stream route
+# reads a `Range` field with; `openapi31` is the object model every build of
+# Kynos needs. The version is deliberately `*`: this crate is never published,
+# and `rust:fuzz` seeds fuzz/Cargo.lock from the workspace's, so cargo keeps
+# the Kynos the server locks rather than a copy of its pin that a workspace
+# bump would leave behind. `rust:fuzz` refuses to run if the two locks differ.
+kynos = { version = "*", default-features = false, features = ["openapi31"] }
+libfuzzer-sys = "0.4.13"
+
+[features]
+# Link the FFmpeg `deps:ffmpeg-build` compiled once per host, as the workspace
+# does by default (ADR-0007). beam-index links FFmpeg whether or not a target
+# calls into it.
+prebuilt-ffmpeg = ["beam-index/prebuilt-ffmpeg"]
+
+[workspace]
+
+[[bin]]
+name = "nfo"
+path = "fuzz_targets/nfo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ifo"
+path = "fuzz_targets/ifo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpls"
+path = "fuzz_targets/mpls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "subtitle_text"
+path = "fuzz_targets/subtitle_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "subtitle_name"
+path = "fuzz_targets/subtitle_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "range"
+path = "fuzz_targets/range.rs"
+test = false
+doc = false
+bench = false

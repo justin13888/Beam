@@ -63,11 +63,19 @@ app.kubernetes.io/component: web
 {{- end }}
 
 {{/*
-The server image. The default tag is the one release.yml publishes for the
-release this chart version belongs to.
+The server image. image.tag is required: no release has been published yet,
+so the `v<appVersion>` tag release.yml would publish for this chart does not
+exist, and defaulting to it would leave the pod in ImagePullBackOff (#447).
+The guard is unconditional -- release-please bumps appVersion but leaves this
+template alone -- so the first release PR must remove it, restoring
+`default (printf "v%s" .Chart.AppVersion) .Values.image.tag` as the tag, or
+the chart keeps requiring an explicit tag after images exist.
 */}}
 {{- define "beam.image" -}}
-{{- printf "%s:%s" .Values.image.repository (default (printf "v%s" .Chart.AppVersion) .Values.image.tag) }}
+{{- if not .Values.image.tag }}
+{{- fail "image.tag is required: no Beam release has been published yet, so the chart has no image to default to. Build and push beam-server/Containerfile and set image.repository and image.tag; see docs/operations/deployment.md (Kubernetes, Images)" }}
+{{- end }}
+{{- printf "%s:%s" .Values.image.repository .Values.image.tag }}
 {{- end }}
 
 {{/*
@@ -76,6 +84,74 @@ oidc.clientSecret, tmdb.apiToken, tvdb.apiKey, tvdb.pin, telemetry.url).
 */}}
 {{- define "beam.secretName" -}}
 {{- include "beam.fullname" . }}
+{{- end }}
+
+{{/*
+The secretKeyRef behind BEAM_DATABASE_URL. The server and the migration Job
+both read it from here, so they can never point at different databases.
+*/}}
+{{- define "beam.databaseUrlSecretKeyRef" -}}
+{{- if .Values.database.existingSecret }}
+name: {{ .Values.database.existingSecret }}
+key: {{ .Values.database.existingSecretKey }}
+{{- else }}
+name: {{ include "beam.secretName" . }}
+key: database-url
+{{- end }}
+{{- end }}
+
+{{/*
+The pod securityContext of every pod that runs the server image: the image's
+`appuser`, which owns /data in the image. Fixed, not a value; media access is
+widened with supplemental groups instead. `check:chart-invariants` fails if
+the server's supplemental groups are not what values set, or if the migration
+Job's pod differs from the server's.
+*/}}
+{{- define "beam.podSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 1000
+runAsGroup: 1000
+fsGroup: 1000
+fsGroupChangePolicy: OnRootMismatch
+{{- with .Values.server.podSecurityContext.supplementalGroups }}
+# Groups the library media is readable by (a NAS `media` group).
+supplementalGroups:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
+{{/*
+The container securityContext of every container that runs the server image.
+*/}}
+{{- define "beam.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: ["ALL"]
+{{- end }}
+
+{{/*
+The NetworkPolicy egress rules every pod running the server image needs: DNS
+(unless networkPolicy.egress.dns is off) and PostgreSQL.
+*/}}
+{{- define "beam.databaseEgress" -}}
+{{- $egress := .Values.networkPolicy.egress }}
+{{- if $egress.dns }}
+- ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+{{- end }}
+- ports:
+    - port: {{ $egress.database.port | int }}
+      protocol: TCP
+  {{- with $egress.database.to }}
+  to:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 {{- end }}
 
 {{- define "beam.dataClaimName" -}}
@@ -143,6 +219,9 @@ Fail rendering on combinations the schema cannot express, so `helm template`
 refuses them as well as `helm install`.
 */}}
 {{- define "beam.validate" -}}
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- fail (printf "replicaCount is %d, but Beam runs at most one server replica: the indexer, enrichment worker and filesystem watcher are not leader-elected, rate limits are in process, and the media-grant key is per process. Scaling out is unsupported, not untested; see docs/architecture/decisions/ADR-0018-kubernetes-helm-chart.md" (int .Values.replicaCount)) }}
+{{- end }}
 {{- if not .Values.server.publicUrl }}
 {{- fail "server.publicUrl is required: the externally reachable origin of the Beam API, e.g. https://beam.example.com" }}
 {{- end }}
@@ -151,6 +230,9 @@ refuses them as well as `helm install`.
 {{- end }}
 {{- if not (or .Values.database.url .Values.database.existingSecret) }}
 {{- fail "database.url or database.existingSecret is required: Beam needs an external PostgreSQL" }}
+{{- end }}
+{{- if and .Values.migrations.job.enabled (not .Values.database.existingSecret) }}
+{{- fail "migrations.job.enabled requires database.existingSecret: the Job is a pre-install hook, which runs before the Secret the chart creates for database.url exists" }}
 {{- end }}
 {{- $names := dict }}
 {{- range .Values.libraries }}

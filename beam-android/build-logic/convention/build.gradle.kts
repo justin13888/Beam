@@ -18,6 +18,8 @@ dependencies {
     compileOnly(libs.compose.gradlePlugin)
     compileOnly(libs.roborazzi.gradlePlugin)
     compileOnly(libs.pitest.gradlePlugin)
+
+    testImplementation(libs.junit)
 }
 
 gradlePlugin {
@@ -53,6 +55,10 @@ gradlePlugin {
         register("androidNativeCore") {
             id = "beam.android.nativecore"
             implementationClass = "AndroidNativeCoreConventionPlugin"
+        }
+        register("androidTest") {
+            id = "beam.android.test"
+            implementationClass = "AndroidTestConventionPlugin"
         }
         register("jvmLibrary") {
             id = "beam.jvm.library"

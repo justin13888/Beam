@@ -28,6 +28,10 @@ mod common;
 mod admin;
 #[path = "e2e_server/artwork.rs"]
 mod artwork;
+// `#[ignore]`d, unlike every other case here: it dumps and restores through a
+// hook only `mise run ops:backup-drill` provides (#525).
+#[path = "e2e_server/backup.rs"]
+mod backup;
 #[path = "e2e_server/catalog.rs"]
 mod catalog;
 #[path = "e2e_server/download.rs"]
@@ -44,6 +48,14 @@ mod playback;
 mod preferences;
 #[path = "e2e_server/reconciliation.rs"]
 mod reconciliation;
+// `scan_at_scale` is not `#[ignore]`d: it runs in the tier's full run, and so
+// in every required `server-e2e` CI job, which it lengthens by about eight
+// minutes. A case run only by name is a case nothing runs, and what it guards
+// -- classification at scale, a bounded scan, flat memory, no panic on a
+// messy tree -- regresses silently; the tier is already opt-in for local
+// runs, so the cost lands on CI alone, well inside the job's timeout.
+#[path = "e2e_server/scale.rs"]
+mod scale;
 #[path = "e2e_server/scan.rs"]
 mod scan;
 #[path = "e2e_server/sign_in.rs"]

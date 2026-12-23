@@ -3,10 +3,20 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!--
+        Android 17 (API 37) keeps an app that targets it off the local network
+        (private, link-local and .local addresses, where a Beam server
+        usually is) unless it holds this runtime permission. Asked for before
+        the first connection to a server (core/ui LocalNetworkPermission.kt);
+        below API 37 it does not exist and nothing asks. (#552)
+    -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <application
         android:name=".BeamApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

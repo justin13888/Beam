@@ -26,9 +26,6 @@ responsibility.
    - [`streaming.md`](architecture/streaming.md) — direct-play delivery model (never transcode).
    - [`components.md`](architecture/components.md) — per-crate/app ownership, module layout,
      boundaries, and testing approach.
-   - [`kynos-migration-readiness.md`](architecture/kynos-migration-readiness.md) — the framework
-     and client-tool contract the Salvo-to-Kynos migration had to satisfy, with the status each
-     gate ended at; the one unmet gate is the browser toolchain.
    - [`decisions/`](architecture/decisions/) — ADRs recording the settled, non-obvious calls
      (see its [README](architecture/decisions/README.md), which indexes every ADR).
 3. **[`testing.md`](testing.md)** — zero-dependency unit testing, fakes over mocks, subcutaneous
@@ -36,6 +33,11 @@ responsibility.
 4. **[`operations/`](operations/)** — how to run the system.
    - [`configuration.md`](operations/configuration.md) — full environment variable reference.
    - [`deployment.md`](operations/deployment.md) — compose topology and production guidance.
+   - [`backup-restore.md`](operations/backup-restore.md) — database backups and the restore
+     runbook `ops:backup-drill` proves.
+5. **[`android/`](android/)** — what the Android app tells Google Play.
+   - [`data-safety.md`](android/data-safety.md) — the Data safety form's answers and every
+     permission the release build requests, held to the merged manifest by a test.
 
 ## Conventions
 

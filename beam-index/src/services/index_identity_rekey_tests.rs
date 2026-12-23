@@ -773,7 +773,7 @@ impl FileRepository for ClassificationRefused {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<MediaFile>, DbErr> {
         self.0.find_by_id(id).await
     }
-    async fn find_by_path(&self, path: &str) -> Result<Option<MediaFile>, DbErr> {
+    async fn find_by_path(&self, path: &Path) -> Result<Option<MediaFile>, DbErr> {
         self.0.find_by_path(path).await
     }
     async fn find_by_hash(&self, hash: u64) -> Result<Vec<MediaFile>, DbErr> {

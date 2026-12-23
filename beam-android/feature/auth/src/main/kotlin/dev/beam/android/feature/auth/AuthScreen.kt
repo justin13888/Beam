@@ -27,13 +27,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.designsystem.component.SectionHeader
+import dev.beam.android.core.ui.LocalNetworkAccess
+import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.rememberLocalNetworkAccess
 
 /** Sign-in, wired to its view model. */
 @Composable
@@ -77,7 +83,13 @@ internal fun AuthScreen(
     modifier: Modifier = Modifier,
     onDeviceLoginCancelled: () -> Unit = {},
     onSignInWithCode: () -> Unit = {},
+    localNetwork: LocalNetworkAccess = rememberLocalNetworkAccess(),
 ) {
+    // Both ways of connecting ask for the local network permission first,
+    // where Android has one (#552), and connect whatever the answer.
+    val connect = { localNetwork.beforeConnecting(onConnect) }
+    val connectExisting = { serverId: String -> localNetwork.beforeConnecting { onConnectExisting(serverId) } }
+
     // A LaunchedEffect rather than a bare call: navigating from composition
     // fires again on every recomposition, and on configuration change it would
     // navigate a second time onto a destination already on the back stack.
@@ -100,11 +112,12 @@ internal fun AuthScreen(
             verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
         ) {
             Text(
-                text = "Approve this device",
+                text = stringResource(R.string.auth_approve_device),
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "On a phone or computer, open ${devicePrompt.verificationUri} and enter:",
+                text = stringResource(R.string.auth_approve_device_instructions, devicePrompt.verificationUri),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
@@ -112,7 +125,7 @@ internal fun AuthScreen(
                 style = MaterialTheme.typography.displaySmall,
             )
             CircularProgressIndicator()
-            Button(onClick = onDeviceLoginCancelled) { Text("Cancel") }
+            Button(onClick = onDeviceLoginCancelled) { Text(stringResource(R.string.auth_cancel)) }
         }
         return
     }
@@ -125,10 +138,10 @@ internal fun AuthScreen(
             TextButton(
                 onClick = onSignInWithCode,
                 modifier = Modifier.padding(horizontal = BeamSpacing.Small),
-            ) { Text("Sign in with a code") }
+            ) { Text(stringResource(R.string.auth_sign_in_with_code)) }
             state.error?.let { error ->
                 Text(
-                    text = error,
+                    text = error.asString(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = BeamSpacing.Large),
@@ -153,11 +166,12 @@ internal fun AuthScreen(
         verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
     ) {
         Text(
-            text = "Connect to your Beam server",
+            text = stringResource(R.string.auth_connect_title),
             style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() },
         )
         Text(
-            text = "Enter the address of the server you want to watch from.",
+            text = stringResource(R.string.auth_connect_description),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -165,11 +179,11 @@ internal fun AuthScreen(
         OutlinedTextField(
             value = state.address,
             onValueChange = onAddressChange,
-            label = { Text("Server address") },
-            placeholder = { Text("beam.example.com") },
+            label = { Text(stringResource(R.string.auth_server_address)) },
+            placeholder = { Text(stringResource(R.string.auth_server_address_placeholder)) },
             singleLine = true,
             isError = state.error != null,
-            supportingText = state.error?.let { { Text(it) } },
+            supportingText = state.error?.let { { Text(it.asString()) } },
             leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
             keyboardOptions =
                 KeyboardOptions(
@@ -180,26 +194,23 @@ internal fun AuthScreen(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Go,
                 ),
-            keyboardActions = KeyboardActions(onGo = { onConnect() }),
+            keyboardActions = KeyboardActions(onGo = { connect() }),
             modifier = Modifier.fillMaxWidth(),
         )
 
         Button(
-            onClick = onConnect,
+            onClick = connect,
             enabled = state.canConnect,
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (state.isConnecting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.padding(end = BeamSpacing.Small),
-                    strokeWidth = 2.dp,
-                )
+                BeamInlineProgress(modifier = Modifier.padding(end = BeamSpacing.Small))
             }
-            Text(if (state.isConnecting) "Connecting" else "Connect")
+            Text(stringResource(if (state.isConnecting) R.string.auth_connecting else R.string.auth_connect))
         }
 
         if (state.knownServers.isNotEmpty()) {
-            SectionHeader(title = "Recent servers")
+            SectionHeader(title = stringResource(R.string.auth_recent_servers))
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
                 items(state.knownServers, key = { it.id }) { server ->
                     ListItem(
@@ -209,14 +220,18 @@ internal fun AuthScreen(
                             IconButton(onClick = { onForget(server.id) }) {
                                 Icon(
                                     Icons.Rounded.Close,
-                                    contentDescription = "Forget ${server.displayName}",
+                                    contentDescription =
+                                        stringResource(
+                                            R.string.auth_forget_server_description,
+                                            server.displayName,
+                                        ),
                                 )
                             }
                         },
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { onConnectExisting(server.id) },
+                                .clickable { connectExisting(server.id) },
                     )
                 }
             }

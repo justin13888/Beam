@@ -280,7 +280,7 @@ impl DbMetadataService {
             episode_number,
             title,
             description,
-            air_date,
+            air_date: air_date.map(crate::models::time::date),
             thumbnail_url: thumbnail_url
                 .as_ref()
                 .map(|_| artwork_path(ArtworkKind::Episode, id, ArtworkVariant::Thumbnail)),

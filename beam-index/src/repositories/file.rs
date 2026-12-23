@@ -14,6 +14,7 @@ use beam_domain::models::{
     MediaFileContent, ProbeUpdate, UpdateMediaFile, displaced_path,
 };
 use beam_domain::repositories::file::{file_named_twice, file_not_found};
+use beam_domain::utils::path_text::{from_text, to_text};
 
 /// The `files` columns a file's content is stored in.
 #[derive(Debug, Default)]
@@ -79,12 +80,12 @@ impl FileRepository for SqlFileRepository {
     }
 
     /// A reconcile read: deliberately no `missing_since` filter.
-    async fn find_by_path(&self, path: &str) -> Result<Option<MediaFile>, DbErr> {
+    async fn find_by_path(&self, path: &Path) -> Result<Option<MediaFile>, DbErr> {
         use beam_entity::files;
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
         let model = files::Entity::find()
-            .filter(files::Column::FilePath.eq(path))
+            .filter(files::Column::FilePath.eq(to_text(path)))
             .one(self.db.as_ref())
             .await?;
 
@@ -130,7 +131,7 @@ impl FileRepository for SqlFileRepository {
             .filter(files::Column::LibraryId.eq(library_id))
             .filter(files::Column::MissingSince.is_null());
         if let Some(LibraryFilePosition { path, id }) = after {
-            let path = path.to_string_lossy().into_owned();
+            let path = to_text(&path);
             select = select.filter(
                 Condition::any()
                     .add(files::Column::FilePath.gt(path.clone()))
@@ -174,7 +175,7 @@ impl FileRepository for SqlFileRepository {
         // `starts_with` rather than `LIKE`: the directory is a literal, and a
         // `_` or `%` in a folder name is not a wildcard. The separator makes
         // the prefix match whole components only.
-        let mut prefix = dir.to_string_lossy().into_owned();
+        let mut prefix = to_text(dir);
         if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
             prefix.push(std::path::MAIN_SEPARATOR);
         }
@@ -273,7 +274,7 @@ impl FileRepository for SqlFileRepository {
         let new_file = files::ActiveModel {
             id: Set(uuid::Uuid::new_v4()),
             library_id: Set(create.library_id),
-            file_path: Set(create.path.to_string_lossy().to_string()),
+            file_path: Set(to_text(&create.path)),
             hash_xxh3: Set(create.hash as i64),
             file_size: Set(create.size_bytes as i64),
             mime_type: Set(create.mime_type),
@@ -481,10 +482,10 @@ impl FileRepository for SqlFileRepository {
         };
         for id in displaced {
             let row = stored(id).await?;
-            let parked = displaced_path(std::path::Path::new(&row.file_path), id);
+            let parked = displaced_path(&from_text(&row.file_path), id);
             files::ActiveModel {
                 id: Set(id),
-                file_path: Set(parked.to_string_lossy().to_string()),
+                file_path: Set(to_text(&parked)),
                 missing_since: Set(Some(row.missing_since.unwrap_or_else(|| at.into()))),
                 updated_at: Set(now),
                 ..Default::default()
@@ -512,7 +513,7 @@ impl FileRepository for SqlFileRepository {
         {
             files::ActiveModel {
                 id: Set(id),
-                file_path: Set(path.to_string_lossy().to_string()),
+                file_path: Set(to_text(&path)),
                 file_size: Set(size_bytes as i64),
                 mtime: Set(mtime.map(|d| d.into())),
                 inode: Set(identity.map(|identity| identity.inode as i64)),

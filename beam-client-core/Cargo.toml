@@ -129,3 +129,6 @@ uniffi-bindgen = ["uniffi/cli"]
 # (`BEAM_MUTANTS_FEATURES`). Empty: this crate's doubles are `cfg(test)`, which
 # cargo-mutants already leaves alone, and nothing outside the crate uses them.
 mutation-testing = []
+# Identical: only beam-index and beam-server link FFmpeg, which is what the
+# `-prebuilt` variant changes. See beam-index/Cargo.toml.
+mutation-testing-prebuilt = ["mutation-testing"]

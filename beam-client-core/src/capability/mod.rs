@@ -17,15 +17,19 @@
 //! [ADR-0004]: ../../../docs/architecture/decisions/ADR-0004-never-transcode.md
 
 pub mod codec;
+pub mod reason;
 pub mod rebuffer;
 pub mod select;
+pub mod start_tracks;
 
 pub use codec::{AudioCodec, VideoCodec};
+pub use reason::{RejectionCause, SelectionReason};
 pub use rebuffer::RebufferDetector;
 pub use select::{
     MediaSourceView, Playability, QualityPolicy, RejectedSource, RejectionReason, SourceSelection,
     select_downgrade, select_source,
 };
+pub use start_tracks::{StartSubtitle, StartTracks};
 
 /// One decoder the device reports through `MediaCodecList`.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -163,24 +167,74 @@ impl DeviceProfile {
     }
 
     /// Whether the player can demux `container`.
+    ///
+    /// `container` is what the server probed, which is FFmpeg's
+    /// comma-separated list of the demuxers that matched the file
+    /// (`mov,mp4,m4a,3gp,3g2,mj2` for an MP4, `matroska,webm` for Matroska
+    /// and WebM alike), or a single name. The player can demux the file when
+    /// it lists any one of those names. FFmpeg names Matroska by its format
+    /// rather than its extension, so `matroska` also matches a profile
+    /// listing `mkv` -- see [`container_aliases`].
     #[must_use]
     pub fn supports_container(&self, container: &str) -> bool {
-        let container = container
-            .trim()
-            .trim_start_matches('.')
-            .to_ascii_lowercase();
-        if container.is_empty() {
+        if container_names(container).next().is_none() {
             // Beam does not always know the container. Refusing to play on
             // that basis would be worse than trying: the extractor sniffs
             // content anyway.
             return true;
         }
-        self.supported_containers.iter().any(|known| {
-            known
-                .trim()
-                .trim_start_matches('.')
-                .eq_ignore_ascii_case(&container)
+        container_lists_any(container, &self.supported_containers)
+    }
+}
+
+/// Whether the probed `container` names any of `known`.
+///
+/// `container` is a single name or FFmpeg's comma-separated demuxer list, and
+/// it matches when any one of its names equals a `known` entry -- in any case,
+/// with or without a leading dot, and with FFmpeg's `matroska` also matching
+/// `mkv` (see [`container_aliases`]). An unknown container (empty, or only
+/// separators) names nothing, so it matches nothing: callers that would rather
+/// attempt such a file, as [`DeviceProfile::supports_container`] does, decide
+/// that before asking.
+///
+/// The one place the split and the alias live, so the core's source selection
+/// and a platform's engine routing ([`crate::demux::core_demuxes_container`])
+/// cannot disagree about what a probed list names.
+pub(crate) fn container_lists_any(container: &str, known: &[String]) -> bool {
+    known.iter().any(|known| {
+        let known = normalise_container(known);
+        container_names(container).any(|name| {
+            name.eq_ignore_ascii_case(known)
+                || container_aliases(name)
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(known))
         })
+    })
+}
+
+/// The non-empty names in a probed container value, normalised.
+fn container_names(container: &str) -> impl Iterator<Item = &str> {
+    container
+        .split(',')
+        .map(normalise_container)
+        .filter(|name| !name.is_empty())
+}
+
+/// One container name, without surrounding whitespace or a leading dot.
+fn normalise_container(name: &str) -> &str {
+    name.trim().trim_start_matches('.')
+}
+
+/// The file-extension spellings a platform lists for an FFmpeg demuxer name
+/// that is not itself an extension.
+///
+/// Only names a demuxer list actually contains belong here: every other name
+/// in `mov,mp4,m4a,3gp,3g2,mj2` is already the extension a platform lists.
+fn container_aliases(demuxer: &str) -> &'static [&'static str] {
+    if demuxer.eq_ignore_ascii_case("matroska") {
+        &["mkv"]
+    } else {
+        &[]
     }
 }
 
@@ -272,6 +326,36 @@ mod tests {
         assert!(profile.supports_container("MKV"));
         assert!(profile.supports_container(".mp4"));
         assert!(!profile.supports_container("avi"));
+    }
+
+    #[test]
+    fn a_probed_demuxer_list_is_supported_when_the_profile_lists_any_of_its_names() {
+        // The server stores what FFmpeg's probe reports: the list of every
+        // demuxer that matched (pinned by beam-index's real-media probe
+        // tests), never a single extension.
+        for (probed, listed, expected) in [
+            ("mov,mp4,m4a,3gp,3g2,mj2", &["mp4"][..], true),
+            ("mov,mp4,m4a,3gp,3g2,mj2", &["mov"][..], true),
+            ("mov,mp4,m4a,3gp,3g2,mj2", &["3gp"][..], true),
+            ("MOV,MP4,M4A,3GP,3G2,MJ2", &["mp4"][..], true),
+            ("mov,mp4,m4a,3gp,3g2,mj2", &["mkv", "webm"][..], false),
+            // FFmpeg names Matroska by format, a platform by extension.
+            ("matroska,webm", &["mkv"][..], true),
+            ("matroska,webm", &["webm"][..], true),
+            ("matroska,webm", &["mp4", "mov"][..], false),
+            ("matroska", &["mkv"][..], true),
+            // A name must match whole, not as a substring of the list.
+            ("mov,mp4,m4a,3gp,3g2,mj2", &["mp"][..], false),
+            ("mpegts", &["mpegts"][..], true),
+            ("mpegts", &["mkv"][..], false),
+        ] {
+            let profile = DeviceProfileBuilder::new().containers(listed).build();
+            assert_eq!(
+                profile.supports_container(probed),
+                expected,
+                "{probed} against a profile listing {listed:?}"
+            );
+        }
     }
 
     #[test]

@@ -9,9 +9,11 @@ package dev.beam.android.feature.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import dev.beam.android.core.designsystem.BeamVideoColors
 
 /**
  * The surface the decoder renders into.
@@ -32,7 +34,7 @@ internal fun VideoSurface(
         factory = { context ->
             androidx.media3.ui.PlayerView(context).apply {
                 useController = false
-                setShutterBackgroundColor(android.graphics.Color.BLACK)
+                setShutterBackgroundColor(BeamVideoColors.Backdrop.toArgb())
             }
         },
         update = { view -> view.player = player },

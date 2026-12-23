@@ -29,7 +29,6 @@ use kynos::prelude::*;
 use kynos::response::range::served::{Conditions, Delivery, Served};
 use kynos::response::range::source::InMemory;
 use serde::{Deserialize, Serialize};
-use tracing::error;
 use uuid::Uuid;
 
 use crate::models::media::{ArtworkKind, ArtworkSize, ArtworkVariant};
@@ -147,8 +146,9 @@ async fn upstream_url(
 }
 
 fn lookup_failed(err: sea_orm::DbErr) -> ArtworkError {
-    error!(?err, "artwork title lookup failed");
-    ArtworkError::Internal(ServerFault::logged("Failed to look up artwork"))
+    ArtworkError::Internal(ServerFault::new(format_args!(
+        "artwork title lookup failed: {err:?}"
+    )))
 }
 
 /// Builds the delivery both methods share.
@@ -163,8 +163,7 @@ async fn deliver(
     // does not exist (issue #263). A person's portrait and a collection's art
     // belong to no one title: they are served while the policy admits one
     // title the person or collection is on (issue #328).
-    // Both lookups log their cause where they build the fault, so it moves
-    // across as is.
+    // Both lookups build the fault where they fail, so it moves across as is.
     let (_, policy) = caller_access(state, auth).await?;
     let of_a_title = matches!(
         path.kind,
@@ -198,28 +197,29 @@ async fn deliver(
             ArtworkFetchError::Refused {
                 url: refused,
                 reason,
-            } => {
-                error!(%url, %refused, %reason, "stored artwork url refused by the fetcher");
-                ArtworkError::Internal(ServerFault::logged("Failed to fetch artwork"))
-            }
+            } => ArtworkError::Internal(ServerFault::new(format_args!(
+                "stored artwork url {url} refused by the fetcher: {refused}: {reason}"
+            ))),
             // The provider answered and Beam could not use the answer, or the
             // provider did not answer at all.
             ArtworkFetchError::Unsupported { content_type } => {
-                error!(%url, %content_type, "artwork provider returned a non-image");
-                ArtworkError::UpstreamFailed("Failed to fetch artwork".into())
+                ArtworkError::UpstreamFailed(ServerFault::new(format_args!(
+                    "artwork provider returned a non-image for {url}: {content_type}"
+                )))
             }
             ArtworkFetchError::TooLarge { limit } => {
-                error!(%url, limit, "artwork provider returned a body over the ceiling");
-                ArtworkError::UpstreamFailed("Failed to fetch artwork".into())
+                ArtworkError::UpstreamFailed(ServerFault::new(format_args!(
+                    "artwork provider returned a body over the {limit}-byte ceiling for {url}"
+                )))
             }
             ArtworkFetchError::Upstream { status } => {
-                error!(%url, status, "artwork provider returned an error status");
-                ArtworkError::UpstreamFailed("Failed to fetch artwork".into())
+                ArtworkError::UpstreamFailed(ServerFault::new(format_args!(
+                    "artwork provider returned status {status} for {url}"
+                )))
             }
-            ArtworkFetchError::Transport(reason) => {
-                error!(%url, %reason, "artwork provider could not be reached");
-                ArtworkError::UpstreamFailed("Failed to fetch artwork".into())
-            }
+            ArtworkFetchError::Transport(reason) => ArtworkError::UpstreamFailed(ServerFault::new(
+                format_args!("artwork provider could not be reached for {url}: {reason}"),
+            )),
         }
     })?;
 
@@ -237,8 +237,9 @@ async fn deliver(
         .cache_control("private, max-age=86400");
 
     served.deliver(conditions).await.map_err(|err| {
-        error!(?err, "failed to read cached artwork");
-        ArtworkError::Internal(ServerFault::logged("Failed to read artwork"))
+        ArtworkError::Internal(ServerFault::new(format_args!(
+            "failed to read cached artwork: {err:?}"
+        )))
     })
 }
 

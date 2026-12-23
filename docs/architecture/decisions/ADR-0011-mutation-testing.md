@@ -9,7 +9,8 @@ Accepted.
 Beam's testing strategy ([`docs/testing.md`](../../testing.md), NFR-201..207) is built around one
 invariant: `cargo test --workspace` passes with zero infrastructure. That invariant is sound, and it
 is what keeps the suite fast enough to run on every push. But the metric guarding it -- a 65% line
-coverage floor -- measures the wrong thing, and `docs/testing.md` said so itself: *"a line-coverage
+coverage floor at the time; the current line, region and function thresholds are the
+`--fail-under-*` flags of `mise.toml`'s `rust:coverage` task -- measures the wrong thing, and `docs/testing.md` said so itself: *"a line-coverage
 percentage says a line executed; it says nothing about assertion quality."*
 
 An audit confirmed the gap was not hypothetical. With 368 tests and coverage comfortably above the
@@ -96,8 +97,9 @@ tests.
 
 **Costs.** Two more pinned tools (`cargo-mutants`, `cargo-nextest`) and a `mutants` crate dependency,
 which is MIT with no dependencies. A scheduled workflow that consumes real runner time; the documented
-downgrade is to move the full matrix to weekly and let the per-pull-request `--in-diff` job carry the
-day-to-day signal. Contributors will see advisory failures they are not required to act on, which is
+downgrade -- move the full matrix to weekly and let the per-pull-request `--in-diff` job carry the
+day-to-day signal -- was taken in issue #527, once the workspace passed ~7,000 mutants and a full run
+reached ~70 runner-hours. Contributors will see advisory failures they are not required to act on, which is
 a deliberate trade against the friction of a blocking gate. `pg-integration` means one CI job that
 does need infrastructure -- acceptable precisely because it is opt-in and separate, which is what
 keeps NFR-201 true rather than aspirational.

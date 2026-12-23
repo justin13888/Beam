@@ -8,6 +8,7 @@ import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.Fixtures
 import uniffi.beam_client_core.Playability
+import uniffi.beam_client_core.SelectionReason
 import uniffi.beam_client_core.SourceSelection
 
 // What PlayerTest, PlayerUpNextTest and PlayerSourceSwitchTest share: the
@@ -22,16 +23,18 @@ internal fun viewModel(
         },
     preferences: FakePreferencesRepository = FakePreferencesRepository(),
     playback: FakePlaybackRepository = FakePlaybackRepository(),
-) = PlayerViewModel(
-    player = player,
     // Throws rather than returning a stub: the view model must not build a
     // decoder simply to exist, and only the video surface should ever ask
-    // for one. If this fires, that has regressed.
-    playerProvider =
+    // for one. If this fires, that has regressed. A test that composes the
+    // route, and so the video surface, passes a real one.
+    playerProvider: PlayerProvider =
         object : PlayerProvider {
             override fun exoPlayer(): androidx.media3.exoplayer.ExoPlayer =
                 error("the player screen must not construct a decoder to hold state")
         },
+) = PlayerViewModel(
+    player = player,
+    playerProvider = playerProvider,
     playback = playback,
     catalog = catalog,
     preferences = preferences,
@@ -51,7 +54,7 @@ internal fun smallerSource() =
         source = Fixtures.source(fileId = "file-sd", width = 854u, height = 480u),
         playability = Playability.Hardware,
         audioTrackIndex = null,
-        reason = DOWNGRADE_REASON,
+        reason = SelectionReason.Downgraded(height = 480u),
         rejected = emptyList(),
     )
 
@@ -63,5 +66,3 @@ internal fun request() =
         fileId = "file-1",
         title = "Arrival",
     )
-
-internal const val DOWNGRADE_REASON = "Switched to 480p because playback kept stalling"

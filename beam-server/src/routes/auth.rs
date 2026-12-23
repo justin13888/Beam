@@ -2,13 +2,15 @@
 //! Authorization Code + PKCE round-trip, `device`/`device/token` drive the
 //! RFC 8628 device authorization grant for a native client with no browser
 //! (ADR-0017), and `me`/`logout`/`logout-all`/`sessions`/`sessions/{id}`
-//! operate on the resulting `beam_session` credential -- the sole credential
+//! operate on the resulting session cookie -- the sole credential
 //! beam-server issues. `login`/`callback`/`device*` are mounted under
 //! `/v1/auth/*` and the rest at the top level (`/v1/me`, `/v1/logout`, ...).
 //!
-//! No client ever sees an IdP token. A browser holds `beam_session` as an
-//! httpOnly, `SameSite=Lax` cookie; a device-grant client receives the same
-//! opaque value in the poll's body and presents it as that cookie.
+//! No client ever sees an IdP token. A browser holds the session as an
+//! httpOnly, `SameSite=Lax` cookie -- `__Host-beam_session` where cookies are
+//! `Secure`, `beam_session` on a plain-HTTP deployment (ADR-0023); a
+//! device-grant client receives the same opaque value in the poll's body and
+//! presents it as `__Host-beam_session`, which every deployment accepts.
 //!
 //! This module lived in `beam-auth` until the Kynos migration. ADR-0010
 //! requires the HTTP adapter to sit in `beam-server` so `beam-auth` stays
@@ -38,12 +40,17 @@ use beam_auth::utils::oidc_config::OidcRuntimeConfig;
 use beam_auth::utils::pending_auth_store::{PendingAuth, PendingAuthStore};
 use beam_auth::utils::repository::UserRepository;
 use beam_auth::utils::session_store::SessionStore;
+use beam_domain::models::{AdminLogCategory, AdminLogLevel};
+use beam_domain::repositories::AdminLogRepository;
+use beam_index::services::admin_log::record;
 use kynos::http::forwarded::Forwarded;
+use kynos::middleware::cookies::SetCookieHeaders;
 use kynos::prelude::*;
 use kynos::response::cookie::{Cookie, SameSite};
 use kynos::response::headers::WithHeaders;
 use kynos::response::status::{InvalidLocation, Location, NoContent, Redirect};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::metrics::session_store_failed;
 use crate::models::auth::{
@@ -53,10 +60,32 @@ use crate::models::auth::{
 use crate::routes::api_error::{
     ERROR_BASE, INTERNAL_DETAIL, InternalError, OIDC_UNAVAILABLE_DETAIL, ServerFault,
 };
-use crate::routes::session_auth::{SESSION_COOKIE, SessionAuth};
+use crate::routes::session_auth::{SessionAuth, SessionCaller, session_cookie_name};
 use crate::routes::tags::Auth;
 
-const STATE_COOKIE: &str = "beam_oidc_state";
+/// The login-state cookie on a deployment whose cookies are `Secure`. The
+/// `__Host-` prefix is what stops a sibling host planting its own state, and
+/// with it a login CSRF (ADR-0023, issue #539).
+pub(crate) const STATE_COOKIE: &str = "__Host-beam_oidc_state";
+
+/// The login-state cookie on a deployment serving plain HTTP, which cannot
+/// set a `__Host-` cookie in a browser.
+pub(crate) const PLAIN_HTTP_STATE_COOKIE: &str = "beam_oidc_state";
+
+/// The name the login sets the state cookie under, and the only one the
+/// callback reads.
+pub(crate) fn state_cookie_name(secure: bool) -> &'static str {
+    if secure {
+        STATE_COOKIE
+    } else {
+        PLAIN_HTTP_STATE_COOKIE
+    }
+}
+
+/// Both cookies are scoped to the whole host: `__Host-` requires `Path=/`,
+/// and the plain-HTTP names keep the same scope so the two configurations
+/// differ only in the prefix and `Secure`.
+const COOKIE_PATH: &str = "/";
 const STATE_TTL_SECS: u64 = 600; // 10 minutes to complete the round trip
 
 /// The longest a device login may stay open, whatever the IdP grants.
@@ -115,29 +144,66 @@ pub struct SessionPath {
 
 /// The cookies these endpoints read for themselves.
 ///
-/// `beam_session` is read by `SessionAuth` everywhere else; `logout` takes it
+/// The session is read by `SessionAuth` everywhere else; `logout` takes it
 /// here instead because it is deliberately callable without a valid session --
 /// signing out of an already-expired session should succeed, not 401.
+///
+/// Each cookie has a `__Host-` name and a plain-HTTP one (ADR-0023). Which of
+/// them a request may use is the deployment's choice, not the caller's, so it
+/// is read through [`Self::login_state`] and [`Self::session`], never from
+/// the fields.
 #[derive(Debug, Schema, CookieParams)]
 pub struct AuthCookies {
-    /// The CSRF state cookie set when the login round-trip began.
+    /// The CSRF state cookie set when the login round-trip began, on a
+    /// deployment served over HTTPS.
+    #[cookie(rename = "__Host-beam_oidc_state")]
+    pub host_oidc_state: Option<String>,
+    /// The CSRF state cookie set when the login round-trip began, on a
+    /// deployment serving plain HTTP. Ignored by one served over HTTPS.
     pub beam_oidc_state: Option<String>,
-    /// The session credential, when the caller holds one.
+    /// The session credential, when the caller holds one. Read by every
+    /// deployment.
+    #[cookie(rename = "__Host-beam_session")]
+    pub host_session: Option<String>,
+    /// The session credential under the name a deployment serving plain HTTP
+    /// sets. Ignored by one served over HTTPS.
     pub beam_session: Option<String>,
 }
 
-// ── Response header groups ───────────────────────────────────────────────────
+impl AuthCookies {
+    /// The login-state cookie this deployment set, and only that one: where
+    /// cookies are `Secure`, an unprefixed state cookie is one another host
+    /// planted to sign the browser in to its own account (issue #539).
+    fn login_state(&self, secure: bool) -> Option<&str> {
+        if secure {
+            self.host_oidc_state.as_deref()
+        } else {
+            self.beam_oidc_state.as_deref()
+        }
+    }
 
-/// A `Set-Cookie` this operation writes.
-///
-/// Kynos has no per-handler cookie jar: `SetCookies` is an interceptor for a
-/// fixed cookie, and a session credential is minted per request. A header group
-/// is the sanctioned way to say it, and it puts `Set-Cookie` in the operation's
-/// declared response headers -- which the Salvo implementation never did.
-#[derive(Schema, HeaderParams)]
-pub struct SetCookie {
-    #[header(rename = "Set-Cookie")]
-    set_cookie: String,
+    /// The session the caller presented, read as `SessionAuth` reads it: the
+    /// prefixed name first, and the plain one only where cookies are not
+    /// `Secure`.
+    fn session(&self, secure: bool) -> Option<&str> {
+        self.host_session
+            .as_deref()
+            .or_else(|| self.beam_session.as_deref().filter(|_| !secure))
+    }
+}
+
+// ── Response header groups ───────────────────────────────────────────────────
+//
+// A cookie an operation writes travels as Kynos's `SetCookieHeaders`, returned
+// in `WithHeaders`: it declares `Set-Cookie` on the operation's responses, sends
+// each cookie as its own field, and answers 500 in place of the response where
+// a cookie has no header spelling.
+
+/// The `Set-Cookie` group that writes `cookie` alone.
+fn set_cookie(cookie: Cookie) -> SetCookieHeaders {
+    SetCookieHeaders {
+        cookies: vec![cookie],
+    }
 }
 
 /// `Cache-Control: no-store` and `Pragma: no-cache` on a response that
@@ -165,30 +231,6 @@ impl NoStore {
     }
 }
 
-/// A `Set-Cookie` value that could not be rendered as header text.
-///
-/// Its own type rather than a variant of any handler's error, because every
-/// handler that writes a cookie needs it and none of them should widen to the
-/// rest of another's statuses to get it. `oidc_logout` returned the login
-/// solely to carry this, and so advertised a 400, a 403 and a 503 it could not
-/// produce.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct CookieEncodingError(String);
-
-impl SetCookie {
-    fn new(cookie: &Cookie) -> Result<Self, CookieEncodingError> {
-        let encoded = cookie
-            .encode()
-            .ok_or_else(|| CookieEncodingError("could not encode session cookie".into()))?;
-        let set_cookie = encoded
-            .to_str()
-            .map_err(|_| CookieEncodingError("session cookie is not valid header text".into()))?
-            .to_owned();
-        Ok(Self { set_cookie })
-    }
-}
-
 // ── Errors ───────────────────────────────────────────────────────────────────
 //
 // One type per operation shape, for the reason `api_error` sets out: Kynos
@@ -206,11 +248,11 @@ pub enum LoginStartError {
     /// server is working, the identity provider is not reachable.
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/auth/callback`.
@@ -248,7 +290,7 @@ pub enum LoginCallbackError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/auth/device`.
@@ -268,11 +310,11 @@ pub enum DeviceLoginStartError {
 
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/auth/device/token`.
@@ -324,11 +366,11 @@ pub enum DeviceLoginPollError {
     /// polling again may succeed.
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
     #[problem(status = 503, title = "Login unavailable")]
-    OidcUnavailable(ServerFault),
+    OidcUnavailable(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/me`.
@@ -345,7 +387,7 @@ pub enum CurrentUserError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `DELETE /v1/sessions/{id}`.
@@ -365,26 +407,11 @@ pub enum SessionRevokeError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
-// A cookie that cannot be rendered is a server fault wherever it happens, so
-// each of these is the same 500 reached through a different handler's type.
-
-impl From<CookieEncodingError> for LoginStartError {
-    fn from(e: CookieEncodingError) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-impl From<CookieEncodingError> for LoginCallbackError {
-    fn from(e: CookieEncodingError) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-// Likewise a redirect target that is not a field value: the IdP's URL and the
-// configured web URL are both the server's own to get right.
+// A redirect target that is not a field value is a server fault: the IdP's URL
+// and the configured web URL are both the server's own to get right.
 
 impl From<InvalidLocation> for LoginStartError {
     fn from(e: InvalidLocation) -> Self {
@@ -394,18 +421,6 @@ impl From<InvalidLocation> for LoginStartError {
 
 impl From<InvalidLocation> for LoginCallbackError {
     fn from(e: InvalidLocation) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-impl From<CookieEncodingError> for SessionRevokeError {
-    fn from(e: CookieEncodingError) -> Self {
-        Self::Internal(ServerFault::new(e))
-    }
-}
-
-impl From<CookieEncodingError> for InternalError {
-    fn from(e: CookieEncodingError) -> Self {
         Self::Internal(ServerFault::new(e))
     }
 }
@@ -466,7 +481,7 @@ fn device_login_result(error: &DevicePollError) -> LoginResult {
         DevicePollError::Invalid
         | DevicePollError::Expired
         | DevicePollError::Denied
-        | DevicePollError::AccountDisabled
+        | DevicePollError::AccountDisabled { .. }
         | DevicePollError::LoginFailed(_) => LoginResult::Failure,
         DevicePollError::IdpUnavailable(_) | DevicePollError::Internal(_) => LoginResult::Error,
     }
@@ -500,8 +515,18 @@ fn build_cookie(name: &str, value: String, path: &str, secure: bool, max_age: Du
 }
 
 /// A cookie that clears the one it names.
-fn clearing_cookie(name: &str, path: &str) -> Cookie {
-    Cookie::removal(name.to_owned()).path(path.to_owned())
+///
+/// `Secure` where the cookie was: a browser ignores a `__Host-` cookie without
+/// it, the removal included, so a prefixed session could otherwise never be
+/// cleared.
+fn clearing_cookie(name: &str, path: &str, secure: bool) -> Cookie {
+    let cookie = Cookie::removal(name.to_owned()).path(path.to_owned());
+    if secure { cookie.secure() } else { cookie }
+}
+
+/// The cookie that clears the session cookie this deployment sets.
+fn clearing_session_cookie(secure: bool) -> Cookie {
+    clearing_cookie(session_cookie_name(secure), COOKIE_PATH, secure)
 }
 
 /// Sanitizes a client-supplied post-login redirect target: must be a
@@ -542,6 +567,100 @@ fn client_context(headers: &ClientHeaders, forwarded: &Forwarded) -> ClientConte
     }
 }
 
+/// Which of the two logins an outcome belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignInMethod {
+    /// The browser's Authorization Code + PKCE round-trip.
+    Browser,
+    /// A native client's device authorization grant (RFC 8628).
+    Device,
+}
+
+impl SignInMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Browser => "browser",
+            Self::Device => "device",
+        }
+    }
+}
+
+/// How a sign-in this server began ended, as far as the identity provider
+/// took part in it.
+#[derive(Debug)]
+enum SignInOutcome {
+    /// A session was minted.
+    SignedIn { user_id: Uuid, is_admin: bool },
+    /// The identity verified; the local account is disabled.
+    AccountDisabled { user_id: Uuid },
+    /// The identity provider refused, the user did not approve in time, or
+    /// the answer did not verify. `reason` is a fixed word; `error` is the
+    /// text the caller was answered with, when there is one.
+    Failed {
+        reason: &'static str,
+        error: Option<String>,
+    },
+}
+
+/// Record a sign-in outcome in the process log and the admin log (NFR-403).
+///
+/// Only outcomes of a login this server began are recorded here: a browser
+/// callback that matched and consumed a pending login, or a poll of an open
+/// device login. What a single request can produce -- a forged or replayed
+/// callback, an unknown device handle -- is logged by the caller and kept out
+/// of the admin log, so filling the admin viewer takes starting a login for
+/// every row, which the auth rate limit holds down.
+///
+/// The details hold the method, the outcome, the account where there is one,
+/// and the client address the session would record (`GET /v1/sessions` shows
+/// it already). Never the session token, a cookie, an authorization code, an
+/// IdP token, a device code or a device handle: none of them reaches this
+/// function.
+async fn record_sign_in(
+    admin_log: &dyn AdminLogRepository,
+    method: SignInMethod,
+    client: &ClientContext,
+    outcome: SignInOutcome,
+) {
+    let mut details = serde_json::Map::new();
+    details.insert("method".to_owned(), method.as_str().into());
+    details.insert("ip".to_owned(), client.ip.clone().into());
+    let (level, message) = match outcome {
+        SignInOutcome::SignedIn { user_id, is_admin } => {
+            details.insert("outcome".to_owned(), "signed_in".into());
+            details.insert("user_id".to_owned(), user_id.to_string().into());
+            details.insert("is_admin".to_owned(), is_admin.into());
+            (AdminLogLevel::Info, format!("User {user_id} signed in"))
+        }
+        SignInOutcome::AccountDisabled { user_id } => {
+            details.insert("outcome".to_owned(), "account_disabled".into());
+            details.insert("user_id".to_owned(), user_id.to_string().into());
+            (
+                AdminLogLevel::Warning,
+                format!("Refused a sign-in to disabled account {user_id}"),
+            )
+        }
+        SignInOutcome::Failed { reason, error } => {
+            details.insert("outcome".to_owned(), reason.into());
+            if let Some(error) = error {
+                details.insert("error".to_owned(), error.into());
+            }
+            (
+                AdminLogLevel::Warning,
+                format!("A sign-in failed: {reason}"),
+            )
+        }
+    };
+    record(
+        admin_log,
+        level,
+        AdminLogCategory::Auth,
+        message,
+        serde_json::Value::Object(details),
+    )
+    .await;
+}
+
 /// The wire shape of a user, shared by `GET /v1/me` and a device login.
 fn me_from(user: User) -> CurrentUser {
     CurrentUser {
@@ -564,7 +683,7 @@ pub async fn oidc_login(
     Inject(oidc_client): Inject<Arc<dyn OidcClient>>,
     Inject(pending_auth_store): Inject<Arc<dyn PendingAuthStore>>,
     Inject(config): Inject<OidcRuntimeConfig>,
-) -> Result<WithHeaders<Redirect<302>, SetCookie>, LoginStartError> {
+) -> Result<WithHeaders<Redirect<302>, SetCookieHeaders>, LoginStartError> {
     let redirect_path = sanitize_redirect_path(query.redirect.as_deref());
 
     let begin = oidc_client.begin_auth().map_err(|e| {
@@ -591,25 +710,25 @@ pub async fn oidc_login(
         })?;
 
     let cookie = build_cookie(
-        STATE_COOKIE,
+        state_cookie_name(config.cookie_secure),
         begin.state,
-        "/v1/auth",
+        COOKIE_PATH,
         config.cookie_secure,
         Duration::from_secs(STATE_TTL_SECS),
     );
 
     Ok(WithHeaders::new(
         Redirect::to(Location::try_from(begin.auth_url)?),
-        SetCookie::new(&cookie)?,
+        set_cookie(cookie),
     ))
 }
 
 /// Completes the Authorization Code + PKCE exchange, JIT-provisions or
 /// looks up the user, mints a session, and redirects back into the web app.
-// Nine parameters, and none of them is an argument in the sense the lint
+// Ten parameters, and none of them is an argument in the sense the lint
 // means. Nothing calls this function: Kynos resolves each parameter from the
 // request or the context, and the list *is* the operation's declared contract --
-// four extractors and five injected dependencies. Collapsing them into a
+// four extractors and six injected dependencies. Collapsing them into a
 // struct would hide the contract from the description without removing a single
 // dependency. `expect` rather than `allow` so it reports itself if the
 // signature ever shrinks below the threshold.
@@ -628,29 +747,56 @@ pub async fn oidc_callback(
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
     Inject(user_repo): Inject<Arc<dyn UserRepository>>,
     Inject(config): Inject<OidcRuntimeConfig>,
-) -> Result<WithHeaders<Redirect<302>, SetCookie>, LoginCallbackError> {
+    Inject(admin_log): Inject<Arc<dyn AdminLogRepository>>,
+) -> Result<WithHeaders<Redirect<302>, SetCookieHeaders>, LoginCallbackError> {
     // Every answer the callback gives ends a sign-in, so each is counted; the
     // block is the handler's body, so no early return can skip the count.
     let outcome = async move {
+        let client = client_context(&headers, &forwarded);
+        // Every refusal before the pending login is consumed is one any request
+        // can produce, so it is logged here and kept out of the admin log (see
+        // `record_sign_in`). Only a fixed reason is logged: every query parameter
+        // here is the caller's to write.
+        let invalid = |reason: &'static str, error: String| {
+            tracing::warn!(
+                method = SignInMethod::Browser.as_str(),
+                ip = %client.ip,
+                reason,
+                "refused a browser sign-in callback"
+            );
+            error
+        };
+
         if let Some(error) = query.error {
             let description = query.error_description.unwrap_or_default();
-            return Err(LoginCallbackError::LoginFailed(format!(
-                "IdP returned error: {error} {description}"
-            )));
+            let detail = invalid(
+                "idp_error",
+                format!("IdP returned error: {error} {description}"),
+            );
+            return Err(LoginCallbackError::LoginFailed(detail));
         }
 
-        let state_cookie = cookies
-            .beam_oidc_state
-            .ok_or_else(|| LoginCallbackError::AttemptInvalid("Missing state cookie".into()))?;
+        let state_cookie = cookies.login_state(config.cookie_secure).ok_or_else(|| {
+            LoginCallbackError::AttemptInvalid(invalid(
+                "attempt_invalid",
+                "Missing state cookie".into(),
+            ))
+        })?;
 
-        let query_state = query
-            .state
-            .ok_or_else(|| LoginCallbackError::AttemptInvalid("Missing state parameter".into()))?;
+        let query_state = query.state.ok_or_else(|| {
+            LoginCallbackError::AttemptInvalid(invalid(
+                "attempt_invalid",
+                "Missing state parameter".into(),
+            ))
+        })?;
 
-        if state_cookie != query_state {
-            return Err(LoginCallbackError::AttemptInvalid(
+        // Constant time: the state cookie is a secret the browser holds, and
+        // this is the one place it is compared in memory (issue #526).
+        if !beam_auth::utils::opaque_token::matches(&query_state, state_cookie) {
+            return Err(LoginCallbackError::AttemptInvalid(invalid(
+                "attempt_invalid",
                 "State mismatch between cookie and callback".into(),
-            ));
+            )));
         }
 
         let pending = pending_auth_store
@@ -658,46 +804,111 @@ pub async fn oidc_callback(
             .await
             .map_err(|e| LoginCallbackError::Internal(ServerFault::new(e)))?
             .ok_or_else(|| {
-                LoginCallbackError::AttemptInvalid(
+                LoginCallbackError::AttemptInvalid(invalid(
+                    "attempt_invalid",
                     "Unknown, already-used, or expired login attempt".into(),
-                )
+                ))
             })?;
 
-        let code = query
-            .code
-            .ok_or_else(|| LoginCallbackError::AttemptInvalid("Missing code parameter".into()))?;
+        let Some(code) = query.code else {
+            let detail = "Missing code parameter".to_owned();
+            record_sign_in(
+                admin_log.as_ref(),
+                SignInMethod::Browser,
+                &client,
+                SignInOutcome::Failed {
+                    reason: "attempt_invalid",
+                    error: Some(detail.clone()),
+                },
+            )
+            .await;
+            return Err(LoginCallbackError::AttemptInvalid(detail));
+        };
 
         // Every exchange failure is the same failed login. A wrong nonce among
         // them: openidconnect's verifier reports it as a claims failure like any
         // other, so it needs no answer of its own.
-        let identity = oidc_client
+        let identity = match oidc_client
             .exchange_code(&code, &pending.pkce_verifier, &pending.nonce)
             .await
-            .map_err(|e| LoginCallbackError::LoginFailed(format!("Login failed: {e}")))?;
+        {
+            Ok(identity) => identity,
+            Err(e) => {
+                let detail = format!("Login failed: {e}");
+                record_sign_in(
+                    admin_log.as_ref(),
+                    SignInMethod::Browser,
+                    &client,
+                    SignInOutcome::Failed {
+                        reason: "verification_failed",
+                        error: Some(detail.clone()),
+                    },
+                )
+                .await;
+                return Err(LoginCallbackError::LoginFailed(detail));
+            }
+        };
 
-        let MintedSession {
-            token,
-            user: _,
-            absolute_ttl_secs,
-        } = complete_login(
+        // A browser signing in again ends the session it already holds before
+        // a new one is minted (issue #526). The new token is always freshly
+        // generated, so a value planted in the cookie is never adopted; this
+        // revokes it as well, so a session someone else planted -- or the one a
+        // previous user of a shared browser left -- does not outlive the sign-in
+        // that replaced it. Done before minting, so a store failure here is a
+        // 500 that leaves nothing orphaned: the browser keeps its old cookie
+        // and can try again.
+        if let Some(previous) = cookies.session(config.cookie_secure) {
+            session_store.delete(previous).await.map_err(|e| {
+                session_store_failed();
+                LoginCallbackError::Internal(ServerFault::new(format_args!(
+                    "Failed to end the session this browser held before signing in: {e}"
+                )))
+            })?;
+        }
+
+        let minted = complete_login(
             &identity,
-            &client_context(&headers, &forwarded),
+            &client,
             user_repo.as_ref(),
             session_store.as_ref(),
             &config,
         )
-        .await
-        .map_err(|e| match e {
-            e @ LoginError::AccountDisabled => LoginCallbackError::AccountDisabled(e.to_string()),
-            LoginError::Internal(message) => {
-                LoginCallbackError::Internal(ServerFault::new(message))
+        .await;
+        let MintedSession {
+            token,
+            user,
+            absolute_ttl_secs,
+        } = match minted {
+            Ok(minted) => minted,
+            Err(e @ LoginError::AccountDisabled { user_id }) => {
+                record_sign_in(
+                    admin_log.as_ref(),
+                    SignInMethod::Browser,
+                    &client,
+                    SignInOutcome::AccountDisabled { user_id },
+                )
+                .await;
+                return Err(LoginCallbackError::AccountDisabled(e.to_string()));
             }
-        })?;
+            Err(LoginError::Internal(message)) => {
+                return Err(LoginCallbackError::Internal(ServerFault::new(message)));
+            }
+        };
+        record_sign_in(
+            admin_log.as_ref(),
+            SignInMethod::Browser,
+            &client,
+            SignInOutcome::SignedIn {
+                user_id: user.id,
+                is_admin: user.is_admin,
+            },
+        )
+        .await;
 
         let cookie = build_cookie(
-            SESSION_COOKIE,
+            session_cookie_name(config.cookie_secure),
             token,
-            "/",
+            COOKIE_PATH,
             config.cookie_secure,
             Duration::from_secs(absolute_ttl_secs),
         );
@@ -709,7 +920,7 @@ pub async fn oidc_callback(
                 "{}{}",
                 config.web_url, redirect_path
             ))?),
-            SetCookie::new(&cookie)?,
+            set_cookie(cookie),
         ))
     }
     .await;
@@ -787,11 +998,11 @@ pub async fn start_device_login(
 /// grows the interval, as RFC 8628 section 3.5 has the IdP do. On approval
 /// the session is minted exactly as the browser callback mints it (same
 /// admin claim, JIT provisioning, disabled gate, and expiry) and its opaque
-/// value returned in the body, to be presented as the `beam_session` cookie
-/// on every later request.
+/// value returned in the body, to be presented as the `__Host-beam_session`
+/// cookie on every later request.
 //
 // Cookie, not `Authorization: Bearer`, because ADR-0017 (D151-3) makes the
-// `beam_session` cookie the one credential every client presents. That is a
+// session cookie the one credential every client presents. That is a
 // choice, not a Kynos gap: kynos 0.4.0's `Auth<AnyOf<(A, B)>>` declares
 // alternative schemes (`security: [{A: []}, {B: []}]`) and authenticates with
 // whichever the request carries. The decision was first taken when Kynos 0.3's
@@ -799,7 +1010,7 @@ pub async fn start_device_login(
 // changing that decision and declaring the alternative on every secured
 // operation, not working around the framework.
 //
-// Eight parameters, for the reason `oidc_callback` gives: each is a declared
+// Nine parameters, for the reason `oidc_callback` gives: each is a declared
 // extractor or injection, and nothing calls this function.
 #[expect(
     clippy::too_many_arguments,
@@ -814,13 +1025,26 @@ pub async fn poll_device_login(
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
     Inject(user_repo): Inject<Arc<dyn UserRepository>>,
     Inject(config): Inject<OidcRuntimeConfig>,
+    Inject(admin_log): Inject<Arc<dyn AdminLogRepository>>,
     Json(body): Json<DeviceLoginPoll>,
 ) -> Result<WithHeaders<DeviceLoginPollReply, NoStore>, DeviceLoginPollError> {
     let DeviceLoginPoll { device_handle } = body;
+    let client = client_context(&headers, &forwarded);
+    let failed = |reason: &'static str, error: String| {
+        record_sign_in(
+            admin_log.as_ref(),
+            SignInMethod::Device,
+            &client,
+            SignInOutcome::Failed {
+                reason,
+                error: Some(error),
+            },
+        )
+    };
 
     let outcome = poll_device_login_once(
         &device_handle,
-        &client_context(&headers, &forwarded),
+        &client,
         oidc_client.as_ref(),
         device_auth_store.as_ref(),
         user_repo.as_ref(),
@@ -838,19 +1062,68 @@ pub async fn poll_device_login(
         Err(error) => record_login(LoginFlow::Device, device_login_result(error)),
     }
 
-    let outcome = outcome.map_err(|e| match e {
-        DevicePollError::Invalid => DeviceLoginPollError::Invalid(e.to_string()),
-        DevicePollError::Expired => DeviceLoginPollError::Expired(e.to_string()),
-        DevicePollError::Denied => DeviceLoginPollError::Denied(e.to_string()),
-        DevicePollError::AccountDisabled => DeviceLoginPollError::AccountDisabled(e.to_string()),
-        DevicePollError::LoginFailed(_) => DeviceLoginPollError::LoginFailed(e.to_string()),
-        DevicePollError::IdpUnavailable(_) => {
-            DeviceLoginPollError::OidcUnavailable(ServerFault::new(e))
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            let detail = e.to_string();
+            return Err(match e {
+                // A poll naming no open flow is one any request can make, so
+                // it is logged here and kept out of the admin log (see
+                // `record_sign_in`).
+                DevicePollError::Invalid => {
+                    tracing::warn!(
+                        method = SignInMethod::Device.as_str(),
+                        ip = %client.ip,
+                        reason = "attempt_invalid",
+                        "refused a poll of an unknown or finished device login"
+                    );
+                    DeviceLoginPollError::Invalid(detail)
+                }
+                DevicePollError::Expired => {
+                    failed("expired", detail.clone()).await;
+                    DeviceLoginPollError::Expired(detail)
+                }
+                DevicePollError::Denied => {
+                    failed("denied", detail.clone()).await;
+                    DeviceLoginPollError::Denied(detail)
+                }
+                DevicePollError::AccountDisabled { user_id } => {
+                    record_sign_in(
+                        admin_log.as_ref(),
+                        SignInMethod::Device,
+                        &client,
+                        SignInOutcome::AccountDisabled { user_id },
+                    )
+                    .await;
+                    DeviceLoginPollError::AccountDisabled(detail)
+                }
+                DevicePollError::LoginFailed(_) => {
+                    failed("verification_failed", detail.clone()).await;
+                    DeviceLoginPollError::LoginFailed(detail)
+                }
+                // The flow is kept for the next poll: nothing about it failed.
+                DevicePollError::IdpUnavailable(_) => {
+                    DeviceLoginPollError::OidcUnavailable(ServerFault::new(e))
+                }
+                DevicePollError::Internal(message) => {
+                    DeviceLoginPollError::Internal(ServerFault::new(message))
+                }
+            });
         }
-        DevicePollError::Internal(message) => {
-            DeviceLoginPollError::Internal(ServerFault::new(message))
-        }
-    })?;
+    };
+
+    if let DevicePollOutcome::SignedIn(MintedSession { user, .. }) = &outcome {
+        record_sign_in(
+            admin_log.as_ref(),
+            SignInMethod::Device,
+            &client,
+            SignInOutcome::SignedIn {
+                user_id: user.id,
+                is_admin: user.is_admin,
+            },
+        )
+        .await;
+    }
 
     let reply = match outcome {
         DevicePollOutcome::AuthorizationPending { interval_secs } => {
@@ -879,14 +1152,14 @@ pub async fn poll_device_login(
     Ok(WithHeaders::new(reply, NoStore::new()))
 }
 
-/// Returns the currently authenticated user (via the `beam_session` cookie).
+/// Returns the currently authenticated user (via the session cookie).
 #[kynos::get("/me", tag = Auth, operation_id = "getCurrentUser")]
 pub async fn oidc_me(
     auth: SessionAuth,
     Inject(user_repo): Inject<Arc<dyn UserRepository>>,
 ) -> Result<Json<CurrentUser>, CurrentUserError> {
     let user = user_repo
-        .find_by_id(auth.0.user_id)
+        .find_by_id(auth.user_id())
         .await
         .map_err(|e| CurrentUserError::Internal(ServerFault::new(e)))?
         .ok_or_else(|| CurrentUserError::AccountRemoved("User no longer exists".into()))?;
@@ -907,17 +1180,27 @@ pub async fn oidc_me(
 pub async fn oidc_logout(
     Cookies(cookies): Cookies<AuthCookies>,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
-) -> Result<WithHeaders<NoContent, SetCookie>, InternalError> {
-    if let Some(token) = cookies.beam_session {
-        session_store.delete(&token).await.map_err(|e| {
+    Inject(config): Inject<OidcRuntimeConfig>,
+) -> Result<WithHeaders<NoContent, SetCookieHeaders>, InternalError> {
+    if let Some(token) = cookies.session(config.cookie_secure) {
+        // Read first only to say whose session ended: a read that fails or
+        // finds nothing still deletes, and the delete is what is reported.
+        let user_id = match session_store.get(token).await {
+            Ok(session) => session.map(|session| session.user_id),
+            Err(_) => None,
+        };
+        session_store.delete(token).await.map_err(|e| {
             session_store_failed();
             InternalError::Internal(ServerFault::new(e))
         })?;
+        if let Some(user_id) = user_id {
+            tracing::info!(user_id, "signed out of one session");
+        }
     }
 
     Ok(WithHeaders::new(
         NoContent,
-        SetCookie::new(&clearing_cookie(SESSION_COOKIE, "/"))?,
+        set_cookie(clearing_session_cookie(config.cookie_secure)),
     ))
 }
 
@@ -926,18 +1209,24 @@ pub async fn oidc_logout(
 pub async fn oidc_logout_all(
     auth: SessionAuth,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
-) -> Result<WithHeaders<NoContent, SetCookie>, InternalError> {
-    session_store
-        .delete_all_for_user(&auth.0.user_id.to_string())
+    Inject(config): Inject<OidcRuntimeConfig>,
+) -> Result<WithHeaders<NoContent, SetCookieHeaders>, InternalError> {
+    let revoked = session_store
+        .delete_all_for_user(&auth.user_id().to_string())
         .await
         .map_err(|e| {
             session_store_failed();
             InternalError::Internal(ServerFault::new(e))
         })?;
+    tracing::info!(
+        user_id = %auth.user_id(),
+        revoked,
+        "signed out of every session"
+    );
 
     Ok(WithHeaders::new(
         NoContent,
-        SetCookie::new(&clearing_cookie(SESSION_COOKIE, "/"))?,
+        set_cookie(clearing_session_cookie(config.cookie_secure)),
     ))
 }
 
@@ -948,7 +1237,7 @@ pub async fn oidc_list_sessions(
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
 ) -> Result<Json<SessionConnection>, InternalError> {
     let sessions = session_store
-        .list_for_user(&auth.0.user_id.to_string())
+        .list_for_user(&auth.user_id().to_string())
         .await
         .map_err(|e| {
             session_store_failed();
@@ -975,9 +1264,10 @@ pub async fn oidc_delete_session(
     Path(path): Path<SessionPath>,
     Cookies(cookies): Cookies<AuthCookies>,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
-) -> Result<WithHeaders<NoContent, SessionRevoked>, SessionRevokeError> {
+    Inject(config): Inject<OidcRuntimeConfig>,
+) -> Result<WithHeaders<NoContent, SetCookieHeaders>, SessionRevokeError> {
     let deleted = session_store
-        .delete_by_id(path.id, &auth.0.user_id.to_string())
+        .delete_by_id(path.id, &auth.user_id().to_string())
         .await
         .map_err(|e| {
             session_store_failed();
@@ -989,6 +1279,11 @@ pub async fn oidc_delete_session(
             "Session not found".to_owned(),
         ));
     }
+    tracing::info!(
+        user_id = %auth.user_id(),
+        session_id = %path.id,
+        "revoked a session"
+    );
 
     // Revoking the session the caller is currently using should also clear
     // their cookie, rather than leaving a dead cookie around.
@@ -997,9 +1292,9 @@ pub async fn oidc_delete_session(
     // this used to compare the request cookie to a value *derived from that
     // same cookie* and so was always equal -- revoking any other device signed
     // the caller out of the one they were holding.
-    let still_valid = match cookies.beam_session {
+    let still_valid = match cookies.session(config.cookie_secure) {
         Some(token) => session_store
-            .get(&token)
+            .get(token)
             .await
             .map_err(|e| {
                 session_store_failed();
@@ -1009,33 +1304,22 @@ pub async fn oidc_delete_session(
         None => false,
     };
 
-    let set_cookie = if still_valid {
-        None
+    // 204 either way: whether revoking it also signed the caller out of this
+    // device differs only in whether `Set-Cookie` is present. An empty group
+    // writes no field, and the group declares `Set-Cookie` as not required, so
+    // the description states that a client cannot count on it.
+    let cookies = if still_valid {
+        Vec::new()
     } else {
-        let SetCookie { set_cookie } = SetCookie::new(&clearing_cookie(SESSION_COOKIE, "/"))?;
-        Some(set_cookie)
+        vec![clearing_session_cookie(config.cookie_secure)]
     };
 
-    Ok(WithHeaders::new(NoContent, SessionRevoked { set_cookie }))
-}
-
-/// Whether revoking a session also signed the caller out of this device.
-///
-/// 204 either way: the two outcomes differ only in whether `Set-Cookie` is
-/// present, which is a header, not a status. An `Option` field is how a header
-/// group says "sometimes": it is written only when `Some`, and declared with
-/// `required: false`, so the description states that a client cannot count on
-/// it. This replaced a hand-written `IntoResponse`/`Responses` pair that
-/// declared the header required on a response that usually omits it.
-#[derive(Schema, HeaderParams)]
-pub struct SessionRevoked {
-    #[header(rename = "Set-Cookie")]
-    set_cookie: Option<String>,
+    Ok(WithHeaders::new(NoContent, SetCookieHeaders { cookies }))
 }
 
 #[cfg(test)]
 #[path = "auth_tests.rs"]
-mod auth_tests;
+pub(crate) mod auth_tests;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
@@ -1044,6 +1328,10 @@ mod session_tests;
 #[cfg(test)]
 #[path = "device_login_tests.rs"]
 mod device_login_tests;
+
+#[cfg(test)]
+#[path = "session_records_tests.rs"]
+mod session_records_tests;
 
 #[cfg(test)]
 mod helper_tests {

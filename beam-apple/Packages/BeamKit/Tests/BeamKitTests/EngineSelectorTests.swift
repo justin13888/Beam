@@ -30,6 +30,23 @@ struct EngineSelectorTests {
         #expect(EngineSelector.engine(forContainer: container) == .sampleBuffer)
     }
 
+    @Test("a probed Matroska demuxer list goes to the sample-buffer engine")
+    func probedMatroskaListUsesSampleBuffer() {
+        // What the server actually serves for Matroska and WebM: FFmpeg's
+        // demuxer list, never a bare extension. Matching the whole string sent
+        // every such title to AVPlayer, which cannot open it.
+        #expect(EngineSelector.engine(forContainer: "matroska,webm") == .sampleBuffer)
+        #expect(
+            EngineSelector.engine(for: Fixtures.source(container: "matroska,webm"))
+                == .sampleBuffer
+        )
+    }
+
+    @Test("a probed MP4 demuxer list goes to AVPlayer")
+    func probedMP4ListUsesAVPlayer() {
+        #expect(EngineSelector.engine(forContainer: "mov,mp4,m4a,3gp,3g2,mj2") == .avPlayer)
+    }
+
     @Test("an unknown container falls back to AVPlayer")
     func unknownContainerFallsBack() {
         // AVFoundation sniffs content and can often open a file whose

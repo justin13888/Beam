@@ -1,0 +1,151 @@
+---
+/*
+ * The privacy policy the Google Play listing links to (#537). Its route is `site.privacyPath`, and
+ * Play stores the absolute URL, so the page must not move.
+ *
+ * Every claim here has a source of truth in the repository: the Android permissions and what each
+ * reaches are answered in docs/android/data-safety.md, which a test holds to the merged manifest;
+ * server telemetry is ADR-0019; what stays out of backups is the app's BackupRulesTest. Change
+ * those first, then this page.
+ */
+import SiteFooter from "../../components/landing/SiteFooter.astro";
+import SiteHeader from "../../components/landing/SiteHeader.astro";
+import LandingLayout from "../../layouts/LandingLayout.astro";
+import { site } from "../../site";
+
+const effective = "22 December 2026";
+const issues = `${site.repo}/issues`;
+---
+
+<LandingLayout
+	title="Privacy policy | Beam"
+	description="What the Beam apps and server collect, where it goes, and how to reach the maintainer."
+>
+	<SiteHeader />
+
+	<main class="mx-auto max-w-3xl px-6 pt-16">
+		<h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Privacy policy</h1>
+		<p class="mt-3 text-sm text-white/50">Effective {effective}</p>
+
+		<div class="mt-10 space-y-10 leading-relaxed text-white/75">
+			<section>
+				<h2 class="text-xl font-semibold text-white">The short version</h2>
+				<p class="mt-3">
+					Beam collects nothing about you. The Beam apps, including the Android app on
+					Google Play, have no analytics, no advertising, no crash reporting service and
+					no update check, and they send nothing to the people who make Beam. They talk
+					only to the Beam servers you add, which you or someone you trust runs.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">Who this covers</h2>
+				<p class="mt-3">
+					This policy covers the Beam Android app and the other Beam clients and server
+					software published from{" "}
+					<a class="text-brand-bright underline" href={site.repo}>the Beam repository</a>.
+					Beam is free software maintained by {site.maintainer}. It is not a hosted
+					service: there is no Beam account and no Beam-run server.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">What the app sends, and to whom</h2>
+				<p class="mt-3">
+					The app connects only to the server addresses you enter, and to the identity
+					provider that server signs you in with. Over those connections it sends what
+					a media player needs: your sign-in, the titles you open and stream or
+					download, your watch progress and history, and counts of playback events
+					(such as how often playback stalled) that your server keeps for its
+					administrators.
+				</p>
+				<p class="mt-3">
+					That data is held by whoever runs the server, under their own terms. The Beam
+					project never receives it and cannot see it. If you use someone else's server,
+					ask them how they handle it.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">What the app keeps on your device</h2>
+				<p class="mt-3">
+					The servers you added, the credential for each session, the certificate
+					fingerprints you chose to trust, titles you downloaded with their artwork, and
+					watch progress not yet sent to your server. None of it is included in Android
+					backups or device-to-device transfers, and uninstalling the app removes all
+					of it.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">Android permissions</h2>
+				<p class="mt-3">
+					The app asks for network access, to reach your servers, and for the
+					permissions Android requires to keep playback and downloads running in the
+					background, to show their notifications, and to resume an unfinished download
+					after a restart. It does not ask for your location, contacts, camera,
+					microphone, files outside its own storage, or advertising identifier. The
+					full list, with the reason for each, is in{" "}
+					<a
+						class="text-brand-bright underline"
+						href={`${site.repo}/blob/master/docs/android/data-safety.md`}
+					>
+						the app's data-safety answers
+					</a>
+					.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">Google Play</h2>
+				<p class="mt-3">
+					If you install the app from Google Play, Google may collect information under
+					its own privacy policy, such as installs and the crash reports Android sends
+					to developers through Play. Beam adds no crash reporting of its own.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">The Beam server</h2>
+				<p class="mt-3">
+					The server sends no telemetry by default. Its administrator can opt in to
+					sending a weekly, aggregate report of the library's shape (counts of titles and
+					codecs, never titles, paths or users) to a collector the administrator chooses.
+					There is no collector run by the Beam project. To fetch metadata and artwork,
+					the server looks titles up with the providers its administrator enables; your
+					devices never contact those providers, and no Beam cookie or credential is sent
+					to them.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">Children</h2>
+				<p class="mt-3">
+					Beam is not directed at children, and the project collects no data from anyone,
+					children included.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">Changes</h2>
+				<p class="mt-3">
+					A change to this policy changes the date at the top. Every earlier version is
+					in the repository's history.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="text-xl font-semibold text-white">Contact</h2>
+				<p class="mt-3">
+					Questions about privacy go to {site.maintainer}, the maintainer, through{" "}
+					<a class="text-brand-bright underline" href={issues}>
+						the Beam issue tracker on GitHub
+					</a>
+					.
+				</p>
+			</section>
+		</div>
+	</main>
+
+	<SiteFooter />
+</LandingLayout>

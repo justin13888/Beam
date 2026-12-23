@@ -1,0 +1,57 @@
+# What `mise run k8s:smoke` installs into its throwaway k3d cluster
+# (scripts/k8s-smoke.sh): the image it built and imported, never pulled; the
+# migration hook Job instead of migrating at boot, so a broken Job fails the
+# install; the API behind k3s's Traefik ingress at the URL Dex's static
+# client registers its callback for; the in-cluster Postgres and Dex of
+# charts/beam/k8s-smoke; and one hostPath library over the directory the e2e
+# tier writes its fixture trees into. Rendered by helm:lint, helm:template and
+# check:chart-invariants like every other scenario here, so the values the
+# smoke installs are checked on every chart change, not only nightly.
+image:
+  repository: beam.localhost/beam-server
+  tag: k8s-smoke
+  pullPolicy: Never
+server:
+  # Dex's static client registers http://localhost:8000/v1/auth/callback, and
+  # the cluster publishes the ingress on the host's port 8000.
+  publicUrl: http://localhost:8000
+  autoMigrate: false
+  # The e2e tier's own server settings (beam-test-support's `default_env`):
+  # nothing indexes, rescans, watches or enriches unless a test asks, so what
+  # a test observes is what it did. And no rate limit: every test there has a
+  # server, and so a budget, of its own, while here they share one.
+  env:
+    BEAM_SCAN_INTERVAL_SECS: "86400"
+    BEAM_WATCH_ENABLED: "false"
+    BEAM_ENRICH_INTERVAL_SECS: "86400"
+    BEAM_ANILIST_ENABLED: "false"
+    BEAM_RATE_LIMIT_ENABLED: "false"
+database:
+  # The migration Job is a pre-install hook, which runs before a Secret the
+  # chart would create exists; the script creates this one first.
+  existingSecret: beam-database
+oidc:
+  issuer: http://dex.beam.localhost:5557/dex
+  clientId: beam
+  # dex/config.yaml's committed development secret.
+  clientSecret: beam-dev-secret
+  clientAuthMethod: client_secret_post
+  scopes: "openid profile email groups"
+  adminClaim: groups
+  adminValue: beam-admin
+libraries:
+  # The k3d node's view of the host directory the tier writes into
+  # (BEAM_E2E_LIBRARY_DIR); the name is BEAM_E2E_LIBRARY.
+  - name: e2e
+    volume:
+      hostPath:
+        path: /srv/beam-e2e
+scan:
+  settleSeconds: 0
+ingress:
+  enabled: true
+  className: traefik
+  host: localhost
+migrations:
+  job:
+    enabled: true

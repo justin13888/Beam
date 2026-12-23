@@ -71,7 +71,7 @@ COPY <<EOF /etc/caddy/Caddyfile
     admin off
 }
 
-:80 {
+:8080 {
     root * /srv
     encode gzip zstd
     file_server
@@ -111,4 +111,17 @@ RUN origin="$(cat /tmp/api-origin)" \
     && caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
     && rm /tmp/api-origin
 
-EXPOSE 80
+# Run unprivileged. Listening on :8080 needs no capability, so the caddy
+# binary's file capability (cap_net_bind_service=+ep in the official image) is
+# removed: a non-root exec of a binary carrying one fails under no_new_privs,
+# which `allowPrivilegeEscalation: false` and `--security-opt
+# no-new-privileges` both set. The build fails if any capability survives.
+# uid/gid 1000 owns /data and /config (XDG_DATA_HOME and XDG_CONFIG_HOME
+# here), the only paths Caddy writes; the chart mounts emptyDirs over both.
+RUN setcap -r /usr/bin/caddy \
+    && test -z "$(getcap /usr/bin/caddy)" \
+    && chown -R 1000:1000 /data /config
+
+USER 1000:1000
+
+EXPOSE 8080

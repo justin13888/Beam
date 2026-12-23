@@ -49,6 +49,22 @@
 -dontwarn androidx.media3.**
 -keep class androidx.media3.exoplayer.** { *; }
 
+# --- WorkManager and its Room database -------------------------------------
+# Glance pulls in WorkManager 2.7.1 and with it Room 2.2.5, whose consumer
+# rules keep `* extends RoomDatabase` and `* extends InputMerger` as classes
+# only. R8 full mode (gradle.properties) does not keep a default constructor a
+# class-only rule does not name, so the generated `WorkDatabase_Impl` -- which
+# Room instantiates by name -- lost its constructor, and the release build
+# crashed before the first activity with "Failed to create an instance of
+# androidx.work.impl.WorkDatabase" from androidx.startup's provider.
+# `android:release:smoke` is what found it; nothing on the JVM can.
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class * extends androidx.work.InputMerger {
+    <init>();
+}
+
 # --- Coroutines ------------------------------------------------------------
 -dontwarn kotlinx.coroutines.**
 -keepclassmembers class kotlinx.coroutines.** {

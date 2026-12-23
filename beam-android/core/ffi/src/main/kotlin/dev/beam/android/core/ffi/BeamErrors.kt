@@ -1,5 +1,9 @@
 package dev.beam.android.core.ffi
 
+import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.pluralText
+import dev.beam.android.core.model.uiText
+import dev.beam.android.core.model.verbatim
 import uniffi.beam_client_core.BeamException
 
 /**
@@ -11,7 +15,7 @@ import uniffi.beam_client_core.BeamException
  *   sign in rather than to show an error at all.
  */
 public data class BeamFailure(
-    val message: String,
+    val message: UiText,
     val retryable: Boolean,
     val requiresSignIn: Boolean = false,
 )
@@ -19,7 +23,8 @@ public data class BeamFailure(
 /**
  * Turn a core error into something a screen can render.
  *
- * The *message* is decided here, because it is UI copy. Whether a retry is
+ * The *message* is decided here, because it is UI copy; it is a [UiText]
+ * naming a resource, so it is read in the viewer's language when it is drawn. Whether a retry is
  * honest is decided by the core, through `isRetryable`: `Network` and `Server`
  * carry the verdict on the error itself, and the rest are the core's table.
  * This file used to keep its own copy of that table, and offered a retry for
@@ -40,35 +45,66 @@ public fun BeamException.toFailure(): BeamFailure =
  * `toString()`: an error surfaced to a user should read as a sentence about
  * their situation, not as a debug representation of ours.
  */
-private fun BeamException.sentence(): String =
+private fun BeamException.sentence(): UiText =
     when (this) {
-        is BeamException.NoActiveServer -> "No server selected. Add a Beam server to get started."
+        is BeamException.NoActiveServer -> {
+            uiText(R.string.error_no_active_server)
+        }
 
-        is BeamException.UnknownServer -> "That server is no longer set up on this device."
+        is BeamException.UnknownServer -> {
+            uiText(R.string.error_unknown_server)
+        }
 
-        is BeamException.InvalidServerUrl -> "That address does not look like a Beam server."
+        is BeamException.InvalidServerUrl -> {
+            uiText(R.string.error_invalid_server_url)
+        }
 
-        is BeamException.Unauthenticated -> "Sign in to continue."
+        is BeamException.Unauthenticated -> {
+            uiText(R.string.error_unauthenticated)
+        }
 
-        is BeamException.SessionExpired -> "Your session expired. Sign in again to continue."
+        is BeamException.SessionExpired -> {
+            uiText(R.string.error_session_expired)
+        }
 
-        is BeamException.Forbidden -> "You do not have permission to do that."
+        is BeamException.Forbidden -> {
+            uiText(R.string.error_forbidden)
+        }
 
         // These two already carry the server's own explanation, which is more
         // specific than anything this layer could substitute for it.
-        is BeamException.NotFound -> detail
+        is BeamException.NotFound -> {
+            detail.verbatim()
+        }
 
-        is BeamException.BadRequest -> detail
+        is BeamException.BadRequest -> {
+            detail.verbatim()
+        }
 
-        is BeamException.RateLimited -> "The server is busy. Try again in $retryAfterSecs seconds."
+        is BeamException.RateLimited -> {
+            // Saturated rather than truncated: a wait beyond Int.MAX_VALUE
+            // seconds still reads as "a very long time", never as a negative.
+            val seconds = retryAfterSecs.coerceAtMost(Int.MAX_VALUE.toULong()).toInt()
+            pluralText(R.plurals.error_rate_limited, seconds)
+        }
 
-        is BeamException.Server -> "The server had a problem handling that."
+        is BeamException.Server -> {
+            uiText(R.string.error_server)
+        }
 
-        is BeamException.Network -> "Could not reach the server. Check your connection."
+        is BeamException.Network -> {
+            uiText(R.string.error_network)
+        }
 
-        is BeamException.UntrustedCertificate -> "This server's security certificate is not trusted."
+        is BeamException.UntrustedCertificate -> {
+            uiText(R.string.error_untrusted_certificate)
+        }
 
-        is BeamException.Protocol -> "The server replied in a way this app did not understand."
+        is BeamException.Protocol -> {
+            uiText(R.string.error_protocol)
+        }
 
-        is BeamException.Storage -> "This device could not save that."
+        is BeamException.Storage -> {
+            uiText(R.string.error_storage)
+        }
     }

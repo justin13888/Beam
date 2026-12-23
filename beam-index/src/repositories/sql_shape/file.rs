@@ -13,7 +13,7 @@ async fn lookups_filter_on_the_column_they_are_named_for() {
 
     let db = connection(empty_mock());
     let repo = SqlFileRepository::new(db.clone());
-    let _ = repo.find_by_path(path).await;
+    let _ = repo.find_by_path(Path::new(path)).await;
     let _ = repo.find_by_hash(0xdead_beef).await;
     let _ = repo.find_all_by_library(library).await;
     let _ = repo.find_by_movie_entry_id(entry).await;
@@ -34,6 +34,44 @@ async fn lookups_filter_on_the_column_they_are_named_for() {
     assert_bound(&sql[4], &episode.to_string());
     assert_filters(&sql[5], "files", "library_id", "=");
     assert_bound(&sql[5], &library.to_string());
+}
+
+/// A path that is not valid UTF-8 is bound as its lossless stored text
+/// (issue #541), by the lookup, the prefix query and the `LIKE` beneath it
+/// alike -- never as `to_string_lossy()`'s U+FFFD, which names no file and
+/// is shared by every name differing only in its invalid bytes.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_path_that_is_not_utf8_is_bound_as_its_stored_text() {
+    use beam_domain::utils::path_text::to_text;
+    use std::os::unix::ffi::OsStrExt;
+
+    let library = Uuid::from_u128(16);
+    let dir = Path::new(std::ffi::OsStr::from_bytes(b"/videos/F\xffo"));
+    let file = dir.join("a.mkv");
+    let db = connection(empty_mock());
+    let repo = SqlFileRepository::new(db.clone());
+    let _ = repo.find_by_path(&file).await;
+    let _ = repo.find_all_under(library, dir).await;
+    let _ = repo.find_beneath_including_missing(library, dir).await;
+    drop(repo);
+
+    // Bound values are compared as their debug strings, which escape the
+    // reserved characters the stored text uses.
+    let shown = |text: String| format!("{text:?}").trim_matches('"').to_string();
+    let sql = statements(db);
+    assert_eq!(sql.len(), 3);
+    assert_filters(&sql[0], "files", "file_path", "=");
+    assert_bound(&sql[0], &shown(to_text(&file)));
+    assert_bound(&sql[1], &shown(format!("{}/", to_text(dir))));
+    assert_bound(&sql[2], &shown(format!("{}/%", to_text(dir))));
+    for statement in &sql {
+        let values = bound_values(statement);
+        assert!(
+            values.iter().all(|v| !v.contains('\u{FFFD}')),
+            "no lossy text: {values:?}"
+        );
+    }
 }
 
 /// The files under a folder are one query, narrowed to the library and
@@ -99,7 +137,7 @@ async fn visible_reads_exclude_missing_rows_and_reconcile_reads_include_them() {
     let _ = repo.find_by_episode_id(id).await;
     let _ = repo.find_all_by_library_including_missing(id).await;
     let _ = repo.count_all().await;
-    let _ = repo.find_by_path("/videos/a.mkv").await;
+    let _ = repo.find_by_path(Path::new("/videos/a.mkv")).await;
     drop(repo);
 
     let sql = statements(db);

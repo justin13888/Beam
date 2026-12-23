@@ -7,6 +7,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.newIn
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.toFailure
+import dev.beam.android.core.model.UiText
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +51,7 @@ public data class ExploreUiState(
     /** Whether the server says there is more to fetch. */
     val hasMore: Boolean = false,
     /** Why the last attempt failed. */
-    val error: String? = null,
+    val error: UiText? = null,
 ) {
     /** Whether any filter narrows the catalog. */
     public val hasFilters: Boolean

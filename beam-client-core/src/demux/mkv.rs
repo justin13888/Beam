@@ -1,6 +1,7 @@
 //! A Matroska/WebM extractor over a foreign byte source.
 
 use crate::capability::{AudioCodec, VideoCodec};
+use crate::demux::progress::{GuardedReader, ProgressGuard, REVISIT_READ_LIMIT};
 use crate::demux::reader::{ByteSourceReader, FaultLog};
 use crate::error::ExtractorError;
 use crate::ports::byte_source::ByteSource;
@@ -128,7 +129,10 @@ pub struct MatroskaExtractor {
 
 #[derive(Debug)]
 struct Inner {
-    file: MatroskaFile<ByteSourceReader>,
+    file: MatroskaFile<GuardedReader>,
+    /// The guard the reader inside `file` reports to, reset before and
+    /// consulted after every parser call.
+    progress: Arc<ProgressGuard>,
     selected: HashSet<u64>,
 }
 
@@ -144,7 +148,10 @@ impl MatroskaExtractor {
         // Taken before the reader disappears into the parser, which offers no
         // way back to it.
         let fault = reader.fault_log();
-        let file = MatroskaFile::open(reader).map_err(|error| map_demux_error(error, &fault))?;
+        let progress = Arc::new(ProgressGuard::new(REVISIT_READ_LIMIT));
+        let reader = GuardedReader::new(reader, Arc::clone(&progress));
+        let file = guard_parse(&progress, || MatroskaFile::open(reader))?
+            .map_err(|error| map_demux_error(error, &fault))?;
 
         let timestamp_scale = file.info().timestamp_scale().get();
         let duration_seconds = file
@@ -160,7 +167,11 @@ impl MatroskaExtractor {
         let selected = tracks.iter().map(|track| track.number).collect();
 
         Ok(Arc::new(Self {
-            inner: Mutex::new(Inner { file, selected }),
+            inner: Mutex::new(Inner {
+                file,
+                progress,
+                selected,
+            }),
             tracks,
             timestamp_scale,
             duration_seconds,
@@ -341,8 +352,8 @@ fn sample_from_frame(frame: &Frame, timestamp_scale: u64) -> EncodedSample {
     }
 }
 
-/// Run a parser call that reads block data, turning a panic into a
-/// malformed-file error.
+/// Run one parser call, turning a panic, or a loop that stopped making
+/// progress through the file, into a malformed-file error.
 ///
 /// matroska-demuxer 0.8.1 reads a block's relative timestamp with `i16::abs`,
 /// which overflows on `i16::MIN`, both when reading frames and when a seek
@@ -351,11 +362,24 @@ fn sample_from_frame(frame: &Frame, timestamp_scale: u64) -> EncodedSample {
 /// build wraps and then fails the `u64` conversion as an error, while a build
 /// with overflow checks -- every dev build -- panics. A corrupt file is the
 /// file's fault, so it is reported as one rather than as a crash.
-fn guard_parse<T>(parse: impl FnOnce() -> T) -> Result<T, ExtractorError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(parse)).map_err(|_| {
-        ExtractorError::Malformed {
-            detail: "the parser rejected a corrupt block".to_owned(),
-        }
+///
+/// A stalled call is refused whatever the parser made of it: matroska-demuxer
+/// reads the error [`ProgressGuard`] injects as end of file in several places
+/// and may well report success, but a file that sent it round in circles is
+/// corrupt, not finished.
+fn guard_parse<T>(
+    progress: &ProgressGuard,
+    parse: impl FnOnce() -> T,
+) -> Result<T, ExtractorError> {
+    progress.begin();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(parse));
+    if progress.is_stalled() {
+        return Err(ExtractorError::Malformed {
+            detail: "the parser stopped making progress through the file".to_owned(),
+        });
+    }
+    outcome.map_err(|_| ExtractorError::Malformed {
+        detail: "the parser rejected a corrupt block".to_owned(),
     })
 }
 
@@ -365,13 +389,13 @@ fn read_frame(
     frame: &mut Frame,
     fault: &FaultLog,
 ) -> Result<bool, ExtractorError> {
-    let file = &mut inner.file;
-    guard_parse(|| file.next_frame(frame))?.map_err(|error| map_demux_error(error, fault))
+    let Inner { file, progress, .. } = inner;
+    guard_parse(progress, || file.next_frame(frame))?.map_err(|error| map_demux_error(error, fault))
 }
 
 fn seek_ticks(inner: &mut Inner, ticks: u64, requested: f64) -> Result<(), ExtractorError> {
-    let file = &mut inner.file;
-    guard_parse(|| file.seek(ticks))?.map_err(|error| ExtractorError::Seek {
+    let Inner { file, progress, .. } = inner;
+    guard_parse(progress, || file.seek(ticks))?.map_err(|error| ExtractorError::Seek {
         seconds: requested,
         detail: error.to_string(),
     })
@@ -438,6 +462,24 @@ fn clamp_u32(value: u64) -> u32 {
 #[must_use]
 pub fn probe_containers() -> Vec<String> {
     vec!["mkv".to_owned(), "webm".to_owned(), "mka".to_owned()]
+}
+
+/// Whether this extractor, rather than the platform's own player, should open
+/// a source whose probed container is `container`.
+///
+/// `container` is what the server probed -- FFmpeg's comma-separated demuxer
+/// list, `matroska,webm` for Matroska and WebM alike -- or a single name such
+/// as a URL's extension. It is demuxed here when any of its names is one of
+/// [`probe_containers`], with `matroska` counting as `mkv`: the same rule
+/// [`crate::capability::DeviceProfile::supports_container`] applies, so a
+/// source selection picks as playable is routed to the engine that can open
+/// it. An unknown (empty) container is not claimed, because this extractor
+/// refuses anything that is not Matroska while the platform's player sniffs
+/// content.
+#[uniffi::export]
+#[must_use]
+pub fn core_demuxes_container(container: &str) -> bool {
+    crate::capability::container_lists_any(container, &probe_containers())
 }
 
 /// Classify a parser failure, consulting the reader's fault log first.
@@ -833,6 +875,71 @@ mod tests {
         assert!(MatroskaExtractor::open(source).is_err());
     }
 
+    /// The case `a_corrupted_file_never_panics` found and then spun on for
+    /// seven hours (#545): one byte turns the Segment's leading SeekHead ID
+    /// into a CRC-32 ID, and matroska-demuxer's `search_seek_head` re-reads
+    /// that CRC-32 header forever (hasenbanck/matroska-demuxer#29).
+    ///
+    /// Run off the test thread with a deadline, so a regression fails here
+    /// instead of hanging the whole suite as the original did. The deadline
+    /// is generous: the guard trips in about three seconds in a debug build.
+    #[test]
+    fn a_segment_that_opens_with_a_crc_element_is_refused_rather_than_looped_on() {
+        const SEEK_HEAD_ID: [u8; 4] = [0x11, 0x4D, 0x9B, 0x74];
+        const CRC32_ID: u8 = 0xBF;
+        let mut bytes = HEVC.to_vec();
+        let at = bytes
+            .windows(SEEK_HEAD_ID.len())
+            .position(|window| window == SEEK_HEAD_ID)
+            .expect("the fixture opens its Segment with a SeekHead");
+        bytes[at] = CRC32_ID;
+
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome = MatroskaExtractor::open(Arc::new(InMemoryByteSource::new(bytes)));
+            let _ = send.send(outcome.map(|_| ()));
+        });
+        let outcome = receive
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("open never returned");
+
+        match outcome {
+            Err(ExtractorError::Malformed { detail }) => {
+                assert!(
+                    detail.contains("progress"),
+                    "refused for another reason: {detail}"
+                );
+            }
+            other => panic!("expected a malformed container, got {other:?}"),
+        }
+    }
+
+    /// The parser reads the error a stalled guard injects as end of file and
+    /// can report success. That success must not reach the caller: a call
+    /// that went round in circles read a corrupt file, not a finished one.
+    #[test]
+    fn a_call_that_stalled_is_refused_even_when_the_parser_reports_success() {
+        let progress = Arc::new(ProgressGuard::new(0));
+        let mut reader = GuardedReader::new(
+            ByteSourceReader::new(Arc::new(InMemoryByteSource::new(H264.to_vec()))),
+            Arc::clone(&progress),
+        );
+
+        let outcome = guard_parse(&progress, || {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut byte = [0_u8];
+            let _ = reader.read_exact(&mut byte);
+            let _ = reader.seek(SeekFrom::Start(0));
+            let _ = reader.read_exact(&mut byte);
+            Ok::<bool, ExtractorError>(false)
+        });
+
+        match outcome {
+            Err(ExtractorError::Malformed { detail }) => assert!(detail.contains("progress")),
+            other => panic!("expected a malformed container, got {other:?}"),
+        }
+    }
+
     #[test]
     fn a_failing_byte_source_is_reported_as_a_source_failure_not_a_corrupt_file() {
         // The distinction this asserts is the whole reason the reader keeps a
@@ -886,6 +993,62 @@ mod tests {
             assert!(
                 MatroskaExtractor::open(Arc::new(InMemoryByteSource::new(bytes.to_vec()))).is_ok(),
                 "{extension} is reported but did not open"
+            );
+        }
+    }
+
+    #[test]
+    fn a_probed_demuxer_list_is_claimed_when_any_of_its_names_is_demuxed_here() {
+        // The server serves FFmpeg's demuxer list, never a bare extension, so
+        // a platform routing on the whole string would send every Matroska
+        // file to a player that cannot open it.
+        for (container, expected) in [
+            ("matroska,webm", true),
+            ("matroska", true),
+            ("MKV", true),
+            (".webm", true),
+            (" mka ", true),
+            ("mov,mp4,m4a,3gp,3g2,mj2", false),
+            ("mp4", false),
+            ("mpegts", false),
+            // Unknown: the platform's player sniffs content, this extractor
+            // refuses anything that is not Matroska.
+            ("", false),
+            (",", false),
+        ] {
+            assert_eq!(
+                core_demuxes_container(container),
+                expected,
+                "core_demuxes_container({container:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn engine_routing_agrees_with_source_selection_over_what_this_extractor_demuxes() {
+        // A source `select_source` picks as playable only because this
+        // extractor demuxes it must be routed here, or it fails at start. Both
+        // answers come from one rule; this pins that they still do.
+        let profile = crate::capability::builders::DeviceProfileBuilder::new()
+            .containers(
+                &probe_containers()
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            )
+            .build();
+        for container in [
+            "matroska,webm",
+            "matroska",
+            "mov,mp4,m4a,3gp,3g2,mj2",
+            "MKV",
+            ".mka",
+            "avi",
+        ] {
+            assert_eq!(
+                core_demuxes_container(container),
+                profile.supports_container(container),
+                "{container:?}"
             );
         }
     }

@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use beam_auth::utils::session_store::SessionData;
 use beam_domain::models::access::AccessPolicy;
 use beam_domain::models::collection::{Collection as StoredCollection, CollectionSummary};
 use beam_domain::models::movie::CreateMovie;
@@ -28,7 +27,7 @@ use uuid::Uuid;
 use crate::models::{CollectionConnection, CollectionDetail, MediaMetadata};
 use crate::routes::collections::{get_collection, list_collections};
 use crate::routes::media::get_media_detail;
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state, signed_in};
 use crate::services::collections::CollectionService;
 use crate::services::metadata::{DbMetadataService, MetadataRepositories, MetadataService};
 use crate::services::playback::{DbPlaybackService, PlaybackRepositories, PlaybackService};
@@ -128,24 +127,9 @@ fn client(fixture: &Fixture) -> TestClient<AppState> {
     TestClient::new(service)
 }
 
-async fn session(fixture: &Fixture) -> String {
-    fixture
-        .state
-        .services
-        .session_store
-        .create(
-            &SessionData {
-                user_id: Uuid::new_v4().to_string(),
-                device_hash: "test-device".to_owned(),
-                ip: "127.0.0.1".to_owned(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
-            },
-            86_400,
-            86_400,
-        )
-        .await
-        .expect("the in-memory session store issues a session")
+/// [`client`], signed in as a user nobody stored.
+async fn signed_in_client(fixture: &Fixture) -> TestClient<AppState> {
+    client(fixture).with_session(&signed_in(&fixture.state).await)
 }
 
 fn collection(native: &str, name: &str) -> CollectionEnrichment {
@@ -188,12 +172,8 @@ impl Fixture {
     }
 }
 
-async fn get_json<T: serde::de::DeserializeOwned>(
-    client: &TestClient<AppState>,
-    token: &str,
-    path: &str,
-) -> T {
-    let response = client.get(path).cookie("beam_session", token).send().await;
+async fn get_json<T: serde::de::DeserializeOwned>(client: &TestClient<AppState>, path: &str) -> T {
+    let response = client.get(path).send().await;
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text());
     response.json()
 }
@@ -201,8 +181,7 @@ async fn get_json<T: serde::de::DeserializeOwned>(
 #[tokio::test]
 async fn the_listing_holds_each_collection_with_movies_by_name_a_page_at_a_time() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in_client(&fixture).await;
     let matrix = collection("2344", "The Matrix Collection");
     fixture
         .movie("The Matrix", Some("1999-03-31"), Some(&matrix))
@@ -219,7 +198,7 @@ async fn the_listing_holds_each_collection_with_movies_by_name_a_page_at_a_time(
         .await;
     fixture.movie("Arrival", Some("2016-11-11"), None).await;
 
-    let first: CollectionConnection = get_json(&client, &token, "/v1/collections?first=1").await;
+    let first: CollectionConnection = get_json(&client, "/v1/collections?first=1").await;
     assert_eq!(first.total, 2);
     assert_eq!(first.items.len(), 1);
     assert_eq!(first.items[0].name, "Alien Collection");
@@ -231,12 +210,8 @@ async fn the_listing_holds_each_collection_with_movies_by_name_a_page_at_a_time(
         .page_info
         .end_cursor
         .expect("a cursor for the next page");
-    let second: CollectionConnection = get_json(
-        &client,
-        &token,
-        &format!("/v1/collections?first=1&after={cursor}"),
-    )
-    .await;
+    let second: CollectionConnection =
+        get_json(&client, &format!("/v1/collections?first=1&after={cursor}")).await;
     let matrix = &second.items[0];
     assert_eq!(matrix.name, "The Matrix Collection");
     assert_eq!(matrix.movie_count, 2);
@@ -253,8 +228,7 @@ async fn the_listing_holds_each_collection_with_movies_by_name_a_page_at_a_time(
 #[tokio::test]
 async fn a_collection_lists_its_movies_in_release_order() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in_client(&fixture).await;
     let saga = collection("10", "Saga");
     let undated = fixture.movie("Saga: Lost Chapter", None, Some(&saga)).await;
     let third = fixture
@@ -274,8 +248,7 @@ async fn a_collection_lists_its_movies_in_release_order() {
         .expect("the saga")
         .id;
 
-    let detail: CollectionDetail =
-        get_json(&client, &token, &format!("/v1/collections/{id}")).await;
+    let detail: CollectionDetail = get_json(&client, &format!("/v1/collections/{id}")).await;
     assert_eq!(detail.id, id);
     assert_eq!(detail.name, "Saga");
     let order: Vec<Uuid> = detail.movies.iter().map(|movie| movie.id).collect();
@@ -293,8 +266,7 @@ async fn a_collection_lists_its_movies_in_release_order() {
 #[tokio::test]
 async fn a_movies_detail_names_its_collection() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in_client(&fixture).await;
     let collected = fixture
         .movie(
             "The Matrix",
@@ -304,20 +276,17 @@ async fn a_movies_detail_names_its_collection() {
         .await;
     let alone = fixture.movie("Arrival", Some("2016-11-11"), None).await;
 
-    let MediaMetadata::Movie(movie) =
-        get_json(&client, &token, &format!("/v1/media/{collected}")).await
+    let MediaMetadata::Movie(movie) = get_json(&client, &format!("/v1/media/{collected}")).await
     else {
         panic!("a movie's detail is a movie");
     };
     let named = movie.collection.expect("the movie's collection");
     assert_eq!(named.name, "The Matrix Collection");
     let detail: CollectionDetail =
-        get_json(&client, &token, &format!("/v1/collections/{}", named.id)).await;
+        get_json(&client, &format!("/v1/collections/{}", named.id)).await;
     assert_eq!(detail.movies.len(), 1);
 
-    let MediaMetadata::Movie(movie) =
-        get_json(&client, &token, &format!("/v1/media/{alone}")).await
-    else {
+    let MediaMetadata::Movie(movie) = get_json(&client, &format!("/v1/media/{alone}")).await else {
         panic!("a movie's detail is a movie");
     };
     assert!(
@@ -329,8 +298,7 @@ async fn a_movies_detail_names_its_collection() {
 #[tokio::test]
 async fn a_collection_no_movie_is_in_any_more_is_not_found() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in_client(&fixture).await;
     let movie = fixture
         .movie(
             "Leaver",
@@ -357,7 +325,6 @@ async fn a_collection_no_movie_is_in_any_more_is_not_found() {
     ] {
         client
             .get(&path)
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::NOT_FOUND)
@@ -365,7 +332,7 @@ async fn a_collection_no_movie_is_in_any_more_is_not_found() {
                 "https://beam.justinchung.net/reference/errors/#collection-not-found",
             );
     }
-    let listing: CollectionConnection = get_json(&client, &token, "/v1/collections").await;
+    let listing: CollectionConnection = get_json(&client, "/v1/collections").await;
     assert!(listing.items.is_empty());
     assert_eq!(listing.total, 0);
 }
@@ -373,8 +340,7 @@ async fn a_collection_no_movie_is_in_any_more_is_not_found() {
 #[tokio::test]
 async fn a_cursor_the_listing_did_not_issue_is_a_400_invalid_cursor() {
     let fixture = fixture();
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in_client(&fixture).await;
     let people = crate::services::cursor::offset::encode(
         crate::services::cursor::offset::OffsetList::People,
         0,
@@ -383,7 +349,6 @@ async fn a_cursor_the_listing_did_not_issue_is_a_400_invalid_cursor() {
     for cursor in [people.as_str(), "bm90LWEtY3Vyc29y"] {
         client
             .get(&format!("/v1/collections?after={cursor}"))
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -450,8 +415,7 @@ impl CollectionRepository for FailingCollections {
 #[tokio::test]
 async fn a_collection_store_failure_is_a_500_never_an_empty_page_or_a_404() {
     let fixture = fixture_over(Arc::new(FailingCollections));
-    let client = client(&fixture);
-    let token = session(&fixture).await;
+    let client = signed_in_client(&fixture).await;
     let movie = fixture.movie("Arrival", Some("2016-11-11"), None).await;
 
     for path in [
@@ -461,7 +425,6 @@ async fn a_collection_store_failure_is_a_500_never_an_empty_page_or_a_404() {
     ] {
         client
             .get(&path)
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)

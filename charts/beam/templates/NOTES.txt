@@ -49,3 +49,13 @@ No libraries are mounted. Add entries under `libraries` to mount media read-only
 WARNING: persistence.data.enabled is false. /data is an emptyDir, lost whenever the pod is
 replaced.
 {{- end }}
+{{- if .Values.backup.enabled }}
+{{- $backup := printf "%s-backup" (include "beam.fullname" .) | trunc 63 | trimSuffix "-" }}
+
+The database is dumped on "{{ .Values.backup.schedule }}"{{ with .Values.backup.timeZone }} ({{ . }}){{ end }} by cronjob/{{ $backup }}, keeping the
+newest {{ .Values.backup.keep }} dumps on claim {{ default $backup .Values.backup.persistence.existingClaim }}. Take one now with:
+
+  kubectl --namespace {{ .Release.Namespace }} create job --from=cronjob/{{ $backup }} {{ $backup }}-manual
+
+Restoring one is docs/operations/backup-restore.md. Only the database is dumped, not /data.
+{{- end }}

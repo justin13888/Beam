@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a viewer is told when a call to the server fails. See BeamErrors.kt. -->
+    <string name="error_no_active_server">No server selected. Add a Beam server to get started.</string>
+    <string name="error_unknown_server">That server is no longer set up on this device.</string>
+    <string name="error_invalid_server_url">That address does not look like a Beam server.</string>
+    <string name="error_unauthenticated">Sign in to continue.</string>
+    <string name="error_session_expired">Your session expired. Sign in again to continue.</string>
+    <string name="error_forbidden">You do not have permission to do that.</string>
+    <plurals name="error_rate_limited">
+        <item quantity="one">The server is busy. Try again in %d second.</item>
+        <item quantity="other">The server is busy. Try again in %d seconds.</item>
+    </plurals>
+    <string name="error_server">The server had a problem handling that.</string>
+    <string name="error_network">Could not reach the server. Check your connection.</string>
+    <string name="error_untrusted_certificate">This server\'s security certificate is not trusted.</string>
+    <string name="error_protocol">The server replied in a way this app did not understand.</string>
+    <string name="error_storage">This device could not save that.</string>
+
+    <!-- Why the core chose the file that plays. See SourceTexts.kt. -->
+    <string name="selection_chosen">You chose this version</string>
+    <string name="selection_highest">Highest quality this device can play</string>
+    <string name="selection_smallest">Smallest version, to save data</string>
+    <string name="selection_best_for_screen">Best match for this screen</string>
+    <string name="selection_lowest_above_screen">Lowest version above this screen\'s resolution</string>
+    <!-- After playback kept stalling, with the new file's height: "Switched to 720p because playback kept stalling". -->
+    <string name="selection_downgraded_to">Switched to %1$dp because playback kept stalling</string>
+    <string name="selection_downgraded">Switched to a smaller version because playback kept stalling</string>
+
+    <!-- Why a file cannot play on this device, or was not chosen. Codec and container names are identifiers such as HEVC or MKV: keep them as they are. -->
+    <string name="rejection_disc_structure">Blu-ray disc folders cannot be played on this device</string>
+    <!-- "This device cannot open AVI files". -->
+    <string name="rejection_container">This device cannot open %1$s files</string>
+    <string name="rejection_no_video">This file has no video stream</string>
+    <!-- "No AV1 decoder on this device". -->
+    <string name="rejection_video_codec">No %1$s decoder on this device</string>
+    <!-- The codec, then the file's width and height in pixels: "This device's HEVC decoder does not reach 3840x2160". -->
+    <string name="rejection_resolution">This device\'s %1$s decoder does not reach %2$dx%3$d</string>
+    <!-- The codec, then the file's bit rate in whole megabits per second: "This device's H264 decoder does not reach 80 Mbps". -->
+    <string name="rejection_bitrate">This device\'s %1$s decoder does not reach %2$d Mbps</string>
+    <!-- An HDR format such as HDR10 or Dolby Vision: "This device cannot decode Dolby Vision". -->
+    <string name="rejection_hdr">This device cannot decode %1$s</string>
+    <!-- The file's audio codecs, comma-separated: "No decoder for this file's audio (DTS, TRUEHD)". -->
+    <string name="rejection_audio_codec">No decoder for this file\'s audio (%1$s)</string>
+    <!-- "HEVC on this device is software-only, which is turned off". -->
+    <string name="rejection_software_disabled">%1$s on this device is software-only, which is turned off</string>
+    <string name="rejection_no_longer_available">That version is no longer available</string>
+    <string name="rejection_not_best_match">Available, but not the best match for this device</string>
+</resources>

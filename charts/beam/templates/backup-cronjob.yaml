@@ -1,0 +1,152 @@
+{{- if .Values.backup.enabled }}
+{{- $backup := .Values.backup }}
+{{- $name := printf "%s-backup" (include "beam.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- if not $backup.persistence.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "beam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+  annotations:
+    # Uninstalling the release leaves the dumps behind: they are what an
+    # operator restores from after losing everything else.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    {{- toYaml $backup.persistence.accessModes | nindent 4 }}
+  {{- with $backup.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $backup.persistence.size }}
+---
+{{- end }}
+# pg_dump of the server's database on a schedule, with retention. Restoring a
+# dump is docs/operations/backup-restore.md; `mise run ops:backup-drill` runs
+# that procedure end to end. `check:chart-invariants` fails if this renders
+# without backup.enabled, stops reading the server's database Secret, or its
+# pod stops meeting the restricted Pod Security Standard.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "beam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ $backup.schedule | quote }}
+  {{- with $backup.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  # A dump still running when the next is due is left to finish rather than
+  # joined by a second one writing beside it.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "beam.labels" . | nindent 8 }}
+        app.kubernetes.io/component: backup
+    spec:
+      backoffLimit: 1
+      # Bounds how long a run may hold a .partial: one older than this
+      # belongs to a run Kubernetes has already killed, so a later run may
+      # remove it.
+      activeDeadlineSeconds: {{ $backup.activeDeadlineSeconds | int }}
+      template:
+        metadata:
+          labels:
+            {{- include "beam.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          {{- /* Runs outside the server pod, so it needs the server's
+                 ServiceAccount only when the operator named one; it never
+                 talks to the Kubernetes API either way. */}}
+          {{- if not .Values.serviceAccount.create }}
+          serviceAccountName: {{ include "beam.serviceAccountName" . }}
+          {{- end }}
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # The postgres image's own user. fsGroup makes the claim writable
+          # by it.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-dump
+              image: {{ printf "%s:%s" $backup.image.repository $backup.image.tag | quote }}
+              imagePullPolicy: {{ $backup.image.pullPolicy }}
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  umask 077
+                  dump="/backups/beam-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  # Written under a temporary name and renamed once complete,
+                  # so a run cut short never leaves a truncated dump behind for
+                  # retention to count as one of the good ones. A run that
+                  # fails removes its own partial. Another run's partial is
+                  # left alone -- a manual `create job --from=cronjob` can
+                  # overlap a scheduled one, which concurrencyPolicy does not
+                  # stop -- unless nothing has written it for longer than the
+                  # job's deadline, when its run is dead.
+                  trap 'rm -f "$dump.partial"' EXIT
+                  find /backups -maxdepth 1 -name 'beam-*.dump.partial' \
+                    -mmin "+$(( (BEAM_BACKUP_DEADLINE_SECONDS + 59) / 60 ))" \
+                    -print -exec rm -f -- {} +
+                  pg_dump --format=custom --dbname="$DATABASE_URL" --file="$dump.partial"
+                  mv "$dump.partial" "$dump"
+                  echo "wrote $dump ($(wc -c < "$dump") bytes)"
+                  # Newest first by name (the UTC timestamp), all but the
+                  # newest BEAM_BACKUP_KEEP removed.
+                  ls -1 /backups/beam-*.dump | sort -r | tail -n "+$((BEAM_BACKUP_KEEP + 1))" |
+                    while read -r old; do
+                      rm -f -- "$old"
+                      echo "removed $old"
+                    done
+              securityContext:
+                {{- include "beam.containerSecurityContext" . | nindent 16 }}
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      {{- include "beam.databaseUrlSecretKeyRef" . | trim | nindent 22 }}
+                - name: BEAM_BACKUP_KEEP
+                  value: {{ $backup.keep | int | quote }}
+                - name: BEAM_BACKUP_DEADLINE_SECONDS
+                  value: {{ $backup.activeDeadlineSeconds | int | quote }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+              resources:
+                {{- toYaml $backup.resources | nindent 16 }}
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ default $name $backup.persistence.existingClaim }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

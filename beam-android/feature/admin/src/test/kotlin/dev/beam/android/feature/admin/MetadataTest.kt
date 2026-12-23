@@ -1,5 +1,6 @@
 package dev.beam.android.feature.admin
 
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.testing.AdminFixtures
 import dev.beam.android.core.testing.FakeAdminRepository
 import kotlinx.coroutines.Dispatchers
@@ -107,7 +108,7 @@ class MetadataTest {
             assertEquals("the screen shows the title as the server answered it", pinned, state.enrichment)
             assertEquals(EnrichmentStatus.PENDING, state.enrichment?.status)
             assertFalse(state.isSaving)
-            assertTrue(state.message!!.startsWith("Matched"))
+            assertEquals(uiText(R.string.admin_match_fixed, candidate.title), state.message)
         }
 
     @Test
@@ -140,7 +141,7 @@ class MetadataTest {
 
             val state = viewModel.state.value
             assertNull(state.candidates)
-            assertTrue(state.searchError!!.contains("No metadata provider"))
+            assertEquals(uiText(R.string.admin_search_no_provider), state.searchError)
             assertFalse(state.isSearching)
         }
 
@@ -164,7 +165,7 @@ class MetadataTest {
                 viewModel.state.value.enrichment
                     ?.pinnedRef,
             )
-            assertEquals("Fixed match cleared.", viewModel.state.value.message)
+            assertEquals(uiText(R.string.admin_match_cleared), viewModel.state.value.message)
         }
 
     @Test
@@ -213,7 +214,7 @@ class MetadataTest {
             val state = viewModel.state.value
             assertEquals(setOf(MetadataField.TITLE), state.locks)
             assertTrue(state.hasUnsavedLocks)
-            assertTrue(state.message!!.startsWith("The locks could not be saved."))
+            assertEquals(uiText(R.string.admin_locks_save_failed), state.message!!.lead)
         }
 
     @Test
@@ -262,20 +263,5 @@ class MetadataTest {
         assertFalse(MetadataField.RELEASE_DATE in show)
         assertFalse(MetadataField.RUNTIME in show)
         assertEquals(MetadataField.entries, lockableFields(MediaKind.MOVIE))
-    }
-
-    @Test
-    fun `a title's detail says why it is unmatched, what pins it and what is locked`() {
-        val detail =
-            enrichmentDetail(
-                AdminFixtures.enrichment(
-                    pinnedRef = "tmdb:1",
-                    pinSource = PinSource.NFO,
-                    lockedFields = listOf(MetadataField.ORIGINAL_TITLE),
-                    lastError = "no candidate",
-                ),
-            )
-        assertEquals("no candidate\nPinned to tmdb:1 by an NFO file\nLocked: original title", detail)
-        assertNull(enrichmentDetail(AdminFixtures.enrichment(lastError = null)))
     }
 }

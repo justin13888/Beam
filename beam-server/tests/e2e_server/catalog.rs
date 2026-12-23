@@ -305,7 +305,7 @@ async fn the_committed_probe_fixtures_index_with_their_codecs() {
             format!("films/{name}/{name}.{extension}"),
         );
     }
-    let (library, progress) = admin.add_library_scanned("Films", "films").await;
+    let (_, progress) = admin.add_library_scanned("Films", "films").await;
     assert_eq!(
         (progress.added_count, progress.failed_count),
         (4, 0),

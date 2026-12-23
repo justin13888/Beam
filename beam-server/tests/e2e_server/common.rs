@@ -94,7 +94,9 @@ impl Admin {
     pub async fn create_library(&self, name: &str, root: &str) -> Uuid {
         let body = api::types::CreateLibraryRequest {
             name: name.to_owned(),
-            root_path: root.to_owned(),
+            // `root` is under the stack's tree, which in the tier's deployed
+            // mode is not the server's whole video directory.
+            root_path: self.stack.library_root(root),
         };
         self.api
             .create_library(&body)
@@ -258,6 +260,7 @@ pub async fn browse(client: &api::Client, query: Option<&str>) -> Vec<Title> {
             year_to: None,
             query: query.map(str::to_owned),
             min_rating: None,
+            library_id: None,
         };
         let page = client
             .browse_media(params)

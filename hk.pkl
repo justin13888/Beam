@@ -204,8 +204,11 @@ hooks {
             // Seconds once kubeconform's schema cache is warm. mise.toml is in
             // the glob because the three tasks, and the helm and kubeconform
             // pins, live there. ci.yml's helm-chart job runs the same three.
+            // version.txt and deployment.md are in it because
+            // check:chart-invariants reads both: the chart versions must equal
+            // version.txt, and the documented FluxCD install must render.
             ["helm-chart"] {
-                glob = List("charts/**", "mise.toml")
+                glob = List("charts/**", "mise.toml", "version.txt", "docs/operations/deployment.md")
                 check = "mise run helm:lint && mise run helm:template && mise run check:chart-invariants"
             }
             // A pure grep over the tracked .rs files -- milliseconds, and it catches

@@ -43,43 +43,41 @@ pub const INTERNAL_DETAIL: &str = "An internal error occurred.";
 /// The `detail` of a `502 #enrichment-provider-error`.
 pub const PROVIDER_FAILED_DETAIL: &str = "The metadata provider did not answer.";
 
+/// The `detail` of a `502 #artwork-upstream-failed`.
+pub const ARTWORK_UPSTREAM_FAILED_DETAIL: &str = "Failed to fetch artwork";
+
 /// The `detail` of a `503 #oidc-unavailable`.
 pub const OIDC_UNAVAILABLE_DETAIL: &str = "The identity provider is unavailable.";
 
 /// The cause of a 5xx problem: recorded for the operator, never sent.
 ///
-/// The only constructor, [`ServerFault::new`], emits it as a structured
-/// `tracing` event, so no server-fault variant can be built without its cause
-/// reaching the log. It deliberately implements no `Display`: the variants
-/// holding one print a fixed sentence instead, and there is no format string
-/// that could put the cause back into `detail`.
+/// Every variant holding one names it `#[source]`, and it emits no event of its
+/// own: Kynos logs each derived 5xx it sends as one `kynos::error` "operation
+/// failed" event carrying the status, the problem `type`, and the error's
+/// `source()` chain (getkono/kynos#1179), so this fault's `Display` -- the
+/// cause, then where it was built -- reaches the operator in that one event.
+/// An event here as well logged every fault twice, the second time with only
+/// the fixed sentence.
+///
+/// The `Display` never reaches `detail`: Kynos takes `detail` from the
+/// variant's own `#[error]`, which every holder fixes to a constant sentence
+/// rather than formatting its field.
 #[derive(Debug)]
 pub struct ServerFault {
     cause: String,
+    at: &'static std::panic::Location<'static>,
 }
 
 impl ServerFault {
-    /// Records `cause` as an `error` event at the caller's location.
+    /// A fault caused by `cause`, at the caller's location.
     ///
-    /// `#[track_caller]` so the event names the handler that failed rather
+    /// `#[track_caller]` so the report names the handler that failed rather
     /// than this constructor, which every server fault shares.
     #[track_caller]
     pub fn new(cause: impl std::fmt::Display) -> Self {
-        let cause = cause.to_string();
-        let location = std::panic::Location::caller();
-        tracing::error!(error = %cause, at = %location, "request failed with a server fault");
-        Self { cause }
-    }
-
-    /// A fault whose cause the caller has already logged.
-    ///
-    /// For a site that emits its own `error!` event, with fields `new` cannot
-    /// carry -- the URL a fetch refused, the path a read failed on -- so the
-    /// failure is not logged twice. A `&'static str`, so it can only ever
-    /// summarise, never smuggle a runtime cause past the log.
-    pub fn logged(summary: &'static str) -> Self {
         Self {
-            cause: summary.to_owned(),
+            cause: cause.to_string(),
+            at: std::panic::Location::caller(),
         }
     }
 
@@ -89,6 +87,15 @@ impl ServerFault {
         &self.cause
     }
 }
+
+impl std::fmt::Display for ServerFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { cause, at } = self;
+        write!(formatter, "{cause} (at {at})")
+    }
+}
+
+impl std::error::Error for ServerFault {}
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 //
@@ -133,7 +140,7 @@ impl ServerFault {
 pub enum InternalError {
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/media/{id}`. A malformed id is the `Path` extractor's 400: every
@@ -147,7 +154,7 @@ pub enum MediaLookupError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/media`: browse and search (issue #187).
@@ -186,7 +193,7 @@ pub enum MediaBrowseError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/media/{id}/sources`.
@@ -207,7 +214,7 @@ pub enum MediaSourcesError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/admin/media/{id}/refresh`. A malformed id is the `Path`
@@ -221,7 +228,7 @@ pub enum MediaRefreshError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/admin/enrichment`: the titles by enrichment status (issue #185).
@@ -242,7 +249,7 @@ pub enum EnrichmentListError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/admin/media/{id}/enrichment` and `DELETE /v1/admin/media/{id}/match`.
@@ -256,7 +263,7 @@ pub enum MediaEnrichmentError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/admin/media/{id}/match-candidates`: a live search of the
@@ -280,11 +287,11 @@ pub enum MatchCandidatesError {
         type = "https://beam.justinchung.net/reference/errors/#enrichment-provider-error",
         title = "Metadata provider failed"
     )]
-    ProviderError(ServerFault),
+    ProviderError(#[source] ServerFault),
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/admin/media/{id}/match`.
@@ -316,7 +323,7 @@ pub enum FixMatchError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `PUT /v1/admin/media/{id}/enrichment/locks`.
@@ -338,7 +345,7 @@ pub enum FieldLocksError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/admin/libraries/{id}/refresh`. A malformed id is the `Path`
@@ -352,7 +359,7 @@ pub enum LibraryRefreshError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// An operation naming one library by id: `GET /v1/libraries/{id}`, its
@@ -367,7 +374,7 @@ pub enum LibraryRefError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/admin/libraries`. No 404: nothing is looked up by id.
@@ -421,7 +428,7 @@ pub enum LibraryCreateError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/admin/libraries/{id}/scan`.
@@ -455,7 +462,7 @@ pub enum LibraryScanError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/admin/libraries/{id}/scan`. A malformed id is the `Path`
@@ -478,7 +485,7 @@ pub enum LibraryScanReadError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `PATCH /v1/admin/users/{id}`.
@@ -499,7 +506,7 @@ pub enum AdminUserError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `PUT /v1/me/language-preferences` (issue #264).
@@ -517,7 +524,7 @@ pub enum LanguagePreferencesUpdateError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/admin/users/{id}/access`.
@@ -530,7 +537,7 @@ pub enum UserAccessReadError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `PUT /v1/admin/users/{id}/access`.
@@ -553,7 +560,7 @@ pub enum UserAccessUpdateError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `PUT /v1/files/{file_id}/progress`.
@@ -581,7 +588,7 @@ pub enum ProgressError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET` and `DELETE /v1/media/{id}/progress` (issue #188).
@@ -598,7 +605,7 @@ pub enum TitleProgressError {
     MediaNotFound(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `PUT` and `DELETE /v1/media/{id}/watched`, `DELETE
@@ -613,7 +620,7 @@ pub enum MediaRefLookupError {
     MediaNotFound(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/people` (issue #261). A store failure is a 500, never an empty
@@ -637,7 +644,7 @@ pub enum PeopleSearchError {
     InvalidSearchQuery(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/people/{id}` (issue #261): an id that names no person, or a store
@@ -650,7 +657,7 @@ pub enum PersonLookupError {
     PersonNotFound(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/continue-watching`.
@@ -665,7 +672,7 @@ pub enum ContinueWatchingError {
     InvalidPagination(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/history`.
@@ -684,7 +691,7 @@ pub enum HistoryError {
     InvalidPagination(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `PUT` and `DELETE` on `/v1/watchlist/{id}` and `/v1/favourites/{id}`
@@ -703,7 +710,7 @@ pub enum ListMembershipError {
     MediaNotFound(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/watchlist` and `GET /v1/favourites` (issue #262).
@@ -722,7 +729,7 @@ pub enum ListPageError {
     InvalidPagination(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/collections` (issue #262). A store failure is a 500, never an
@@ -741,7 +748,7 @@ pub enum CollectionListError {
     InvalidPagination(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/collections/{id}` (issue #262): an id that names no collection
@@ -754,7 +761,7 @@ pub enum CollectionLookupError {
     CollectionNotFound(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/admin/users` and `GET /v1/admin/logs`: the lists paged by an
@@ -774,7 +781,7 @@ pub enum AdminListError {
     InvalidPagination(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/libraries/{id}/files` (issue #190). A malformed id is the `Path`
@@ -797,7 +804,7 @@ pub enum LibraryFilesError {
     LibraryNotFound(String),
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `POST /v1/telemetry/playback` (issue #143).
@@ -829,7 +836,7 @@ pub enum PlaybackTelemetryError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// `GET /v1/admin/telemetry/playback` (issue #143).
@@ -844,7 +851,7 @@ pub enum PlaybackTelemetryReportError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// Byte-range file delivery.
@@ -887,7 +894,7 @@ pub enum DeliveryError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// What `/v1/files/{file_id}/subtitles/{subtitle_id}` and its `/webvtt`
@@ -934,7 +941,7 @@ pub enum SubtitleDeliveryError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// What `/v1/files/{file_id}/trickplay/{sheet}` can fail with (issue #265).
@@ -957,7 +964,7 @@ pub enum TrickplayDeliveryError {
 
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 /// What `/v1/artwork/{kind}/{id}/{variant}` can fail with.
@@ -994,13 +1001,13 @@ pub enum ArtworkError {
     /// as a Beam 500 is the mislabelling issue #123 was opened on. A stored
     /// URL the fetcher *refuses* is deliberately not here: no request was ever
     /// made, so nothing upstream can have failed -- see [`Self::Internal`].
-    #[error("{0}")]
+    #[error("{}", ARTWORK_UPSTREAM_FAILED_DETAIL)]
     #[problem(
         status = 502,
         type = "https://beam.justinchung.net/reference/errors/#artwork-upstream-failed",
         title = "Artwork provider failed"
     )]
-    UpstreamFailed(String),
+    UpstreamFailed(#[source] ServerFault),
 
     /// Beam's own fault: the title lookup failed, the cached file could not be
     /// read back, or enrichment stored a URL Beam itself will not fetch (not
@@ -1008,15 +1015,15 @@ pub enum ArtworkError {
     /// misbehaved.
     #[error("{}", INTERNAL_DETAIL)]
     #[problem(status = 500, title = "Internal server error")]
-    Internal(ServerFault),
+    Internal(#[source] ServerFault),
 }
 
 // Widening conversions. Each is total and each maps like to like; there is no
 // arm here that sends a not-found to a 500 to satisfy the compiler.
 //
-// The fault an `InternalError` carries was logged when it was built, so these
-// move it across rather than wrapping it in a second `ServerFault`, whose
-// event would record only the fixed `INTERNAL_DETAIL` sentence.
+// These move the fault an `InternalError` carries across rather than wrapping
+// it in a second `ServerFault`, whose cause would be only the fixed
+// `INTERNAL_DETAIL` sentence and whose location would be this macro's.
 
 /// Implements `From<InternalError>` for each listed error, moving the
 /// [`ServerFault`] into that error's own `Internal` variant.

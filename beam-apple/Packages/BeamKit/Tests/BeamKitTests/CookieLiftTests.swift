@@ -53,4 +53,37 @@ struct CookieLiftTests {
         #expect(!subject.matchesHost("m.example.com"))
         #expect(!subject.matchesHost("evilexample.com"))
     }
+
+    @Test("the prefixed cookie an HTTPS server sets is lifted, as its value alone")
+    func prefixedCookieIsLifted() {
+        let value = SignInCoordinator.sessionValue(in: [
+            (name: "theme", value: "dark"),
+            (name: "__Host-beam_session", value: "abc"),
+        ])
+
+        #expect(value == "abc")
+    }
+
+    @Test("the plain cookie a plain-HTTP server sets is lifted")
+    func plainCookieIsLifted() {
+        #expect(SignInCoordinator.sessionValue(in: [(name: "beam_session", value: "abc")]) == "abc")
+    }
+
+    @Test("the prefixed cookie wins where both are present")
+    func prefixedCookieWins() {
+        // A sibling host can plant the plain name, never the prefixed one.
+        let value = SignInCoordinator.sessionValue(in: [
+            (name: "beam_session", value: "planted"),
+            (name: "__Host-beam_session", value: "mine"),
+        ])
+
+        #expect(value == "mine")
+    }
+
+    @Test("an empty value is no session yet")
+    func emptyValueIsIgnored() {
+        let value = SignInCoordinator.sessionValue(in: [(name: "__Host-beam_session", value: "")])
+
+        #expect(value == nil)
+    }
 }

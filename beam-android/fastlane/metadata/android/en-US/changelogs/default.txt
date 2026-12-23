@@ -1,0 +1,1 @@
+Fixes and improvements. The full release notes are at github.com/justin13888/beam/releases.

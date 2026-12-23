@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::models::{
     ArtworkKind, ArtworkVariant, CastCredit, CollectionRef, CrewCredit, EpisodeMetadata,
     ExternalIdentifiers, MediaMetadata, MovieMetadata, Ratings, SeasonMetadata, ShowDates,
-    ShowMetadata, ShowRef, Title, UserTitleState, artwork_path,
+    ShowMetadata, ShowRef, Title, UserTitleState, artwork_path, time,
 };
 use crate::services::sources::PrimarySource;
 use beam_domain::models::catalog::ShowChildCounts;
@@ -117,7 +117,7 @@ pub(super) fn movie_metadata(
         },
         description,
         year,
-        release_date,
+        release_date: release_date.map(time::date),
         runtime_mins: runtime.map(|d| (d.as_secs() / 60) as u32),
         duration_secs: duration,
         poster_url: poster_url
@@ -219,8 +219,8 @@ pub(super) fn season_metadata(
     episodes: Vec<EpisodeMetadata>,
 ) -> SeasonMetadata {
     let dates = ShowDates {
-        first_aired: season.first_aired,
-        last_aired: season.last_aired,
+        first_aired: season.first_aired.map(time::date),
+        last_aired: season.last_aired.map(time::date),
     };
     SeasonMetadata {
         id: season.id,

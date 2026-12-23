@@ -51,7 +51,10 @@ internal val BeamLightColors =
         surfaceContainer = Color(0xFFE9EFF1),
         surfaceContainerHigh = Color(0xFFE4EAEC),
         surfaceContainerHighest = Color(0xFFDEE3E5),
-        outline = Color(0xFF6F797C),
+        // Darker than the generated tone (#6F797C, 4.2:1) so an outlined field
+        // clears 4.5:1 on the surface: the border is the colour the
+        // accessibility checks read as the field's text (#531).
+        outline = Color(0xFF697376),
         outlineVariant = Color(0xFFBFC8CB),
         scrim = Color(0xFF000000),
     )
@@ -96,3 +99,23 @@ internal val BeamDarkColors =
         outlineVariant = Color(0xFF3F484B),
         scrim = Color(0xFF000000),
     )
+
+/**
+ * Colours for what is drawn over video, which are the same in either theme:
+ * a frame is black wherever it is not picture, whatever the app's scheme, so
+ * a theme role (dark `onSurface` in the light theme) would put dark icons on
+ * a black frame.
+ */
+public object BeamVideoColors {
+    /** Behind the picture, where a letterboxed frame has none. */
+    public val Backdrop: Color = Color.Black
+
+    /** Controls and text drawn straight on the frame. */
+    public val OnVideo: Color = Color.White
+}
+
+/** Opacities with a meaning, so a screen does not pick its own. */
+public object BeamAlpha {
+    /** Content of a disabled control: the Material 3 disabled-content opacity. */
+    public const val DisabledContent: Float = 0.38f
+}

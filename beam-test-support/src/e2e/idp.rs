@@ -91,7 +91,12 @@ impl Browser {
     /// The browser sign-in (Authorization Code + PKCE): start at
     /// `GET {server}/v1/auth/login`, sign in at Dex as `account`, land on the
     /// server's callback with the state cookie the login set, and return the
-    /// `beam_session` cookie the callback sets.
+    /// session cookie's value the callback sets.
+    ///
+    /// Each cookie is read under whichever name the server set -- the
+    /// `__Host-` one where its cookies are `Secure`, the plain one where it
+    /// serves plain HTTP (ADR-0023) -- and the state is sent back under the
+    /// same name, as a browser would.
     pub async fn sign_in(&self, server: &str, account: Account) -> String {
         let login = self
             .http
@@ -104,7 +109,10 @@ impl Browser {
             StatusCode::FOUND,
             "the login redirects to the identity provider"
         );
-        let state = cookie(&login, "beam_oidc_state").expect("the login sets the state cookie");
+        let (state_name, state) = ["__Host-beam_oidc_state", "beam_oidc_state"]
+            .into_iter()
+            .find_map(|name| cookie(&login, name).map(|value| (name, value)))
+            .expect("the login sets the state cookie");
         let to_idp = location(&login, &Url::parse(server).expect("the server URL"));
 
         let callback = self.through_dex(to_idp, account).await;
@@ -118,7 +126,7 @@ impl Browser {
         let landed = self
             .http
             .get(callback)
-            .header(COOKIE, format!("beam_oidc_state={state}"))
+            .header(COOKIE, format!("{state_name}={state}"))
             .send()
             .await
             .expect("GET /v1/auth/callback");
@@ -127,7 +135,10 @@ impl Browser {
             StatusCode::FOUND,
             "the callback redirects into the web app"
         );
-        cookie(&landed, "beam_session").expect("the callback sets the session cookie")
+        beam_client_core::transport::session_cookie_names()
+            .iter()
+            .find_map(|name| cookie(&landed, name))
+            .expect("the callback sets the session cookie")
     }
 
     /// Approve a device sign-in (RFC 8628) as `account`, the way its user

@@ -8,6 +8,7 @@ import uniffi.beam_client_core.BrowseQuery
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.DeviceSession
 import uniffi.beam_client_core.EpisodeSummary
+import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaPage
@@ -183,4 +184,9 @@ internal class BeamSessionRepository
         override suspend fun revoke(sessionId: String) = client.revokeSession(sessionId)
 
         override suspend fun logoutEverywhere() = client.logoutEverywhere()
+
+        override suspend fun languagePreferences(): LanguagePreferences = client.languagePreferences()
+
+        override suspend fun setLanguagePreferences(preferences: LanguagePreferences): LanguagePreferences =
+            client.setLanguagePreferences(preferences)
     }

@@ -1,9 +1,12 @@
-# Every optional server feature on, secrets from existing Secrets, media
+# Every optional server feature on, migrations in a hook Job rather than at
+# boot, secrets from existing Secrets, media
 # readable through a supplemental group, and libraries on three source kinds
 # the chart forces read-only (a claim, NFS and a CSI driver) plus two
 # hostPaths, which have no readOnly field and whose type the chart pins to
 # Directory -- one opting in to HostToContainer mount propagation, one not --
 # and every watcher and settle value moved off its default.
+image:
+  tag: v0.0.0-ci
 server:
   publicUrl: https://beam.example.test
   podSecurityContext:
@@ -12,6 +15,7 @@ server:
   extraAllowedOrigins:
     - https://other.example.test
   cookieSecure: true
+  autoMigrate: false
   # A million or more: Helm reads it as float64, so the chart must render it
   # through int64 or it reaches the server as "1e+06" (#481).
   shutdownTimeoutSeconds: 1000000
@@ -102,5 +106,47 @@ metrics:
     enabled: true
     annotations:
       grafana_folder: Beam
+# A drain waits for an operator, and the network narrowed to the ingress
+# controller, a CloudNativePG cluster and an in-cluster IdP.
+podDisruptionBudget:
+  enabled: true
+networkPolicy:
+  enabled: true
+  ingress:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: ingress-nginx
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+  egress:
+    database:
+      to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: beam-db
+    extra:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: keycloak
+        ports:
+          - port: 8443
+            protocol: TCP
+# Migrations as a hook Job instead of at server boot.
+migrations:
+  job:
+    enabled: true
+# Nightly dumps in the operator's own zone, a fortnight kept, on a claim the
+# chart creates.
+backup:
+  enabled: true
+  schedule: "30 2 * * *"
+  timeZone: Europe/London
+  keep: 14
+  persistence:
+    storageClass: backup-hdd
+    size: 50Gi
 imagePullSecrets:
   - name: ghcr

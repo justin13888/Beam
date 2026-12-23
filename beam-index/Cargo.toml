@@ -86,7 +86,17 @@ prebuilt-ffmpeg = ["ffmpeg-next/static"]
 # every `cfg`-gated production path, or mutants in code that was never built are
 # reported MISSED for a reason that has nothing to do with the tests.
 mutation-testing = ["vendored-ffmpeg", "test-utils"]
+# The same set for a host that links the FFmpeg `deps:ffmpeg-build` compiled
+# once (`prebuilt-ffmpeg`), which BEAM_MUTANTS_FEATURES picks there. Every
+# mutated crate declares both names, because cargo-mutants passes one
+# unqualified name to every package.
+mutation-testing-prebuilt = ["prebuilt-ffmpeg", "test-utils"]
 
 [dependencies.mockall]
 version = "0.15.0"
 optional = true
+
+# `cargo fuzz` builds with `--cfg fuzzing`, which gates the disc parsers'
+# entry points for the `fuzz/` targets (#522).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

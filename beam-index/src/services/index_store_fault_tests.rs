@@ -254,11 +254,7 @@ async fn a_video_whose_nfo_cannot_be_recorded_is_indexed_by_the_next_scan() {
 
     let matrix = h.root.join("The Matrix (1999)/The Matrix (1999).mkv");
     assert!(
-        h.file_repo
-            .find_by_path(&matrix.to_string_lossy())
-            .await
-            .unwrap()
-            .is_none(),
+        h.file_repo.find_by_path(&matrix).await.unwrap().is_none(),
         "not indexed while its NFO cannot be recorded"
     );
     assert!(
@@ -416,11 +412,7 @@ async fn a_title_that_cannot_be_queued_for_enrichment_is_queued_by_the_next_scan
 
     let heat = h.root.join("Heat (1995)/Heat (1995).mkv");
     assert!(
-        h.file_repo
-            .find_by_path(&heat.to_string_lossy())
-            .await
-            .unwrap()
-            .is_none(),
+        h.file_repo.find_by_path(&heat).await.unwrap().is_none(),
         "not indexed while its title cannot be queued"
     );
 

@@ -4,10 +4,12 @@
 
 package dev.beam.android.core.media.player
 
+import android.content.res.Resources
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import dev.beam.android.core.media.R
 import uniffi.beam_client_core.SubtitleTrackView
 import java.util.Locale
 
@@ -44,7 +46,10 @@ internal data class SidecarSubtitle(
  * server offers one. An image-based sidecar has neither and is left out:
  * listing a track that renders nothing would be worse than not listing it.
  */
-internal fun sidecarSubtitle(track: SubtitleTrackView): SidecarSubtitle? {
+internal fun sidecarSubtitle(
+    track: SubtitleTrackView,
+    resources: Resources,
+): SidecarSubtitle? {
     val stored = NATIVE_FORMATS[track.codec.lowercase()]
     val (url, mimeType) =
         when {
@@ -61,7 +66,7 @@ internal fun sidecarSubtitle(track: SubtitleTrackView): SidecarSubtitle? {
         url = url,
         mimeType = mimeType,
         language = track.language,
-        label = subtitleLabel(track),
+        label = subtitleLabel(track, resources),
         selectionFlags = selection,
         roleFlags = roles,
     )
@@ -73,18 +78,21 @@ internal fun sidecarSubtitle(track: SubtitleTrackView): SidecarSubtitle? {
  * would otherwise not show. Null when there is nothing to say, so the picker
  * falls back to its own wording.
  */
-internal fun subtitleLabel(track: SubtitleTrackView): String? {
+internal fun subtitleLabel(
+    track: SubtitleTrackView,
+    resources: Resources,
+): String? {
     val name = track.title?.takeIf { it.isNotBlank() } ?: track.language?.let(::languageName)
     val qualifiers =
         listOfNotNull(
-            "Forced".takeIf { track.isForced },
-            "SDH".takeIf { track.isHearingImpaired },
+            resources.getString(R.string.media_subtitle_forced).takeIf { track.isForced },
+            resources.getString(R.string.media_subtitle_sdh).takeIf { track.isHearingImpaired },
         )
     return when {
         name == null && qualifiers.isEmpty() -> null
         name == null -> qualifiers.joinToString(", ")
         qualifiers.isEmpty() -> name
-        else -> "$name (${qualifiers.joinToString(", ")})"
+        else -> resources.getString(R.string.media_subtitle_with_qualifiers, name, qualifiers.joinToString(", "))
     }
 }
 

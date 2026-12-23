@@ -21,6 +21,12 @@ public final class DetailModel {
     public private(set) var selection: SourceSelection?
     /// The file the viewer has chosen, overriding the core's pick.
     public private(set) var chosenFileId: String?
+    /// The core's reason nothing plays, when its selection failed.
+    ///
+    /// A failed selection carries no `SourceSelection`, so the rejections are
+    /// not on `selection`: the core puts its first one in the `NotFound` it
+    /// fails with, and this keeps it.
+    private var selectionRejection: String?
     /// Set when the download action failed, for a transient banner.
     public var actionMessage: String?
 
@@ -64,8 +70,8 @@ public final class DetailModel {
     /// explanation matches the decision that was actually made.
     public var unplayableReason: String? {
         guard selection == nil, !sources.isEmpty else { return nil }
-        if let rejection = selection?.rejected.first {
-            return rejection.detail
+        if let rejection = selectionRejection, !rejection.isEmpty {
+            return rejection
         }
         return "No file behind this title can be played on this device."
     }
@@ -80,6 +86,7 @@ public final class DetailModel {
         detail = loadedDetail
         sources = loadedSources.sources
         selection = loadedSources.selection
+        selectionRejection = loadedSources.rejection
 
         if case .loaded(.show(_, let seasons)) = loadedDetail, let first = seasons.first {
             selectedSeason = first.seasonNumber
@@ -88,12 +95,14 @@ public final class DetailModel {
 
     /// Choose a specific file, overriding the core's pick.
     ///
-    /// Only a source the core did not reject can be chosen: offering the
-    /// choice and then failing to play it would be worse than not offering it,
-    /// and the reason is already on screen beside it.
+    /// Only a source this device can play can be chosen: offering the choice
+    /// and then failing to play it would be worse than not offering it, and
+    /// the reason is already on screen beside it. A source the core set aside
+    /// only as not the best match does play, so it can be chosen.
     public func choose(fileId: String) {
+        let rejection = selection?.rejected.first { $0.fileId == fileId }
         guard sources.contains(where: { $0.fileId == fileId }),
-            selection?.rejected.contains(where: { $0.fileId == fileId }) != true
+            RejectedSource.isChoosable(rejection)
         else {
             return
         }
@@ -156,12 +165,18 @@ public final class DetailModel {
         }
     }
 
-    private func loadSources() async -> (sources: [MediaSourceView], selection: SourceSelection?) {
+    private func loadSources() async -> (
+        sources: [MediaSourceView], selection: SourceSelection?, rejection: String?
+    ) {
         let loaded = (try? await playback.sources(mediaId: mediaId)) ?? []
         // A failed selection is not an error to show: it means nothing here
         // plays on this device, which `unplayableReason` explains from the
-        // rejections the sources themselves carry.
-        let picked = try? await playback.selectSource(mediaId: mediaId, policy: quality.policy)
-        return (loaded, picked)
+        // core's first rejection, the detail of the failure it raised.
+        do {
+            let picked = try await playback.selectSource(mediaId: mediaId, policy: quality.policy)
+            return (loaded, picked, nil)
+        } catch {
+            return (loaded, nil, BeamFailure.from(error).detail)
+        }
     }
 }

@@ -21,7 +21,13 @@ fn normalize(title: &str) -> String {
     let mut last_was_space = true;
     for c in title.chars() {
         if c.is_alphanumeric() {
-            out.extend(c.to_lowercase());
+            // A lowercase mapping can expand to several chars, some of them
+            // not alphanumeric: 'İ' (U+0130) becomes "i\u{307}". Keeping
+            // only the alphanumeric part keeps `normalize` idempotent, since
+            // a second pass would drop the combining mark anyway (#543).
+            // Every alphanumeric char's lowercase holds at least one
+            // alphanumeric char, so this always pushes something.
+            out.extend(c.to_lowercase().filter(|l| l.is_alphanumeric()));
             last_was_space = false;
         } else if !last_was_space {
             out.push(' ');
@@ -646,6 +652,23 @@ mod tests {
                         vote_average: None,
                     }
                 })
+        }
+
+        /// Cases the idempotence property below has found at random, pinned
+        /// so they run every time: a char whose lowercase expands to a
+        /// letter plus a combining mark keeps only the letter (#543).
+        #[test]
+        fn normalize_keeps_only_the_alphanumeric_part_of_a_lowercase_expansion() {
+            for (title, expected) in [("İ", "i"), ("İstanbul", "istanbul"), ("Kİ Kİ", "ki ki")]
+            {
+                let once = normalize(title);
+                assert_eq!(once, expected, "normalize({title:?})");
+                assert_eq!(
+                    normalize(&once),
+                    once,
+                    "normalize is idempotent on {title:?}"
+                );
+            }
         }
 
         proptest! {

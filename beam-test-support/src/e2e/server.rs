@@ -72,6 +72,15 @@ impl ServerProcess {
         &self.base_url
     }
 
+    /// Everything the process has logged so far, standard output and error
+    /// both: for what only the log shows, such as a panic on a background
+    /// task that no response carried.
+    pub fn log(&self) -> String {
+        std::fs::read(&self.log_path)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_else(|e| panic!("read {}: {e}", self.log_path.display()))
+    }
+
     /// Kill the process and reap it, as dropping it does, so its port is
     /// free for the next one. Stopping a stopped server does nothing.
     pub fn stop(&mut self) {
@@ -122,6 +131,47 @@ impl Drop for ServerProcess {
                 tail(&self.log_path, 300)
             );
         }
+    }
+}
+
+/// A `beam-server` the suite did not start: one a deployment runs, reached
+/// at its public URL (the tier's deployed mode, [`super::stack`]).
+///
+/// Nothing about it is the suite's to change -- not its environment, its
+/// port, its database or its lifetime -- so this is only where it is.
+#[derive(Debug)]
+pub struct DeployedServer {
+    base_url: String,
+}
+
+impl DeployedServer {
+    /// Wait until the server at `base_url` answers `GET /v1/health`, for as
+    /// long as a starting server is given.
+    pub async fn attach(base_url: &str) -> Self {
+        let base_url = base_url.trim_end_matches('/').to_owned();
+        let health = format!("{base_url}/v1/health");
+        let http = reqwest::Client::new();
+        wait::until(
+            "the deployed server to answer its health check",
+            STARTUP_BOUND,
+            || {
+                let request = http.get(&health).send();
+                async move {
+                    match request.await {
+                        Ok(response) if response.status().is_success() => Ok(()),
+                        Ok(response) => Err(format!("status {}", response.status())),
+                        Err(error) => Err(error.to_string()),
+                    }
+                }
+            },
+        )
+        .await;
+        Self { base_url }
+    }
+
+    /// Where the server is reached, without a trailing slash.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 }
 

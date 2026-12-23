@@ -4,9 +4,11 @@
 
 Accepted, and implemented. Supersedes ADR-0002 while retaining its REST-only decision. Kynos 0.1.0
 replaced Salvo in [#118](https://github.com/justin13888/beam/issues/118) and is the deployed HTTP
-runtime. [Kynos migration readiness](../kynos-migration-readiness.md) carries the gate-by-gate
-record; "Outcomes" below records what shipped and where it differed from the decision text, which is
-left as written.
+runtime; the version in use is the `kynos` requirement in the workspace `Cargo.toml` (0.6 at the
+time of writing). "Outcomes" below records the readiness gates' status, what shipped, and where it
+differed from the decision text, which is left as written. The gate-by-gate readiness contract this
+decision referred to lived in `docs/architecture/kynos-migration-readiness.md` until its live status
+was folded in here; git history keeps the original.
 
 ## Context
 
@@ -82,6 +84,17 @@ The intentional cost is a document only 3.2-aware tooling can read. `spargen` wa
 
 What shipped, and where it differs from the decision above.
 
+| Readiness gate | Status |
+|---|---|
+| Contract and OpenAPI 3.2 | Met: `routes::create_router` is the one declaration; `Router::build` dispatches from it and `Router::openapi_as(SpecVersion::V3_2)` describes it, and `build` refuses a router it cannot describe |
+| HTTP runtime | Met: state arrives through `Inject<T>`, so a missing dependency is a compile error rather than a run-time `500` |
+| Server-Sent Events | Met: `Sse<S>` describes the stream with `itemSchema` and its `data` with `contentMediaType`/`contentSchema`, and authenticates before the stream is committed |
+| Ranged media delivery | Met: both file operations, and their `HEAD`s, are served by Kynos's `Served` engine over a `ByteSource`; the per-request media type ([getkono/kynos#1115](https://github.com/getkono/kynos/issues/1115)) closed with Kynos 0.5.0 |
+| Cookies, rate limiting, and testing | Met, differently: Beam supplies the token bucket through Kynos's `RateLimitPolicy` seam (below), and the conformance test checks the operation set against the committed contract (below) |
+| Browser toolchain | Met for the document, not for SSE: `openapi-typescript` reads 3.2 once `@redocly/openapi-core` is at 1.34.22, with no fork; it does not model `itemSchema`, so there is no typed subscription |
+| `spargen` | Met: `beam-client-core` generates its client with the `spargen` its `Cargo.toml` names (0.6 at the time of writing) |
+| Coupling boundary | Met: `kynos` is a dependency of `beam-server` alone, and `beam-auth` has no transport feature left |
+
 - **Kynos arrived as a crates.io release, not a pinned revision.** The decision text required a
   pinned Kynos revision because Kynos was pre-release when this was written. 0.1.0 published, so the
   dependency is a version requirement like any other and the pin is moot. That is now the standing
@@ -119,7 +132,20 @@ What shipped, and where it differs from the decision above.
   is served, with two `HEAD` operations added for ranged delivery. Operation IDs and schema keys
   were renamed (`getAdminEvents`, `MediaMetadata`), so generated clients are regenerated rather than
   kept. Correcting the description was the point; renaming its keys is the accepted cost.
-- **The router/document conformance test is obsolete by construction.** `routes/contract_tests.rs`
-  parsed Salvo's router `Debug` output to prove the route table and the merged document agreed,
-  because under Salvo they were two passes. Kynos derives both from one walk of `create_router`, and
-  `build` refuses a router that cannot describe itself, so the test could no longer fail.
+- **The router/document conformance test changed subject.** `routes/contract_tests.rs` parsed
+  Salvo's router `Debug` output to prove the route table and the merged document agreed, because
+  under Salvo they were two passes. Kynos derives both from one walk of `create_router`, so that
+  comparison could no longer fail and was deleted. What replaced it in the same file is not a
+  tautology: it asserts that the router describes itself with no violations, and that the set of
+  operations it describes equals the one the committed contract (`beam-web/openapi.json`) was
+  generated from, so a route added without regenerating the clients fails a test.
+- **Route tags are the route's own.** Kynos 0.1 accepted a route-level `tag = ...` and dropped it
+  (getkono/kynos#94), so tags were first declared on group scopes; Kynos 0.2 applies the route's
+  tag, so `/v1` is mounted flat and a `Group` exists only where operations share an interceptor.
+- **A file outside its library root is not a `403`.** It answers exactly as a file missing from
+  disk -- `404` `source-file-missing` -- so the response does not reveal that the path exists (see
+  `security.md`).
+- **Kynos supplies more of the edge than planned.** `Docs::scalar()` serves the UI at `/openapi`
+  and the document at `/api-doc/openapi.json` (both described as operations), `Cors` is a Kynos
+  interceptor, `TrustedProxies` a dispatch-time policy and `Shutdown::signals()` registers the OS
+  signals. Beam keeps the same-origin CSRF interceptor and the Prometheus recorder.

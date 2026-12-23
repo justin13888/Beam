@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.download.DownloadRepository
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +21,7 @@ import javax.inject.Inject
  * Adding a server, deciding whether to trust it, and signing in.
  *
  * Where there is a usable browser -- a phone -- sign-in opens the in-app
- * browser, lifting the `beam_session` cookie out of it since the provider
+ * browser, lifting the session cookie out of it since the provider
  * cannot redirect back to a custom scheme, and [signInWithCode] offers the
  * device authorization grant (ADR-0017) as a second choice. Where there is
  * none -- a TV -- the device grant comes first: the screen shows a code, the
@@ -194,7 +195,7 @@ public class AuthViewModel
             mutableState.update {
                 it.copy(
                     pendingTrust = null,
-                    error = "The server's certificate was not accepted, so it was not added.",
+                    error = uiText(R.string.auth_certificate_not_accepted),
                 )
             }
         }

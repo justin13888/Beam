@@ -29,9 +29,11 @@
 //! [ADR-0012]: ../../docs/architecture/decisions/ADR-0012-native-client-rust-core.md
 
 pub mod mkv;
+mod progress;
 pub mod reader;
 
 pub use mkv::{
-    EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind, probe_containers,
+    EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind,
+    core_demuxes_container, probe_containers,
 };
 pub use reader::ByteSourceReader;

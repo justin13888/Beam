@@ -282,9 +282,10 @@ pub struct ServerConfig {
     #[config(env = "BEAM_SESSION_MAX_DAYS", default = 60)]
     pub session_max_days: u64,
 
-    /// Whether the in-process rate limiter is installed on the auth and search
-    /// endpoints (see `routes::rate_limit`, NFR-107). When false, no limiter
-    /// hoops are mounted at all.
+    /// Whether the in-process rate limiter enforces its budgets on the auth
+    /// and search endpoints (see `routes::rate_limit`, NFR-107). When false,
+    /// the limiter stays mounted -- so the documented `429` does not depend on
+    /// configuration -- and admits every request.
     #[config(env = "BEAM_RATE_LIMIT_ENABLED", default = true)]
     pub rate_limit_enabled: bool,
 
@@ -295,9 +296,10 @@ pub struct ServerConfig {
     #[config(env = "BEAM_RATE_LIMIT_AUTH_PER_MINUTE", default = 10)]
     pub rate_limit_auth_per_minute: u32,
 
-    /// Sustained request rate — and burst capacity — for the media
-    /// browse/search endpoint (`GET /v1/media`), per client key, in requests
-    /// per minute. Must be at least 1.
+    /// Sustained request rate — and burst capacity — for the search class:
+    /// the media browse/search endpoint (`GET /v1/media`) and people search
+    /// (`GET /v1/people`), per client key, in requests per minute. Must be at
+    /// least 1.
     #[config(env = "BEAM_RATE_LIMIT_SEARCH_PER_MINUTE", default = 60)]
     pub rate_limit_search_per_minute: u32,
 
@@ -378,6 +380,10 @@ pub struct ServerConfig {
         default = []
     )]
     pub libraries: Vec<crate::bootstrap::LibraryDeclaration>,
+
+    /// HSTS and CSP, each off unless set (issue #526).
+    #[config(nested)]
+    pub response_headers: crate::bootstrap::ResponseHeaderConfig,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -438,6 +444,7 @@ impl fmt::Debug for ServerConfig {
             playback_telemetry_enabled,
             playback_telemetry_retention_days,
             libraries,
+            response_headers,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -507,6 +514,7 @@ impl fmt::Debug for ServerConfig {
                 playback_telemetry_retention_days,
             )
             .field("libraries", libraries)
+            .field("response_headers", response_headers)
             .finish()
     }
 }
@@ -827,6 +835,7 @@ impl ServerConfig {
 
         self.scan_path_policy()?;
         self.trusted_proxy_policy()?;
+        self.response_headers.validate()?;
 
         // An expected admin-claim value is meaningless without the claim to
         // read it from -- reject the half-configured combination up front

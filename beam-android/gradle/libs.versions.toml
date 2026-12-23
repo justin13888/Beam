@@ -11,13 +11,19 @@
 # That licence stops where the build does. R8 stripping something new is not a
 # build failure: as app/proguard-rules.pro says of the reflective UniFFI and
 # JNA entry points its rules keep, the app then fails "in release only, and not
-# until the code path runs". Nothing here runs the app -- there is no
-# instrumented or device tier -- so a bump that changes what R8 can see wants
-# those keep rules read again by hand, not just a green gate.
+# until the code path runs". No gate runs the app -- the instrumented tier,
+# `android:e2e`, is opt-in, nightly, and drives the debug build, which R8 never
+# touches -- so a bump that changes what R8 can see wants those keep rules read
+# again by hand, not just a green gate.
 #
 # `ksp` is a bare version, not the `<kotlin>-<ksp>` form: KSP 2 has its own
 # version line and does not track Kotlin's, so this pin need not trail `kotlin`.
 agp = "9.3.2"
+# Lint's own artifacts, for Beam's custom checks in :lint. Lint is versioned
+# as AGP plus 23 in the major (AGP 9.3.2 runs lint 32.3.2), so this moves with
+# `agp` and with nothing else: a check compiled against another lint API is
+# skipped by the lint that runs it, with only a warning to say so.
+lint = "32.3.2"
 kotlin = "2.4.10"
 ksp = "2.3.11"
 
@@ -43,6 +49,10 @@ navigation3 = "1.1.7"
 datastore = "1.2.1"
 glance = "1.2.0"
 media3 = "1.11.0"
+# Only for window-testing, which no BOM governs: the version the adaptive
+# artifacts resolve `androidx.window:window` to, so the test publisher drives
+# the same tracker the app reads. Moves when that resolution does.
+androidxWindow = "1.5.0"
 
 # DI
 hilt = "2.60.1"
@@ -55,6 +65,11 @@ kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.11.0"
 okhttp = "5.5.0"
 desugarJdkLibs = "2.1.5"
+
+# Release. Gradle Play Publisher uploads the release bundle to Play's internal
+# track from the release workflow (#528), and only there: its tasks run when
+# named, so applying it costs every other build nothing.
+playPublisher = "4.1.2"
 
 # Test
 junit = "4.13.2"
@@ -69,6 +84,21 @@ robolectricAndroidAll = "16-robolectric-13921718-i7"
 roborazzi = "1.73.0"
 turbine = "1.2.1"
 androidxTestExt = "1.3.0"
+# The instrumented end-to-end tier (`android:e2e`, #534): the runner that
+# drives it on a device, and UiAutomator for the system UI around the app.
+androidxTestRunner = "1.7.0"
+# Compose UI test idles through Espresso, and pulls in 3.5.0, which calls
+# `InputManager.getInstance` -- gone from API 37 -- before every interaction.
+espresso = "3.7.0"
+uiautomator = "2.4.1"
+# The baseline profile and the macrobenchmarks (#535): `:baselineprofile`
+# generates the profile the release build ships, `:benchmark` measures cold
+# startup and the library grid's frames. The Gradle plugin and the macro
+# library are one androidx.benchmark release and move together;
+# profileinstaller is what installs the profile on a sideloaded APK, where
+# Play's cloud profiles never reach.
+benchmark = "1.5.0"
+profileinstaller = "1.4.1"
 # Mutation testing. Advisory, like cargo-mutants on the Rust side: the
 # `android:mutants` mise task sits outside `ci`. This is the Android fork of
 # gradle-pitest-plugin -- the upstream plugin only reads the `java` plugin's
@@ -92,6 +122,13 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 
 # Adaptive layouts, for the phone/tablet requirement in #67
 androidx-compose-material3-adaptive-navigation-suite = { group = "androidx.compose.material3", name = "material3-adaptive-navigation-suite", version.ref = "adaptiveNavigationSuite" }
+# The window's size class and posture, for the grid's columns and the player's
+# tabletop layout (#533). Unversioned: the Compose BOM governs the adaptive
+# artifacts, so they move together and with the scaffold below.
+androidx-compose-material3-adaptive = { group = "androidx.compose.material3.adaptive", name = "adaptive" }
+# `ListDetailSceneStrategy`: Navigation 3's scene over `ListDetailPaneScaffold`,
+# which lays the list and detail entries of the one back stack side by side.
+androidx-compose-material3-adaptive-navigation3 = { group = "androidx.compose.material3.adaptive", name = "adaptive-navigation3" }
 
 # Navigation 3
 androidx-navigation3-runtime = { group = "androidx.navigation3", name = "navigation3-runtime", version.ref = "navigation3" }
@@ -142,18 +179,35 @@ robolectric-android-all-instrumented = { group = "org.robolectric", name = "andr
 roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
 roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
 roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
+# Google's Accessibility Test Framework, run by Roborazzi over a Compose tree
+# under Robolectric: every screen test checks its screen with it (#531).
+roborazzi-accessibility-check = { group = "io.github.takahirom.roborazzi", name = "roborazzi-accessibility-check", version.ref = "roborazzi" }
 turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
 # A real HTTP server on loopback, for tests that must see what actually went
 # on the wire -- which host a cookie reached, which certificate was accepted.
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
 okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version.ref = "okhttp" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExt" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
+androidx-test-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
+androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
+androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmark" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 # Media3's own test players, on the media3 pin so they always match the
 # library under test: `TestExoPlayerBuilder` and the Robolectric runner helpers.
 androidx-media3-test-utils = { group = "androidx.media3", name = "media3-test-utils", version.ref = "media3" }
 androidx-media3-test-utils-robolectric = { group = "androidx.media3", name = "media3-test-utils-robolectric", version.ref = "media3" }
+# A fold published to the window under test (`WindowLayoutInfoPublisherRule`),
+# for driving the player route through a posture change (#533).
+androidx-window-testing = { group = "androidx.window", name = "window-testing", version.ref = "androidxWindow" }
 # Glance's unit-test host, on the glance pin for the same reason.
 androidx-glance-appwidget-testing = { group = "androidx.glance", name = "glance-appwidget-testing", version.ref = "glance" }
+
+# Android Lint, for the custom checks in :lint and their tests.
+lint-api = { group = "com.android.tools.lint", name = "lint-api", version.ref = "lint" }
+lint-checks = { group = "com.android.tools.lint", name = "lint-checks", version.ref = "lint" }
+lint-cli = { group = "com.android.tools.lint", name = "lint", version.ref = "lint" }
+lint-tests = { group = "com.android.tools.lint", name = "lint-tests", version.ref = "lint" }
 
 # Referenced by the convention plugins, which need the plugin artifacts on
 # their own compile classpath in order to apply them by type.
@@ -167,6 +221,8 @@ pitest-gradlePlugin = { group = "pl.droidsonroids.gradle", name = "gradle-pitest
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+android-test = { id = "com.android.test", version.ref = "agp" }
+androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "benchmark" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
@@ -175,3 +231,4 @@ ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
 pitest = { id = "pl.droidsonroids.pitest", version.ref = "pitestGradle" }
+play-publisher = { id = "com.github.triplet.play", version.ref = "playPublisher" }

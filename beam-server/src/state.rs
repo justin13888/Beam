@@ -160,7 +160,8 @@ impl Deref for AppState {
 
 // ── Dependency injection ─────────────────────────────────────────────────────
 
-/// The auth dependencies the OIDC handlers reach for individually.
+/// The auth dependencies the OIDC handlers reach for individually, and the
+/// admin log they record sign-in outcomes in.
 ///
 /// Written out rather than derived: `AppState` keeps its fields behind
 /// `AppStateInner`, and `#[derive(Provider)]` needs public fields on the
@@ -185,6 +186,7 @@ provides_service! {
     Arc<dyn OidcClient> => oidc_client,
     Arc<dyn PendingAuthStore> => pending_auth_store,
     Arc<dyn DeviceAuthStore> => device_auth_store,
+    Arc<dyn AdminLogRepository> => admin_log,
 }
 
 impl kynos::di::Provides<OidcRuntimeConfig> for AppState {
@@ -245,7 +247,7 @@ pub struct AppServices {
     /// the network and the database -- already have seams, and the repository
     /// tests filesystem code against a real `TempDir` rather than a fake.
     pub artwork: Arc<ArtworkCache>,
-    /// Backs the `beam_session` cookie -- the only credential the server
+    /// Backs the session cookie -- the only credential the server
     /// issues (see ADR-0003/ADR-0005).
     pub session_store: Arc<dyn SessionStore>,
     pub oidc_client: Arc<dyn OidcClient>,

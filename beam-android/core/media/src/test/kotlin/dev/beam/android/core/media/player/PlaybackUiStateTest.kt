@@ -5,7 +5,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import dev.beam.android.core.ffi.BeamFailure
+import dev.beam.android.core.media.R
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.model.uiText
+import dev.beam.android.core.model.verbatim
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,7 +86,7 @@ class PlaybackUiStateTest {
         assertTrue("a 401 is the session, not the file", failure.requiresSignIn)
         assertFalse("the same cookie is refused the same way again", failure.isRetryable)
         assertFalse(failure.suggestsAnotherSource)
-        assertEquals("Your session expired. Sign in again to continue.", failure.message)
+        assertEquals(uiText(dev.beam.android.core.ffi.R.string.error_session_expired), failure.message)
     }
 
     @Test
@@ -93,7 +96,7 @@ class PlaybackUiStateTest {
 
             assertFalse("$status: the session was accepted", failure.requiresSignIn)
             assertFalse("$status: asking again is refused again", failure.isRetryable)
-            assertEquals("This file is no longer available to you.", failure.message)
+            assertEquals(uiText(R.string.media_playback_access_lost), failure.message)
         }
     }
 
@@ -104,7 +107,7 @@ class PlaybackUiStateTest {
 
             assertFalse("$status", failure.requiresSignIn)
             assertTrue("$status", failure.isRetryable)
-            assertEquals("The server refused to send this file.", failure.message)
+            assertEquals(uiText(R.string.media_playback_server_refused), failure.message)
         }
     }
 
@@ -132,13 +135,13 @@ class PlaybackUiStateTest {
             ).asPlaybackFailure()
 
         assertFalse(failure.requiresSignIn)
-        assertEquals("Lost the connection to the server.", failure.message)
+        assertEquals(uiText(R.string.media_playback_connection_lost), failure.message)
     }
 
     @Test
     fun `a core failure that needs sign-in keeps saying so`() {
         val failure =
-            BeamFailure("Your session expired. Sign in again to continue.", retryable = false, requiresSignIn = true)
+            BeamFailure("Your session expired.".verbatim(), retryable = false, requiresSignIn = true)
                 .asPlaybackFailure()
 
         assertTrue(failure.requiresSignIn)

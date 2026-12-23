@@ -11,7 +11,9 @@ import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.UserPreferences
+import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.DeviceSession
+import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionState
 import uniffi.beam_client_core.UserSummary
@@ -47,7 +50,12 @@ public data class SettingsUiState(
      */
     val hasSwitchedServer: Boolean = false,
     /** Why the last action the viewer asked for did not happen, until dismissed. */
-    val error: String? = null,
+    val error: UiText? = null,
+    /**
+     * The audio and subtitle languages the viewer prefers, as the server
+     * stores them; null until they have been read, and the section hidden.
+     */
+    val languages: LanguagePreferences? = null,
 )
 
 /** Preferences, the account, and this device's trust decisions. */
@@ -125,6 +133,7 @@ public class SettingsViewModel
                     server
                         ?.let { runCatching { servers.trustedCertificates(it.id) }.getOrNull() }
                         .orEmpty()
+                val languages = user?.let { runCatching { sessions.languagePreferences() }.getOrNull() }
 
                 mutableState.update {
                     it.copy(
@@ -132,6 +141,7 @@ public class SettingsViewModel
                         user = user,
                         sessions = devices,
                         trustedCertificates = certificates,
+                        languages = languages,
                     )
                 }
             }
@@ -154,6 +164,25 @@ public class SettingsViewModel
 
         /** Allow or forbid downloads without Wi-Fi. */
         public fun setDownloadOverCellular(enabled: Boolean): Unit = edit { it.copy(downloadOverCellular = enabled) }
+
+        /**
+         * Store the viewer's language preferences on the server, which names
+         * the tracks every later playback starts on from them. The section
+         * then shows what the server stored -- `ja` as `jpn` -- and a refusal
+         * is said, leaving the stored preferences as they were.
+         */
+        public fun setLanguagePreferences(preferences: LanguagePreferences) {
+            viewModelScope.launch {
+                try {
+                    val stored = sessions.setLanguagePreferences(preferences)
+                    mutableState.update { it.copy(languages = stored) }
+                } catch (failure: BeamException) {
+                    mutableState.update {
+                        it.copy(error = uiText(R.string.settings_save_languages_failed, failure.toFailure().message))
+                    }
+                }
+            }
+        }
 
         /** Revoke one signed-in device. */
         public fun revokeSession(sessionId: String) {
@@ -202,7 +231,9 @@ public class SettingsViewModel
                     mutableState.update { it.copy(isSignedOut = true) }
                 } catch (failure: BeamException) {
                     mutableState.update {
-                        it.copy(error = "Could not sign out everywhere. ${failure.toFailure().message}")
+                        it.copy(
+                            error = uiText(R.string.settings_sign_out_everywhere_failed, failure.toFailure().message),
+                        )
                     }
                 }
             }

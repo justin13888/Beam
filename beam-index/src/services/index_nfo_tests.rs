@@ -255,7 +255,7 @@ async fn an_edited_nfo_repins_on_its_event_beside_a_row_kept_to_microseconds() {
     let at_micros = on_disk.with_nanosecond(123_456_000).unwrap();
     let row = h
         .file_repo
-        .find_by_path(&video.to_string_lossy())
+        .find_by_path(&video)
         .await
         .unwrap()
         .expect("the video is indexed");

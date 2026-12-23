@@ -63,7 +63,7 @@ pub(crate) fn is_unique_violation(err: &sea_orm::DbErr) -> bool {
 /// `/a/S10/x.mkv`, and escaping keeps a `_` or `%` in a directory's name
 /// from matching any character.
 pub(crate) fn beneath_pattern(dir: &Path) -> String {
-    let dir = dir.to_string_lossy();
+    let dir = beam_domain::utils::path_text::to_text(dir);
     let dir = dir.trim_end_matches(std::path::MAIN_SEPARATOR);
     let mut pattern = String::with_capacity(dir.len() + 2);
     for c in dir.chars() {

@@ -2,20 +2,27 @@
 # rejects unknown ones, so a misspelt key fails `helm install` instead of being
 # silently ignored.
 #
-# Deliberately absent: a replica count. Beam runs exactly one server pod --
-# the background indexer and enrichment worker run in-process with no leader
-# election, and sessions' rate limits and admin event streams are in memory --
-# so the Deployment is pinned to one replica with the Recreate strategy. See
-# docs/architecture/decisions (the Kubernetes ADR) and
-# docs/operations/deployment.md.
-
 nameOverride: ""
 fullnameOverride: ""
 
+# The server Deployment's replicas: 1, or 0 to stop the server (for a
+# server-stopped migration command) without pausing GitOps self-heal. Anything
+# above 1 is refused at render time. Beam is a single-process server, not an
+# untested multi-replica one: the indexer, enrichment worker and filesystem
+# watcher run in-process with no leader election, rate limits and the admin
+# event stream are in memory, and the media-grant signing key is generated per
+# process, so a second replica would double the background work, split that
+# state and reject grants the other replica signed. The Deployment uses the
+# Recreate strategy for the same reason. See ADR-0018
+# (docs/architecture/decisions/ADR-0018-kubernetes-helm-chart.md).
+replicaCount: 1
+
 image:
   repository: ghcr.io/justin13888/beam-server
-  # Empty means `v<appVersion>`, the tag release.yml publishes for this chart's
-  # release.
+  # Required. No release has been published yet, so there is no
+  # `v<appVersion>` image to default to and the chart refuses to render with
+  # this empty: build and push beam-server/Containerfile and set the tag (and
+  # repository) to that image. See docs/operations/deployment.md (Images).
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -39,14 +46,17 @@ server:
   # BEAM_COOKIE_SECURE. null leaves it to publicUrl's scheme.
   cookieSecure: null
   # BEAM_AUTO_MIGRATE. Migrations run at startup under a Postgres advisory
-  # lock, so an overlapping old and new pod cannot race them.
+  # lock, so an overlapping old and new pod cannot race them. To migrate in a
+  # separate step instead, set this false and enable migrations.job.
   autoMigrate: true
   # BEAM_SHUTDOWN_TIMEOUT_SECS: how long a stopping server waits for in-flight
   # requests (streams included) to drain. The pod's
   # terminationGracePeriodSeconds is this plus 15, so the server always
   # finishes draining before the kubelet's SIGKILL.
   shutdownTimeoutSeconds: 30
-  logLevel: "beam_server=info,tower_http=info"
+  # RUST_LOG. The default is beam-server's DEFAULT_LOG_FILTER -- every Beam
+  # crate at info -- and a test holds the two together.
+  logLevel: "beam_server=info,beam_auth=info,beam_domain=info,beam_entity=info,beam_index=info,beam_migration=info,kynos=info"
   # The server pod runs as the image's user: uid 1000, gid 1000 (with fsGroup
   # 1000 for /data). That is fixed, not a value -- the image owns /data as
   # 1000. Library media must therefore be readable by uid 1000, by gid 1000,
@@ -59,6 +69,13 @@ server:
     supplementalGroups: []
   # Any other beam-server setting (docs/operations/configuration.md), as
   # NAME: "value". Names the chart manages itself are rejected by the schema.
+  # HSTS and a CSP are off unless set here, as the ingress usually sends them;
+  # for the server to send them itself:
+  #   BEAM_HSTS_MAX_AGE_SECS: "31536000"
+  #   BEAM_CONTENT_SECURITY_POLICY: "default-src 'none'; frame-ancestors 'none'"
+  # HSTS is sent only on a request the client made over HTTPS, which behind
+  # the ingress means BEAM_TRUSTED_PROXIES names it, or else the session
+  # cookie resolves Secure (BEAM_COOKIE_SECURE, or publicUrl is https).
   env: {}
 
 # Exactly one of `url` or `existingSecret` is required. The chart never runs a
@@ -283,6 +300,124 @@ metrics:
     # e.g. the sidecar's folder annotation (grafana_folder: Beam).
     annotations: {}
 
+migrations:
+  # A Helm pre-install,pre-upgrade hook Job that runs `beam-migration up` from
+  # the server image, with the server's database Secret and pod security
+  # settings, before the server Deployment is created or rolled. Helm waits
+  # for it (up to --timeout), and a failed Job fails the install or upgrade,
+  # leaving the old server running. Usually paired with server.autoMigrate:
+  # false; with both on, the server finds nothing pending at boot.
+  #
+  # Requires database.existingSecret: a pre-install hook runs before the
+  # Secret the chart creates for an inline database.url exists.
+  job:
+    enabled: false
+    backoffLimit: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+# Scheduled database backups: a CronJob that runs `pg_dump --format=custom`
+# against the server's database (the same Secret the server reads) and writes
+# beam-<UTC timestamp>.dump to a PersistentVolumeClaim, then deletes all but the
+# newest `keep` dumps. Off by default: most clusters back PostgreSQL up where
+# it runs (a CloudNativePG or managed-database backup), and this is for the
+# ones that do not. Restoring one is docs/operations/backup-restore.md, and
+# `mise run ops:backup-drill` proves that procedure against the migrations.
+#
+# Only the database is dumped. /data (persistence.data) holds the artwork
+# cache and the like; snapshot its volume separately if it must survive.
+backup:
+  enabled: false
+  # Standard cron syntax, in timeZone (the kube-controller-manager's zone,
+  # usually UTC, when empty).
+  schedule: "0 3 * * *"
+  # An IANA zone name such as Europe/London, or empty.
+  timeZone: ""
+  # How many dumps to keep, newest first. Each run deletes the rest after its
+  # own dump has been written in full, so a failed run never costs a good one.
+  keep: 7
+  # The longest a run may take before Kubernetes kills it. A run removes a
+  # dump left half-written only once nothing has written it for this long,
+  # so it never removes the one an overlapping run is still writing.
+  activeDeadlineSeconds: 21600
+  # The image pg_dump runs from. Its major version must be at least the
+  # server's: pg_dump refuses a newer server. 18 is what compose and CI run.
+  # It runs as the image's postgres user, uid and gid 999.
+  image:
+    repository: docker.io/postgres
+    tag: "18.6"
+    pullPolicy: IfNotPresent
+  # The claim dumps are written to, mounted at /backups.
+  persistence:
+    # Use an existing PersistentVolumeClaim instead of creating one.
+    existingClaim: ""
+    # Empty uses the cluster's default StorageClass.
+    storageClass: ""
+    # Room for `keep` dumps plus the one being written.
+    size: 20Gi
+    accessModes:
+      - ReadWriteOnce
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 512Mi
+
+# A policy/v1 PodDisruptionBudget for the server pod. With one replica the
+# only budget that protects anything is maxUnavailable: 0, which is what this
+# renders: a voluntary eviction (`kubectl drain`, a node upgrade, the cluster
+# autoscaler) waits until an operator moves or stops the server themselves --
+# scale it to 0 with replicaCount, or delete the pod -- instead of taking
+# Beam down mid-stream. Leave it off where drains must never wait on a human.
+# A pod that is not Ready never blocks an eviction (unhealthyPodEvictionPolicy:
+# AlwaysAllow).
+podDisruptionBudget:
+  enabled: false
+
+# NetworkPolicies for the chart's pods. Kubernetes has no hostname-based
+# rules, so the OIDC issuer and the metadata providers (TMDB, AniList,
+# TheTVDB) are reached through `egress.httpsTo`, which defaults to every
+# address on egress.httpsPorts; narrow it to your egress proxy or the
+# providers' ranges if your cluster has them. Requires a CNI that enforces
+# NetworkPolicy (Calico, Cilium, ...); elsewhere the objects are inert.
+networkPolicy:
+  enabled: false
+  ingress:
+    # NetworkPolicyPeers allowed to reach the server's API port (8000) and,
+    # with web.enabled, the web client's port. Empty allows every source on
+    # those ports and nothing else; list your ingress controller's namespace
+    # (and Prometheus's, with metrics.enabled) to narrow it. For example:
+    #   from:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: ingress-nginx
+    from: []
+  egress:
+    # DNS, UDP and TCP 53 to any destination: the cluster resolver's address
+    # differs between distributions (kube-dns, NodeLocal DNSCache).
+    dns: true
+    database:
+      # NetworkPolicyPeers the PostgreSQL server is in. Empty allows any
+      # destination on `port`.
+      to: []
+      port: 5432
+    # The OIDC issuer, the metadata providers and the telemetry collector.
+    httpsTo:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+      - ipBlock:
+          cidr: ::/0
+    httpsPorts:
+      - 443
+    # Further NetworkPolicyEgressRules, verbatim: an in-cluster IdP on its
+    # own port, a collector on a non-443 port.
+    extra: []
+
 serviceAccount:
   create: true
   name: ""
@@ -305,7 +440,9 @@ affinity: {}
 # The optional web client. The published beam-web image bakes its API origin
 # in at build time as http://localhost:8000, so it cannot serve a cluster:
 # enabling this requires an image built for your origin (see
-# docs/operations/deployment.md), hence no default repository or tag.
+# docs/operations/deployment.md), hence no default repository or tag. The pod
+# runs the image as uid 1000 on container port 8080, which an image built from
+# a beam-web/Containerfile older than #538 (root, port 80) does not serve.
 web:
   enabled: false
   image:

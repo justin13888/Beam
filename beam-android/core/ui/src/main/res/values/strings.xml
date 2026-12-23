@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Format.runtime: a running time in hours and minutes. -->
+    <string name="format_runtime_hours_minutes">%1$dh %2$dm</string>
+    <string name="format_runtime_hours">%dh</string>
+    <string name="format_runtime_minutes">%dm</string>
+    <!-- Format.episodeCode: the compact season and episode label on a tile. -->
+    <string name="format_episode_code">S%1$d E%2$d</string>
+    <!-- Format.remaining: the time left on a partially watched title. -->
+    <string name="format_remaining_minutes">%dm left</string>
+    <string name="format_nearly_finished">Nearly finished</string>
+
+    <string name="continue_watching_fallback_title">Continue watching</string>
+    <string name="continue_watching_next_episode">Next episode</string>
+    <!-- An episode's number alone, as on a resume tile: "E4". -->
+    <string name="continue_watching_episode_number">E%d</string>
+    <!-- Spoken for a resume tile: the title, then the episode and time left. -->
+    <string name="continue_watching_resume">Resume %1$s, %2$s</string>
+    <string name="continue_watching_play">Play %1$s, %2$s</string>
+
+    <plurals name="media_card_seasons">
+        <item quantity="one">%d season</item>
+        <item quantity="other">%d seasons</item>
+    </plurals>
+</resources>

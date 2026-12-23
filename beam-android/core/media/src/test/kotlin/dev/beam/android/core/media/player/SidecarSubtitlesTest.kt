@@ -9,14 +9,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 // Robolectric because Media3's `Util`, which normalises a language code, reads
 // the platform's build constants as it loads.
 @RunWith(RobolectricTestRunner::class)
 class SidecarSubtitlesTest {
+    private val resources = RuntimeEnvironment.getApplication().resources
+
     @Test
     fun `a SubRip file is loaded as stored, which ExoPlayer parses itself`() {
-        val sidecar = sidecarSubtitle(Fixtures.sidecar(codec = "subrip", webvtt = true))!!
+        val sidecar = sidecarSubtitle(Fixtures.sidecar(codec = "subrip", webvtt = true), resources)!!
 
         assertEquals(MimeTypes.APPLICATION_SUBRIP, sidecar.mimeType)
         assertEquals("https://beam.test/v1/files/file-1/subtitles/sidecar-1", sidecar.url)
@@ -25,7 +28,7 @@ class SidecarSubtitlesTest {
 
     @Test
     fun `a format ExoPlayer cannot parse falls back to the server's WebVTT`() {
-        val sidecar = sidecarSubtitle(Fixtures.sidecar(codec = "mov_text", webvtt = true))!!
+        val sidecar = sidecarSubtitle(Fixtures.sidecar(codec = "mov_text", webvtt = true), resources)!!
 
         assertEquals(MimeTypes.TEXT_VTT, sidecar.mimeType)
         assertTrue(sidecar.url.endsWith("/webvtt"))
@@ -33,13 +36,13 @@ class SidecarSubtitlesTest {
 
     @Test
     fun `a sidecar with nothing ExoPlayer can render is left out`() {
-        assertNull(sidecarSubtitle(Fixtures.sidecar(codec = "hdmv_pgs_subtitle", webvtt = false)))
+        assertNull(sidecarSubtitle(Fixtures.sidecar(codec = "hdmv_pgs_subtitle", webvtt = false), resources))
     }
 
     @Test
     fun `forced and SDH tracks carry the flags the selector reads`() {
-        val forced = sidecarSubtitle(Fixtures.sidecar(isForced = true))!!
-        val sdh = sidecarSubtitle(Fixtures.sidecar(isHearingImpaired = true))!!
+        val forced = sidecarSubtitle(Fixtures.sidecar(isForced = true), resources)!!
+        val sdh = sidecarSubtitle(Fixtures.sidecar(isHearingImpaired = true), resources)!!
 
         assertEquals(C.SELECTION_FLAG_FORCED, forced.selectionFlags and C.SELECTION_FLAG_FORCED)
         assertEquals(0, forced.roleFlags)
@@ -49,13 +52,13 @@ class SidecarSubtitlesTest {
 
     @Test
     fun `a track's own title names it, with forced and SDH said aloud`() {
-        assertEquals("Commentary", subtitleLabel(Fixtures.sidecar(title = "Commentary")))
+        assertEquals("Commentary", subtitleLabel(Fixtures.sidecar(title = "Commentary"), resources))
         assertEquals(
             "Signs (Forced, SDH)",
-            subtitleLabel(Fixtures.sidecar(title = "Signs", isForced = true, isHearingImpaired = true)),
+            subtitleLabel(Fixtures.sidecar(title = "Signs", isForced = true, isHearingImpaired = true), resources),
         )
-        assertEquals("SDH", subtitleLabel(Fixtures.sidecar(language = null, isHearingImpaired = true)))
-        assertNull(subtitleLabel(Fixtures.sidecar(language = null)))
+        assertEquals("SDH", subtitleLabel(Fixtures.sidecar(language = null, isHearingImpaired = true), resources))
+        assertNull(subtitleLabel(Fixtures.sidecar(language = null), resources))
     }
 
     @Test

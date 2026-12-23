@@ -1,5 +1,6 @@
 package dev.beam.android.feature.player
 
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.Fixtures
 import kotlinx.coroutines.CompletableDeferred
@@ -68,7 +69,10 @@ class PlayerSourceSwitchTest {
                 player.switchTriggers,
             )
             assertEquals(
-                SourceDowngrade(message = DOWNGRADE_REASON, fromFileId = "file-1"),
+                SourceDowngrade(
+                    message = uiText(dev.beam.android.core.ffi.R.string.selection_downgraded_to, 480L),
+                    fromFileId = "file-1",
+                ),
                 model.state.value.downgrade,
             )
             assertEquals(

@@ -246,7 +246,7 @@ async fn test_divergence_a_part_is_not_compared_with_a_whole_file() {
             seed_two_movie_renditions(Some(40.0 * 60.0), Some(90.0 * 60.0)).await;
         let files = &service.file_repo;
         let other = files
-            .find_by_path("/media/movie-b.mkv")
+            .find_by_path(Path::new("/media/movie-b.mkv"))
             .await
             .unwrap()
             .expect("seeded");

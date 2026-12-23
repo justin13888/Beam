@@ -38,6 +38,10 @@ hk = "1.57.0"
 # requirement of `cargo mutants` here, not an optional speedup. nextest tags its
 # releases as `cargo-nextest-<semver>`, which is the version string mise wants.
 "github:nextest-rs/nextest" = "cargo-nextest-0.9.143"
+# The advisory `rust:fuzz` task (#522). cargo-fuzz publishes a prebuilt Linux
+# binary (x86_64 musl) and a macOS x86_64 one; `os` keeps the arm64 macOS
+# runners from failing setup on a missing asset, as with cargo-mutants above.
+"github:rust-fuzz/cargo-fuzz" = { version = "0.13.2", os = ["linux"] }
 # The vendored FFmpeg build (ADR-0007, BEAM_CARGO_FEATURES below) assembles its
 # x86 SIMD with nasm, so every Rust task needs it on PATH. Pinned here rather than left to the host's package manager
 # so a fresh macOS or Linux checkout needs nothing mise does not provide.
@@ -138,6 +142,20 @@ ANDROID_SDK_ROOT = "{{ xdg_data_home }}/beam/android-sdk"
 ANDROID_HOME = "{{ env.ANDROID_SDK_ROOT }}"
 # cargo-ndk resolves the toolchain from here.
 ANDROID_NDK_HOME = "{{ env.ANDROID_SDK_ROOT }}/ndk/29.0.14206865"
+# One compile-job budget shared by every checkout on the host: a GNU make
+# jobserver that cargo, its build scripts and any nested cargo (cargo-ndk,
+# cargo-llvm-cov, cargo-mutants) draw tokens from. Without it each worktree's
+# cargo assumes it owns every core, and N worktrees building at once run N x
+# nproc compiles. scripts/build-jobserver.sh explains the protocol and the
+# opt-out (BEAM_BUILD_TOKENS=0). It prints nothing under CI and off Linux,
+# which leaves cargo on its own job pool. An ambient value wins, so a cargo
+# run from inside make keeps make's pool.
+CARGO_MAKEFLAGS = "{% if env.CARGO_MAKEFLAGS | default(value='') != '' %}{{ env.CARGO_MAKEFLAGS }}{% else %}{{ exec(command=config_root ~ '/scripts/build-jobserver.sh') }}{% endif %}"
+# Gradle cannot join that jobserver, so the Android tasks cap their own
+# workers instead (`--max-workers`). Four keeps a GitHub runner at its full
+# width and stops three Android worktrees taking 3 x nproc workers on one
+# host.
+BEAM_GRADLE_WORKERS = "{{ env.BEAM_GRADLE_WORKERS | default(value='4') }}"
 # Local dev statically links an LGPL-only FFmpeg (ADR-0007) so the workspace
 # builds on hosts without FFmpeg development libraries. `prebuilt-ffmpeg` links
 # the copy `deps:ffmpeg-build` compiles once per host (#478); the older
@@ -195,9 +213,14 @@ GIT_CONFIG_VALUE_0 = "{% if env.BEAM_FFMPEG_SOURCE_MIRROR ~ '/shallow' is file %
 # feature name that every mutated package accepts. Every mutated crate declares
 # `mutation-testing` as the set that compiles all of its `cfg`-gated production
 # paths -- otherwise mutants in code the build never compiled come back MISSED
-# for a reason that has nothing to do with the tests. Override on a host with
-# the system FFmpeg development libraries.
-BEAM_MUTANTS_FEATURES = "{{ env.BEAM_MUTANTS_FEATURES | default(value='mutation-testing') }}"
+# for a reason that has nothing to do with the tests. Each crate also declares
+# `mutation-testing-prebuilt`, the same set linking the FFmpeg that
+# `deps:ffmpeg-build` compiles once per host. It is the default wherever
+# BEAM_CARGO_FEATURES links that FFmpeg; otherwise every cargo-mutants
+# scratch copy compiled FFmpeg itself. CI (BEAM_CARGO_FEATURES="") keeps
+# `mutation-testing`. Override on a host with the system FFmpeg development
+# libraries.
+BEAM_MUTANTS_FEATURES = "{% if env.BEAM_MUTANTS_FEATURES is defined %}{{ env.BEAM_MUTANTS_FEATURES }}{% elif 'prebuilt-ffmpeg' in env.BEAM_CARGO_FEATURES %}mutation-testing-prebuilt{% else %}mutation-testing{% endif %}"
 # The Apple client's minimum OS, in one place (ADR-0013). `core:apple` exports
 # these to cargo so the static library is built for the same floor the app
 # targets, and `apple:project` writes them into Version.xcconfig so the Xcode
@@ -259,7 +282,10 @@ run = "bun install --frozen-lockfile && rm -f node_modules/.beam-deps-js*.stamp 
 # system-FFmpeg jobs never fetch it. That build is BEAM_CARGO_FEATURES' by
 # default; the rust:mutants* tasks pass `--mutants` because cargo-mutants
 # builds with BEAM_MUTANTS_FEATURES instead, and `mutation-testing` vendors
-# FFmpeg even where BEAM_CARGO_FEATURES is "" (mutants.yml).
+# FFmpeg even where BEAM_CARGO_FEATURES is "" (mutants.yml). They also depend on
+# `deps:ffmpeg-build`, a no-op unless BEAM_CARGO_FEATURES links the prebuilt
+# FFmpeg, which is exactly when BEAM_MUTANTS_FEATURES defaults to
+# `mutation-testing-prebuilt`.
 #
 # The branch is not a second pin: it is derived from the ffmpeg-sys-next
 # version Cargo.lock resolves, because that minor is what build.rs clones
@@ -576,6 +602,18 @@ depends = ["deps:ffmpeg-build"]
 env = { CARGO_INCREMENTAL = "0" }
 run = 'cargo test --workspace ${BEAM_CARGO_FEATURES:+--features "$BEAM_CARGO_FEATURES"}'
 
+# The server end-to-end tier (`e2e:server`) sits behind `beam-server/e2e-server`,
+# a feature `rust:clippy` and `rust:test` never enable, so its helpers drifted
+# out of compiling against the generated client with nothing in `ci` noticing
+# (#517). This lints the tier, warnings denied, without running it: compiling
+# needs no Postgres, Dex or container runtime (NFR-201), so it belongs in `ci`
+# while running the tier stays opt-in.
+[tasks."rust:check:e2e"]
+description = "Lint the server end-to-end tier's tests with clippy, warnings denied, without running them"
+depends = ["deps:ffmpeg-build"]
+env = { CARGO_INCREMENTAL = "0" }
+run = 'cargo clippy --package beam-server --tests --features "beam-server/e2e-server${BEAM_CARGO_FEATURES:+,$BEAM_CARGO_FEATURES}" -- -D warnings'
+
 # Quick local checks of a change, which no hook runs (#478): clippy and the
 # tests over only the workspace members the given files belong to and the
 # members that depend on them, as scripts/affected-rust-packages.sh selects. A change that touches a
@@ -730,6 +768,78 @@ esac
 cargo test --package beam-server --features "$features" --test e2e_server -- ${usage_filter:+"$usage_filter"}
 '''
 
+[tasks."ops:backup-drill"]
+description = "Opt-in drill: dump a seeded database with the chart's backup script, restore it fresh, migrate it and serve it back (needs a container runtime)"
+depends = ["deps:ffmpeg-build"]
+# The restore runbook (docs/operations/backup-restore.md), proven (#525): the
+# server is filled through its API -- two users, a catalogue, watch progress
+# -- the database is dumped by the script the Helm chart's backup CronJob
+# runs, restored into a fresh database with the runbook's pg_restore, brought
+# up to date with `beam-migration up`, and served again, and everything reads
+# back as it was. The case is the `#[ignore]`d `backup` module of the
+# e2e-server tier; scripts/backup-drill.sh composes Postgres and Dex for it as
+# `beam-backup-drill` (Postgres on BEAM_BACKUP_DRILL_POSTGRES_PORT, default
+# 55432) and is the hook it dumps and restores through.
+#
+# Deliberately outside `ci`, like `e2e:server`, whose needs it shares: a
+# container runtime (NFR-201), an FFmpeg CLI with libx264, and Dex's port 5556.
+run = "scripts/backup-drill.sh"
+
+[tasks."perf:server"]
+description = "Opt-in: the server under concurrent load and a 30-minute soak, held to NFR-308's bounds (needs a container runtime)"
+depends = ["deps:ffmpeg-build"]
+# Load and soak tests (#524): k6 drives range streams with seek storms,
+# browse and search during a full rescan, device sign-in and sign-out churn,
+# and continue-watching progress writes against the release `beam-server`
+# over a composed Postgres and Dex (`beam-perf`), then holds them for 30
+# minutes while it samples `/metrics` for resident memory, open file
+# descriptors and the database pool. Every bound is read from NFR-308's table
+# in docs/requirements/non-functional.md, which records each beside the
+# baseline it was set from. scripts/perf/run.sh says what the stack is and
+# why it differs from compose's defaults; `mise run perf:server load` runs
+# only the three-minute load profile, `... soak` only the soak.
+#
+# Deliberately outside `ci` and every CI job: it needs a container runtime
+# (NFR-201), an FFmpeg CLI with libx264 for the media it renders, and Dex's
+# port 5556; it takes over half an hour; and its bounds were measured on one
+# host, so they mean something only where that host's capacity is known.
+#
+# k6 is pinned for this task alone rather than in [tools], so the many jobs
+# that never load-test do not download it.
+tools = { "aqua:grafana/k6" = "2.4.0" }
+usage = '''
+arg "[profile]" help="all (default), load or soak"
+'''
+run = 'scripts/perf/run.sh ${usage_profile:-all}'
+
+[tasks."k8s:smoke"]
+description = "Opt-in: install the Helm chart into a throwaway k3d cluster, run e2e-server tests through its ingress, upgrade it and check again (needs a container runtime)"
+depends = ["deps:ffmpeg-build"]
+# The chart on a real Kubernetes API (#521): helm:template and kubeconform
+# prove it renders, and this proves it installs, runs its migration hook Job,
+# passes readiness, serves through the ingress and survives `helm upgrade` --
+# the path FluxCD drives. scripts/k8s-smoke.sh builds beam-server/Containerfile
+# locally, imports it into a k3d cluster with no registry, installs Postgres
+# and Dex from charts/beam/k8s-smoke and the chart with
+# charts/beam/ci/smoke-values.yaml, runs the e2e-server tests that hold against
+# a shared deployed server (the tier's deployed mode, BEAM_E2E_SERVER_URL),
+# upgrades, checks the Deployment rolled to a new pod, signs in again, and
+# deletes the cluster whatever happened. It never touches ~/.kube/config.
+#
+# Deliberately outside `ci` and the pre-push hook: it needs a container
+# runtime (NFR-201), builds the whole server image and takes the better part
+# of an hour on a cold cache. .github/workflows/k8s-smoke.yml runs it nightly.
+# Like the e2e-server tier it needs an FFmpeg CLI with libx264, and it takes
+# the host ports 8000 (Dex's registered callback) and 5557 (the smoke's Dex,
+# beside a `dev:up` one on 5556). Rootless podman can run it only where the
+# user's systemd slice delegates the cpuset controller, which k3s requires.
+#
+# k3d and kubectl are pinned for this task alone rather than in [tools], as
+# k6 is for perf:server, so jobs that never make a cluster do not download
+# them.
+tools = { "aqua:k3d-io/k3d" = "5.9.0", "aqua:kubernetes/kubectl" = "1.37.2" }
+run = "scripts/k8s-smoke.sh"
+
 [tasks."rust:coverage:report"]
 description = "Report per-file line/region/function coverage with no threshold (calibration)"
 depends = ["deps:ffmpeg-build"]
@@ -774,12 +884,12 @@ run = 'cargo mutants --list ${BEAM_MUTANTS_FEATURES:+--features "$BEAM_MUTANTS_F
 
 [tasks."rust:mutants"]
 description = "Mutation-test the whole workspace (hours -- prefer :diff or :crate)"
-depends = ["deps:ffmpeg-source --mutants"]
+depends = ["deps:ffmpeg-source --mutants", "deps:ffmpeg-build"]
 run = 'cargo mutants --workspace ${BEAM_MUTANTS_FEATURES:+--features "$BEAM_MUTANTS_FEATURES"} --jobs "${BEAM_MUTANTS_JOBS:-2}"'
 
 [tasks."rust:mutants:diff"]
 description = "Mutation-test only the Rust code this branch changed"
-depends = ["deps:ffmpeg-source --mutants"]
+depends = ["deps:ffmpeg-source --mutants", "deps:ffmpeg-build"]
 # The diff must be merge-base..HEAD (three dots). cargo-mutants matches it
 # against the *new* side, so a two-dot diff describes a tree that is not the one
 # on disk and it exits 5. Only code under test is matched, never test code, so a
@@ -805,7 +915,7 @@ cargo mutants --in-diff "$diff_file" \
 
 [tasks."rust:mutants:crate"]
 description = "Mutation-test one crate, e.g. mise run rust:mutants:crate beam-domain"
-depends = ["deps:ffmpeg-source --mutants"]
+depends = ["deps:ffmpeg-source --mutants", "deps:ffmpeg-build"]
 # This is the task the hardening loop actually runs. --iterate skips everything
 # caught or unviable last time, which makes second and later passes cheap;
 # finish with one run without it, because --iterate assumes your edits never
@@ -839,7 +949,7 @@ cargo mutants --file "$usage_crate/**/*.rs" $iterate \
 
 [tasks."rust:mutants:shard"]
 description = "Run one shard of the full mutation suite, e.g. rust:mutants:shard 3/16"
-depends = ["deps:ffmpeg-source --mutants"]
+depends = ["deps:ffmpeg-source --mutants", "deps:ffmpeg-build"]
 # k is 0-based. The sharding method is left at cargo-mutants' default of `slice`
 # rather than round-robin: slice hands each shard a contiguous run of mutants,
 # which in this workspace means one crate at a time and therefore maximal
@@ -849,8 +959,13 @@ depends = ["deps:ffmpeg-source --mutants"]
 # --baseline=skip drops one clean build+test per shard, which the nightly
 # workflow can afford only because a separate job proves the tree green first.
 # It also removes the measured test duration the timeout would be derived from
-# -- cargo-mutants falls back to a 300s constant -- so --timeout must be given
-# explicitly alongside it.
+# -- so --timeout must be given explicitly alongside it.
+#
+# 300s, not the 60s it once was (issue #527). The workspace suite grew to ~2,950
+# tests that take ~60s to run in full on a hosted runner, so a 60s limit killed
+# every mutant the suite did not catch before it finished: ~600 of them were
+# reported TIMEOUT, not MISSED, which hid the survivors and spent a minute each
+# doing it. A genuinely unbounded loop still stops at 300s.
 usage = '''
 arg "<shard>" help="Shard as k/n with k 0-based, e.g. 3/16"
 '''
@@ -859,9 +974,71 @@ set -eu
 cargo mutants --workspace \
     --shard "$usage_shard" \
     --baseline=skip \
-    --timeout 60 \
+    --timeout 300 \
     ${BEAM_MUTANTS_FEATURES:+--features "$BEAM_MUTANTS_FEATURES"} \
     --jobs "${BEAM_MUTANTS_JOBS:-2}"
+'''
+
+# ---------------------------------------------------------------------------
+# Fuzzing
+#
+# Advisory, like mutation testing: never in `ci` or a hook. The property tests
+# beside each hostile-input parser are the gate (`cargo test`, no
+# infrastructure); these coverage-guided runs search further than a property
+# test's few hundred cases, on demand (#522). A crash leaves its input in
+# fuzz/artifacts/<target>/; fix it with a regression test beside the parser.
+#
+# libFuzzer needs a nightly toolchain (`-Zsanitizer`), which rust-toolchain.toml
+# does not pin, so the targets are their own workspace under fuzz/ and run on
+# BEAM_FUZZ_TOOLCHAIN (`nightly` unless set). fuzz/Cargo.lock is seeded from the
+# workspace's on every run, so the targets build against the versions the
+# server ships; Kynos, which fuzz/ asks for at any version, is checked to have
+# resolved to the workspace's before anything runs.
+# ---------------------------------------------------------------------------
+
+[tasks."rust:fuzz"]
+description = "Fuzz the hostile-input parsers for a time box each (advisory, outside ci; needs nightly)"
+depends = ["deps:ffmpeg-build"]
+usage = '''
+arg "[target]" help="One target (nfo|ifo|mpls|subtitle_text|subtitle_name|range); every target when omitted"
+flag "--seconds <seconds>" default="600" help="How long each target runs"
+'''
+run = '''
+set -eu
+toolchain="${BEAM_FUZZ_TOOLCHAIN:-nightly}"
+features=""
+case "${BEAM_CARGO_FEATURES:-}" in
+    *prebuilt-ffmpeg*) features="--features prebuilt-ffmpeg" ;;
+esac
+cp Cargo.lock fuzz/Cargo.lock
+# fuzz/Cargo.toml asks for any Kynos, so resolving against the seeded lock
+# keeps the server's. Prove it before fuzzing: a range target built on another
+# Kynos would fuzz an engine the stream route does not run.
+cargo "+$toolchain" metadata --manifest-path fuzz/Cargo.toml --format-version 1 >/dev/null
+kynos_of() {
+    awk '$0 == "name = \"kynos\"" { seen = 1; next }
+        seen && /^version = / { gsub(/"/, "", $3); print $3; exit }' "$1"
+}
+want="$(kynos_of Cargo.lock)"
+got="$(kynos_of fuzz/Cargo.lock)"
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    echo "rust:fuzz: fuzz/ resolved kynos '$got', the workspace locks '$want'" >&2
+    exit 1
+fi
+# The prebuilt Linux cargo-fuzz is a musl binary, and it builds for the triple
+# it was built for unless told otherwise: name the host's.
+host="$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')"
+targets="${usage_target:-$(cargo "+$toolchain" fuzz list)}"
+for target in $targets; do
+    dict=""
+    if [ -f "fuzz/dict/$target.dict" ]; then
+        dict="-dict=fuzz/dict/$target.dict"
+    fi
+    echo "rust:fuzz: $target for ${usage_seconds}s"
+    # shellcheck disable=SC2086
+    cargo "+$toolchain" fuzz run --target "$host" $features "$target" -- \
+        -max_total_time="$usage_seconds" -max_len=65536 -timeout=10 $dict
+done
 '''
 
 # ---------------------------------------------------------------------------
@@ -1314,6 +1491,13 @@ fi
 release_flag=""
 if [ "$profile" = "release" ]; then
     release_flag="--release"
+    # Line tables, so the symbols the release bundle carries for Play vitals
+    # (`ndk.debugSymbolLevel = "FULL"` in AndroidApplicationConventionPlugin)
+    # resolve a native crash to a file and line, not only a function. Set here
+    # rather than in [profile.release], which every server binary shares. It
+    # costs nothing on a device: AGP strips the library it packages and keeps
+    # the symbols in the bundle's metadata.
+    export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
 fi
 
 mkdir -p "$out"
@@ -1532,15 +1716,25 @@ run = [
 ]
 
 [tasks."android:avd"]
-description = "Create the phone and tablet emulator AVDs (idempotent)"
-# Creating the AVDs is not the same as being able to run one. On a headless
-# host the emulator may segfault during boot -- `qemu-system-x86 dumped core`
-# in the journal, with the X11/EGL/GLES modules loaded -- regardless of
-# `-no-window` and of `-gpu swiftshader_indirect`, `-gpu guest` or `-gpu off`.
-# Nothing in the app or these tasks causes it; it is the host's graphics stack.
-# CI never boots an emulator for exactly this class of reason: the Robolectric
-# and Roborazzi suites are the automated coverage, and a device is the manual
-# tier.
+description = "Create the phone and tablet emulator AVDs on the pinned system image (idempotent)"
+# Both AVDs run the `google_apis` image this task installs, never a Play Store
+# one (#546). A Play Store image is a production build (`ro.adb.secure=1`): its
+# adbd ignores the host key the emulator hands it and waits for an on-screen
+# confirmation, so a headless device stays `unauthorized` in `adb devices` and
+# nothing -- an install, `am start`, an instrumented or end-to-end test -- can
+# drive it. A `google_apis` image authorises adb on its own.
+#
+# Booting one headless, on a Linux host without a usable GPU:
+#
+#     "$ANDROID_SDK_ROOT/emulator/emulator" -avd medium_phone -no-window -gpu guest
+#
+# `-gpu guest` is the mode that boots and stays up through an install. With
+# `-gpu swiftshader_indirect` qemu dumps core during boot (`qemu-system-x86
+# dumped core` in the journal), and with `-gpu off` surfaceflinger aborts in
+# `GoldfishMapper::readFromHost` and restarts system_server under load. Those
+# are the host's graphics stack, not the app or these tasks. CI never boots an
+# emulator for exactly this class of reason: the Robolectric and Roborazzi
+# suites are the automated coverage, and a device is the manual tier.
 depends = ["android:sdk"]
 run = '''
 set -eu
@@ -1555,21 +1749,39 @@ case "$(uname -m)" in
     arm64|aarch64) system_image_abi="arm64-v8a" ;;
     *) system_image_abi="x86_64" ;;
 esac
+system_image="system-images/android-37.1/google_apis_ps16k/$system_image_abi"
 "$android" --no-metrics --sdk "$ANDROID_SDK_ROOT" sdk install \
-    emulator "system-images/android-37.1/google_apis_ps16k/$system_image_abi"
+    emulator "$system_image"
 
 # Both form factors, because #67 asks for phone *and* tablet and the adaptive
 # layouts are the part most likely to regress unnoticed on one of them.
 #
-# The new CLI chooses the system image for a profile itself; there is no flag
-# to pin one, so this deliberately does not try to.
-existing=$("$android" --no-metrics emulator list 2>/dev/null || true)
+# The new CLI's `android emulator create <profile>` chooses the system image
+# itself -- here a Play Store one, downloading ~3 GB more and leaving the image
+# installed above unused -- and has no flag to pin it. avdmanager, which
+# cmdline-tools still ships, takes the image as `-k`, in `;`-separated form.
+avdmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
+package=$(printf '%s' "$system_image" | tr '/' ';')
+
+# An AVD is current only if it already boots the pinned image: one an earlier
+# version of this task created on a Play Store image is replaced, not kept.
+avds=$("$avdmanager" list avd 2>/dev/null || true)
 for profile in medium_phone medium_tablet; do
-    if printf '%s' "$existing" | grep -q "$profile"; then
-        echo "AVD $profile already exists"
-    else
-        "$android" --no-metrics emulator create "$profile"
+    path=$(printf '%s\n' "$avds" | awk -v name="$profile" '
+        $1 == "Name:" { current = $2 }
+        $1 == "Path:" && current == name { print $2; exit }
+    ')
+    if [ -n "$path" ] && grep -qxF "image.sysdir.1=$system_image/" "$path/config.ini" 2>/dev/null; then
+        echo "AVD $profile already exists on $system_image"
+        continue
     fi
+    if [ -n "$path" ]; then
+        echo "AVD $profile is not on $system_image; recreating it"
+    fi
+    # avdmanager asks whether to create a custom hardware profile; the device
+    # definition already is one.
+    echo no | "$avdmanager" create avd --force \
+        -n "$profile" -k "$package" -d "$profile"
 done
 '''
 
@@ -2159,14 +2371,14 @@ for (const [rule, want] of [
   check(apiOnlyRule(rule) === want, `fixture: the /v1 router predicate ${want ? "accepts" : "refuses"} ${rule}`);
 for (const [port, want] of [
   ["${BEAM_SERVER_HOST_PORT:-8000}:8000", false],
-  ["${WEB_HOST_PORT:-8080}:80", false],
+  ["${WEB_HOST_PORT:-8080}:8080", false],
   ["${POSTGRES_HOST_PORT:-5432}:5432", false],
   ["0.0.0.0:8000:8000", false],
   ["8000", false],
   [{ target: 8000, published: 8000 }, false],
   [{ target: 5432, published: 5432, host_ip: "0.0.0.0" }, false],
   ["127.0.0.1:${BEAM_SERVER_HOST_PORT:-8000}:8000", true],
-  ["127.0.0.1:${WEB_HOST_PORT:-8080}:80", true],
+  ["127.0.0.1:${WEB_HOST_PORT:-8080}:8080", true],
   ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432", true],
   [{ target: 8000, published: 8000, host_ip: "127.0.0.1" }, true],
 ])
@@ -2300,14 +2512,16 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps one Recreate replica, read-only libraries, a hardened pod, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, and each monitoring object only when enabled"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, an explicit image tag, chart and app versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
 #
-#   1. The server Deployment has exactly one replica and the Recreate
-#      strategy. The indexer and enrichment worker are not leader-elected, and
-#      rate limits and the admin event stream are in memory (ADR-0018).
+#   1. The server Deployment has the scenario's replicaCount (default 1),
+#      never more than one, and the Recreate strategy; the chart refuses
+#      replicaCount: 2 with a message naming ADR-0018. The indexer, enrichment
+#      worker and watcher are not leader-elected, and rate limits, the admin
+#      event stream and the media-grant key are in memory (ADR-0018).
 #   2. Every mount under /videos is readOnly, every library the scenario lists
 #      is mounted there, and the volume source behind one is readOnly too
 #      unless it is a hostPath or image source, which have no readOnly field
@@ -2328,7 +2542,8 @@ description = "Assert the rendered Helm chart keeps one Recreate replica, read-o
 #      outage into a restart loop that fixes nothing.
 #   6. An Ingress routes the server only under /v1: never `/` or `/metrics`.
 #   7. The chart refuses to render with its defaults (no database, no
-#      public URL) rather than rendering a server that cannot start.
+#      public URL, no image tag) rather than rendering a server that cannot
+#      start.
 #   8. Unless the scenario sets rateLimit.trustForwardedFor, the rate limiter
 #      trusts X-Forwarded-For only when an Ingress routes to a ClusterIP
 #      server Service: through a NodePort or LoadBalancer a client reaches the
@@ -2359,6 +2574,54 @@ description = "Assert the rendered Helm chart keeps one Recreate replica, read-o
 #      metrics.enabled. The ServiceMonitor scrapes /metrics on the server
 #      Service's port; the dashboard is valid JSON under the sidecar's label.
 #      The rule's own syntax is check:chart-rules', run first as a depends.
+#  15. A migration Job renders only when the scenario sets
+#      migrations.job.enabled, and then exactly one: a pre-install,pre-upgrade
+#      hook running `beam-migration up` from the server's image, reading the
+#      server's database secretKeyRef, with the server pod's and container's
+#      securityContext and no service-account token. The chart refuses it
+#      with an inline database.url, whose Secret does not exist yet when a
+#      pre-install hook runs.
+#  16. Every pod the chart runs -- the server, the migration Job and the
+#      optional web client -- meets the restricted Pod Security Standard, so
+#      the defaults pass a namespace enforcing it. The one allowance is a
+#      library volume of a kind the profile excludes (inline nfs, hostPath),
+#      which only a scenario that lists one renders, and only in a pod that
+#      mounts libraries; the web pod has none, and adds no capability at all.
+#      The predicate is run first over fixed pods, one per rule it must refuse.
+#  17. A PodDisruptionBudget renders exactly when the scenario enables it:
+#      maxUnavailable 0 (with one replica, the only budget that protects
+#      anything), AlwaysAllow for a pod that is not Ready, selecting the
+#      server pod and nothing else.
+#  18. With networkPolicy.enabled, every pod the chart runs is governed by
+#      exactly one NetworkPolicy restricting both directions: ingress only
+#      on ports the pod serves and only from the peers the scenario lists;
+#      every egress rule the chart writes names its ports; the server and
+#      the migration Job may reach PostgreSQL at the listed peers; only the
+#      server carries egress.extra; the web client may reach nothing.
+#      Without it, none renders.
+#  19. The chart refuses an empty image.tag with a message pointing at
+#      docs/operations/deployment.md, and renders the server from exactly the
+#      repository and tag it is given (issue #447): no release is published,
+#      so the `v<appVersion>` default would name an image that does not exist.
+#  20. The chart's version and appVersion are version.txt (issue #519):
+#      release.yml publishes the chart at its own version, and release-please
+#      is the one version source (ADR-0009), writing all three.
+#  21. The FluxCD HelmRepository and HelmRelease in
+#      docs/operations/deployment.md install the beam chart from
+#      oci://ghcr.io/justin13888/charts with exactly ci/flux-values.yaml as
+#      values -- a scenario every gate here renders -- pin the image tag of
+#      the chart version they install, and leave Helm hooks enabled, so the
+#      migration Job still runs under Flux.
+#  22. A backup CronJob renders only when the scenario sets backup.enabled,
+#      and then exactly one (issue #525): on the scenario's schedule and time
+#      zone, never two runs at once, `pg_dump --format=custom` from
+#      backup.image, reading the server's database secretKeyRef, keeping
+#      backup.keep dumps, removing a stale .partial only past the job's own
+#      activeDeadlineSeconds, and writing to /backups on a claim that is either
+#      backup.persistence.existingClaim or one the chart renders and Helm
+#      keeps on uninstall. Its pod mounts no service-account token, and 4, 16
+#      and 18 hold for it like every other pod. The schema refuses keep 0, an
+#      empty schedule, and a deadline under a minute.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2371,21 +2634,41 @@ trap 'rm -rf "$out"' EXIT
 
 status=0
 if helm template beam "$chart" > /dev/null 2>&1; then
-  echo "FAIL  the chart renders with its default values; it must require a database and server.publicUrl"
+  echo "FAIL  the chart renders with its default values; it must require a database, server.publicUrl and image.tag"
   status=1
 else
   echo "ok    the chart refuses to render with its default values"
 fi
 
-# 2, refusal half: a library on a source that is neither read-only-capable nor
-# read-only by nature (a generated or empty volume, or an in-tree kind with no
-# readOnly field) must not render. Each is layered over a scenario that
-# renders, so the refusal is the library's doing.
+# The refusal checks below each layer one change over a scenario that renders,
+# so the refusal is that change's doing.
 base="$chart/ci/minimal-values.yaml"
 if ! helm template beam "$chart" -f "$base" > /dev/null 2>&1; then
-  echo "FAIL  $base must render for the library refusal checks to mean anything"
+  echo "FAIL  $base must render for the refusal checks to mean anything"
   status=1
 fi
+
+# 1, refusal half: a second replica must not render, and the refusal must say
+# why by pointing at ADR-0018; 0 (a stopped server) must render.
+if refusal="$(helm template beam "$chart" -f "$base" --set replicaCount=2 2>&1 > /dev/null)"; then
+  echo "FAIL  the chart renders replicaCount: 2"
+  status=1
+elif ! printf '%s' "$refusal" | grep -q 'ADR-0018'; then
+  echo "FAIL  the chart refuses replicaCount: 2 without pointing at ADR-0018: $refusal"
+  status=1
+else
+  echo "ok    the chart refuses replicaCount: 2, pointing at ADR-0018"
+fi
+if helm template beam "$chart" -f "$base" --set replicaCount=0 > /dev/null 2>&1; then
+  echo "ok    the chart renders replicaCount: 0"
+else
+  echo "FAIL  the chart refuses replicaCount: 0, a stopped server"
+  status=1
+fi
+
+# 2, refusal half: a library on a source that is neither read-only-capable nor
+# read-only by nature (a generated or empty volume, or an in-tree kind with no
+# readOnly field) must not render.
 for source in '{"emptyDir":{}}' '{"ephemeral":{"volumeClaimTemplate":{"spec":{}}}}' \
   '{"gitRepo":{"repository":"https://example.test/media.git"}}' \
   '{"vsphereVolume":{"volumePath":"[ds] media"}}' '{"configMap":{"name":"media"}}' \
@@ -2433,6 +2716,109 @@ for object in serviceMonitor prometheusRule grafanaDashboard; do
   fi
 done
 
+# 15, refusal half: the migration Job is a pre-install hook, so it runs before
+# the Secret the chart creates for an inline database.url exists.
+if helm template beam "$chart" -f "$base" --set migrations.job.enabled=true > /dev/null 2>&1; then
+  echo "FAIL  the chart renders the migration Job with an inline database.url, whose Secret a pre-install hook cannot read"
+  status=1
+else
+  echo "ok    the chart refuses the migration Job with an inline database.url"
+fi
+
+# 22, refusal half: a backup that keeps nothing, has no schedule, or no deadline, must not
+# render; an existing claim replaces the one the chart would create.
+for setting in backup.keep=0 backup.schedule= backup.activeDeadlineSeconds=0; do
+  if helm template beam "$chart" -f "$base" --set backup.enabled=true --set "$setting" > /dev/null 2>&1; then
+    echo "FAIL  the chart renders the backup CronJob with $setting"
+    status=1
+  else
+    echo "ok    the chart refuses the backup CronJob with $setting"
+  fi
+done
+if existing="$(helm template beam "$chart" -f "$base" --set backup.enabled=true \
+  --set backup.persistence.existingClaim=beam-dumps --show-only templates/backup-cronjob.yaml 2> /dev/null)" \
+  && printf '%s' "$existing" | grep -q 'claimName: beam-dumps' \
+  && ! printf '%s' "$existing" | grep -q '^kind: PersistentVolumeClaim'; then
+  echo "ok    the backup CronJob writes to backup.persistence.existingClaim and renders no claim of its own"
+else
+  echo "FAIL  the backup CronJob does not write to backup.persistence.existingClaim alone"
+  status=1
+fi
+
+# 19: an empty image.tag must not render, and the refusal must point at the
+# deployment docs; a tag that is set must reach the server's image verbatim.
+if refusal="$(helm template beam "$chart" -f "$base" --set image.tag= 2>&1 > /dev/null)"; then
+  echo "FAIL  the chart renders with an empty image.tag, naming an image no release has published"
+  status=1
+elif ! printf '%s' "$refusal" | grep -q 'docs/operations/deployment.md'; then
+  echo "FAIL  the chart refuses an empty image.tag without pointing at docs/operations/deployment.md: $refusal"
+  status=1
+else
+  echo "ok    the chart refuses an empty image.tag, pointing at docs/operations/deployment.md"
+fi
+if helm template beam "$chart" -f "$base" --set image.repository=registry.example.test/beam-server \
+  --set image.tag=v9.8.7 --show-only templates/deployment.yaml 2> /dev/null \
+  | grep -q 'image: "registry.example.test/beam-server:v9.8.7"'; then
+  echo "ok    the chart renders the server from the image.repository and image.tag it is given"
+else
+  echo "FAIL  the chart does not render the server from the image.repository and image.tag it is given"
+  status=1
+fi
+
+# 20: the chart is published at its own version, so that version and the
+# appVersion the release's images are tagged from must both be version.txt.
+bun -e '
+const [chartFile, versionFile] = process.argv.slice(1);
+const chart = Bun.YAML.parse(await Bun.file(chartFile).text()) ?? {};
+const want = (await Bun.file(versionFile).text()).trim();
+let status = 0;
+for (const field of ["version", "appVersion"]) {
+  const ok = chart[field] === want;
+  console.log(`${ok ? "ok   " : "FAIL "} ${chartFile} ${field} is ${versionFile} (want ${JSON.stringify(want)}, got ${JSON.stringify(chart[field])})`);
+  if (!ok) status = 1;
+}
+process.exit(status);
+' "$chart/Chart.yaml" version.txt || status=1
+
+# 21: the FluxCD example in the deployment docs installs the published chart
+# with exactly the values of ci/flux-values.yaml, which every gate above
+# renders, and leaves Helm hooks (the migration Job) enabled.
+bun -e '
+const [docFile, valuesFile] = process.argv.slice(1);
+const doc = await Bun.file(docFile).text();
+const want = Bun.YAML.parse(await Bun.file(valuesFile).text()) ?? {};
+const objects = [...doc.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)]
+  .flatMap((m) => [Bun.YAML.parse(m[1])].flat())
+  .filter((o) => o && typeof o === "object");
+const repos = objects.filter((o) => o.kind === "HelmRepository");
+const releases = objects.filter((o) => o.kind === "HelmRelease");
+let status = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? "ok   " : "FAIL "} ${what}`);
+  if (!ok) status = 1;
+};
+check(repos.length === 1 && releases.length === 1, `${docFile} shows one HelmRepository and one HelmRelease (found ${repos.length} and ${releases.length})`);
+const repo = repos[0]?.spec ?? {};
+const release = releases[0]?.spec ?? {};
+const chart = release.chart?.spec ?? {};
+check(
+  repo.type === "oci" && repo.url === "oci://ghcr.io/justin13888/charts",
+  `the HelmRepository is the OCI registry release.yml pushes to (got ${JSON.stringify(repo.type)} ${JSON.stringify(repo.url)})`,
+);
+check(
+  chart.chart === "beam" && chart.sourceRef?.kind === "HelmRepository" && chart.sourceRef?.name === repos[0]?.metadata?.name,
+  "the HelmRelease installs the beam chart from that HelmRepository",
+);
+check(Bun.deepEquals(release.values ?? {}, want, true), `the HelmRelease values are ${valuesFile}`);
+check(
+  `v${chart.version}` === release.values?.image?.tag,
+  `the HelmRelease pins the image tag of the chart version it installs (chart ${JSON.stringify(chart.version)}, image.tag ${JSON.stringify(release.values?.image?.tag)})`,
+);
+for (const phase of ["install", "upgrade"])
+  check(release[phase]?.disableHooks !== true, `the HelmRelease leaves ${phase}.disableHooks off, so the migration hook Job runs`);
+process.exit(status);
+' docs/operations/deployment.md "$chart/ci/flux-values.yaml" || status=1
+
 cp "$chart/values.yaml" "$out/chart-defaults.yaml"
 for values in "$chart"/ci/*-values.yaml; do
   name="$(basename "$values" .yaml)"
@@ -2451,6 +2837,82 @@ const check = (ok, what) => {
   if (!ok) status = 1;
 };
 
+// 16. The restricted Pod Security Standard (Kubernetes 1.29 profile), as a
+// predicate over one pod spec: the list of rules it breaks, each naming the
+// container or volume that breaks it. Only the fields the chart can render
+// are judged; the rest of the profile (hostProcess, AppArmor, SELinux,
+// procMount) the chart never sets.
+const restrictedVolumeKinds = new Set([
+  "configMap", "csi", "downwardAPI", "emptyDir", "ephemeral", "persistentVolumeClaim", "projected", "secret",
+]);
+const safeSysctls = new Set([
+  "kernel.shm_rmid_forced", "net.ipv4.ip_local_port_range", "net.ipv4.ip_unprivileged_port_start",
+  "net.ipv4.tcp_syncookies", "net.ipv4.ping_group_range", "net.ipv4.ip_local_reserved_ports",
+  "net.ipv4.tcp_keepalive_time", "net.ipv4.tcp_fin_timeout", "net.ipv4.tcp_keepalive_intvl",
+  "net.ipv4.tcp_keepalive_probes",
+]);
+const restrictedViolations = (spec) => {
+  const broken = [];
+  const podSc = spec.securityContext ?? {};
+  for (const field of ["hostNetwork", "hostPID", "hostIPC"])
+    if (spec[field] === true) broken.push(`pod: ${field}`);
+  for (const s of podSc.sysctls ?? [])
+    if (!safeSysctls.has(s.name)) broken.push(`pod: sysctl ${s.name}`);
+  if (podSc.runAsUser === 0) broken.push("pod: runAsUser 0");
+  for (const v of spec.volumes ?? []) {
+    const kinds = Object.keys(v).filter((k) => k !== "name");
+    if (!kinds.every((k) => restrictedVolumeKinds.has(k))) broken.push(`volume ${v.name}: ${kinds.join(",")}`);
+  }
+  for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
+    const sc = c.securityContext ?? {};
+    const at = c.name;
+    if (sc.privileged === true) broken.push(`${at}: privileged`);
+    if ((c.ports ?? []).some((p) => p.hostPort)) broken.push(`${at}: hostPort`);
+    if (sc.allowPrivilegeEscalation !== false) broken.push(`${at}: allowPrivilegeEscalation`);
+    if (!(sc.capabilities?.drop ?? []).includes("ALL")) broken.push(`${at}: capabilities.drop ALL`);
+    if (!(sc.capabilities?.add ?? []).every((cap) => cap === "NET_BIND_SERVICE")) broken.push(`${at}: capabilities.add`);
+    if ((sc.runAsNonRoot ?? podSc.runAsNonRoot) !== true) broken.push(`${at}: runAsNonRoot`);
+    if (sc.runAsUser === 0) broken.push(`${at}: runAsUser 0`);
+    const seccomp = sc.seccompProfile?.type ?? podSc.seccompProfile?.type;
+    if (seccomp !== "RuntimeDefault" && seccomp !== "Localhost") broken.push(`${at}: seccompProfile`);
+  }
+  return broken;
+};
+// Run first over fixed pods: one that passes, and one per rule that must be
+// refused, so a predicate weakened until it accepts everything fails here.
+{
+  const good = () => ({
+    securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },
+    volumes: [{ name: "tmp", emptyDir: {} }],
+    containers: [{
+      name: "app",
+      securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } },
+    }],
+  });
+  check(restrictedViolations(good()).length === 0, `restricted predicate accepts a restricted pod (${JSON.stringify(restrictedViolations(good()))})`);
+  const bad = [
+    ["hostNetwork", (p) => { p.hostNetwork = true; }],
+    ["an unsafe sysctl", (p) => { p.securityContext.sysctls = [{ name: "kernel.msgmax", value: "1" }]; }],
+    ["a hostPath volume", (p) => { p.volumes.push({ name: "media", hostPath: { path: "/srv" } }); }],
+    ["an nfs volume", (p) => { p.volumes.push({ name: "media", nfs: { server: "nas", path: "/m" } }); }],
+    ["a privileged container", (p) => { p.containers[0].securityContext.privileged = true; }],
+    ["a hostPort", (p) => { p.containers[0].ports = [{ containerPort: 80, hostPort: 80 }]; }],
+    ["privilege escalation left unset", (p) => { delete p.containers[0].securityContext.allowPrivilegeEscalation; }],
+    ["capabilities not dropped", (p) => { p.containers[0].securityContext.capabilities = {}; }],
+    ["an added capability", (p) => { p.containers[0].securityContext.capabilities.add = ["SYS_ADMIN"]; }],
+    ["runAsNonRoot unset", (p) => { delete p.securityContext.runAsNonRoot; }],
+    ["a container overriding runAsNonRoot", (p) => { p.containers[0].securityContext.runAsNonRoot = false; }],
+    ["uid 0", (p) => { p.containers[0].securityContext.runAsUser = 0; }],
+    ["no seccomp profile", (p) => { delete p.securityContext.seccompProfile; }],
+    ["an Unconfined container seccomp", (p) => { p.containers[0].securityContext.seccompProfile = { type: "Unconfined" }; }],
+  ];
+  for (const [what, mutate] of bad) {
+    const pod = good();
+    mutate(pod);
+    check(restrictedViolations(pod).length > 0, `restricted predicate refuses ${what}`);
+  }
+}
+
 check(scenarios.length > 0, "at least one scenario in ci/");
 for (const scenario of scenarios.sort()) {
   const values = Bun.YAML.parse(await Bun.file(`${dir}/${scenario}.values.yaml`).text()) ?? {};
@@ -2459,13 +2921,21 @@ for (const scenario of scenarios.sort()) {
     .filter((doc) => doc && typeof doc === "object");
   const tag = `[${scenario}]`;
   const component = (doc) => doc.metadata?.labels?.["app.kubernetes.io/component"];
+  // Every object that runs a pod, and the template of that pod: a CronJob has
+  // it one level further down, in its jobTemplate.
+  const isWorkload = (d) => d.kind === "Deployment" || d.kind === "Job" || d.kind === "CronJob";
+  const podTemplate = (d) => (d.kind === "CronJob" ? d.spec?.jobTemplate?.spec?.template : d.spec?.template) ?? {};
 
   // 1.
   const servers = rendered.filter((d) => d.kind === "Deployment" && component(d) === "server");
   check(servers.length === 1, `${tag} exactly one server Deployment (found ${servers.length})`);
   const server = servers[0];
   if (!server) continue;
-  check(server.spec?.replicas === 1, `${tag} server replicas is 1 (got ${JSON.stringify(server.spec?.replicas)})`);
+  const wantReplicas = values.replicaCount ?? defaults.replicaCount;
+  check(
+    (wantReplicas === 0 || wantReplicas === 1) && server.spec?.replicas === wantReplicas,
+    `${tag} server replicas is replicaCount, 0 or 1 (want ${JSON.stringify(wantReplicas)}, got ${JSON.stringify(server.spec?.replicas)})`,
+  );
   check(server.spec?.strategy?.type === "Recreate", `${tag} server strategy is Recreate (got ${JSON.stringify(server.spec?.strategy?.type)})`);
   const statefulSets = rendered.filter((d) => d.kind === "StatefulSet" || d.kind === "HorizontalPodAutoscaler");
   check(statefulSets.length === 0, `${tag} no StatefulSet or HorizontalPodAutoscaler scales the server`);
@@ -2519,11 +2989,39 @@ for (const scenario of scenarios.sort()) {
 
   // 4.
   check(pod.securityContext?.runAsNonRoot === true, `${tag} the server pod runs as non-root`);
-  for (const d of rendered.filter((d) => d.kind === "Deployment"))
-    for (const c of d.spec?.template?.spec?.containers ?? []) {
+  for (const d of rendered.filter(isWorkload))
+    for (const c of podTemplate(d).spec?.containers ?? []) {
       check(c.securityContext?.readOnlyRootFilesystem === true, `${tag} ${d.metadata.name}/${c.name} has a read-only root filesystem`);
       check(c.securityContext?.allowPrivilegeEscalation === false, `${tag} ${d.metadata.name}/${c.name} cannot escalate privileges`);
     }
+
+  // 16. Every pod the chart runs (the server, the migration Job and the web
+  // client) meets the restricted Pod Security Standard, except for a library
+  // volume whose kind the scenario chose: inline nfs and hostPath sources are
+  // outside the restricted profile, a trade the operator makes (ADR-0018,
+  // media volume modes). A scenario with no such library is fully restricted.
+  const libraryVolumes = new Set(libraryMounts.map((m) => m.name));
+  for (const d of rendered.filter(isWorkload)) {
+    const spec = podTemplate(d).spec ?? {};
+    const broken = restrictedViolations(spec);
+    if (component(d) === "web") {
+      // The web client mounts no library, so it has no allowance at all; and
+      // it serves an unprivileged port, so it adds no capability, not even
+      // the NET_BIND_SERVICE the profile would permit.
+      check(broken.length === 0, `${tag} ${d.metadata.name} meets the restricted Pod Security Standard (${JSON.stringify(broken)})`);
+      for (const c of spec.containers ?? [])
+        check(
+          (c.securityContext?.capabilities?.add ?? []).length === 0,
+          `${tag} ${d.metadata.name}/${c.name} adds no capability (${JSON.stringify(c.securityContext?.capabilities?.add)})`,
+        );
+      continue;
+    }
+    const outsideLibraries = broken.filter((b) => !/^volume (\S+):/.test(b) || !libraryVolumes.has(b.match(/^volume (\S+):/)[1]));
+    check(
+      outsideLibraries.length === 0,
+      `${tag} ${d.metadata.name} meets the restricted Pod Security Standard outside its library volumes (${JSON.stringify(outsideLibraries)})`,
+    );
+  }
 
   // 5.
   const liveness = main.livenessProbe;
@@ -2670,6 +3168,188 @@ for (const scenario of scenarios.sort()) {
       `${tag} the dashboard ConfigMap carries the sidecar label ${JSON.stringify(wantLabels)}`,
     );
   }
+
+  // 15.
+  const wantJob = values.migrations?.job?.enabled === true;
+  const jobs = rendered.filter((d) => d.kind === "Job");
+  check(jobs.length === (wantJob ? 1 : 0), `${tag} ${wantJob ? "exactly one" : "no"} migration Job renders (found ${jobs.length})`);
+  const databaseRef = (container, name) =>
+    (container?.env ?? []).find((e) => e.name === name)?.valueFrom?.secretKeyRef;
+  for (const job of jobs) {
+    const hooks = String(job.metadata?.annotations?.["helm.sh/hook"] ?? "").split(",");
+    check(
+      hooks.includes("pre-install") && hooks.includes("pre-upgrade"),
+      `${tag} Job ${job.metadata.name} is a pre-install,pre-upgrade hook (got ${JSON.stringify(hooks)})`,
+    );
+    const jobPod = job.spec?.template?.spec ?? {};
+    const containers = jobPod.containers ?? [];
+    check(containers.length === 1, `${tag} Job ${job.metadata.name} has one container (found ${containers.length})`);
+    const migrate = containers[0];
+    check(
+      JSON.stringify(migrate?.command) === JSON.stringify(["beam-migration", "up"]),
+      `${tag} Job ${job.metadata.name} runs beam-migration up (got ${JSON.stringify(migrate?.command)})`,
+    );
+    check(migrate?.image === main.image, `${tag} Job ${job.metadata.name} runs the server image (got ${JSON.stringify(migrate?.image)})`);
+    const serverDb = databaseRef(main, "BEAM_DATABASE_URL");
+    const jobDb = databaseRef(migrate, "DATABASE_URL");
+    check(
+      serverDb !== undefined && Bun.deepEquals(jobDb, serverDb),
+      `${tag} Job ${job.metadata.name} reads the server database Secret (server ${JSON.stringify(serverDb)}, job ${JSON.stringify(jobDb)})`,
+    );
+    check(
+      Bun.deepEquals(jobPod.securityContext, pod.securityContext),
+      `${tag} Job ${job.metadata.name} pod securityContext equals the server pod securityContext`,
+    );
+    check(
+      Bun.deepEquals(migrate?.securityContext, main.securityContext),
+      `${tag} Job ${job.metadata.name} container securityContext equals the server container securityContext`,
+    );
+    check(jobPod.automountServiceAccountToken === false, `${tag} Job ${job.metadata.name} mounts no service-account token`);
+  }
+
+  // A label selector (matchLabels and In/NotIn/Exists expressions) against
+  // one set of labels, as the API server evaluates it.
+  const selects = (selector, labels) =>
+    selector !== undefined &&
+    Object.entries(selector.matchLabels ?? {}).every(([k, v]) => labels?.[k] === v) &&
+    (selector.matchExpressions ?? []).every((e) =>
+      e.operator === "In" ? e.values.includes(labels?.[e.key])
+        : e.operator === "NotIn" ? !e.values.includes(labels?.[e.key])
+        : e.operator === "Exists" ? labels?.[e.key] !== undefined
+        : labels?.[e.key] === undefined);
+  const podLabels = (d) => podTemplate(d).metadata?.labels ?? {};
+  const workloads = rendered.filter(isWorkload);
+
+  // 17.
+  const wantPdb = (values.podDisruptionBudget?.enabled ?? defaults.podDisruptionBudget?.enabled) === true;
+  const pdbs = rendered.filter((d) => d.kind === "PodDisruptionBudget");
+  check(pdbs.length === (wantPdb ? 1 : 0), `${tag} ${wantPdb ? "one" : "no"} PodDisruptionBudget renders (found ${pdbs.length})`);
+  for (const pdb of pdbs) {
+    check(
+      pdb.spec?.maxUnavailable === 0 && pdb.spec?.minAvailable === undefined,
+      `${tag} the PodDisruptionBudget is maxUnavailable 0 (got ${JSON.stringify(pdb.spec)})`,
+    );
+    check(
+      pdb.spec?.unhealthyPodEvictionPolicy === "AlwaysAllow",
+      `${tag} the PodDisruptionBudget lets a pod that is not Ready be evicted`,
+    );
+    const covered = workloads.filter((d) => selects(pdb.spec?.selector, podLabels(d)));
+    check(
+      covered.length === 1 && covered[0] === server,
+      `${tag} the PodDisruptionBudget selects the server pod and nothing else (selects ${JSON.stringify(covered.map((d) => d.metadata.name))})`,
+    );
+  }
+
+  // 18.
+  const wantPolicies = (values.networkPolicy?.enabled ?? defaults.networkPolicy?.enabled) === true;
+  const policies = rendered.filter((d) => d.kind === "NetworkPolicy");
+  check(wantPolicies || policies.length === 0, `${tag} no NetworkPolicy renders unless networkPolicy.enabled (found ${policies.length})`);
+  if (wantPolicies) {
+    const setting = (key) => values.networkPolicy?.[key] ?? defaults.networkPolicy?.[key] ?? {};
+    const wantFrom = setting("ingress").from ?? [];
+    const wantExtra = setting("egress").extra ?? [];
+    const dbPort = setting("egress").database?.port ?? defaults.networkPolicy?.egress?.database?.port;
+    for (const d of workloads) {
+      const governing = policies.filter((p) => selects(p.spec?.podSelector, podLabels(d)));
+      check(governing.length === 1, `${tag} exactly one NetworkPolicy governs ${d.metadata.name} (found ${governing.length})`);
+      const policy = governing[0];
+      if (!policy) continue;
+      const types = policy.spec?.policyTypes ?? [];
+      check(types.includes("Ingress") && types.includes("Egress"), `${tag} the policy for ${d.metadata.name} restricts ingress and egress`);
+      // Ingress: only the ports the pod serves on, from exactly the peers the
+      // scenario lists (any source when it lists none).
+      const served = new Set((podTemplate(d).spec?.containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => p.containerPort)));
+      for (const rule of policy.spec?.ingress ?? []) {
+        const ports = rule.ports ?? [];
+        check(
+          ports.length > 0 && ports.every((p) => served.has(p.port)),
+          `${tag} ingress to ${d.metadata.name} is limited to ports it serves (${JSON.stringify(ports.map((p) => p.port))})`,
+        );
+        check(
+          Bun.deepEquals(rule.from ?? [], wantFrom),
+          `${tag} ingress to ${d.metadata.name} is from the peers networkPolicy.ingress.from lists (got ${JSON.stringify(rule.from ?? [])})`,
+        );
+      }
+      // Egress: no rule opens every port, except the verbatim extra rules.
+      const egress = policy.spec?.egress ?? [];
+      const own = egress.filter((r) => !wantExtra.some((x) => Bun.deepEquals(x, r)));
+      check(
+        own.every((r) => (r.ports ?? []).length > 0),
+        `${tag} every chart egress rule for ${d.metadata.name} names its ports`,
+      );
+      // egress.extra applies to the server alone: the Job and the web client
+      // reach nothing it adds.
+      const wantExtraHere = component(d) === "server" ? wantExtra.length : 0;
+      check(
+        egress.length - own.length === wantExtraHere,
+        `${tag} the policy for ${d.metadata.name} carries ${wantExtraHere} networkPolicy.egress.extra rules verbatim (found ${egress.length - own.length})`,
+      );
+      if (component(d) === "web") {
+        check(egress.length === 0, `${tag} the web client may reach nothing (egress ${JSON.stringify(egress)})`);
+      } else {
+        const wantDbTo = setting("egress").database?.to ?? [];
+        check(
+          own.some((r) => (r.ports ?? []).some((p) => p.port === dbPort) && Bun.deepEquals(r.to ?? [], wantDbTo)),
+          `${tag} ${d.metadata.name} may reach PostgreSQL on ${dbPort} at the peers networkPolicy.egress.database.to lists`,
+        );
+      }
+    }
+  }
+
+  // 22.
+  const backupSetting = (key) => values.backup?.[key] ?? defaults.backup?.[key];
+  const wantBackup = backupSetting("enabled") === true;
+  const cronJobs = rendered.filter((d) => d.kind === "CronJob");
+  check(cronJobs.length === (wantBackup ? 1 : 0), `${tag} ${wantBackup ? "exactly one" : "no"} backup CronJob renders (found ${cronJobs.length})`);
+  const backupClaims = rendered.filter((d) => d.kind === "PersistentVolumeClaim" && component(d) === "backup");
+  if (!wantBackup) check(backupClaims.length === 0, `${tag} no backup claim renders without backup.enabled (found ${backupClaims.length})`);
+  for (const cron of cronJobs) {
+    const name = cron.metadata.name;
+    check(cron.spec?.schedule === backupSetting("schedule"), `${tag} CronJob ${name} runs on backup.schedule (got ${JSON.stringify(cron.spec?.schedule)})`);
+    const wantZone = backupSetting("timeZone") || undefined;
+    check(cron.spec?.timeZone === wantZone, `${tag} CronJob ${name} runs in backup.timeZone (want ${JSON.stringify(wantZone)}, got ${JSON.stringify(cron.spec?.timeZone)})`);
+    check(cron.spec?.concurrencyPolicy === "Forbid", `${tag} CronJob ${name} never runs two dumps at once`);
+    const cronPod = podTemplate(cron).spec ?? {};
+    const containers = cronPod.containers ?? [];
+    check(containers.length === 1, `${tag} CronJob ${name} has one container (found ${containers.length})`);
+    const dump = containers[0];
+    const image = { ...defaults.backup?.image, ...values.backup?.image };
+    check(dump?.image === `${image.repository}:${image.tag}`, `${tag} CronJob ${name} runs backup.image (got ${JSON.stringify(dump?.image)})`);
+    check(
+      (dump?.args ?? []).some((a) => /\bpg_dump --format=custom\b/.test(a)),
+      `${tag} CronJob ${name} runs pg_dump --format=custom`,
+    );
+    const serverDb = databaseRef(main, "BEAM_DATABASE_URL");
+    check(
+      serverDb !== undefined && Bun.deepEquals(databaseRef(dump, "DATABASE_URL"), serverDb),
+      `${tag} CronJob ${name} reads the server database Secret (server ${JSON.stringify(serverDb)}, backup ${JSON.stringify(databaseRef(dump, "DATABASE_URL"))})`,
+    );
+    const keep = (dump?.env ?? []).find((e) => e.name === "BEAM_BACKUP_KEEP")?.value;
+    check(keep === String(backupSetting("keep")), `${tag} CronJob ${name} keeps backup.keep dumps (want ${backupSetting("keep")}, got ${JSON.stringify(keep)})`);
+    // The stale-partial sweep is safe only while the age it removes at is the
+    // deadline Kubernetes kills a run at.
+    const deadline = backupSetting("activeDeadlineSeconds");
+    const sweepAge = (dump?.env ?? []).find((e) => e.name === "BEAM_BACKUP_DEADLINE_SECONDS")?.value;
+    check(
+      cron.spec?.jobTemplate?.spec?.activeDeadlineSeconds === deadline && sweepAge === String(deadline),
+      `${tag} CronJob ${name} sweeps only partials idle past the deadline it kills a run at (backup.activeDeadlineSeconds ${deadline}, job ${JSON.stringify(cron.spec?.jobTemplate?.spec?.activeDeadlineSeconds)}, sweep ${JSON.stringify(sweepAge)})`,
+    );
+    check(cronPod.automountServiceAccountToken === false, `${tag} CronJob ${name} mounts no service-account token`);
+    const mount = (dump?.volumeMounts ?? []).find((m) => m.mountPath === "/backups");
+    const claimName = (cronPod.volumes ?? []).find((v) => v.name === mount?.name)?.persistentVolumeClaim?.claimName;
+    const existingClaim = values.backup?.persistence?.existingClaim ?? defaults.backup?.persistence?.existingClaim;
+    if (existingClaim) {
+      check(claimName === existingClaim, `${tag} CronJob ${name} writes /backups to backup.persistence.existingClaim (got ${JSON.stringify(claimName)})`);
+      check(backupClaims.length === 0, `${tag} no backup claim renders beside an existing one (found ${backupClaims.length})`);
+    } else {
+      const claim = backupClaims.find((c) => c.metadata.name === claimName);
+      check(claim !== undefined && backupClaims.length === 1, `${tag} CronJob ${name} writes /backups to the one claim the chart renders (claim ${JSON.stringify(claimName)})`);
+      check(
+        claim?.metadata?.annotations?.["helm.sh/resource-policy"] === "keep",
+        `${tag} the backup claim survives an uninstall (helm.sh/resource-policy: keep)`,
+      );
+    }
+  }
 }
 process.exit(status);
 ' "$out" || status=1
@@ -2698,7 +3378,7 @@ set -eu
 cd beam-android
 ktlint --relative '**/*.kt' '!**/build/**'
 # exec, so the Gradle client replaces this shell: see "exec ./gradlew" below.
-exec ./gradlew lintDebug
+exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS lintDebug
 '''
 
 [tasks."android:lint:fix"]
@@ -2722,13 +3402,34 @@ run = "ktlint --format --relative '**/*.kt' '!**/build/**'"
 description = "Run the Android unit tests (JVM and Robolectric)"
 depends = ["android:sdk"]
 wait_for = ["android:lint"]
-run = "cd beam-android && exec ./gradlew testDebugUnitTest"
+# `:lint:test` beside the Android modules' unit tests: `:lint` is a plain JVM
+# module holding Beam's own lint checks, so it has no debug variant for
+# `testDebugUnitTest` to reach.
+#
+# `:app:compileDebugAndroidTestKotlin` compiles the emulator journeys
+# (src/androidTest, run only by the opt-in `android:e2e`) without a device.
+# They name the app's string resources and content descriptions through `R`,
+# so a product change that renames one breaks them; compiled here, that break
+# fails this task -- and so `ci` -- instead of waiting for the nightly run.
+#
+# `:build-logic:convention:test` runs the convention build's own tests (the
+# Play changelog renderer): it is an included build, so the main build's
+# `testDebugUnitTest` never reaches it.
+#
+# The baseline profile's generators and the macrobenchmarks (#535) are
+# compiled here too, since only the opt-in `android:baselineprofile` and
+# `android:benchmark` run them: a change to an API they call fails this task.
+# Unlike the journeys they cannot see the app's `R` -- each is its own test
+# APK -- so they look its strings up by name at run time, and a renamed
+# resource fails them only on the emulator. Those modules have no debug
+# variant, so their own build types are named.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin :baselineprofile:compileNonMinifiedReleaseKotlin :benchmark:compileBenchmarkReleaseKotlin"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
 depends = ["android:sdk"]
 wait_for = ["android:lint", "android:test"]
-run = "cd beam-android && exec ./gradlew verifyRoborazziDebug"
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS verifyRoborazziDebug"
 
 [tasks."android:minify"]
 description = "Run R8 over the release build, the only build type that shrinks"
@@ -2759,27 +3460,381 @@ wait_for = ["android:lint", "android:test", "android:screenshot"]
 # the release variant has no separate dex step, because R8 emits the dex for
 # the classes it shrinks. What is left uncovered is packaging, not the
 # compiler-and-annotation-processor contract this gate exists to hold.
-run = "cd beam-android && exec ./gradlew :app:minifyReleaseWithR8"
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:minifyReleaseWithR8"
 
 [tasks."android:screenshot:record"]
 description = "Re-record the screenshot references after an intended visual change"
 depends = ["android:sdk"]
-run = "cd beam-android && exec ./gradlew recordRoborazziDebug"
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS recordRoborazziDebug"
 
 [tasks."android:build"]
 description = "Assemble the debug APK"
 depends = ["android:sdk"]
-run = "cd beam-android && exec ./gradlew assembleDebug"
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS assembleDebug"
 
 [tasks."android:release"]
-description = "Assemble the release APK for every ABI"
+description = "Assemble the release APK and App Bundle for every ABI"
 depends = ["android:sdk"]
+# The bundle is what Play takes; the APK is what the GitHub Release offers for
+# sideloading. Both are signed when the four BEAM_ANDROID_* signing values are
+# set (AndroidApplicationConventionPlugin) and unsigned otherwise, so this runs
+# without a secret anywhere but the release workflow.
+#
 # No explicit cross-compile step: the Gradle `cargoNdkRelease` task selects the
 # release profile itself, and every ABI with it. Doing it here as well would be
 # a second place for the profile to be chosen, and the two could disagree --
 # which is exactly the bug that made an earlier release APK carry debug
 # libraries.
-run = "cd beam-android && exec ./gradlew assembleRelease"
+#
+# Both then have to carry the baseline profile (#535), which nothing else
+# checks: a profile that stopped being packaged -- the plugin dropped, the
+# committed file moved -- still builds, and only shows as a slower start on
+# every device. The bundle carries it in its metadata, from which Play
+# compiles the app at install time, and the APK as the
+# `assets/dexopt/baseline.prof` profileinstaller installs on a sideload.
+#
+# The AndroidX libraries ship profiles of their own, so a packaged profile
+# alone does not show the app's is in it. The committed one has to name the
+# app's own classes too: it is what the plugin merges into the release
+# variant, and one generated without the browse journey's sign-in, or not at
+# all, does not.
+run = '''
+set -eu
+cd beam-android
+profile=app/src/release/generated/baselineProfiles/baseline-prof.txt
+grep -q '^[HSP]*Ldev/beam/android/MainActivity;->onCreate(' "$profile" 2>/dev/null || {
+    echo "android:release: $profile does not profile MainActivity's start; run 'mise run android:baselineprofile'" >&2
+    exit 1
+}
+grep -q '^[HSP]*Ldev/beam/android/feature/explore/' "$profile" || {
+    echo "android:release: $profile has nothing from the library grid; run 'mise run android:baselineprofile'" >&2
+    exit 1
+}
+./gradlew --max-workers=$BEAM_GRADLE_WORKERS assembleRelease bundleRelease
+aab=app/build/outputs/bundle/release/app-release.aab
+apk=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
+for entry in BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof \
+    BUNDLE-METADATA/com.android.tools.build.profiles/baseline.profm; do
+    unzip -l "$aab" | grep -q " $entry\$" || {
+        echo "android:release: $aab carries no $entry" >&2
+        exit 1
+    }
+done
+for entry in assets/dexopt/baseline.prof assets/dexopt/baseline.profm; do
+    unzip -l "$apk" | grep -q " $entry\$" || {
+        echo "android:release: $apk carries no $entry" >&2
+        exit 1
+    }
+done
+echo "android:release: the bundle and the APK carry the baseline profile"
+'''
+
+[tasks."android:publish:internal"]
+description = "Upload the release bundle android:release built, its notes and the store listing to Play's internal track"
+# Run by the release workflow after `android:release`, and only when both the
+# signing secrets and the Play service account exist (ADR-0009). It uploads the
+# bundle already on disk (`--artifact-dir`) instead of building another, so what
+# Play receives is byte for byte what the GitHub Release attaches. Gradle Play
+# Publisher reads the service account's key from ANDROID_PUBLISHER_CREDENTIALS.
+#
+# The bundle goes with this version's "What's new" as the internal release's
+# notes, and `publishReleaseListing` sends the listing text and the store
+# screenshots, all from the fastlane metadata that `android:play:stage` lays
+# out and lists first (#555).
+depends = ["android:sdk", "android:play:stage"]
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:publishReleaseBundle --artifact-dir \"$PWD/app/build/outputs/bundle/release\" :app:publishReleaseListing"
+
+[tasks."android:play:stage"]
+description = "List the listing, store screenshots and release notes android:publish:internal would send Play"
+depends = ["android:sdk"]
+# The upload's dry run, needing no Play credentials: the release workflow runs
+# it whether or not PLAY_SERVICE_ACCOUNT_JSON exists, so its log shows what a
+# release sends, or would have. It runs Gradle Play Publisher's own resource
+# task over the fastlane metadata (`playListing` in app/build.gradle.kts) --
+# the directory the publish tasks read -- and fails when a file Play needs is
+# missing from it, so a layout that stopped matching fails here rather than as
+# a release with no notes. Where this version's changelogs/<versionCode>.txt
+# is not committed, it is written from CHANGELOG.md first.
+run = '''
+set -eu
+cd beam-android
+./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:generateReleasePlayResources
+res=app/build/generated/gpp/release/play
+for file in listings/en-US/title.txt listings/en-US/short-description.txt \
+    listings/en-US/full-description.txt release-notes/en-US/default.txt; do
+    [ -s "$res/$file" ] || {
+        echo "android:play:stage: $res/$file is missing or empty" >&2
+        exit 1
+    }
+done
+for kind in phone-screenshots large-tablet-screenshots; do
+    ls "$res/listings/en-US/graphics/$kind/"*.png >/dev/null 2>&1 || {
+        echo "android:play:stage: $res has no $kind" >&2
+        exit 1
+    }
+done
+echo "android:play:stage: what Play is sent, from $res:"
+(cd "$res" && find . -type f ! -name '*.index' | LC_ALL=C sort)
+echo "--- What's new ---"
+cat "$res/release-notes/en-US/default.txt"
+'''
+
+[tasks."android:play:changelog"]
+description = "Write Play's What's new for version.txt's release from its CHANGELOG.md section"
+depends = ["android:sdk"]
+# Writes beam-android/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt,
+# the name fastlane supply and F-Droid look a release's notes up by, from the
+# section release-please wrote for the version in version.txt: markdown, commit
+# hashes and issue links dropped, and cut to Play's 500 characters with a link
+# to the GitHub release when it is longer. Run it on the release-please branch
+# once that pull request is final, and commit the file with the release, so
+# F-Droid reads it too; where nobody did, `android:play:stage` runs it in the
+# release workflow, and Play still gets the notes (#555). A
+# section with no release-please entries (0.1.0's hand-written baseline) fails
+# it: write that release's file by hand.
+# `android:test` (PlayListingTest) holds every changelog there to the limit.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playChangelog"
+
+[tasks."android:play:screenshots"]
+description = "Copy the screenshot matrix's store-size references into the fastlane metadata as Play's store screenshots"
+depends = ["android:sdk"]
+# Writes fastlane/metadata/android/en-US/images/{phoneScreenshots,tenInchScreenshots}
+# from the `*-content-store-phone` and `*-content-store-tablet` references
+# (ScreenshotMatrix.StoreVariants), without their alpha channel, since Play
+# takes only JPEG or 24-bit PNG. Run it after `android:screenshot:record` and
+# commit the result: `android:test` (PlayStoreScreenshotsTest) fails while a
+# store screenshot differs from its reference.
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playScreenshots"
+
+[tasks."android:release:smoke"]
+description = "Sign the release bundle with a throwaway key, install it on a running device and launch it"
+depends = ["android:sdk"]
+# The release workflow's signing path, end to end, without its secrets (#528):
+# a key generated here and thrown away, the same four BEAM_ANDROID_* values the
+# workflow sets, the bundle Play would receive, and bundletool -- which is what
+# Play runs -- turning it into the split APKs this device would be served.
+#
+# Needs a booted device or emulator that adb is authorised on, so like
+# `android:avd` it is a manual tier outside `ci`. A headless emulator has to run
+# a `google_apis` image: a Play Store image's adbd ignores the host key the
+# emulator hands it and waits for a confirmation nobody can click (#546). On a
+# Linux host without a usable GPU, `-no-window -gpu guest` is the mode that
+# stays up through an install. It uninstalls any `dev.beam.android` already on
+# the device: a release build signed by another key cannot be updated in place.
+# The debug build's `.debug` application id is untouched.
+tools = { "github:google/bundletool" = "1.18.3" }
+run = '''
+set -eu
+adb="$ANDROID_SDK_ROOT/platform-tools/adb"
+if [ "$("$adb" get-state 2>/dev/null)" != "device" ]; then
+    echo "android:release:smoke: no device attached. Boot an emulator from 'mise run android:avd' first." >&2
+    exit 1
+fi
+if [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" != "1" ]; then
+    echo "android:release:smoke: the device is attached but has not finished booting." >&2
+    exit 1
+fi
+bundletool="$(find "$(mise where github:google/bundletool)" -name 'bundletool-all-*.jar' | head -n1)"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+keystore="$work/throwaway.p12"
+password="beam-release-smoke"
+keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
+    -storepass "$password" -keypass "$password" -alias smoke \
+    -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Beam release smoke test"
+
+cd beam-android
+
+# Three of the four is a misconfigured release workflow, and has to fail the
+# build rather than produce an unsigned bundle Play then refuses.
+if BEAM_ANDROID_KEYSTORE="$keystore" BEAM_ANDROID_KEYSTORE_PASSWORD="$password" \
+    BEAM_ANDROID_KEY_ALIAS=smoke \
+    ./gradlew --max-workers=$BEAM_GRADLE_WORKERS -q :app:help >"$work/partial.log" 2>&1; then
+    echo "android:release:smoke: a partial signing configuration was accepted" >&2
+    exit 1
+fi
+grep -q "Release signing is partly configured" "$work/partial.log" || {
+    cat "$work/partial.log" >&2
+    exit 1
+}
+
+export BEAM_ANDROID_KEYSTORE="$keystore"
+export BEAM_ANDROID_KEYSTORE_PASSWORD="$password"
+export BEAM_ANDROID_KEY_ALIAS=smoke
+export BEAM_ANDROID_KEY_PASSWORD="$password"
+./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:bundleRelease
+aab="app/build/outputs/bundle/release/app-release.aab"
+
+# Signed by the throwaway key, and by nothing else.
+expected="$(keytool -list -keystore "$keystore" -storepass "$password" -alias smoke -v | grep 'SHA256:')"
+actual="$(keytool -printcert -jarfile "$aab" | grep 'SHA256:')"
+[ "$expected" = "$actual" ] || {
+    echo "android:release:smoke: the bundle is not signed by the throwaway key" >&2
+    echo "expected: $expected" >&2
+    echo "actual:   $actual" >&2
+    exit 1
+}
+
+# The symbols Play vitals symbolicates the core's native frames with, for every
+# ABI the bundle ships.
+for abi in arm64-v8a armeabi-v7a x86_64; do
+    unzip -l "$aab" | grep -q "BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi/libbeam_client_core.so.dbg" \
+        || { echo "android:release:smoke: the bundle carries no $abi symbols" >&2; exit 1; }
+done
+
+java -jar "$bundletool" build-apks --bundle "$aab" --output "$work/app.apks" \
+    --connected-device --adb "$adb" \
+    --ks "$keystore" --ks-pass "pass:$password" --ks-key-alias smoke --key-pass "pass:$password"
+"$adb" uninstall dev.beam.android >/dev/null 2>&1 || true
+java -jar "$bundletool" install-apks --apks "$work/app.apks" --adb "$adb"
+
+# `-W` returns once the activity has drawn its first frame, or reports why not.
+launch="$("$adb" shell am start -W -n dev.beam.android/.MainActivity)"
+echo "$launch"
+printf '%s' "$launch" | grep -q "Status: ok" || {
+    echo "android:release:smoke: the release build did not launch" >&2
+    exit 1
+}
+"$adb" shell pidof dev.beam.android >/dev/null || {
+    echo "android:release:smoke: the release build exited after launching" >&2
+    exit 1
+}
+echo "android:release:smoke: signed bundle installed and launched"
+'''
+
+[tasks."android:e2e"]
+description = "Opt-in tier: the app on an emulator through its core journeys against the real server stack (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:sdk"]
+# The instrumented journeys in beam-android/app/src/androidTest (#534):
+# device-code sign-in with Dex approved through its own form, browse to a
+# title, play-seek-background-resume with the position read back from the
+# server, download and play with the network cut, and a second server added
+# and switched to and from. Each step's screenshot lands in
+# beam-android/app/build/outputs/e2e-screens/ for the UX review.
+#
+# scripts/android-e2e.sh says what the stack is: two host-run beam-server
+# processes over a composed Postgres and Dex (`beam-android-e2e`), FFmpeg-
+# rendered fixture media, and a TLS terminator with a self-signed certificate
+# the emulator reaches on 10.0.2.2. It uses the device adb already has, or
+# boots the AVD `android:avd` creates, headless, and shuts it down after.
+#
+# Deliberately outside `ci`, like `e2e:server`, whose needs it shares -- a
+# container runtime (NFR-201), an FFmpeg CLI with libx264, Dex's port 5556 --
+# and it needs KVM besides. `.github/workflows/android-e2e.yml` runs it
+# nightly. The optional argument narrows the run to one class or method:
+# `mise run android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume`.
+usage = '''
+arg "[test]" help="Run only this test class, or CLASS#method"
+'''
+run = '''
+set -eu
+exec scripts/android-e2e.sh ${usage_test:+"$usage_test"}
+'''
+
+[tasks."android:stack:server"]
+description = "Build the beam-server binary the emulator tiers run on the host"
+hide = true
+depends = ["deps:ffmpeg-build"]
+# Shared by `android:e2e`, `android:baselineprofile` and `android:benchmark`,
+# whose stack (scripts/android-e2e.sh) runs `target/debug/beam-server`. The
+# FFmpeg toggle spelled for one package, as `e2e:server` spells it.
+run = '''
+set -eu
+features=""
+case "${BEAM_CARGO_FEATURES:-}" in
+    *prebuilt-ffmpeg*) features="beam-server/prebuilt-ffmpeg" ;;
+    *vendored-ffmpeg*) features="beam-server/vendored-ffmpeg" ;;
+esac
+exec cargo build --package beam-server --bin beam-server ${features:+--features "$features"}
+'''
+
+[tasks."android:baselineprofile"]
+description = "Opt-in tier: regenerate the release build's baseline profile on an emulator against the real server stack (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:sdk"]
+# `:baselineprofile`'s generators (#535) -- a cold start, and signing in to
+# browse and fling a library's grid -- on the device `android:e2e` would use,
+# against the same stack with a catalogue added for the grid to scroll
+# (scripts/android-e2e.sh --profile). The profile lands in
+# beam-android/app/src/release/generated/baselineProfiles/, which is
+# committed: every release build packages it, and `android:release` fails
+# when it does not. Rerun it and commit the result after a change to what
+# starts up or what the grid draws, then `android:benchmark` to see what it
+# bought.
+#
+# Outside `ci` for every reason `android:e2e` is, and the same caveat
+# applies: until #552, the API 37 AVD cannot reach the stack, so boot an
+# API 36 emulator first and the script uses it.
+run = '''
+set -eu
+exec scripts/android-e2e.sh --profile
+'''
+
+[tasks."android:benchmark"]
+description = "Opt-in tier: time cold startup and the library grid's frames on an emulator and hold them to NFR-309's budgets (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:sdk"]
+# `:benchmark`'s macrobenchmarks (#535) on the release app as R8 shrinks it,
+# with the committed baseline profile: cold startup (`StartupTimingMetric`),
+# with the profile and with no compilation for comparison, and the library
+# grid flung end to end (`FrameTimingMetric`), signed in to the stack
+# scripts/android-e2e.sh --benchmark starts. The results are then held to the
+# budgets in NFR-309 (docs/requirements/non-functional.md): this reads that
+# table, and there is no second copy. Each row names the test, the metric and
+# the statistic it bounds, read from the run's benchmarkData.json.
+#
+# Outside `ci`, like `android:e2e` and for the same reasons, and like
+# `perf:server` because a budget holds only on the host it was measured on:
+# an emulator's frame times are the host's as much as the app's. Re-measure
+# the baseline before holding a different host to it. The API 37 caveat of
+# `android:baselineprofile` applies.
+tools = { jq = "1.8.1" }
+run = '''
+set -eu
+results_dir=beam-android/benchmark/build/outputs/connected_android_test_additional_output
+rm -rf "$results_dir"
+scripts/android-e2e.sh --benchmark
+
+results=$(find "$results_dir" -name '*benchmarkData.json' | head -n1)
+[ -n "$results" ] || {
+    echo "android:benchmark: the run left no benchmarkData.json under $results_dir" >&2
+    exit 1
+}
+echo "android:benchmark: results in $results"
+
+# NFR-309's rows: | `bound` | `test` | `metric` | `statistic` | limit | baseline | what |
+rows=$(awk '
+    /^- \*\*NFR-309\*\*/ { on = 1; next }
+    on && /^- \*\*NFR-/ { exit }
+    on && /^ *\| `/ { print }
+' docs/requirements/non-functional.md | tr -d '`' | awk -F'|' '{
+    gsub(/ /, "", $2); gsub(/ /, "", $3); gsub(/ /, "", $4); gsub(/ /, "", $5); gsub(/ /, "", $6)
+    print $2, $3, $4, $5, $6
+}')
+[ -n "$rows" ] || {
+    echo "android:benchmark: NFR-309 in docs/requirements/non-functional.md records no budget" >&2
+    exit 1
+}
+
+status=0
+while read -r bound test metric statistic limit; do
+    value=$(jq -r --arg test "$test" --arg metric "$metric" --arg statistic "$statistic" '
+        [.benchmarks[] | select(.name == $test) | (.metrics[$metric] // .sampledMetrics[$metric])[$statistic]]
+        | first // empty
+    ' "$results")
+    if [ -z "$value" ]; then
+        echo "android:benchmark: $bound: $test reported no $metric $statistic" >&2
+        status=1
+    elif awk -v value="$value" -v limit="$limit" 'BEGIN { exit !(value <= limit) }'; then
+        printf 'android:benchmark: %s = %.1f, within %s\n' "$bound" "$value" "$limit"
+    else
+        printf 'android:benchmark: %s = %.1f, over its budget of %s\n' "$bound" "$value" "$limit" >&2
+        status=1
+    fi
+done <<EOF
+$rows
+EOF
+exit "$status"
+'''
 
 [tasks."android:mutants"]
 description = "Mutation-test the Android modules with PIT (advisory; outside ci)"
@@ -2794,7 +3849,7 @@ depends = ["android:sdk"]
 # variant, the one the other unit-test gates use. That convention plugin is
 # where the exclusions live (UniFFI bindings, Hilt output, :core:testing's
 # fakes). Each module's report lands in build/reports/pitest/.
-run = "cd beam-android && exec ./gradlew pitestDebug"
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS pitestDebug"
 
 # ---------------------------------------------------------------------------
 # Apple client (#66, ADR-0013)
@@ -3074,7 +4129,7 @@ set -eu
 compose --profile dev-idp up -d --wait postgres dex
 compose --profile dev-idp up -d --wait
 echo
-echo "Web      $(published_url web 80)"
+echo "Web      $(published_url web 8080)"
 echo "API      $(published_url server 8000)"
 echo "Sign in  admin@beam.localhost / password   (admin)"
 echo "         user@beam.localhost  / password   (non-admin)"
@@ -3189,6 +4244,7 @@ description = "Run every check that CI enforces, except coverage and image build
 depends = [
     "rust:fmt",
     "rust:clippy",
+    "rust:check:e2e",
     "rust:test",
     "rust:deny",
     "rust:lockfile",

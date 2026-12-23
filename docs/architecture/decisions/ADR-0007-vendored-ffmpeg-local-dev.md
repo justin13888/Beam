@@ -81,8 +81,10 @@ so the FFmpeg no longer depends on `OUT_DIR`, the `bindgen` hash or the package 
 also what lets `rust:clippy:affected` and `rust:test:affected` scope cargo to the packages a change
 affects (ADR-0009) without rebuilding FFmpeg for each new selection.
 
-`vendored-ffmpeg` keeps working unchanged, and `mutation-testing` still uses it, so cargo-mutants'
-scratch copies still compile FFmpeg per copy. CI and container images are unaffected: they set
+`vendored-ffmpeg` keeps working unchanged. `mutation-testing` still uses it, which is what CI's
+mutants job builds. A host that links `prebuilt-ffmpeg` builds the `mutation-testing-prebuilt`
+twin instead, so cargo-mutants' scratch copies link the per-host FFmpeg too rather than each
+compiling their own. CI and container images are unaffected: they set
 `BEAM_CARGO_FEATURES=""` and link the system FFmpeg, and both `deps:ffmpeg-*` tasks are no-ops there.
 
 The same change makes Rust compiles cacheable across worktrees: `mise.toml` exports

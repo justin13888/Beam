@@ -19,7 +19,7 @@ use beam_domain::repositories::{MovieRepository, PersonRepository};
 
 use crate::models::{PersonConnection, PersonDetail};
 use crate::routes::people::{get_person, search_people};
-use crate::routes::test_support::make_app_state;
+use crate::routes::test_support::{WithSession, make_app_state};
 use crate::services::people::PeopleService;
 use crate::state::{AppServices, AppState};
 
@@ -44,10 +44,10 @@ fn client(state: AppState) -> TestClient<AppState> {
     TestClient::new(service)
 }
 
-/// Issues a session directly, bypassing the OIDC login flow, which is not what
-/// these tests are about.
-async fn seed_session(state: &AppState) -> String {
-    state
+/// A client presenting a session issued directly, bypassing the OIDC login
+/// flow, which is not what these tests are about.
+async fn signed_in(state: &AppState) -> TestClient<AppState> {
+    let token = state
         .services
         .session_store
         .create(
@@ -62,16 +62,12 @@ async fn seed_session(state: &AppState) -> String {
             86_400,
         )
         .await
-        .expect("the in-memory session store issues a session")
+        .expect("the in-memory session store issues a session");
+    client(state.clone()).with_session(&token)
 }
 
-/// A library with one movie and its credits, and a signed-in client over it.
-async fn credited_library() -> (
-    TestClient<AppState>,
-    String,
-    Arc<InMemoryPersonRepository>,
-    Uuid,
-) {
+/// A library with one movie and its credits, as the state serving it.
+async fn credited_library() -> (AppState, Arc<InMemoryPersonRepository>, Uuid) {
     let movies = Arc::new(InMemoryMovieRepository::default());
     let people = Arc::new(InMemoryPersonRepository::default());
     let movie = movies
@@ -114,13 +110,13 @@ async fn credited_library() -> (
         movies,
         Arc::new(beam_domain::repositories::show::in_memory::InMemoryShowRepository::default()),
     ));
-    let token = seed_session(&state).await;
-    (client(state), token, people, movie)
+    (state, people, movie)
 }
 
 #[tokio::test]
 async fn people_search_and_detail_require_a_session() {
-    let (client, _token, _people, _movie) = credited_library().await;
+    let (state, _people, _movie) = credited_library().await;
+    let client = client(state);
     for path in ["/v1/people", &format!("/v1/people/{}", Uuid::new_v4())] {
         client
             .get(path)
@@ -132,11 +128,11 @@ async fn people_search_and_detail_require_a_session() {
 
 #[tokio::test]
 async fn a_search_finds_people_by_name_and_counts_them() {
-    let (client, token, _people, _movie) = credited_library().await;
+    let (state, _people, _movie) = credited_library().await;
+    let client = signed_in(&state).await;
 
     let page: PersonConnection = client
         .get("/v1/people?query=keanu")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -153,7 +149,6 @@ async fn a_search_finds_people_by_name_and_counts_them() {
 
     let everyone: PersonConnection = client
         .get("/v1/people?first=1")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -166,7 +161,6 @@ async fn a_search_finds_people_by_name_and_counts_them() {
         .expect("a page with a person has a cursor");
     let next: PersonConnection = client
         .get(&format!("/v1/people?first=1&after={cursor}"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -177,10 +171,10 @@ async fn a_search_finds_people_by_name_and_counts_them() {
 
 #[tokio::test]
 async fn a_cursor_people_search_did_not_issue_is_a_400() {
-    let (client, token, _people, _movie) = credited_library().await;
+    let (state, _people, _movie) = credited_library().await;
+    let client = signed_in(&state).await;
     client
         .get("/v1/people?after=not-a-cursor")
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST)
@@ -189,7 +183,8 @@ async fn a_cursor_people_search_did_not_issue_is_a_400() {
 
 #[tokio::test]
 async fn a_person_lists_their_filmography() {
-    let (client, token, people, movie) = credited_library().await;
+    let (state, people, movie) = credited_library().await;
+    let client = signed_in(&state).await;
     let director = people.movie_credits(movie).await.unwrap();
     let director = director
         .iter()
@@ -200,7 +195,6 @@ async fn a_person_lists_their_filmography() {
 
     let detail: PersonDetail = client
         .get(&format!("/v1/people/{director}"))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -216,10 +210,10 @@ async fn a_person_lists_their_filmography() {
 
 #[tokio::test]
 async fn an_unknown_person_is_a_404_problem_document() {
-    let (client, token, _people, _movie) = credited_library().await;
+    let (state, _people, _movie) = credited_library().await;
+    let client = signed_in(&state).await;
     client
         .get(&format!("/v1/people/{}", Uuid::new_v4()))
-        .cookie("beam_session", &token)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
@@ -229,15 +223,13 @@ async fn an_unknown_person_is_a_404_problem_document() {
 #[tokio::test]
 async fn a_failed_read_is_a_500_not_a_404_or_an_empty_page() {
     let state = state_with(crate::services::people::people_tests::failing_people_service());
-    let token = seed_session(&state).await;
-    let client = client(state);
+    let client = signed_in(&state).await;
     for path in [
         "/v1/people".to_string(),
         format!("/v1/people/{}", Uuid::new_v4()),
     ] {
         client
             .get(&path)
-            .cookie("beam_session", &token)
             .send()
             .await
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)

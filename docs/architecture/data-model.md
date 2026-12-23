@@ -23,6 +23,7 @@ The account record. Identity is OIDC-only; no password or other end-user credent
 | `display_name` | TEXT | no | OIDC `name` claim, falling back to `preferred_username`; refreshed on login |
 | `avatar_url` | TEXT | yes | OIDC `picture` claim; refreshed on login |
 | `is_admin` | BOOLEAN | no | default `false`; recomputed from the configured ID-token claim (`BEAM_OIDC_ADMIN_CLAIM`) at every login — grants and revokes — never trusted as durable state alone; see `security.md` |
+| `disabled` | BOOLEAN | no | default `false`; Beam's own moderation switch, set by an administrator and never asserted by the IdP: disabling revokes the account's sessions and refuses every later sign-in, browser or device, until it is re-enabled |
 | `created_at` | TIMESTAMPTZ | no | |
 | `updated_at` | TIMESTAMPTZ | no | |
 

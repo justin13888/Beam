@@ -1,0 +1,26 @@
+# The `spec.values` of the FluxCD HelmRelease in docs/operations/deployment.md,
+# verbatim: check:chart-invariants fails if the two differ, so the documented
+# install is always one helm:lint and helm:template render. Secrets come from
+# Secrets created beside the release, never inline in a Git repository, and
+# the server migrates at boot.
+image:
+  tag: v0.1.0
+server:
+  publicUrl: https://beam.example.com
+database:
+  existingSecret: beam-database
+oidc:
+  issuer: https://idp.example.com/realms/beam
+  clientId: beam
+  existingSecret: beam-oidc
+libraries:
+  - name: media
+    volume:
+      persistentVolumeClaim:
+        claimName: beam-media
+ingress:
+  enabled: true
+  className: nginx
+  host: beam.example.com
+  tls:
+    secretName: beam-tls

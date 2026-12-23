@@ -35,7 +35,7 @@ use uuid::Uuid;
 use beam_index::library_file::{open_regular_file, relative_to};
 
 use crate::routes::api_error::{DeliveryError, ServerFault};
-use crate::routes::session_auth::{DeliveryAuth, DeliveryCaller, SessionAuth};
+use crate::routes::session_auth::{DeliveryAuth, DeliveryCaller, SessionAuth, SessionCaller};
 use crate::routes::tags::Playback;
 use crate::services::library::LocatedFile;
 use crate::services::media_grant::IssuedGrant;
@@ -222,7 +222,7 @@ pub type MediaDelivery = Delivery<SourceFileRanges>;
 /// Resolve `file_id` to the file's on-disk path, its library's root and its
 /// detected content type.
 ///
-/// The caller is signed in via the `beam_session` cookie (ADR-0003) -- a
+/// The caller is signed in via the session cookie (ADR-0003, ADR-0023) -- a
 /// `<video>` element sends that automatically -- or presents a media grant
 /// for this file (ADR-0022). Authentication itself is `DeliveryAuth` in the
 /// handler signature; this only resolves the file.
@@ -230,12 +230,9 @@ async fn locate_file(state: &AppState, file_id: Uuid) -> Result<LocatedFile, Del
     match state.services.library.get_file_by_id(file_id).await {
         Ok(Some(file)) => Ok(file),
         Ok(None) => Err(DeliveryError::FileNotFound("File not found".into())),
-        Err(err) => {
-            error!(?err, "failed to look up file");
-            Err(DeliveryError::Internal(ServerFault::logged(
-                "Failed to look up file",
-            )))
-        }
+        Err(err) => Err(DeliveryError::Internal(ServerFault::new(format_args!(
+            "failed to look up file: {err:?}"
+        )))),
     }
 }
 
@@ -270,7 +267,10 @@ async fn granted_file(
 
     // A file of a title the caller may not see is one that does not exist
     // (issue #263).
-    if hides_file_for(state, user_id, file_id).await? {
+    if hides_file_for(state, user_id, file_id)
+        .await
+        .map_err(DeliveryError::Internal)?
+    {
         return Err(DeliveryError::FileNotFound("File not found".into()));
     }
     let file = locate_file(state, file_id).await?;
@@ -287,8 +287,8 @@ pub(crate) async fn hides_file(
     state: &AppState,
     auth: &SessionAuth,
     file_id: Uuid,
-) -> Result<bool, DeliveryError> {
-    hides_file_for(state, auth.0.user_id, file_id).await
+) -> Result<bool, ServerFault> {
+    hides_file_for(state, auth.user_id(), file_id).await
 }
 
 /// Whether `user_id`'s access policy hides the file `file_id`, whichever
@@ -297,19 +297,19 @@ async fn hides_file_for(
     state: &AppState,
     user_id: Uuid,
     file_id: Uuid,
-) -> Result<bool, DeliveryError> {
+) -> Result<bool, ServerFault> {
     let policy = state
         .services
         .access
         .policy(user_id)
         .await
-        .map_err(|err| DeliveryError::Internal(ServerFault::new(err)))?;
+        .map_err(|err| ServerFault::new(err))?;
     state
         .services
         .access
         .hides_file(&policy, file_id)
         .await
-        .map_err(|err| DeliveryError::Internal(ServerFault::new(err)))
+        .map_err(|err| ServerFault::new(err))
 }
 
 /// A validator that changes whenever the bytes do.
@@ -375,8 +375,9 @@ async fn deliver(
     }
 
     served.deliver(conditions).await.map_err(|err| {
-        error!(?err, "failed to read source file span");
-        DeliveryError::Internal(ServerFault::logged("Failed to read source file"))
+        DeliveryError::Internal(ServerFault::new(format_args!(
+            "failed to read source file span: {err:?}"
+        )))
     })
 }
 
@@ -457,7 +458,7 @@ pub struct MediaGrantUrls {
     /// The first instant at which both URLs are refused. A player still
     /// playing then is refused its next range, so a client asks for a fresh
     /// grant to start again.
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: jiff::Timestamp,
 }
 
 /// Grant one file's bytes to a client without the session cookie.
@@ -480,8 +481,11 @@ pub async fn grant_file(
     Inject(state): Inject<AppState>,
 ) -> Result<Json<MediaGrantUrls>, DeliveryError> {
     let FilePath { file_id } = path;
-    let user_id = auth.0.user_id;
-    if hides_file_for(&state, user_id, file_id).await? {
+    let user_id = auth.user_id();
+    if hides_file_for(&state, user_id, file_id)
+        .await
+        .map_err(DeliveryError::Internal)?
+    {
         return Err(DeliveryError::FileNotFound("File not found".into()));
     }
     // A grant of a file the index does not have would answer 404 on every
@@ -495,10 +499,38 @@ pub async fn grant_file(
     Ok(Json(MediaGrantUrls {
         stream_url: format!("/v1/files/{file_id}/stream?grant={token}"),
         download_url: format!("/v1/files/{file_id}/download?grant={token}"),
-        expires_at,
+        expires_at: crate::models::time::timestamp(expires_at),
     }))
 }
 
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod stream_tests;
+
+#[cfg(test)]
+mod validator_tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::validator_tag;
+
+    /// `If-Range` resumes a download only while the validator still names
+    /// the same bytes, so any change to the file -- a rewrite that moves
+    /// its mtime by a nanosecond, or a different length -- must change it,
+    /// and an unchanged file must keep it.
+    #[test]
+    fn the_validator_changes_with_the_mtime_or_the_length_and_only_then() {
+        let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let tag = validator_tag(modified, 4096);
+
+        assert_eq!(tag, validator_tag(modified, 4096));
+        for (other_modified, other_length) in
+            [(modified + Duration::from_nanos(1), 4096), (modified, 4097)]
+        {
+            assert_ne!(
+                tag,
+                validator_tag(other_modified, other_length),
+                "{other_modified:?}, {other_length}"
+            );
+        }
+    }
+}

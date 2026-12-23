@@ -73,7 +73,7 @@ fn release_order(a: &MovieMetadata, b: &MovieMetadata) -> Ordering {
     let year = |movie: &MovieMetadata| {
         movie
             .release_date
-            .map(|date| chrono::Datelike::year(&date))
+            .map(|date| i32::from(date.year()))
             .or_else(|| movie.year.and_then(|year| i32::try_from(year).ok()))
     };
     known(year(a), year(b))

@@ -16,20 +16,20 @@ public enum PlaybackEngineKind: String, Equatable, Sendable, CaseIterable {
 
 /// Chooses between the engines.
 public enum EngineSelector {
-    /// Containers only our own extractor can open.
-    ///
-    /// Derived from the core's `probeContainers()` rather than restated, so a
-    /// container the demuxer is later taught is routed here automatically and
-    /// a container it loses stops being claimed.
-    public static var demuxedContainers: Set<String> {
-        Set(probeContainers())
-    }
-
     /// Pick an engine for a container.
     ///
+    /// Whether our own extractor takes it is the core's
+    /// `coreDemuxesContainer(container:)`, not a rule restated here. The
+    /// server probes a container as FFmpeg's demuxer list (`matroska,webm`),
+    /// and the core matches that list on any of its names, with `matroska`
+    /// counting as `mkv` -- the same rule its source selection applies, so a
+    /// source the core picks as playable because it can demux it is routed
+    /// to the engine that can open it.
+    ///
     /// - Parameters:
-    ///   - container: the container, in any case and with or without a leading
-    ///     dot. `nil` when the catalogue does not know.
+    ///   - container: the container -- a single name or a comma-separated
+    ///     demuxer list -- in any case and with or without a leading dot.
+    ///     `nil` when the catalogue does not know.
     ///   - fileExtension: the URL's extension, used only when `container` is
     ///     absent.
     ///
@@ -50,7 +50,7 @@ public enum EngineSelector {
         // wrong decision.
         let candidate = normalise(container) ?? normalise(fileExtension)
         guard let candidate else { return .avPlayer }
-        return demuxedContainers.contains(candidate) ? .sampleBuffer : .avPlayer
+        return coreDemuxesContainer(container: candidate) ? .sampleBuffer : .avPlayer
     }
 
     private static func normalise(_ value: String?) -> String? {

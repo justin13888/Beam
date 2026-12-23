@@ -22,6 +22,15 @@ public struct BeamFailure: Error, Equatable, Sendable {
     /// The host that presented it. Shown beside the fingerprint, because a
     /// digest with no host is a decision no one can actually make.
     public let untrustedHost: String?
+    /// The core's own explanation, where `message` replaces it with copy of
+    /// this layer's and a screen may know better what it means.
+    ///
+    /// Set for `NotFound` only. Its message reads "no longer in the library",
+    /// which is right for a removed title, but `selectPlaybackSource` also
+    /// fails as `NotFound` when nothing plays, with the core's first rejection
+    /// as the detail -- and the detail screen shows that rejection, not a
+    /// claim that the title is gone (#550).
+    public let detail: String?
 
     /// Memberwise.
     public init(
@@ -30,7 +39,8 @@ public struct BeamFailure: Error, Equatable, Sendable {
         requiresSignIn: Bool = false,
         isForbidden: Bool = false,
         untrustedCertificate: CertificateDetails? = nil,
-        untrustedHost: String? = nil
+        untrustedHost: String? = nil,
+        detail: String? = nil
     ) {
         self.message = message
         self.isRetryable = isRetryable
@@ -38,6 +48,7 @@ public struct BeamFailure: Error, Equatable, Sendable {
         self.isForbidden = isForbidden
         self.untrustedCertificate = untrustedCertificate
         self.untrustedHost = untrustedHost
+        self.detail = detail
     }
 
     /// Flatten any error into something a screen can render.
@@ -89,9 +100,10 @@ public struct BeamFailure: Error, Equatable, Sendable {
             )
         case .Forbidden(let detail, _):
             return BeamFailure(message: detail, isForbidden: true)
-        case .NotFound:
+        case .NotFound(let detail, _):
             return BeamFailure(
-                message: "That is no longer in the library. It may have been removed by a scan."
+                message: "That is no longer in the library. It may have been removed by a scan.",
+                detail: detail
             )
         case .BadRequest(let detail, _):
             return BeamFailure(message: detail)

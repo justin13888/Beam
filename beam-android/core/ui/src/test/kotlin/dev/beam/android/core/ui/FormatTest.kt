@@ -2,13 +2,19 @@ package dev.beam.android.core.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 /**
  * The labels every screen shares, at the boundaries where one form gives way
  * to the next: an hour, a thousand bytes, a resolution class. Each table row
  * is `input to expected`, and a failure names the input that broke.
  */
+@RunWith(RobolectricTestRunner::class)
 class FormatTest {
+    private val resources = RuntimeEnvironment.getApplication().resources
+
     @Test
     fun `a runtime reads in hours and minutes, and an unknown one is blank`() {
         val cases =
@@ -23,7 +29,7 @@ class FormatTest {
                 120u to "2h",
             )
         for ((minutes, expected) in cases) {
-            assertEquals("runtime($minutes)", expected, Format.runtime(minutes))
+            assertEquals("runtime($minutes)", expected, Format.runtime(minutes).resolve(resources))
         }
     }
 
@@ -102,8 +108,8 @@ class FormatTest {
 
     @Test
     fun `an episode code is compact`() {
-        assertEquals("S2 E4", Format.episodeCode(2u, 4u))
-        assertEquals("S10 E12", Format.episodeCode(10u, 12u))
+        assertEquals("S2 E4", Format.episodeCode(2u, 4u).resolve(resources))
+        assertEquals("S10 E12", Format.episodeCode(10u, 12u).resolve(resources))
     }
 
     @Test
@@ -119,7 +125,11 @@ class FormatTest {
                 Triple(7_000.0, 6_300.0, "Nearly finished"),
             )
         for ((position, duration, expected) in cases) {
-            assertEquals("remaining($position, $duration)", expected, Format.remaining(position, duration))
+            assertEquals(
+                "remaining($position, $duration)",
+                expected,
+                Format.remaining(position, duration).resolve(resources),
+            )
         }
     }
 }

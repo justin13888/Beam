@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Snackbar messages after an action on a title's page. -->
+    <string name="detail_watched_failed">It could not be marked watched.</string>
+    <string name="detail_unwatched_failed">It could not be marked unwatched.</string>
+    <string name="detail_download_needs_sign_in">Sign in before downloading.</string>
+    <!-- Confirms a download was queued: "Downloading Arrival." -->
+    <string name="detail_download_started">Downloading %1$s.</string>
+    <string name="detail_download_failed">The download could not be started.</string>
+
+    <!-- A TMDB rating out of 100, as a percentage: "81%". -->
+    <string name="detail_rating_percent">%1$d%%</string>
+    <string name="detail_software_warning">This file plays in software on this device. Playback may stutter and will use more battery.</string>
+    <string name="detail_season">Season %1$d</string>
+    <string name="detail_episodes">Episodes</string>
+    <string name="detail_mark_season_watched">Mark season watched</string>
+    <string name="detail_mark_season_unwatched">Mark season unwatched</string>
+
+    <string name="detail_action_unavailable">Unavailable</string>
+    <string name="detail_action_resume_offline">Resume offline</string>
+    <string name="detail_action_play_offline">Play offline</string>
+    <string name="detail_action_resume">Resume</string>
+    <string name="detail_action_play">Play</string>
+    <string name="detail_play_from_beginning">Play from beginning</string>
+    <string name="detail_download_for_offline">Download for offline</string>
+    <string name="detail_choose_source">Choose a source</string>
+    <string name="detail_mark_watched">Mark watched</string>
+    <string name="detail_mark_unwatched">Mark unwatched</string>
+
+    <string name="detail_watched">Watched</string>
+    <!-- How much of a series is watched: "3 of 12 watched". Chosen by the first count. -->
+    <plurals name="detail_watched_progress">
+        <item quantity="one">%1$d of %2$d watched</item>
+        <item quantity="other">%1$d of %2$d watched</item>
+    </plurals>
+
+    <!-- An episode's number and title in the season's list: "4. The Arrival". -->
+    <string name="detail_episode_heading">%1$d. %2$s</string>
+    <string name="detail_episode_unavailable">Not available on this server</string>
+    <!-- The episode's number names it; it counts nothing, so it is no plural. -->
+    <string name="detail_mark_episode_watched" tools:ignore="PluralsCandidate">Mark episode %1$d watched</string>
+    <string name="detail_mark_episode_unwatched" tools:ignore="PluralsCandidate">Mark episode %1$d unwatched</string>
+
+    <plurals name="detail_source_audio_tracks">
+        <item quantity="one">%d audio track</item>
+        <item quantity="other">%d audio tracks</item>
+    </plurals>
+    <string name="detail_source_playable">Playable</string>
+    <string name="detail_source_software">Plays in software on this device, which uses more battery</string>
+    <string name="detail_source_hardware">Plays with hardware decoding</string>
+</resources>

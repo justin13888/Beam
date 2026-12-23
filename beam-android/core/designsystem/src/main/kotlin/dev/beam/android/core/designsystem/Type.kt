@@ -65,23 +65,22 @@ internal val BeamTypography =
         )
     }
 
-/** Styles with no Material role, kept here so they are not redefined per screen. */
+/**
+ * Styles with no Material role of their own, each derived from a role in
+ * [BeamTypography] so the type scale stays the single source of sizes: a
+ * screen never names a font size, and neither does this object.
+ */
 public object BeamTextStyles {
     /** The tiny uppercase caption on codec and container badges. */
-    public val Badge: TextStyle =
-        TextStyle(
-            fontFamily = Family,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            letterSpacing = 0.6.sp,
-        )
+    public val Badge: TextStyle = BeamTypography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
 
     /** Centred supporting copy inside an empty or error state. */
-    public val EmptyStateBody: TextStyle =
-        TextStyle(
-            fontFamily = Family,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            textAlign = TextAlign.Center,
-        )
+    public val EmptyStateBody: TextStyle = BeamTypography.bodyMedium.copy(textAlign = TextAlign.Center)
+
+    /**
+     * A value read character by character -- a certificate fingerprint, a
+     * payload, a log line's details -- set in the platform's monospace face
+     * at the small body size.
+     */
+    public val Code: TextStyle = BeamTypography.bodySmall.copy(fontFamily = FontFamily.Monospace)
 }

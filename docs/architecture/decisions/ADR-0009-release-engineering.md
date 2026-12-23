@@ -52,7 +52,7 @@ that title as the commit release-please parses. `convco` does not generate the c
 release-please does, from the same commits.
 
 **Beam has one product version.** `[workspace.package].version` in the root `Cargo.toml` is
-inherited by all six crates; the three `package.json` versions, `version.txt`, and the Helm chart's
+inherited by every workspace crate (six when this was written, eight now); the three `package.json` versions, `version.txt`, and the Helm chart's
 `version` and `appVersion` (`charts/beam/Chart.yaml`) move in lockstep.
 One tag, `vX.Y.Z`; one GitHub Release; one `CHANGELOG.md`. This is honest about what Beam is: a
 server binary and a web image built from the same commit. No crate is published to crates.io, so
@@ -87,7 +87,7 @@ image previously compiled FFmpeg and the entire Rust workspace across four stage
 building. The cost is that a bare `podman compose build web` requires that task first; the image
 fails with an explicit message when the spec is absent.
 
-Bumping `[workspace.package].version` invalidates the six `beam-*` entries in `Cargo.lock`, and
+Bumping `[workspace.package].version` invalidates every `beam-*` entry in `Cargo.lock`, and
 release-please's `simple` strategy has no Cargo updater. `release.yml` therefore refreshes the
 lockfile on the release branch, and the `rust-lockfile` CI job is the tripwire if that ever
 regresses. The alternative — release-please's `cargo-workspace` plugin — updates `Cargo.lock` for
@@ -114,6 +114,37 @@ proposed; delete it so the next run regenerates it from scratch under the new on
 Optionally, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` enable the docs deploy. Cloudflare
 Pages' Git integration triggers only on branch pushes, never on tags or Releases, so a released docs
 site has to be pushed with `wrangler`; the job skips silently until those secrets exist.
+
+**Android release signing and Play delivery are optional too.** (Amended — issue #528.) Every
+release attaches the Android APK, the App Bundle (`beam-vX.Y.Z.aab`), the R8 mapping
+(`beam-vX.Y.Z-android-mapping.txt`) and the native debug symbols for `libbeam_client_core`
+(`beam-vX.Y.Z-android-native-debug-symbols.zip`). Play vitals is the app's only crash reporting
+(ADR-0019), and the bundle carries the mapping and the symbols in its own metadata, so a bundle
+uploaded to Play symbolicates its crashes and ANRs with nothing else uploaded. Without the secrets
+below the APK and bundle are unsigned, exactly as `ci` builds them; a release meant for Play needs:
+
+- **`ANDROID_KEYSTORE_BASE64`** — the upload keystore, base64-encoded (`base64 -w0 upload.jks`).
+  The workflow decodes it into the runner's temporary directory; Gradle takes it only as a path.
+- **`ANDROID_KEYSTORE_PASSWORD`**, **`ANDROID_KEY_ALIAS`**, **`ANDROID_KEY_PASSWORD`** — the
+  keystore's password, and the alias and password of the upload key inside it.
+- **`PLAY_SERVICE_ACCOUNT_JSON`** (optional) — the JSON key of a Google Cloud service account
+  invited to the Play Console with release permission for the app. With it and the four above, the
+  release workflow runs `android:publish:internal`, which uploads that same signed bundle to the
+  `internal` track with the version's `changelogs/<versionCode>.txt` as its release notes, then the
+  store listing text and screenshots, all from `beam-android/fastlane/metadata/android/en-US/`
+  (the account therefore also needs the Console's store-presence permission). Every release runs
+  `android:play:stage` first, with or without this secret, which lists exactly those files and
+  writes the notes from `CHANGELOG.md` where they were not committed. Play's API cannot create an
+  app, so the first bundle is uploaded by hand in the Play Console; every release after it is
+  uploaded by the workflow.
+
+The four signing values reach Gradle as `BEAM_ANDROID_KEYSTORE` (a path),
+`BEAM_ANDROID_KEYSTORE_PASSWORD`, `BEAM_ANDROID_KEY_ALIAS` and `BEAM_ANDROID_KEY_PASSWORD`, from the
+environment or from Gradle properties of the same names. All four or none: a partial set fails the
+build rather than producing an unsigned bundle Play then refuses. `android:release:smoke` proves the
+path without any secret: it signs with a throwaway key, checks the bundle's signer and symbols, has
+bundletool produce the split APKs a connected device would be served, installs them and launches the
+app.
 
 The `cargo t-local` / `clippy-local` / `build-local` aliases are gone with `.cargo/config.toml`: they
 hardcoded a third copy of the vendored-FFmpeg feature list. `BEAM_CARGO_FEATURES` in `mise.toml` is

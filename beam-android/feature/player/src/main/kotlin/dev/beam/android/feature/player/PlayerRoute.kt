@@ -5,8 +5,8 @@ import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -15,12 +15,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.model.PlaybackRequest
 import kotlinx.coroutines.delay
 
@@ -82,50 +82,60 @@ public fun PlayerRoute(
         }
     }
 
-    Box(
+    // Read from the window on every change, so folding a device half-open
+    // mid-film moves the controls below the fold without restarting anything:
+    // the activity handles its own configuration changes, and the player and
+    // its position live in the view model.
+    val posture = playerPostureOf(currentWindowAdaptiveInfo().windowPosture)
+
+    PlayerFrame(
+        posture = posture,
         modifier =
             modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(BeamVideoColors.Backdrop)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { viewModel.setControlsVisible(!state.areControlsVisible) },
                     )
                 },
-    ) {
-        VideoSurface(
-            player = viewModel.exoPlayer,
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { coordinates ->
-                        val bounds = coordinates.boundsInWindow()
-                        videoBounds =
-                            android.graphics.Rect(
-                                bounds.left.toInt(),
-                                bounds.top.toInt(),
-                                bounds.right.toInt(),
-                                bounds.bottom.toInt(),
-                            )
-                    },
-        )
-
-        PlayerControls(
-            state = state,
-            onTogglePlayPause = viewModel::togglePlayPause,
-            onSeek = viewModel::seekTo,
-            onRewind = viewModel::rewind,
-            onFastForward = viewModel::fastForward,
-            onOpenSettings = { viewModel.setSettingsOpen(true) },
-            onClose = {
-                viewModel.stop()
-                onClose()
-            },
-            onPlayNext = viewModel::playNext,
-            onDismissNext = viewModel::dismissUpNext,
-            onUndoDowngrade = viewModel::undoDowngrade,
-        )
-    }
+        video = { videoModifier ->
+            VideoSurface(
+                player = viewModel.exoPlayer,
+                modifier =
+                    videoModifier
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInWindow()
+                            videoBounds =
+                                android.graphics.Rect(
+                                    bounds.left.toInt(),
+                                    bounds.top.toInt(),
+                                    bounds.right.toInt(),
+                                    bounds.bottom.toInt(),
+                                )
+                        },
+            )
+        },
+        controls = { controlsModifier ->
+            PlayerControls(
+                state = state,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onSeek = viewModel::seekTo,
+                onRewind = viewModel::rewind,
+                onFastForward = viewModel::fastForward,
+                onOpenSettings = { viewModel.setSettingsOpen(true) },
+                onClose = {
+                    viewModel.stop()
+                    onClose()
+                },
+                onPlayNext = viewModel::playNext,
+                onDismissNext = viewModel::dismissUpNext,
+                onUndoDowngrade = viewModel::undoDowngrade,
+                modifier = controlsModifier,
+                posture = posture,
+            )
+        },
+    )
 
     if (state.isSettingsOpen && !state.isInPictureInPicture) {
         PlayerSettingsSheet(

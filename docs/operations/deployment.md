@@ -13,7 +13,8 @@ images exist to pull today and `compose.beam.yaml` builds both from the in-repo 
 `beam-server/Containerfile` compiles FFmpeg from source, so expect the first `compose build` to be
 slow. Once a release is published, it publishes multi-arch (`linux/amd64`, `linux/arm64`) images to
 `ghcr.io/justin13888/beam-server` and `ghcr.io/justin13888/beam-web`, tagged `vX.Y.Z`, `X.Y`, and
-`latest`, which should be preferred over building locally. See
+`latest`, which should be preferred over building locally, and the Helm chart as an OCI artifact to
+`oci://ghcr.io/justin13888/charts/beam`, versioned `X.Y.Z` (see [FluxCD](#fluxcd)). See
 [ADR-0009](../architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
 Building the `web` image locally requires `mise run codegen:openapi` first: it takes
@@ -65,7 +66,10 @@ replaced while its predecessor is still terminating, the CLI run beside a live s
 waits, then finds nothing pending. The lock makes migrate-on-boot safe; it does not make Beam
 multi-replica (the indexer is not leader-elected), so the supported topologies still run exactly
 one server process. Set `BEAM_AUTO_MIGRATE=false` to manage schema out-of-band with the
-`beam-migration` CLI (`cargo run -p beam-migration -- <command>` with `DATABASE_URL` set).
+`beam-migration` CLI, which reads `DATABASE_URL`. The server image ships it beside `beam-server`
+(`podman run --rm -e DATABASE_URL=... <server image> beam-migration up`); from a source checkout,
+`cargo run -p beam-migration -- <command>` runs the same thing. On Kubernetes the chart can run it
+as a hook Job (see [Kubernetes (Helm)](#kubernetes-helm)).
 
 Only two CLI commands are safe beside a running server:
 
@@ -117,7 +121,8 @@ rolling back to the previous image is safe after a failed upgrade. Only `up` is 
    - `HOST_DATA_DIR` (backing `BEAM_DATA_DIR`) → server-owned state worth backing up, not a
      disposable cache.
    - Postgres data lives in the `postgres` named volume; point it at dependable storage and back
-     it up (`pg_dump` on a schedule is the minimum viable story).
+     it up with `pg_dump` on a schedule. [`backup-restore.md`](backup-restore.md) has the command
+     and the restore runbook, which `mise run ops:backup-drill` proves.
 4. **Metadata enrichment** — set `BEAM_TMDB_API_TOKEN` for TMDB-sourced enrichment; without it,
    TMDB-eligible titles are left un-enriched while AniList titles still enrich. Set
    `BEAM_TVDB_API_KEY` (and `BEAM_TVDB_PIN` for a user-supported key) for TheTVDB-sourced
@@ -150,12 +155,23 @@ documents every value, and `values.schema.json` rejects unknown ones.
 
 | Object | Role |
 |---|---|
-| `Deployment` (server) | One `beam-server` pod, `replicas: 1`, strategy `Recreate`. There is no replica value: the indexer and enrichment worker run in-process without leader election, and rate limits and the admin event stream are in memory. Non-root (the image's uid and gid 1000, fixed; extra gids through `server.podSecurityContext.supplementalGroups`), read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, no service-account token. `terminationGracePeriodSeconds` is `server.shutdownTimeoutSeconds` (`BEAM_SHUTDOWN_TIMEOUT_SECS`, default 30) plus 15, so a stopping server always finishes its drain before the kubelet's SIGKILL. |
+| `Deployment` (server) | One `beam-server` pod, strategy `Recreate`. `replicaCount` is 1, or 0 to stop the server; the chart refuses anything above 1, because the indexer, enrichment worker and filesystem watcher run in-process without leader election, rate limits and the admin event stream are in memory, and the media-grant key is per process ([ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md)). Non-root (the image's uid and gid 1000, fixed; extra gids through `server.podSecurityContext.supplementalGroups`), read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, no service-account token. `terminationGracePeriodSeconds` is `server.shutdownTimeoutSeconds` (`BEAM_SHUTDOWN_TIMEOUT_SECS`, default 30) plus 15, so a stopping server always finishes its drain before the kubelet's SIGKILL. |
 | `Service` | `ClusterIP` on port 8000 by default. A `NodePort` or `LoadBalancer` type exposes the whole API port -- `/metrics` (with `metrics.enabled`) and `/openapi` included -- and lets clients bypass the ingress; `NOTES.txt` warns when it is set. |
 | `PersistentVolumeClaim` | `/data` (`BEAM_DATA_DIR`), 10Gi `ReadWriteOnce` by default, or `persistence.data.existingClaim`. Kept on uninstall (`helm.sh/resource-policy: keep`). `persistence.data.enabled: false` uses an `emptyDir`, lost whenever the pod is replaced. |
 | `Secret` | Only for secrets given inline (`database.url`, `oidc.clientSecret`, `tmdb.apiToken`, `tvdb.apiKey` and `tvdb.pin`, `telemetry.url`); each also accepts an `existingSecret`. |
 | `Ingress` | Optional. Routes `/v1` to the server and, with the web client enabled, `/` to it. `/metrics` and `/openapi` are never routed. |
 | `Deployment` + `Service` (web) | Optional; see below. |
+| `Job` (migration) | Optional (`migrations.job.enabled`): a `pre-install,pre-upgrade` hook running `beam-migration up`; see **Migrations** below. |
+| `CronJob` + `PersistentVolumeClaim` (backup) | Optional (`backup.enabled`): `pg_dump --format=custom` of the server's database on `backup.schedule` to a kept claim, keeping the newest `backup.keep` dumps; see **Backups** below. |
+| `PodDisruptionBudget` | Optional (`podDisruptionBudget.enabled`): `maxUnavailable: 0` for the server, so a node drain waits for you to move or stop it; a pod that is not Ready never blocks one. |
+| `NetworkPolicy` | Optional (`networkPolicy.enabled`): the server takes its API port in and sends only DNS, PostgreSQL and HTTPS (the OIDC issuer and metadata providers) plus `networkPolicy.egress.extra`; the migration Job and the backup CronJob send DNS and PostgreSQL only; the web client sends nothing. Needs a CNI that enforces NetworkPolicy. |
+
+With the defaults, the server, migration, backup and web client pods meet the **restricted** Pod Security
+Standard. A library mounted as an inline `nfs` source needs a namespace at `baseline`, and a
+`hostPath` library one at `privileged`; an NFS `PersistentVolume` with a claim keeps `restricted`.
+The web client's pod needs a `beam-web` image built with #538 or later, which runs as uid 1000 on
+port 8080. The modes are compared in
+[ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md).
 
 **Database.** Postgres is external: set `database.url` or `database.existingSecret` (key
 `existingSecretKey`, default `url`). The chart refuses to render with neither. Use the version
@@ -163,6 +179,12 @@ Compose and CI run (18); the database user needs `CREATE` in the database, becau
 creates the `pg_trgm` extension (a trusted extension, so the owner does not need superuser).
 [CloudNativePG](https://cloudnative-pg.io/) is the recommended way to run Postgres on the same
 cluster.
+
+**Backups.** `backup.enabled` adds a `CronJob` that dumps the database with `pg_dump` from the
+`postgres` image (`backup.image`, default `18.6`; its major version must be at least the server's)
+to a claim mounted at `/backups`, and keeps the newest `backup.keep` dumps. Leave it off where
+Postgres is already backed up where it runs (CloudNativePG, a managed database). Copying dumps
+off the cluster, and restoring one, are in [`backup-restore.md`](backup-restore.md).
 
 **TheTVDB.** `tvdb.apiKey` and `tvdb.pin`, or `tvdb.existingSecret` holding the key under
 `existingSecretKey` (default `api-key`) and the PIN under `existingSecretPinKey` (default `pin`).
@@ -177,7 +199,30 @@ beside the running pod; `down`, `fresh`, `refresh` and `reset` need the server s
 `kubectl -n <namespace> scale deploy/<server deployment> --replicas=0` (`beam` for
 `helm install beam`; the chart's full name otherwise), and pause any GitOps self-heal (Argo CD `selfHeal`, Flux
 reconciliation) first so it does not scale the Deployment straight back to one. Scale it back to 1
-afterwards.
+afterwards. Under GitOps, setting the chart's `replicaCount: 0` and back to 1 does the same through
+the release, with nothing to pause.
+
+Migrations run in one of two modes:
+
+- **On boot** (the default, `server.autoMigrate: true`): the server applies pending migrations at
+  startup. With the `Recreate` strategy the old pod is gone first, so no server ever runs against a
+  schema newer than it was built for.
+- **As a hook Job** (`migrations.job.enabled: true`, usually with `server.autoMigrate: false`): a
+  `pre-install,pre-upgrade` Helm hook Job runs `beam-migration up` from the server image, with the
+  server's database Secret and the same non-root, read-only pod and container security settings.
+  Helm waits for it (up to `--timeout`) before creating or rolling the Deployment; if it fails,
+  the batch is rolled back, the release fails, and the old server keeps running on the schema it
+  expects. A successful Job is deleted; a failed one stays for
+  `kubectl -n <namespace> logs job/<full name>-migrate` -- the chart's full name plus `-migrate`, so
+  `beam-migrate` for `helm install beam` and `prod-beam-migrate` for `helm install prod` -- until
+  the next attempt replaces it. The Job requires
+  `database.existingSecret`: a pre-install hook runs before the Secret the chart creates for an
+  inline `database.url` exists, so the chart refuses that combination. On upgrade the migration
+  runs while the old server is still serving, so this mode suits releases whose migrations the
+  previous server tolerates; on-boot migration avoids that overlap. The Job runs under the
+  namespace's default ServiceAccount unless `serviceAccount.create` is false, in which case it uses
+  the named one -- a hook runs before the chart's own ServiceAccount exists -- and mounts no token
+  either way. `migrations.job.backoffLimit` and `migrations.job.resources` tune it.
 
 **Libraries.** Each entry in `libraries` names a Kubernetes volume source and is mounted read-only
 at `/videos/<name>`, and the chart declares it to the server in `BEAM_LIBRARIES`, so Beam creates
@@ -292,21 +337,146 @@ without `metrics.enabled`:
 
 The metric families these rely on are [NFR-408](../requirements/non-functional.md#nfr-4xx--operability).
 
-**Images.** `image.tag` defaults to `v<appVersion>`, the tag the release that carries the chart
-publishes. No release has been cut yet, so until one is, build and push `beam-server/Containerfile`
-yourself and set `image.repository` and `image.tag`.
+**Images.** `image.tag` is required. No release has been cut yet, so the `v<appVersion>` tag a
+release would publish for the chart names an image that does not exist, and defaulting to it would
+leave the pod in `ImagePullBackOff`; the chart refuses to render with `image.tag` empty instead,
+pointing here. Build and push `beam-server/Containerfile` yourself and set `image.repository` and
+`image.tag` to that image. The refusal in `beam.image` (`charts/beam/templates/_helpers.tpl`) is
+unconditional -- release-please bumps `appVersion` but not the template -- so the first release
+pull request must remove it and restore `v<appVersion>` as the default tag, or the chart keeps
+requiring an explicit tag after the images exist.
 
 The chart is gated by `mise run helm:lint`, `helm:template` (kubeconform against Kubernetes 1.29 and
 1.37), and `check:chart-invariants`, which asserts over the rendered manifests for every scenario in
-`charts/beam/ci/` that the server has one `Recreate` replica, every `/videos` mount and its volume
+`charts/beam/ci/` that the server has at most one `Recreate` replica (and that `replicaCount: 2`
+is refused, pointing at ADR-0018), every pod running the server image meets the restricted Pod
+Security Standard outside the library volumes a scenario chose, the PodDisruptionBudget and
+NetworkPolicies render only when enabled and as described above, every `/videos` mount and its volume
 source is read-only (or a `hostPath`/`image` source), `/data` is never a library, every container
 is hardened, liveness does not probe `/v1/health`, the ingress routes the server only under `/v1`,
 `X-Forwarded-For` is trusted by default only behind an ingress with a `ClusterIP` Service, and the
 grace period outlasts `BEAM_SHUTDOWN_TIMEOUT_SECS`, the `watch` and `scan` values reach the env vars
-they name, and only a `hostPath` library that opts in carries `mountPropagation` -- and that the
-chart refuses to render a library on a source it cannot make read-only, or with mount propagation
-off a `hostPath` or in any mode but `HostToContainer`. It also asserts the `ServiceMonitor`,
-`PrometheusRule` and dashboard each render only when enabled, and first runs `check:chart-rules`,
-which checks the rendered rule with `promtool check rules` and runs the alert unit tests in
+they name, only a `hostPath` library that opts in carries `mountPropagation`, and the migration Job
+renders only when enabled and shares the server's image, database Secret and security settings --
+and that the chart refuses to render a library on a source it cannot make read-only, or with mount
+propagation off a `hostPath` or in any mode but `HostToContainer`, the migration Job with an
+inline `database.url`, or an empty `image.tag` (pointing here), while a tag that is set reaches the
+server's image verbatim. It also asserts the `ServiceMonitor`, `PrometheusRule` and dashboard each
+render only when enabled, that the chart's `version` and `appVersion` are `version.txt` (the one
+version release-please writes), and that the [FluxCD](#fluxcd) example below installs exactly the
+values in `charts/beam/ci/flux-values.yaml`; and it first runs `check:chart-rules`, which checks the
+rendered rule with `promtool check rules` and runs the alert unit tests in
 `charts/beam/ci/prometheusrule-test.yaml` with `promtool test rules`. All three run in
 `mise run ci`, CI's `helm-chart` job, and the pre-push hook.
+
+Rendering is not installing, so `mise run k8s:smoke` also puts the chart on a real Kubernetes API.
+It builds `beam-server/Containerfile` locally, imports the image into a throwaway
+[k3d](https://k3d.io) cluster (no registry), installs a Postgres and a Dex from
+`charts/beam/k8s-smoke/` -- compose's dependency services as manifests -- and then the chart with
+`charts/beam/ci/smoke-values.yaml`: migrations in the hook Job with `server.autoMigrate: false`, the
+API behind k3s's Traefik ingress on `http://localhost:8000`, and a `hostPath` library. It checks the
+migration Job completed, runs the server end-to-end tests that hold against a deployed server through
+the ingress ([testing](../testing.md#the-server-end-to-end-tier)), runs `helm upgrade` with a
+changed pod annotation, checks the Deployment rolled to a new pod and serves sign-in again, and
+deletes the cluster whatever happened. A failed migration Job fails `helm install`, and the task
+prints its log. It writes its own kubeconfig and never touches `~/.kube/config`.
+
+It needs a container runtime, an FFmpeg CLI with libx264, and the host ports 8000 and 5557 (the
+smoke's Dex, beside a `dev:up` one on 5556), so it is outside `mise run ci` and the pre-push hook;
+`.github/workflows/k8s-smoke.yml` runs it nightly and on demand. Under rootless podman, k3d needs
+podman's API socket running (`systemctl --user start podman.socket`), and k3s needs the user's
+systemd slice to delegate the `cpuset` cgroup controller, which a stock Fedora does not -- k3s then
+exits with `failed to find cpuset cgroup (v2)`; run it under Docker there, or rely on the nightly job.
+
+## FluxCD
+
+Each release publishes the chart as an OCI artifact, `oci://ghcr.io/justin13888/charts/beam`, at
+the release's version without the `v` (`0.1.0` for `v0.1.0`); its `version` and `appVersion` are
+the release version, and its images are pushed before it. FluxCD installs it from two objects: a
+`HelmRepository` of `type: oci` and a `HelmRelease`. They need Flux 2.3 or later
+(`helm.toolkit.fluxcd.io/v2`).
+
+The `HelmRepository` below pulls without credentials, so it needs the `charts/beam` package on
+ghcr.io to be public. GitHub creates a package private on its first push, so after the first
+release that publishes the chart, a maintainer sets its visibility to public once, under the
+package's **Package settings**, **Danger Zone**, **Change visibility**; later releases keep it.
+Until then, or to pull a private fork's chart, give the `HelmRepository` a `spec.secretRef` naming a
+`kubernetes.io/dockerconfigjson` Secret holding a token with `read:packages`.
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: beam
+  namespace: beam
+spec:
+  type: oci
+  url: oci://ghcr.io/justin13888/charts
+  interval: 1h
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: beam
+  namespace: beam
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: beam
+      version: "0.1.0"
+      sourceRef:
+        kind: HelmRepository
+        name: beam
+  # Long enough for a first start that migrates the database (the startup
+  # probe allows five minutes), or for the migration hook Job below.
+  timeout: 10m
+  values:
+    image:
+      tag: v0.1.0
+    server:
+      publicUrl: https://beam.example.com
+    database:
+      existingSecret: beam-database
+    oidc:
+      issuer: https://idp.example.com/realms/beam
+      clientId: beam
+      existingSecret: beam-oidc
+    libraries:
+      - name: media
+        volume:
+          persistentVolumeClaim:
+            claimName: beam-media
+    ingress:
+      enabled: true
+      className: nginx
+      host: beam.example.com
+      tls:
+        secretName: beam-tls
+```
+
+`spec.values` is `charts/beam/ci/flux-values.yaml`, which `helm:lint` and `helm:template` render
+and `check:chart-invariants` holds equal to the block above, so the example cannot drift from what
+the chart accepts. Before the release reconciles, create in the same namespace:
+
+- `beam-database`, a Secret holding the PostgreSQL URL under `url` (see **Database** above);
+- `beam-oidc`, a Secret holding the OIDC client secret under `client-secret`;
+- `beam-media`, a claim on the existing media library (mounted read-only; see **Libraries**);
+- `beam-tls`, the ingress certificate, or let cert-manager issue it.
+
+Keep the Secrets out of the Git repository Flux reads, or encrypt them there (SOPS, Sealed Secrets).
+Keep `spec.chart.spec.version` and `image.tag` on the same release: the chart refuses an empty
+`image.tag` (see **Images** above), so a chart upgrade does not move the server image by itself.
+
+**Migrations under Flux.** With the defaults the server migrates at boot, and nothing about Flux
+changes that. With `migrations.job.enabled` the migration is a `pre-install,pre-upgrade` Helm hook,
+and Flux's helm-controller runs Helm hooks exactly as `helm upgrade` does: the Job runs and must
+succeed, within `spec.timeout`, before the Deployment changes. `spec.install.disableHooks` and
+`spec.upgrade.disableHooks` must stay `false` (their default): with either set the Job never runs,
+and the new server starts against a schema it was not built for. A failed hook fails the
+reconciliation and leaves the old server running; `kubectl -n beam logs job/beam-migrate` shows why,
+and `flux reconcile helmrelease beam -n beam` retries after the fix. To stop the server for a
+`beam-migration down` or `fresh`, set `replicaCount: 0` in the release's values, or
+`flux suspend helmrelease beam -n beam` before scaling the Deployment by hand and
+`flux resume helmrelease beam -n beam` afterwards, so reconciliation does not scale it straight
+back.

@@ -13,11 +13,13 @@ use beam_domain::models::admin_log::{self, AdminLog, AdminLogLevel};
 use beam_index::services::notification::{self, EventCategory, EventLevel};
 use beam_index::services::scan as index_scan;
 use beam_index::services::watch_status::{PollReason, WatchMode, WatchStatusSnapshot};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::Schema;
 use kynos::schema::unchecked::Unchecked;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::models::time;
 
 /// How severe an admin event or admin log entry is. One enum for both: the
 /// live event stream and the persisted log speak the same three levels.
@@ -78,7 +80,7 @@ impl From<EventCategory> for AdminEventCategory {
 pub struct AdminEvent {
     pub id: Uuid,
     /// When the event happened.
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
     pub level: LogLevel,
     pub category: AdminEventCategory,
     pub message: String,
@@ -107,7 +109,7 @@ impl From<notification::AdminEvent> for AdminEvent {
         } = event;
         Self {
             id,
-            occurred_at: timestamp,
+            occurred_at: time::timestamp(timestamp),
             level: level.into(),
             category: category.into(),
             message,
@@ -241,9 +243,9 @@ pub struct ScanJob {
     pub library_id: uuid::Uuid,
     pub trigger: ScanTrigger,
     pub state: ScanState,
-    pub queued_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub queued_at: Timestamp,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
     pub progress: ScanProgress,
     /// Why a failed scan failed. Names no filesystem path.
     pub failure: Option<String>,
@@ -267,9 +269,9 @@ impl From<index_scan::ScanJob> for ScanJob {
             library_id,
             trigger: trigger.into(),
             state: state.into(),
-            queued_at,
-            started_at,
-            finished_at,
+            queued_at: time::timestamp(queued_at),
+            started_at: started_at.map(time::timestamp),
+            finished_at: finished_at.map(time::timestamp),
             progress: progress.into(),
             failure,
         }
@@ -362,7 +364,7 @@ pub struct AdminLogEntry {
     /// out loud instead, annotating the property `x-kynos-unchecked`. It is
     /// `#[serde(transparent)]`, so the bytes on the wire are unchanged.
     pub details: Option<Unchecked<serde_json::Value>>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl From<AdminLog> for AdminLogEntry {
@@ -381,7 +383,7 @@ impl From<AdminLog> for AdminLogEntry {
             category: category.into(),
             message,
             details: details.map(Unchecked),
-            created_at,
+            created_at: time::timestamp(created_at),
         }
     }
 }
@@ -434,7 +436,7 @@ pub struct AdminUser {
     /// Local moderation switch (see `PATCH /v1/admin/users/{id}`): a disabled
     /// user cannot log in and their sessions are revoked on disable.
     pub disabled: bool,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl From<beam_auth::utils::models::User> for AdminUser {
@@ -458,7 +460,7 @@ impl From<beam_auth::utils::models::User> for AdminUser {
             avatar_url,
             is_admin,
             disabled,
-            created_at,
+            created_at: time::timestamp(created_at),
         }
     }
 }
@@ -607,7 +609,7 @@ pub struct RecentScan {
     pub level: LogLevel,
     pub message: String,
     /// When the entry was logged.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl From<AdminLog> for RecentScan {
@@ -623,7 +625,7 @@ impl From<AdminLog> for RecentScan {
         Self {
             level: level.into(),
             message,
-            created_at,
+            created_at: time::timestamp(created_at),
         }
     }
 }
@@ -765,7 +767,7 @@ mod tests {
             EnrichmentStatus as DomainEnrichmentStatus, EnrichmentTargetId,
         };
 
-        let occurred_at = Utc::now();
+        let occurred_at = chrono::Utc::now();
         let event = notification::AdminEvent {
             id: Uuid::from_u128(1),
             timestamp: occurred_at,
@@ -795,7 +797,7 @@ mod tests {
             enrichment,
         } = AdminEvent::from(event);
         assert_eq!(id, Uuid::from_u128(1));
-        assert_eq!(wire_occurred_at, occurred_at);
+        assert_eq!(wire_occurred_at, time::timestamp(occurred_at));
         assert_eq!(level, LogLevel::Warning);
         assert_eq!(category, AdminEventCategory::Enrichment);
         assert_eq!(message, "enrichment finished");
@@ -842,7 +844,7 @@ mod tests {
             category: admin_log::AdminLogCategory::Enrichment,
             message: "match failed".to_string(),
             details: None,
-            created_at: Utc::now(),
+            created_at: chrono::Utc::now(),
         };
         let entry = serde_json::to_value(AdminLogEntry::from(log)).expect("serializes");
         assert_eq!(entry["category"], "enrichment");

@@ -37,6 +37,11 @@ use crate::routes::session_auth::SESSION_COOKIE;
 use crate::routes::test_support::make_app_state_full;
 use crate::services::health::InMemoryDependencyProbe;
 use crate::state::{AppServices, AppState};
+use beam_domain::repositories::AdminLogRepository;
+
+#[path = "device_login_records_tests.rs"]
+mod records;
+use records::sign_in_records;
 
 const ERRORS: &str = "https://beam.justinchung.net/reference/errors/";
 
@@ -51,6 +56,8 @@ struct Harness {
     sessions: Arc<InMemorySessionStore>,
     clock: Arc<TestClock>,
     oidc_config: OidcRuntimeConfig,
+    /// The admin log the handlers record sign-in outcomes in.
+    admin_log: Arc<dyn AdminLogRepository>,
 }
 
 fn identity(claims: Value) -> OidcIdentity {
@@ -85,6 +92,7 @@ fn harness_with(
         sessions: built.3,
         clock: built.4,
         oidc_config: built.5,
+        admin_log: built.6,
     }
 }
 
@@ -95,6 +103,7 @@ type Built = (
     Arc<InMemorySessionStore>,
     Arc<TestClock>,
     OidcRuntimeConfig,
+    Arc<dyn AdminLogRepository>,
 );
 
 fn build(
@@ -122,6 +131,7 @@ fn build(
         ..base.services.oidc_config.clone()
     };
 
+    let admin_log = base.services.admin_log.clone();
     let session_dyn: Arc<dyn SessionStore> = sessions.clone();
     let users_dyn: Arc<dyn UserRepository> = users.clone();
     let services = AppServices {
@@ -158,6 +168,7 @@ fn build(
         sessions,
         clock,
         oidc_config,
+        admin_log,
     )
 }
 
@@ -681,6 +692,24 @@ async fn a_disabled_account_is_refused_and_gets_no_session() {
             .len(),
         1,
         "only the session from before the account was disabled"
+    );
+
+    let refusal = sign_in_records(&harness).await.pop().expect("a record");
+    let details = refusal.details.unwrap_or_default();
+    assert_eq!(
+        (
+            refusal.level,
+            details["outcome"].as_str(),
+            details["user_id"].as_str(),
+            details["method"].as_str()
+        ),
+        (
+            beam_domain::models::AdminLogLevel::Warning,
+            Some("account_disabled"),
+            Some(user_id.as_str()),
+            Some("device")
+        ),
+        "the refusal is recorded against the account"
     );
 }
 

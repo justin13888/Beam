@@ -18,26 +18,23 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::models::{MediaEnrichment, MediaEnrichmentConnection};
+use crate::routes::test_support::{WithSession, served_client};
 use crate::state::AppState;
 
 const VALIDATION_FAILED: &str = "https://beam.justinchung.net/reference/errors/#validation-failed";
 
 struct Fixture {
+    /// The served router, signed in as an administrator.
     client: TestClient<AppState>,
     state: AppState,
-    admin: String,
 }
 
 async fn fixture(provider: InMemoryEnrichmentProvider) -> Fixture {
     let state = crate::routes::test_support::make_app_state_with_enrichment(Arc::new(provider));
-    let router = crate::routes::create_router(&crate::bootstrap::AllowedOrigins::none())
-        .build(state.clone())
-        .expect("the served router describes itself");
     let admin = session(&state, true).await;
     Fixture {
-        client: TestClient::new(router),
+        client: served_client(state.clone()).with_session(&admin),
         state,
-        admin,
     }
 }
 
@@ -158,6 +155,8 @@ fn hit(provider_ref: &str, title: &str, year: Option<u32>) -> MovieSearchHit {
 async fn every_enrichment_route_is_for_administrators_only() {
     let f = fixture(InMemoryEnrichmentProvider::new(&["tmdb"])).await;
     let regular = session(&f.state, false).await;
+    let regular = served_client(f.state.clone()).with_session(&regular);
+    let anonymous = served_client(f.state.clone());
     let id = f.movie("Heat", None).await;
     let routes = [
         ("GET", "/v1/admin/enrichment".to_string()),
@@ -169,29 +168,26 @@ async fn every_enrichment_route_is_for_administrators_only() {
         ("POST", "/v1/admin/media/refresh".to_string()),
         ("POST", format!("/v1/admin/libraries/{id}/refresh")),
     ];
+    fn request<'a>(
+        client: &'a TestClient<AppState>,
+        method: &str,
+        path: &str,
+    ) -> kynos::test::TestRequest<'a, AppState> {
+        match method {
+            "GET" => client.get(path),
+            "PUT" => client.put(path).json(&json!({ "locked_fields": [] })),
+            "DELETE" => client.delete(path),
+            _ => client.post(path).json(&json!({ "external_ref": "tmdb:1" })),
+        }
+    }
     for (method, path) in &routes {
-        let request = |cookie: Option<&str>| {
-            let builder = match *method {
-                "GET" => f.client.get(path),
-                "PUT" => f.client.put(path).json(&json!({ "locked_fields": [] })),
-                "DELETE" => f.client.delete(path),
-                _ => f
-                    .client
-                    .post(path)
-                    .json(&json!({ "external_ref": "tmdb:1" })),
-            };
-            match cookie {
-                Some(cookie) => builder.cookie("beam_session", cookie),
-                None => builder,
-            }
-        };
         assert_eq!(
-            request(None).send().await.status(),
+            request(&anonymous, method, path).send().await.status(),
             StatusCode::UNAUTHORIZED,
             "{method} {path}"
         );
         assert_eq!(
-            request(Some(&regular)).send().await.status(),
+            request(&regular, method, path).send().await.status(),
             StatusCode::FORBIDDEN,
             "{method} {path}"
         );
@@ -317,20 +313,15 @@ async fn an_enrichment_store_failure_is_a_500_never_an_empty_queue_or_a_queued_r
         );
     });
     let admin = session(&state, true).await;
-    let client = crate::routes::test_support::served_client(state);
+    let client = served_client(state).with_session(&admin);
 
-    let list = client
-        .get("/v1/admin/enrichment")
-        .cookie("beam_session", &admin)
-        .send()
-        .await;
+    let list = client.get("/v1/admin/enrichment").send().await;
     list.assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
     assert!(!list.text().contains("items"), "no page is answered");
 
     client
         .post("/v1/admin/media/refresh")
-        .cookie("beam_session", &admin)
         .send()
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -349,7 +340,6 @@ async fn the_list_pages_unmatched_titles_newest_first_with_their_errors() {
     let first: MediaEnrichmentConnection = f
         .client
         .get("/v1/admin/enrichment?status=unmatched&first=1")
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -371,7 +361,6 @@ async fn the_list_pages_unmatched_titles_newest_first_with_their_errors() {
         .get(&format!(
             "/v1/admin/enrichment?status=unmatched&first=1&after={after}"
         ))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -385,7 +374,6 @@ async fn the_list_pages_unmatched_titles_newest_first_with_their_errors() {
     let movies: MediaEnrichmentConnection = f
         .client
         .get("/v1/admin/enrichment?kind=movie")
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -408,7 +396,6 @@ async fn the_list_refuses_a_page_it_cannot_serve() {
     ] {
         f.client
             .get(&format!("/v1/admin/enrichment?{query}"))
-            .cookie("beam_session", &f.admin)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST)
@@ -417,7 +404,6 @@ async fn the_list_refuses_a_page_it_cannot_serve() {
     assert_eq!(
         f.client
             .get("/v1/admin/enrichment?status=lost")
-            .cookie("beam_session", &f.admin)
             .send()
             .await
             .status(),
@@ -435,7 +421,6 @@ async fn one_titles_enrichment_is_read_by_its_id() {
     let detail: MediaEnrichment = f
         .client
         .get(&format!("/v1/admin/media/{id}/enrichment"))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -447,7 +432,6 @@ async fn one_titles_enrichment_is_read_by_its_id() {
 
     f.client
         .get(&format!("/v1/admin/media/{}/enrichment", Uuid::new_v4()))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
@@ -455,7 +439,6 @@ async fn one_titles_enrichment_is_read_by_its_id() {
     assert_eq!(
         f.client
             .get("/v1/admin/media/not-a-uuid/enrichment")
-            .cookie("beam_session", &f.admin)
             .send()
             .await
             .status(),
@@ -478,7 +461,6 @@ async fn candidates_come_from_the_providers_search_best_first() {
     let body: Value = f
         .client
         .get(&format!("/v1/admin/media/{id}/match-candidates"))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -499,7 +481,6 @@ async fn candidates_say_when_no_provider_can_search_or_the_provider_fails() {
     let id = none.movie("Heat", None).await;
     none.client
         .get(&format!("/v1/admin/media/{id}/match-candidates"))
-        .cookie("beam_session", &none.admin)
         .send()
         .await
         .assert_status(StatusCode::CONFLICT)
@@ -516,7 +497,6 @@ async fn candidates_say_when_no_provider_can_search_or_the_provider_fails() {
     failing
         .client
         .get(&format!("/v1/admin/media/{id}/match-candidates?query=Heat"))
-        .cookie("beam_session", &failing.admin)
         .send()
         .await
         .assert_status(StatusCode::BAD_GATEWAY)
@@ -534,7 +514,6 @@ async fn fixing_a_match_pins_the_title_as_the_administrators_and_queues_it() {
     let detail: MediaEnrichment = f
         .client
         .post(&format!("/v1/admin/media/{id}/match"))
-        .cookie("beam_session", &f.admin)
         .json(&json!({ "external_ref": "tmdb:949" }))
         .send()
         .await
@@ -560,7 +539,6 @@ async fn fixing_a_match_pins_the_title_as_the_administrators_and_queues_it() {
     // be matched afresh.
     f.client
         .delete(&format!("/v1/admin/media/{id}/match"))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -590,7 +568,6 @@ async fn clearing_the_match_of_a_title_no_administrator_pinned_keeps_it() {
 
     f.client
         .delete(&format!("/v1/admin/media/{id}/match"))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -601,7 +578,6 @@ async fn clearing_the_match_of_a_title_no_administrator_pinned_keeps_it() {
 
     f.client
         .delete(&format!("/v1/admin/media/{}/match", Uuid::new_v4()))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND);
@@ -614,7 +590,6 @@ async fn a_fix_match_is_refused_for_an_id_that_cannot_be_pinned() {
     let other = f.movie("Other", None).await;
     f.client
         .post(&format!("/v1/admin/media/{other}/match"))
-        .cookie("beam_session", &f.admin)
         .json(&json!({ "external_ref": "anilist:5" }))
         .send()
         .await
@@ -623,7 +598,6 @@ async fn a_fix_match_is_refused_for_an_id_that_cannot_be_pinned() {
     let invalid: Value = f
         .client
         .post(&format!("/v1/admin/media/{id}/match"))
-        .cookie("beam_session", &f.admin)
         .json(&json!({ "external_ref": "603" }))
         .send()
         .await
@@ -634,7 +608,6 @@ async fn a_fix_match_is_refused_for_an_id_that_cannot_be_pinned() {
     assert_eq!(
         f.client
             .post(&format!("/v1/admin/media/{id}/match"))
-            .cookie("beam_session", &f.admin)
             .json(&json!({ "externalRef": "anilist:7" }))
             .send()
             .await
@@ -649,7 +622,6 @@ async fn a_fix_match_is_refused_for_an_id_that_cannot_be_pinned() {
     ] {
         f.client
             .post(&format!("/v1/admin/media/{id}/match"))
-            .cookie("beam_session", &f.admin)
             .json(&json!({ "external_ref": external_ref }))
             .send()
             .await
@@ -660,7 +632,6 @@ async fn a_fix_match_is_refused_for_an_id_that_cannot_be_pinned() {
     }
     f.client
         .post(&format!("/v1/admin/media/{}/match", Uuid::new_v4()))
-        .cookie("beam_session", &f.admin)
         .json(&json!({ "external_ref": "anilist:6" }))
         .send()
         .await
@@ -686,7 +657,6 @@ async fn locks_are_replaced_whole_and_a_show_has_no_release_date_to_lock() {
     let detail: MediaEnrichment = f
         .client
         .put(&format!("/v1/admin/media/{movie}/enrichment/locks"))
-        .cookie("beam_session", &f.admin)
         .json(&json!({ "locked_fields": ["poster", "title", "runtime"] }))
         .send()
         .await
@@ -707,7 +677,6 @@ async fn locks_are_replaced_whole_and_a_show_has_no_release_date_to_lock() {
     let refused: Value = f
         .client
         .put(&format!("/v1/admin/media/{show}/enrichment/locks"))
-        .cookie("beam_session", &f.admin)
         .json(&json!({ "locked_fields": ["poster", "release_date"] }))
         .send()
         .await
@@ -724,7 +693,6 @@ async fn locks_are_replaced_whole_and_a_show_has_no_release_date_to_lock() {
     assert_eq!(
         f.client
             .put(&format!("/v1/admin/media/{movie}/enrichment/locks"))
-            .cookie("beam_session", &f.admin)
             .json(&json!({ "locked_fields": ["tmdb_id"] }))
             .send()
             .await
@@ -763,7 +731,6 @@ async fn refreshes_queue_everything_or_one_librarys_titles() {
     let queued: Value = f
         .client
         .post(&format!("/v1/admin/libraries/{}/refresh", library.id))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::ACCEPTED)
@@ -780,7 +747,6 @@ async fn refreshes_queue_everything_or_one_librarys_titles() {
 
     f.client
         .post(&format!("/v1/admin/libraries/{}/refresh", Uuid::new_v4()))
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)
@@ -789,7 +755,6 @@ async fn refreshes_queue_everything_or_one_librarys_titles() {
     let all: Value = f
         .client
         .post("/v1/admin/media/refresh")
-        .cookie("beam_session", &f.admin)
         .send()
         .await
         .assert_status(StatusCode::ACCEPTED)
@@ -848,7 +813,6 @@ async fn every_refresh_keeps_the_match_unless_asked_to_rematch() {
 
             f.client
                 .post(&format!("{route}{query}"))
-                .cookie("beam_session", &f.admin)
                 .send()
                 .await
                 .assert_status(*status);
@@ -861,7 +825,6 @@ async fn every_refresh_keeps_the_match_unless_asked_to_rematch() {
         }
         f.client
             .post(&format!("{route}?rematch=maybe"))
-            .cookie("beam_session", &f.admin)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST);

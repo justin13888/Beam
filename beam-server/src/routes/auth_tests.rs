@@ -13,7 +13,7 @@
 //! building an `AppServices` rather than by stacking `affix_state` hoops.
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -37,23 +37,30 @@ pub(super) mod tests {
     use kynos::test::{TestClient, TestResponse};
     use serde_json::{Value, json};
 
+    pub(crate) use crate::routes::auth::STATE_COOKIE;
+    use crate::routes::auth::{PLAIN_HTTP_STATE_COOKIE, state_cookie_name};
     use crate::routes::auth::{
         oidc_callback, oidc_delete_session, oidc_list_sessions, oidc_login, oidc_logout,
         oidc_logout_all, oidc_me,
     };
-    use crate::routes::session_auth::SESSION_COOKIE;
+    use crate::routes::session_auth::{
+        PLAIN_HTTP_SESSION_COOKIE, SESSION_COOKIE, session_cookie_name,
+    };
     use crate::routes::test_support::make_app_state;
     use crate::services::health::InMemoryDependencyProbe;
     use crate::state::{AppServices, AppState};
-
-    pub(crate) const STATE_COOKIE: &str = "beam_oidc_state";
+    use beam_domain::repositories::AdminLogRepository;
 
     /// Default runtime config for the harness: admin is bound to a `groups`
     /// claim containing `beam-admin`, mirroring a typical Dex/Keycloak setup.
+    ///
+    /// `Secure` cookies, as a deployment served over HTTPS has, so the
+    /// cookies are the `__Host-` ones a production browser holds; the
+    /// plain-HTTP names are exercised where a test turns it off.
     pub(crate) fn test_config() -> OidcRuntimeConfig {
         OidcRuntimeConfig {
             web_url: "http://localhost:5173".to_string(),
-            cookie_secure: false,
+            cookie_secure: true,
             admin_claim: Some("groups".to_string()),
             admin_value: Some("beam-admin".to_string()),
             session_idle_days: 14,
@@ -76,7 +83,7 @@ pub(super) mod tests {
 
     /// A `(issuer, subject)` = `(https://dex.test, subj-1)` identity whose
     /// released claim set is fully caller-supplied, for admin-evaluation tests.
-    fn identity_with_claims(claims: Value) -> OidcIdentity {
+    pub(crate) fn identity_with_claims(claims: Value) -> OidcIdentity {
         OidcIdentity {
             claims,
             ..identity("user@example.com", true)
@@ -114,6 +121,8 @@ pub(super) mod tests {
         /// advances it, so a login attempt's expiry is reached without
         /// waiting for it.
         pending_clock: Arc<TestClock>,
+        /// The admin log the handlers record sign-in outcomes in.
+        admin_log: Arc<dyn AdminLogRepository>,
     }
 
     pub(crate) fn make_harness(oidc_client: FakeOidcClient) -> Harness {
@@ -123,7 +132,7 @@ pub(super) mod tests {
     /// Builds a harness around a caller-supplied user repository, so several
     /// harnesses (e.g. two different issuers) can provision into the *same*
     /// store and assertions can span both logins.
-    fn make_harness_with_repo(
+    pub(crate) fn make_harness_with_repo(
         oidc_client: FakeOidcClient,
         user_repo: Arc<InMemoryUserRepository>,
     ) -> Harness {
@@ -284,6 +293,7 @@ pub(super) mod tests {
             user_repo,
             session_store,
             pending_clock,
+            admin_log: base.services.admin_log.clone(),
         }
     }
 
@@ -400,24 +410,143 @@ pub(super) mod tests {
                 attributes
             };
 
+            // `Secure` cookies carry the `__Host-` prefix, which a browser
+            // accepts only with `Secure`, `Path=/` and no `Domain`; without
+            // `Secure` the prefix would make the browser drop the cookie, so
+            // the plain names are used (ADR-0023).
+            let (state_name, session_name) = if secure {
+                (STATE_COOKIE, SESSION_COOKIE)
+            } else {
+                (PLAIN_HTTP_STATE_COOKIE, PLAIN_HTTP_SESSION_COOKIE)
+            };
+
             let login = harness.client.get("/v1/auth/login").send().await;
             login.assert_status(StatusCode::FOUND);
+            let state_attributes = cookie_attributes(&login, state_name);
             assert_eq!(
-                cookie_attributes(&login, STATE_COOKIE),
-                expected("/v1/auth", super::super::STATE_TTL_SECS),
+                state_attributes,
+                expected("/", super::super::STATE_TTL_SECS),
                 "state cookie, cookie_secure={secure}"
             );
+            assert!(
+                !state_attributes.iter().any(|a| a.starts_with("domain=")),
+                "the state cookie is host-only"
+            );
+            let other_state_name = if secure {
+                PLAIN_HTTP_STATE_COOKIE
+            } else {
+                STATE_COOKIE
+            };
+            assert!(
+                live_cookie(&login, other_state_name).is_none(),
+                "only the configured state cookie is set, cookie_secure={secure}"
+            );
 
-            let state_cookie = live_cookie(&login, STATE_COOKIE).unwrap().to_owned();
+            let state_cookie = live_cookie(&login, state_name).unwrap().to_owned();
             let begin = harness.oidc_client.last_begin().unwrap();
-            let callback = do_callback(&harness, &state_cookie, &begin.state).await;
+            let callback = harness
+                .client
+                .get(&format!(
+                    "/v1/auth/callback?state={}&code=fake-code",
+                    begin.state
+                ))
+                .cookie(state_name, &state_cookie)
+                .send()
+                .await;
             callback.assert_status(StatusCode::FOUND);
             assert_eq!(
-                cookie_attributes(&callback, SESSION_COOKIE),
+                cookie_attributes(&callback, session_name),
                 expected("/", session_max_age),
                 "session cookie, cookie_secure={secure}"
             );
+            let other_session_name = if secure {
+                PLAIN_HTTP_SESSION_COOKIE
+            } else {
+                SESSION_COOKIE
+            };
+            assert!(
+                live_cookie(&callback, other_session_name).is_none(),
+                "only the configured session cookie is set, cookie_secure={secure}"
+            );
         }
+    }
+
+    /// A login CSRF by cookie tossing (issue #539): a sibling host plants an
+    /// unprefixed state cookie matching a login of its own and sends the
+    /// victim to the callback with its own `state` and `code`. Where cookies
+    /// are `Secure` only the `__Host-` state cookie counts, so the callback is
+    /// refused, mints nothing, and leaves the attacker's pending login unused.
+    #[tokio::test]
+    async fn a_callback_presenting_only_an_unprefixed_state_cookie_is_refused_where_cookies_are_secure()
+     {
+        let harness = make_harness(FakeOidcClient::with_identity(identity(
+            "attacker@example.com",
+            true,
+        )));
+        let (state_cookie, _) = do_login(&harness, None).await;
+        let begin = harness.oidc_client.last_begin().unwrap();
+
+        let tossed = harness
+            .client
+            .get(&format!(
+                "/v1/auth/callback?state={}&code=fake-code",
+                begin.state
+            ))
+            .cookie(PLAIN_HTTP_STATE_COOKIE, &state_cookie)
+            .send()
+            .await;
+
+        tossed.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(live_cookie(&tossed, SESSION_COOKIE), None);
+        assert_eq!(live_cookie(&tossed, PLAIN_HTTP_SESSION_COOKIE), None);
+        assert_eq!(
+            harness.user_repo.count().await.unwrap(),
+            0,
+            "no account is provisioned by the refused callback"
+        );
+
+        // The pending login was not consumed: the browser that started it,
+        // holding the real `__Host-` cookie, still completes it.
+        do_callback(&harness, &state_cookie, &begin.state)
+            .await
+            .assert_status(StatusCode::FOUND);
+    }
+
+    /// The other half of the same choice: a deployment serving plain HTTP
+    /// sets and reads the unprefixed state cookie, and ignores a `__Host-`
+    /// one it never sets.
+    #[tokio::test]
+    async fn a_plain_http_deployment_reads_only_the_unprefixed_state_cookie() {
+        let harness = make_harness_full(
+            FakeOidcClient::with_identity(identity("user@example.com", true)),
+            Arc::new(InMemoryUserRepository::default()),
+            OidcRuntimeConfig {
+                cookie_secure: false,
+                ..test_config()
+            },
+        );
+        let login = harness.client.get("/v1/auth/login").send().await;
+        let state_cookie = live_cookie(&login, state_cookie_name(false))
+            .expect("the plain-HTTP state cookie is set")
+            .to_owned();
+        let begin = harness.oidc_client.last_begin().unwrap();
+        let callback = |name: &'static str| {
+            harness
+                .client
+                .get(&format!(
+                    "/v1/auth/callback?state={}&code=fake-code",
+                    begin.state
+                ))
+                .cookie(name, &state_cookie)
+                .send()
+        };
+
+        callback(STATE_COOKIE)
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+        let signed_in = callback(PLAIN_HTTP_STATE_COOKIE).await;
+        signed_in.assert_status(StatusCode::FOUND);
+        assert!(live_cookie(&signed_in, session_cookie_name(false)).is_some());
     }
 
     /// The open-redirect guard end to end: a hostile `redirect` on login is
@@ -474,6 +603,89 @@ pub(super) mod tests {
         }
     }
 
+    /// `GET /v1/auth/callback` for `harness`'s latest login, presenting
+    /// `state_cookie` and, as a browser that already holds one would, the
+    /// session cookie `held`.
+    async fn do_callback_holding(
+        harness: &Harness,
+        state_cookie: &str,
+        held: &str,
+    ) -> TestResponse {
+        let begin = harness.oidc_client.last_begin().unwrap();
+        harness
+            .client
+            .get(&format!(
+                "/v1/auth/callback?state={}&code=fake-code",
+                begin.state
+            ))
+            .cookie(STATE_COOKIE, state_cookie)
+            .cookie(SESSION_COOKIE, held)
+            .send()
+            .await
+    }
+
+    /// Session fixation (issue #526). A browser that signs in while holding a
+    /// session -- one an attacker planted, here a live session of the
+    /// attacker's own account -- comes out with a freshly minted token, never
+    /// the one it presented, signed in as the account that just authenticated.
+    /// And the session it presented is ended: it signs nobody in afterwards.
+    #[tokio::test]
+    async fn signing_in_mints_a_fresh_session_and_ends_the_one_the_browser_held() {
+        let users = Arc::new(InMemoryUserRepository::default());
+        let sessions: Arc<dyn SessionStore> = Arc::new(InMemorySessionStore::default());
+        let attacker = make_harness_sharing_store(
+            FakeOidcClient::with_identity(identity_with(
+                "https://dex.test",
+                "attacker",
+                Some("attacker@example.com"),
+                None,
+            )),
+            users.clone(),
+            sessions.clone(),
+            test_config(),
+        );
+        let victim = make_harness_sharing_store(
+            FakeOidcClient::with_identity(identity("victim@example.com", true)),
+            users,
+            sessions,
+            test_config(),
+        );
+        let planted = login_and_get_session_cookie(&attacker, "attacker@example.com").await;
+
+        let (state_cookie, _) = do_login(&victim, None).await;
+        let response = do_callback_holding(&victim, &state_cookie, &planted).await;
+        response.assert_status(StatusCode::FOUND);
+        let minted = live_cookie(&response, SESSION_COOKIE)
+            .expect("the sign-in mints a session")
+            .to_owned();
+
+        assert_ne!(minted, planted, "the presented value is never adopted");
+        let me: Value = get_me(&victim, &minted)
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+        assert_eq!(me["email"], "victim@example.com");
+        get_me(&victim, &planted)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+
+    /// The session a browser held is ended before the new one is minted, so a
+    /// store that cannot end it fails the sign-in with nothing orphaned: no
+    /// new cookie is sent and the browser's session is still the one it had.
+    #[tokio::test]
+    async fn a_sign_in_whose_held_session_cannot_be_ended_is_500_and_mints_nothing() {
+        let harness = harness_failing("user@example.com", SessionStoreOperation::Delete);
+        let held = login_and_get_session_cookie(&harness, "user@example.com").await;
+
+        let (state_cookie, _) = do_login(&harness, None).await;
+        let response = do_callback_holding(&harness, &state_cookie, &held).await;
+
+        response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(live_cookie(&response, SESSION_COOKIE), None);
+        get_me(&harness, &held).await.assert_status(StatusCode::OK);
+    }
+
     /// With no identity provider configured, login is a 503 -- the server is
     /// up, sign-in is not -- and no login attempt is started. Driven through
     /// the served router, whose default state carries the
@@ -483,6 +695,8 @@ pub(super) mod tests {
         let service = crate::routes::create_router(&crate::bootstrap::AllowedOrigins::none())
             .build(make_app_state())
             .expect("the served router describes itself");
+
+        let (logs, _subscriber) = crate::routes::log_capture::capture();
 
         let response = TestClient::new(service).get("/v1/auth/login").send().await;
 
@@ -494,6 +708,13 @@ pub(super) mod tests {
             None,
             "no attempt was started, so there is no state to bind"
         );
+        // One event for the operator, Kynos's report of the 503, saying why
+        // the identity provider is unavailable and which route raised it.
+        logs.assert_one_error_containing(&[
+            "status=503",
+            "OIDC login unavailable",
+            "src/routes/auth.rs",
+        ]);
     }
 
     // ─── GET /v1/auth/callback ─────────────────────────────────────────────
@@ -920,6 +1141,27 @@ pub(super) mod tests {
         let retried = do_callback(&harness, &state_cookie, &begin.state).await;
         retried.assert_status(StatusCode::BAD_REQUEST);
         assert_signed_nobody_in(&harness, &retried).await;
+
+        // The attempt this server began is recorded once, as an invalid
+        // attempt naming what was missing. The replay matched no pending
+        // login, so any request could make it: it leaves no row.
+        let records = sign_in_records(&harness).await;
+        let refusals: Vec<(AdminLogLevel, Value)> = records
+            .iter()
+            .map(|(level, details)| {
+                (
+                    level.clone(),
+                    json!([details["method"], details["outcome"], details["error"]]),
+                )
+            })
+            .collect();
+        assert_eq!(
+            refusals,
+            vec![(
+                AdminLogLevel::Warning,
+                json!(["browser", "attempt_invalid", "Missing code parameter"]),
+            )]
+        );
     }
 
     /// An ID token minted for a different login attempt -- its nonce is not
@@ -1052,6 +1294,7 @@ pub(super) mod tests {
         );
         let (state_cookie, _) = do_login(&harness, None).await;
         let begin = harness.oidc_client.last_begin().unwrap();
+        let (logs, _subscriber) = crate::routes::log_capture::capture();
 
         let response = do_callback(&harness, &state_cookie, &begin.state).await;
 
@@ -1062,6 +1305,13 @@ pub(super) mod tests {
             live_cookie(&response, SESSION_COOKIE).is_none(),
             "a failed lookup must not set a session cookie"
         );
+        // NFR-108: the operator gets one event, Kynos's report of the 500,
+        // with the store's cause and the auth route that raised it.
+        logs.assert_one_error_containing(&[
+            "status=500",
+            "injected failure in FindByOidcIdentity",
+            "src/routes/auth.rs",
+        ]);
     }
 
     #[tokio::test]
@@ -1115,6 +1365,20 @@ pub(super) mod tests {
                 .len(),
             0,
             "no session should exist for a rejected disabled account"
+        );
+        let refusal = sign_in_records(&harness).await.pop().expect("a record");
+        assert_eq!(
+            (
+                refusal.0,
+                refusal.1["outcome"].as_str(),
+                refusal.1["user_id"].as_str()
+            ),
+            (
+                AdminLogLevel::Warning,
+                Some("account_disabled"),
+                Some(user.id.to_string().as_str())
+            ),
+            "the refusal is recorded against the account"
         );
     }
 
@@ -1566,6 +1830,224 @@ pub(super) mod tests {
             stored.avatar_url.as_deref(),
             Some("https://idp.test/new.png")
         );
+    }
+
+    // ─── Sign-in records (NFR-403) ─────────────────────────────────────────
+
+    use beam_domain::models::{AdminLogCategory, AdminLogLevel};
+
+    /// Every `Auth` entry the harness's admin log holds, oldest first, as its
+    /// level and details.
+    async fn sign_in_records(harness: &Harness) -> Vec<(AdminLogLevel, Value)> {
+        let mut entries = harness
+            .admin_log
+            .list_by_category(AdminLogCategory::Auth, 100, 0)
+            .await
+            .unwrap();
+        entries.reverse();
+        entries
+            .into_iter()
+            .map(|entry| (entry.level, entry.details.unwrap_or(Value::Null)))
+            .collect()
+    }
+
+    /// Process log output, captured for one test.
+    #[derive(Clone, Default)]
+    pub(crate) struct CapturedLogs(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CapturedLogs {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl CapturedLogs {
+        /// Captures every event on this thread until the guard drops.
+        pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
+            Self::keep_every_callsite_live();
+            let logs = self.clone();
+            tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_ansi(false)
+                    .with_max_level(tracing::Level::INFO)
+                    .with_writer(move || logs.clone())
+                    .finish(),
+            )
+        }
+    }
+
+    /// A process-wide subscriber that takes no event but never lets a
+    /// callsite be switched off.
+    ///
+    /// `tracing` caches each callsite's interest across every thread. A
+    /// callsite another test thread registers while no capturing subscriber is
+    /// live is cached as "never", and its events then skip this thread's
+    /// subscriber too, so a capture loses events at random under the parallel
+    /// test runner. With this as the global default every callsite is at
+    /// least "sometimes", which asks the current thread's subscriber each
+    /// time.
+    struct EveryCallsite;
+
+    impl tracing::Subscriber for EveryCallsite {
+        fn register_callsite(
+            &self,
+            _metadata: &'static tracing::Metadata<'static>,
+        ) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::sometimes()
+        }
+
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            false
+        }
+
+        /// What the captures here read, so `debug` and `trace` callsites stay
+        /// off unless another subscriber asks for them.
+        fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+            Some(tracing::level_filters::LevelFilter::INFO)
+        }
+
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+        fn event(&self, _event: &tracing::Event<'_>) {}
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    impl CapturedLogs {
+        fn keep_every_callsite_live() {
+            static INSTALLED: std::sync::Once = std::sync::Once::new();
+            INSTALLED.call_once(|| {
+                // Another test may have set one first; either way callsites
+                // are then decided per thread.
+                let _ = tracing::subscriber::set_global_default(EveryCallsite);
+            });
+        }
+
+        pub(crate) fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    /// NFR-403: a failed and a successful browser sign-in each reach the
+    /// process log and the admin log, with the account, the method and the
+    /// outcome -- and none of the round-trip's secrets: not the session
+    /// token, the authorization code, the state, the nonce or the PKCE
+    /// verifier.
+    #[tokio::test]
+    async fn a_failed_and_a_successful_sign_in_are_logged_without_secrets() {
+        let logs = CapturedLogs::default();
+        let _guard = logs.install();
+
+        let failing = make_harness(FakeOidcClient::with_exchange_error("the code was refused"));
+        let (state_cookie, _) = do_login(&failing, None).await;
+        let failed_begin = failing.oidc_client.last_begin().unwrap();
+        do_callback(&failing, &state_cookie, &failed_begin.state)
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+
+        let harness = make_harness(FakeOidcClient::with_identity(identity(
+            "user@example.com",
+            true,
+        )));
+        let (state_cookie, _) = do_login(&harness, None).await;
+        let begin = harness.oidc_client.last_begin().unwrap();
+        let response = do_callback(&harness, &state_cookie, &begin.state).await;
+        response.assert_status(StatusCode::FOUND);
+        let token = live_cookie(&response, SESSION_COOKIE)
+            .expect("a session")
+            .to_owned();
+        let user = harness
+            .user_repo
+            .find_by_oidc_identity("https://dex.test", "subj-1")
+            .await
+            .unwrap()
+            .expect("provisioned");
+
+        let failure = sign_in_records(&failing).await;
+        assert_eq!(failure.len(), 1, "{failure:?}");
+        let (level, details) = &failure[0];
+        assert_eq!(*level, AdminLogLevel::Warning);
+        assert_eq!(details["method"], "browser");
+        assert_eq!(details["outcome"], "verification_failed");
+        assert!(
+            details["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("the code was refused")),
+            "{details}"
+        );
+
+        let success = sign_in_records(&harness).await;
+        assert_eq!(success.len(), 1, "{success:?}");
+        let (level, details) = &success[0];
+        assert_eq!(*level, AdminLogLevel::Info);
+        assert_eq!(details["method"], "browser");
+        assert_eq!(details["outcome"], "signed_in");
+        assert_eq!(details["user_id"], user.id.to_string());
+
+        let logged = logs.text();
+        assert!(logged.contains("WARN"), "{logged}");
+        assert!(logged.contains("verification_failed"), "{logged}");
+        assert!(
+            logged.contains(&format!("User {} signed in", user.id)),
+            "{logged}"
+        );
+
+        let stored = format!("{failure:?} {success:?}");
+        for secret in [
+            token.as_str(),
+            "fake-code",
+            begin.state.as_str(),
+            begin.nonce.as_str(),
+            begin.pkce_verifier.as_str(),
+            failed_begin.state.as_str(),
+            failed_begin.nonce.as_str(),
+            failed_begin.pkce_verifier.as_str(),
+        ] {
+            assert!(!logged.contains(secret), "{secret} reached the process log");
+            assert!(!stored.contains(secret), "{secret} reached the admin log");
+        }
+    }
+
+    /// A callback this server never began -- a forged or replayed one -- is
+    /// logged for the operator but never stored, so nobody can fill the admin
+    /// log with requests alone.
+    #[tokio::test]
+    async fn a_callback_this_server_did_not_begin_is_logged_but_not_stored() {
+        let logs = CapturedLogs::default();
+        let _guard = logs.install();
+        let harness = make_harness(FakeOidcClient::with_identity(identity(
+            "user@example.com",
+            true,
+        )));
+
+        do_callback(&harness, "forged-state", "forged-state")
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+        harness
+            .client
+            .get("/v1/auth/callback?error=access_denied")
+            .send()
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+
+        assert!(sign_in_records(&harness).await.is_empty());
+        let logged = logs.text();
+        assert!(logged.contains("attempt_invalid"), "{logged}");
+        assert!(logged.contains("idp_error"), "{logged}");
+        assert!(!logged.contains("forged-state"), "{logged}");
     }
 
     // ─── sign-in metrics (#458) ────────────────────────────────────────────

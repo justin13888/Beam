@@ -43,9 +43,10 @@ async fn main() -> Result<()> {
         .await
         .map_err(|e| eyre!("Failed to create data directory: {e}"))?;
 
-    // Initialize ffmpeg bindings (beam-index's probing at index time is the
-    // only thing in this process that needs them -- beam-server itself
-    // never transcodes/remuxes and has no direct ffmpeg dependency).
+    // Initialize ffmpeg bindings. Only beam-index's background work uses them
+    // -- probing at index time, trickplay sheets and skip-marker detection --
+    // and never to answer a request: beam-server itself never
+    // transcodes/remuxes and has no direct ffmpeg dependency.
     beam_index::probe::init().map_err(|e| eyre!("Failed to initialize ffmpeg: {e}"))?;
 
     // Connect to Database

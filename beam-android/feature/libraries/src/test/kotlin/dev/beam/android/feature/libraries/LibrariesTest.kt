@@ -1,9 +1,11 @@
 package dev.beam.android.feature.libraries
 
 import dev.beam.android.core.model.LoadState
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.ui.resolve
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -16,6 +18,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.BeamException
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -78,7 +83,7 @@ class LibrariesTest {
                 lastScanFinishedAtUnix = null,
             )
         assertTrue(scanning.isScanning)
-        assertEquals("Scanning", scanning.summaryLine())
+        assertEquals(UiText.Resource(R.string.libraries_summary_scanning), scanning.summaryLine())
     }
 
     @Test
@@ -100,7 +105,11 @@ class LibrariesTest {
             )
         assertFalse(fresh.isScanning)
     }
+}
 
+/** The summary line as the English resources phrase it. */
+@RunWith(RobolectricTestRunner::class)
+class LibrarySummaryLineTest {
     @Test
     fun `the file count is singular for one file and plural otherwise`() {
         val base =
@@ -108,8 +117,10 @@ class LibrariesTest {
                 lastScanStartedAtUnix = null,
                 lastScanFinishedAtUnix = null,
             )
-        assertEquals("Empty", base.copy(size = 0u).summaryLine())
-        assertEquals("1 file", base.copy(size = 1u).summaryLine())
-        assertEquals("128 files", base.copy(size = 128u).summaryLine())
+        assertEquals("Empty", read(base.copy(size = 0u).summaryLine()))
+        assertEquals("1 file", read(base.copy(size = 1u).summaryLine()))
+        assertEquals("128 files", read(base.copy(size = 128u).summaryLine()))
     }
+
+    private fun read(text: UiText): String = text.resolve(RuntimeEnvironment.getApplication().resources)
 }

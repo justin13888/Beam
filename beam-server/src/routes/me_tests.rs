@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::models::{LanguagePreferenceSettings, SubtitleMode};
 use crate::routes::me::{get_language_preferences, set_language_preferences};
-use crate::routes::test_support::state_with_language_preferences;
+use crate::routes::test_support::{WithSession, state_with_language_preferences};
 use crate::state::AppState;
 
 const PATH: &str = "/v1/me/language-preferences";
@@ -28,9 +28,8 @@ struct Fixture {
     client: TestClient<AppState>,
 }
 
-fn fixture_over(store: InMemoryLanguagePreferenceRepository) -> Fixture {
-    let store = Arc::new(store);
-    let state = state_with_language_preferences(store.clone());
+/// The preferences router over `state`, as a client presenting no session.
+fn client_over(state: &AppState) -> TestClient<AppState> {
     let service = Router::new()
         .nest(
             "/v1",
@@ -41,10 +40,17 @@ fn fixture_over(store: InMemoryLanguagePreferenceRepository) -> Fixture {
         )
         .build(state.clone())
         .expect("the preferences router describes itself");
+    TestClient::new(service)
+}
+
+fn fixture_over(store: InMemoryLanguagePreferenceRepository) -> Fixture {
+    let store = Arc::new(store);
+    let state = state_with_language_preferences(store.clone());
+    let client = client_over(&state);
     Fixture {
         state,
         store,
-        client: TestClient::new(service),
+        client,
     }
 }
 
@@ -52,8 +58,8 @@ fn fixture() -> Fixture {
     fixture_over(InMemoryLanguagePreferenceRepository::default())
 }
 
-/// A session for a new user, and that user's id.
-async fn session(fixture: &Fixture) -> (Uuid, String) {
+/// A client signed in as a new user, and that user's id.
+async fn session(fixture: &Fixture) -> (Uuid, TestClient<AppState>) {
     let user = Uuid::new_v4();
     let token = fixture
         .state
@@ -72,14 +78,12 @@ async fn session(fixture: &Fixture) -> (Uuid, String) {
         )
         .await
         .expect("the in-memory session store issues a session");
-    (user, token)
+    (user, client_over(&fixture.state).with_session(&token))
 }
 
-async fn read(fixture: &Fixture, token: &str) -> LanguagePreferenceSettings {
-    fixture
-        .client
+async fn read(client: &TestClient<AppState>) -> LanguagePreferenceSettings {
+    client
         .get(PATH)
-        .cookie("beam_session", token)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -111,10 +115,10 @@ async fn both_operations_need_a_session() {
 #[tokio::test]
 async fn a_user_who_set_nothing_reads_the_defaults() {
     let fixture = fixture();
-    let (_, token) = session(&fixture).await;
+    let (_, client) = session(&fixture).await;
 
     assert_eq!(
-        read(&fixture, &token).await,
+        read(&client).await,
         LanguagePreferenceSettings {
             audio_languages: vec![],
             subtitle_languages: vec![],
@@ -129,13 +133,11 @@ async fn a_user_who_set_nothing_reads_the_defaults() {
 #[tokio::test]
 async fn a_replacement_is_stored_as_track_codes_and_read_back() {
     let fixture = fixture();
-    let (user, token) = session(&fixture).await;
-    let (other, other_token) = session(&fixture).await;
+    let (user, client) = session(&fixture).await;
+    let (other, other_client) = session(&fixture).await;
 
-    let answered: LanguagePreferenceSettings = fixture
-        .client
+    let answered: LanguagePreferenceSettings = client
         .put(PATH)
-        .cookie("beam_session", &token)
         .json(&json!({
             "audio_languages": ["ja", "German", "deu", "eng"],
             "subtitle_languages": ["pt-BR", "EN"],
@@ -152,7 +154,7 @@ async fn a_replacement_is_stored_as_track_codes_and_read_back() {
         subtitle_mode: SubtitleMode::On,
     };
     assert_eq!(answered, expected, "what PUT answers");
-    assert_eq!(read(&fixture, &token).await, expected, "what GET reads");
+    assert_eq!(read(&client).await, expected, "what GET reads");
     assert_eq!(
         fixture.store.find(user).await.unwrap(),
         prefs(
@@ -168,7 +170,7 @@ async fn a_replacement_is_stored_as_track_codes_and_read_back() {
         "another user's are untouched"
     );
     assert_eq!(
-        read(&fixture, &other_token).await.subtitle_mode,
+        read(&other_client).await.subtitle_mode,
         SubtitleMode::ForcedOnly
     );
 }
@@ -176,14 +178,12 @@ async fn a_replacement_is_stored_as_track_codes_and_read_back() {
 #[tokio::test]
 async fn a_name_that_is_no_language_is_422_naming_it_and_changes_nothing() {
     let fixture = fixture();
-    let (user, token) = session(&fixture).await;
+    let (user, client) = session(&fixture).await;
     let stored = prefs(&["eng"], &[], language_preferences::SubtitleMode::Off);
     fixture.store.replace(user, &stored).await.unwrap();
 
-    let problem: Value = fixture
-        .client
+    let problem: Value = client
         .put(PATH)
-        .cookie("beam_session", &token)
         .json(&json!({
             "audio_languages": ["jpn", "klingonese", "und"],
             "subtitle_languages": ["", "eng"],
@@ -216,7 +216,7 @@ async fn a_name_that_is_no_language_is_422_naming_it_and_changes_nothing() {
 #[tokio::test]
 async fn a_list_past_its_bound_is_refused_and_changes_nothing() {
     let fixture = fixture();
-    let (user, token) = session(&fixture).await;
+    let (user, client) = session(&fixture).await;
     let seventeen: Vec<String> = (0..17u8)
         .map(|i| {
             format!(
@@ -227,10 +227,8 @@ async fn a_list_past_its_bound_is_refused_and_changes_nothing() {
         })
         .collect();
 
-    let response = fixture
-        .client
+    let response = client
         .put(PATH)
-        .cookie("beam_session", &token)
         .json(&json!({
             "audio_languages": [],
             "subtitle_languages": seventeen,
@@ -251,12 +249,10 @@ async fn a_list_past_its_bound_is_refused_and_changes_nothing() {
 async fn a_failed_write_is_a_500() {
     // Knows no user, so every write fails as the store's foreign key would.
     let fixture = fixture_over(InMemoryLanguagePreferenceRepository::enforcing_users());
-    let (_, token) = session(&fixture).await;
+    let (_, client) = session(&fixture).await;
 
-    fixture
-        .client
+    client
         .put(PATH)
-        .cookie("beam_session", &token)
         .json(&json!({
             "audio_languages": ["eng"],
             "subtitle_languages": [],
@@ -299,7 +295,6 @@ async fn a_preference_store_failure_is_a_500_never_the_defaults() {
         )
         .build(state.clone())
         .expect("the preferences router describes itself");
-    let client = TestClient::new(service);
     let token = state
         .services
         .session_store
@@ -317,7 +312,9 @@ async fn a_preference_store_failure_is_a_500_never_the_defaults() {
         .await
         .expect("the in-memory session store issues a session");
 
-    let response = client.get(PATH).cookie("beam_session", &token).send().await;
+    let client = TestClient::new(service).with_session(&token);
+
+    let response = client.get(PATH).send().await;
     response
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -60,7 +60,7 @@ pub struct HealthStatus {
     /// Result of each probed dependency.
     pub checks: HealthChecks,
     /// When the checks ran.
-    pub checked_at: DateTime<Utc>,
+    pub checked_at: Timestamp,
     pub version: String,
     /// Whole seconds the process has been serving.
     pub uptime_secs: u64,
@@ -115,7 +115,7 @@ pub async fn health_check(Inject(state): Inject<AppState>) -> HealthReply {
     let body = HealthStatus {
         status,
         checks,
-        checked_at,
+        checked_at: crate::models::time::timestamp(checked_at),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         uptime_secs,
     };

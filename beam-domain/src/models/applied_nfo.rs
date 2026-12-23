@@ -82,7 +82,7 @@ impl From<beam_entity::applied_nfo::Model> for AppliedNfo {
         Self {
             id,
             library_id,
-            path: PathBuf::from(path),
+            path: crate::utils::path_text::from_text(&path),
             size_bytes: size_bytes.max(0) as u64,
             content_hash,
             change_stamp,

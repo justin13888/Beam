@@ -5,9 +5,8 @@
 `AGENTS.md` (checked into the repo root, symlinked as `CLAUDE.md`) states the project's testing
 mandate directly:
 
-> Unit tests must verify essential services end-to-end without spinning up external dependencies
-> (e.g., Postgres, Docker Compose)... All tests must pass immediately using `cargo test --workspace`.
-> They must NEVER require the services in `compose.dependencies.yaml` to be running.
+> The whole strategy rests on one invariant: **`cargo test --workspace` passes with zero
+> infrastructure** -- no Postgres, no Docker Compose, no network (NFR-201).
 
 This is restated as a normative requirement in `docs/requirements/non-functional.md` (NFR-201): the
 full Rust workspace suite passes with zero external infrastructure running — no Postgres, Docker
@@ -161,12 +160,14 @@ the feature name it is given has to be unqualified and valid for every mutated p
 workspace-qualified `beam-index/vendored-ffmpeg` fails the baseline build for a package that does
 not depend on beam-index. Every mutated crate therefore declares a `mutation-testing`
 feature naming the set that compiles *all* of its `cfg`-gated production paths, and
-`BEAM_MUTANTS_FEATURES` passes that one name. Without it, mutants in (for example)
+`BEAM_MUTANTS_FEATURES` passes that one name. Each crate also declares `mutation-testing-prebuilt`,
+the same set linking the per-host FFmpeg (ADR-0007). It is the default wherever
+`BEAM_CARGO_FEATURES` selects `prebuilt-ffmpeg`, so scratch copies never compile FFmpeg themselves. Without it, mutants in (for example)
 `cfg(feature = "entity")` code come back MISSED because the build never compiled them -- a result
 that says nothing about the tests.
 
 **It is advisory and never a merge gate.** `.github/workflows/mutants.yml` runs it over the changed
-code on every pull request and over the whole workspace on a schedule, both `continue-on-error`;
+code on every pull request and over the whole workspace weekly, in `MUTANTS_SHARDS` slices, both `continue-on-error`;
 `ci-ok` does not depend on either. A surviving mutant is a prompt to improve the code, not a broken
 build.
 
@@ -229,6 +230,23 @@ filed rather than tested around: #398 (a server reached by IP address cannot be 
 `beam-client-core`'s are, still defines an empty `mutation-testing` feature, because the
 `rust:mutants*` tasks build every crate with that name.
 
+A second pass (issue #527) took the two areas the first left most exposed, once the scheduled run
+could report them again. Measured on master at `f745efd7`, then on the hardened branch; "streaming"
+is the byte-delivery path -- `routes/stream.rs`, `services/stream_cache.rs`,
+`services/media_grant.rs` and `services/sources.rs` in `beam-server`.
+
+| Scope | Mutants | Survivors before | Timeouts before | Survivors after |
+|---|---|---|---|---|
+| `beam-auth` | 161 | 16 | 0 | 0 |
+| `beam-server` streaming | 187 | 15 | 1 | 0 |
+
+Thirteen of `beam-auth`'s were `SqlDeviceAuthStore` arithmetic that only the opt-in pg tier
+exercised -- mutation runs never execute it -- so they are now `MockDatabase` assertions on the
+bound parameters. The streaming survivors were all real behaviour with no test: the `If-Range`
+validator, a grant's lifetime, which probed rates a track reports, and which source a multi-part
+movie's end is judged in. None was deleted or skipped. The one timeout was the 60-second limit,
+not a hang: see `rust:mutants:shard`'s comment in `mise.toml`.
+
 Roughly a fifth of all mutants are `unviable` (the mutated program does not compile), which is
 normal and not a signal about the tests.
 
@@ -238,7 +256,7 @@ normal and not a signal about the tests.
 mise run rust:mutants:list                     # free: how many mutants, and where
 mise run rust:mutants:crate beam-domain        # the loop; --iterate for later passes
 mise run rust:mutants:diff                     # just what this branch changed
-mise run rust:mutants:shard 0/12               # one slice of the full run
+mise run rust:mutants:shard 0/32               # one slice of the full run
 ```
 
 `mutants.out/` holds the results: `missed.txt` is the work queue, `caught.txt` the wins,
@@ -260,6 +278,27 @@ under the module's `build/reports/pitest/`. It is advisory on exactly the terms 
 schedule and on dispatch, `continue-on-error`. It does not run on pull requests, because PIT has no
 free equivalent of `cargo mutants --in-diff` and a PR run would mutate every module each time. The
 resolution order for a survivor is the same as for a Rust one.
+
+## Hostile-input parsers and fuzzing
+
+Every parser that reads bytes someone else controls -- NFO files, DVD IFOs and Blu-ray MPLS
+playlists, subtitle files and their names, which anyone who can write to a library root controls,
+and the client's `Range` field -- carries `proptest` invariants in the default `cargo test` run
+(#522): it never panics, what it returns is bounded by what it read, and its largest accepted
+input in its costliest shapes is read to an end. `Range` is parsed by Kynos, so its property drives
+the stream route itself (`beam-server/src/routes/stream_tests.rs`).
+
+The same entry points are `cargo-fuzz` targets under `fuzz/`, a workspace of its own because
+libFuzzer needs a nightly toolchain, so `cargo test --workspace` never builds it:
+
+```
+mise run rust:fuzz                     # every target, 10 minutes each
+mise run rust:fuzz nfo --seconds 60    # one target
+```
+
+Like mutation testing it is advisory and outside `mise run ci`. A crash or a hang (an input over
+10 seconds) leaves its input under `fuzz/artifacts/<target>/`; the fix lands with a regression test
+beside the parser, not in the fuzz crate.
 
 ## The `pg-integration` tier
 
@@ -301,6 +340,13 @@ when it did not run is worse than one that does not run. The harness lives in `b
 a crate that is a dev-dependency of the crates owning repositories and of `beam-migration`, and is
 depended on by nothing in production; with the feature off it compiles to an empty library.
 
+**Every SQL store binds its contract.** Each of the 26 `*_contract!` macros a SQL implementation
+exists for is instantiated twice -- over the in-memory double, and over the SQL store in a
+`tests/pg_integration/` file of `beam-index` or `beam-auth`. Such a file can be a few dozen lines: a fixture, a `setup`, and the
+macro call, which expands to the contract's whole test list (`library.rs`, for one, is six tests).
+Short is not thin; a file that binds no contract is. Checked in issue #527: the tier ran 319 tests
+green (beam-index 256, beam-auth 45, beam-migration 18).
+
 **What the tier has already caught.** `files.file_status` is a Postgres `enum` type while
 `beam_entity::files::Model` declared the field as a bare `String`. sea-orm bound the parameter as
 `text`, which Postgres refuses to assign to an enum column, so **every file insert and update
@@ -327,11 +373,7 @@ loop, serially, against the composed Postgres, Dex and beam-server stack:
 4. **Direct play** -- the player fetches the original file from the stream endpoint and the
    `<video>` element's clock advances, which only a decoded stream does.
 
-Steps 3 and 4 are written but held as `test.fixme` until
-[#297](https://github.com/justin13888/beam/issues/297). They were written while the SPA still read
-the pre-#190 response shapes; [#146](https://github.com/justin13888/beam/issues/146) brought
-Explore and the media page onto the `/v1` connections, and turning the two steps on is #297's.
-Steps 1 and 2 run today.
+All four steps run (`beam-web/e2e/core-loop.e2e.ts`).
 
 The fixture is generated per run, not committed: ten seconds of H.264/AAC in an MP4, written into
 the library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
@@ -401,6 +443,25 @@ What it covers, file by file under `beam-server/tests/e2e_server/`:
   `GET /v1/media/{id}/sources` starts on.
 - **`download.rs`** -- download as an attachment, whole, from an offset, as a suffix, resumed only
   on its current validator, and refused outside the caller's libraries.
+- **`scale.rs`** -- `scan_at_scale` (#523): a library of about 13,000 entries that mirror
+  real-world mess, built by `scripts/gen-media-corpus.sh` and scanned from its creation and again
+  unchanged. The generator is seeded, so every run scans the same tree, and it prints what a scan
+  of it must report, counted as it writes each file: indexed files, files by classification
+  (movie, episode, neither), broken files, and titles by kind. The case asserts the server agrees
+  file for file and title for title, that both scans finish within a bound, that resident memory
+  (`process_resident_memory_bytes` from `/metrics`) stays within a bound of where it started and
+  flat across the rescan, that no request is answered with a `5xx`, and that the server's log
+  holds no panic. A file whose probe fails belongs to no title, so the broken files count as
+  neither movie nor episode. The rescan expects the invalid-UTF-8 files relinked rather than
+  unchanged until #541 is fixed. The corpus covers movies in nine containers and two codec families with
+  sidecars and extras, multi-part movies, season- and absolutely-numbered series, files in a
+  season folder that name no episode, DVD and Blu-ray structures, empty, truncated, corrupted,
+  garbage and sparse files, Unicode and invalid-UTF-8 names, deep trees, NAS housekeeping folders,
+  and symbolic links that loop, dangle or escape. Every video is a hard link to one of a few
+  one-second sources in the corpus's own hidden `.sources/` folder, so the tree costs about 2 MB.
+  `scripts/gen-media-corpus.sh -s SEED -n SCALE OUT` builds one by hand. The case is not
+  `#[ignore]`d: it runs in the tier's full run, and so in every required `server-e2e` CI job,
+  which it lengthens by about eight minutes, because a case run only by name is one nothing runs.
 
 **The source media is never written (FR-202).** The library is a `FixtureLibrary`
 (`beam-test-support/src/e2e/library.rs`): every directory, file and link in it is recorded as the
@@ -423,6 +484,19 @@ nothing unless the `e2e-server` feature is on. CI runs it in the `server-e2e` jo
 requires. Dex's static client registers only `http://localhost:8000/v1/auth/callback`, so the
 browser sign-in test takes port 8000, and a `dev:up` Dex on 5556 has to be stopped first.
 
+The tier also has a **deployed mode**, for the server a deployment runs rather than one it starts.
+With `BEAM_E2E_SERVER_URL` set, a test attaches to that server; `BEAM_E2E_LIBRARY_DIR` is a host
+directory the server also sees, as the library `BEAM_E2E_LIBRARY` names, and each test's fixture
+tree is a directory of its own inside it. The server, its database and its settings are the
+deployment's and are shared by every test, so a test that sets the server's environment, restarts
+it, reads its log or data directory, or queries its database panics in this mode rather than
+passing untested, and only tests whose assertions hold on a server earlier tests have used run this
+way. `mise run k8s:smoke` uses it to run a named handful -- browser and device sign-in, a refused
+scan, language preferences over SQL, and a ranged download -- through the ingress of the Helm chart
+installed into k3d, before and after a `helm upgrade`
+([deployment](operations/deployment.md#kubernetes-helm)). The chart declares that library at boot,
+and every test's library would sit inside it, so the first test of a process deletes it.
+
 Two gaps are deliberate:
 
 - **No metadata provider is reached.** Enrichment would fetch from TMDB or AniList over the
@@ -435,38 +509,183 @@ Two gaps are deliberate:
   observed through an explicit scan, so a test waits on a job the server reports rather than on a
   debounce timer it cannot see.
 
+## The load and soak tier
+
+Every tier above proves an answer is right for one caller. None watches the server under
+contention: streams, scans and the database pool competing for the same process, or the process
+over half an hour. `mise run perf:server` does, and holds it to the bounds NFR-308 records
+(`docs/requirements/non-functional.md`) -- the task reads that table, so the requirement is the
+only copy of each number.
+
+`scripts/perf/run.sh` composes Postgres and Dex as their own project (`beam-perf`), from empty
+volumes, and runs the release `beam-server` on the host over them with `/metrics` on and the rate
+limiter, the watcher and AniList off -- the limiter would answer one address's load with `429`s,
+and AniList would put the internet in the measurement. The library is the `gen-media-corpus.sh`
+tree `scan_at_scale` uses beside one two-minute 720p film, both built once under `target/perf/`.
+k6 (pinned on the task) then runs, from `scripts/perf/`:
+
+- **`setup.js`** -- creates both libraries and waits out their first scans. It enforces nothing.
+- **`load.js`** -- three minutes of all four workloads at once: 16 viewers seeking through the film
+  in bursts of 256 KiB ranges and reading on from where they land; browse pages and searches at
+  20 a second while the corpus rescans every file (`run.sh` moves their modification times first,
+  so NFR-306 skips none); device sign-ins through Dex's real pages, each followed by session use
+  and a sign-out the next request must see; and progress reports at 20 a second with the
+  continue-watching shelf read beside them.
+- **`soak.js`** -- the same workloads at a lighter rate for 30 minutes, a rescan every five, and
+  a sampler reading `/metrics` every 15 s: resident memory and open file descriptors must stay within
+  NFR-308's growth bounds, no pool acquire may time out, and the pool must never be sampled past its
+  bound in use.
+
+Every request is checked against the contract as well as timed, and a wrong answer fails the run
+as surely as a slow one. `mise run perf:server load` runs the load profile alone,
+`BEAM_PERF_LOAD_DURATION` and `BEAM_PERF_SOAK_DURATION` shorten a look, and
+`BEAM_PERF_INJECT_STALL_MS` stops the server for that many milliseconds of every 250 while the
+scenarios run -- the slowdown that proves the bounds bite.
+
+The bounds are about twice a baseline measured on one host, recorded beside each with the load
+that host was under, so they catch a server that got twice as slow, not one that got a little
+slower. That is the trade the tier makes to stay green on a shared machine. It needs a container
+runtime, an FFmpeg CLI and Dex's port 5556, and it is only meaningful on a host whose capacity is
+known, so it sits outside `ci` (NFR-201) and, unlike `e2e:server`, no CI job runs it.
+
+## The Android end-to-end tier
+
+The Android suite runs on the JVM: Robolectric and Roborazzi render every screen against the
+`:core:testing` fakes, so no automated test there signs in to a real server, plays a real file through
+Media3, or watches the app leave and come back. `beam-android/app/src/androidTest/` is the tier that
+does. The real app -- its Hilt graph, its Rust core, its player -- runs on an emulator against two real
+`beam-server`s, Postgres and Dex. Compose UI test drives the app's own screens, and UiAutomator drives
+what belongs to the system: leaving for the home screen and coming back. The device's shell cuts and
+restores the network.
+
+`JourneysTest` runs five journeys, in order:
+
+1. **Device-code sign-in** -- type the server's address, accept its self-signed certificate at the
+   trust-on-first-use prompt, choose "Sign in with a code", and approve the code the screen shows at
+   Dex's own HTTP forms as the static admin. Signed in is the catalog arriving, which the server
+   serves only to a session.
+2. **Browse** -- Libraries, the library, the title's card, its detail page.
+3. **Play, seek, background, resume** -- play, pause, skip forward twice, leave
+   for the home screen and come back. The player must be where it was left, and the server's
+   continue-watching shelf must hold that position, read by a second sign-in of the same person. So a
+   broken progress report fails the journey, which a check of the player alone would miss.
+4. **Download and play offline** -- download the title, wait for it under Downloads, cut every
+   network until the stack is out of reach, and play it from Downloads until the position moves.
+5. **Two servers** -- add a second server from Settings and sign in there as the viewer, see only its
+   catalog, switch back to the first and then to the second again, and see only each one's catalog.
+
+Each step's screenshot is written to `beam-android/app/build/outputs/e2e-screens/`, named for its
+journey and step (`3-resume-05-sought.png`), for the UX review. They are taken by the device's shell
+user, so they show the system UI too.
+
+`scripts/android-e2e.sh` builds the stack. It renders the fixture media with the FFmpeg CLI and
+composes Postgres, Dex and a TLS terminator from `beam-android/e2e/` as their own project
+(`beam-android-e2e`), from empty volumes. Then it starts two host-run servers, each over a database of
+its own with its own declared library, and waits until each has indexed its library. The emulator
+reaches its host on `10.0.2.2`, and Android refuses cleartext HTTP to anything but loopback, so the
+servers and Dex are reached through Traefik with a certificate the script signs itself for that
+address. That is also what a LAN server presents, so the trust prompt in journey 1 is the real one.
+The tests' own HTTP client trusts that one certificate by its fingerprint and nothing else.
+
+`mise run android:e2e` is the entry point. It uses the device adb already has, or boots the
+`medium_phone` AVD that `android:avd` creates, headless, and shuts it down afterwards. `mise run
+android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume` runs one journey, signing
+in first if it has to. The tier needs KVM, a container runtime, an FFmpeg CLI with libx264 and Dex's
+port 5556. Like `e2e:server` it is therefore outside `mise run ci` and the pre-push hook (NFR-201).
+Compiling the journeys needs none of that, so `android:test`, which `ci` runs, compiles them
+(`:app:compileDebugAndroidTestKotlin`): a product change that renames a string or content
+description the journeys name through `R` fails `ci` rather than the next nightly run.
+`.github/workflows/android-e2e.yml` runs it nightly on a KVM-enabled runner, booting the device with
+an emulator runner action. It is not a merge gate.
+
+On Android 17 the app asks for the local network permission before it first connects, which
+`10.0.2.2` needs ([#552](https://github.com/justin13888/beam/issues/552)); the journeys allow it
+through UiAutomator, at sign-in or, opened signed in without it, at launch. So the default
+`medium_phone` AVD, at API 37, takes that path, and the nightly job's API 36 device the one where
+nothing is asked.
+
+The tier found three defects on its first runs. The first, that the app could not reach a
+local-network server on Android 17, is fixed as above. The second, that the client core rejected
+every MP4 and Matroska file the server had probed because it matched FFmpeg's demuxer list
+(`mov,mp4,m4a,3gp,3g2,mj2`) against single container names
+([#554](https://github.com/justin13888/beam/issues/554)), is fixed too, so the fixtures are MP4.
+The tier works around the third until its fix lands:
+
+- A cold start with a stored session opens on sign-in, because the shell picks its start destination
+  before the session is read ([#553](https://github.com/justin13888/beam/issues/553)). Each journey
+  launches the app afresh, so each signs in again when it is asked to.
+
+Every journey turns on software decoding in Settings first, as a viewer with no hardware decoder
+would: an emulator has none, and without it every title reads as unavailable.
+
+Two gaps are deliberate:
+
+- **One device profile.** The journeys run on the phone AVD, so the tablet's adaptive layout --
+  the navigation rail in place of the bar -- is not driven on a device. `BEAM_ANDROID_E2E_AVD=medium_tablet`
+  points a local run at the tablet AVD.
+- **The emulator's decoders.** The fixture is H.264/AAC, which every emulator image decodes in
+  software. Whether a real device's HEVC, AV1 or HDR decoder behaves as it advertises is still the
+  hardware gap below.
+
+## The Android performance tier
+
+No tier above measures how fast the app is. The release build ships a baseline profile, so a
+viewer's first start and first scroll run code compiled ahead of time rather than in the
+interpreter, and macrobenchmarks time both against NFR-309's budgets
+([#535](https://github.com/justin13888/beam/issues/535)). Three modules sit beside `:app`:
+
+- **`:benchmark:journeys`** -- what the viewer does: start the app, sign in, open a library and
+  fling its grid to the end and back. It drives the release app from a process of its own through
+  UiAutomator, finds each control by the app's own string resources, and approves the device
+  code at Dex's HTTP forms through `:testing:dex`, the same `DexBrowser` the e2e journeys use.
+- **`:baselineprofile`** -- the generators, a cold start and the browse journey. `mise run
+  android:baselineprofile` runs them and writes the profile to
+  `beam-android/app/src/release/generated/baselineProfiles/`, which is committed. `android:release`
+  fails when that profile does not cover the app's start or the library grid, or when the bundle
+  or the APK does not carry a profile.
+- **`:benchmark`** -- cold startup with `StartupTimingMetric`, with the profile and with no
+  compilation for comparison, and the grid's frames with `FrameTimingMetric`. Both use the
+  profile in `Require` mode, so a build without one fails rather than timing the interpreter.
+  `mise run android:benchmark` runs them and then reads NFR-309's table, the only copy of each
+  budget, and fails when the run's `benchmarkData.json` misses one.
+
+Both tasks use `scripts/android-e2e.sh`'s stack. The script runs with `--profile` or
+`--benchmark`, which adds a catalogue of one-second titles to server A's library so the grid
+scrolls, and leaves the device's animations on. They therefore need everything the end-to-end
+tier needs, and until #552 is fixed an API 36 device as well. Like `perf:server`, a budget only
+means something on the host it was measured on, so both tasks sit outside `ci`. `android:test`
+compiles the two test modules, so a change to the API they call -- Macrobenchmark, UiAutomator,
+`:testing:dex` -- fails `ci`. A renamed string resource does not: the test APK has no `R` of the
+app's, so the journeys look each label up by its name at run time, and a rename fails only on the
+emulator, at the first step that needs it, naming the resource it could not find.
+
 ## Contract testing
 
 Clients are generated from the server's OpenAPI document, so the generator's output is what checks
-that call sites match the spec. Three gaps used to remain around that; the migration to Kynos closed
-the first one by construction rather than by test:
+that call sites match the spec. Around that, each way the contract could drift has its own guard:
 
-- **The router and the spec can no longer disagree.** Under Salvo they were two passes — a route
-  table and a document merged from annotations — so a route could be registered and never
-  documented, or the reverse, and `routes/contract_tests.rs` existed to catch it by parsing the
-  router's own `Debug` tree. Kynos derives dispatch and description from one walk of
-  `create_router`, and `Router::build` refuses a router it cannot describe, so the process fails at
-  startup rather than serving an undescribed operation. A test asserting the two agree could no
-  longer fail, which is the correct end state for it: the readiness contract asked for the guarantee
-  (`docs/architecture/kynos-migration-readiness.md`), not for the test.
+- **The router and the spec cannot disagree.** Kynos derives dispatch and description from one
+  walk of `create_router`, and `Router::build` refuses a router it cannot describe, so the process
+  fails at startup rather than serving an undescribed operation. `routes/contract_tests.rs` asserts
+  what that construction does not: that the router describes itself with no violations, and that
+  the set of operations it describes equals the set in the committed `beam-web/openapi.json`, so a
+  route added or removed without regenerating the clients fails a test rather than silently
+  changing the contract ([ADR-0010](architecture/decisions/ADR-0010-openapi-3-2-kynos.md)).
 
-  The metrics-label contract went the same way. `classify_route` was a hand-maintained mirror of the
-  `/v1` route table, needed only because Salvo did not expose the matched pattern to middleware.
-  Kynos hands the matched `paths` key to the observer, so the label is bounded by the number of
-  declared operations and there is no second copy of the route table left to drift.
+  The metrics label is the matched operation's `paths` key, which Kynos hands to the observer, so
+  it is bounded by the number of declared operations and there is no second copy of the route table
+  to drift.
 - **Test doubles can drift from the spec.** Mocked responses written as bare object literals are
   checked by nothing. The web suite's MSW handlers and factories are typed against
   `components["schemas"]` from the generated client, so a response shape that no longer matches the
   spec fails type-checking. This caught a stale field the first time it was applied. A status code
   is not a type, so `tsc` cannot check it: the default handlers' statuses are read off the
   document instead.
-- **The spec itself can change without anyone noticing.** `beam-web/openapi.json` was gitignored
-  and regenerated on every CI run, so a breaking wire change left no trace in review. Both committed
-  copies — `beam-web/openapi.json` and `beam-client-core/api/openapi.json` — are diffed by
+- **The spec itself could change without anyone noticing.** Both committed copies —
+  `beam-web/openapi.json` and `beam-client-core/api/openapi.json` — are diffed by
   `mise run codegen:openapi:check` (part of `mise run ci`), which fails when either differs from
-  what the router emits. Drift is a reviewable diff. The two copies had previously been identical by
-  habit rather than by construction, and only the `beam-web` one was checked, so
-  `beam-client-core` could have kept generating a client for a server that no longer existed.
+  what the router emits, so a wire change is a reviewable diff and `beam-client-core` cannot keep
+  generating a client for a server that no longer exists.
 - **A consistent spec is not the same as an unchanged one.** `codegen:openapi:check` proves the
   committed document is the one the router emits, not that the document is coherent.
   `routes/conventions_tests.rs` walks it for the `/v1` wire conventions (`docs/architecture/api.md`)
@@ -497,8 +716,8 @@ everything up to the trait boundary hermetically, and validate the real round-tr
   planner statistics, and its version-specific quirks.
 
 - **Hardware video decoding.** `beam-client-core`'s capability matching is table-tested against
-  synthetic `DeviceProfile`s, and the Android suite runs on the JVM, so no test in CI ever decodes
-  a frame. Whether a device's HEVC, AV1, HDR or passthrough audio decoder behaves as its
+  synthetic `DeviceProfile`s, and the Android suite runs on the JVM; only the nightly Android
+  end-to-end tier decodes a frame, in an emulator's software decoder. Whether a device's HEVC, AV1, HDR or passthrough audio decoder behaves as its
   `MediaCodecList` entry advertises can only be established on real hardware. This is the sharpest
   edge of the boundary: under direct play ([ADR-0004](architecture/decisions/ADR-0004-never-transcode.md))
   a wrong capability verdict is the difference between a title playing and a green screen, and the
@@ -506,7 +725,8 @@ everything up to the trait boundary hermetically, and validate the real round-tr
 - **The Android UI on a device.** Robolectric renders real pixels on the JVM, which is enough to
   catch a layout or colour regression, but not to catch a surface-lifecycle bug, a
   picture-in-picture transition, or a media session that misbehaves against a real notification
-  shade.
+  shade. The Android end-to-end tier covers the core journeys on an emulator, but only nightly,
+  and it does not open the notification shade or enter picture-in-picture.
 - **The Apple sample-buffer engine on real hardware.** `beam-apple`'s `SampleBufferEngine` demuxes
   Matroska in the core and feeds VideoToolbox itself ([ADR-0013](architecture/decisions/ADR-0013-apple-client-two-engines.md)),
   so it owns A/V synchronisation, seek accuracy and decoder configuration that `AVPlayer` would
@@ -529,7 +749,7 @@ behaves the way our fakes assume."
 | Suite | Tool | Threshold | Enforced by |
 |---|---|---|---|
 | Rust workspace | `cargo-llvm-cov` | lines 81%, regions 81%, functions 73% | the `rust:coverage` task in `mise.toml`, run by the `rust-test` job in `.github/workflows/ci.yml` |
-| Web (`beam-web`) | `@vitest/coverage-v8` | lines 79%, functions 72%, branches 70%, statements 76% | `coverage.thresholds` in `beam-web/vitest.config.ts` — **not currently enforced**, see "Web test stack" |
+| Web (`beam-web`) | `@vitest/coverage-v8` | lines 79%, functions 72%, branches 70%, statements 76% | `coverage.thresholds` in `beam-web/vitest.config.ts`, through the `ts:coverage` task the `ts-test` job runs (see "Web test stack") |
 | Android (`beam-android`) | JUnit + Robolectric | no percentage gate; the suite must pass | the `android:test` task in `mise.toml`, run by the `android-test` job |
 | Android screenshots | Roborazzi | every reference must match | the `android:screenshot` task, run by the `android-screenshot` job |
 | Apple (`beam-apple`) | swift-testing | no percentage gate; the suite must pass on macOS and the iOS simulator | the `apple:test` task in `mise.toml`, run by the `apple-test` job |
@@ -554,6 +774,37 @@ declarative UI, and a line-coverage denominator counting every composable reward
 instantiate screens without asserting anything about them. The gate is that the behavioural tests
 and the screenshot references both pass; screenshot diffs upload as CI artifacts on failure,
 because a failed screenshot check without the diff tells a reviewer only that something moved.
+
+**The screen matrix.** Every feature screen has references for the loading, empty, error and
+content states its state model can express, recorded by a `*ScreenshotTest` beside the screen
+through `ScreenshotMatrix` in `core/testing`. Each state is built from the `Fixtures` builders, and
+an error's message comes from the production mapping (`BeamException.toFailure()`), never from a
+live server. Four axes could multiply every state -- phone or tablet, light or dark, font scale 1.0
+or 2.0, left to right or the `ar-XB` right-to-left pseudo-locale -- and the matrix is pruned by one
+rule:
+
+- every state is recorded once at the baseline: phone, light, 1.0, left to right;
+- the content state is recorded again on each axis moved on its own: dark, tablet, 2.0, `ar-XB`.
+
+Loading, empty and error are design-system views a screen places, and how they react to an axis
+the design system's own references already show; content is where a screen's own layout lives, so
+it is where an axis can break something the baseline does not show. Moving one axis at a time keeps
+every diff attributable to the axis that caused it. A screen with no such state -- downloads, read
+from the device, cannot fail to load -- declares only the states it has. Both devices are mdpi, so a
+1dp change is a 1px change: moving one list's padding by 1dp fails every one of its content
+references. Each case runs in UTC, so a date on screen does not depend on the host's zone.
+Two more devices sit outside the shared variants, for the screens laid out for them alone: a phone
+held sideways and a foldable half-open in the tabletop posture, which the player records. The
+list-detail layouts belong to the app's navigation host rather than any feature, so their tablet
+references are recorded by `BeamAppListDetailTest` in the app module, which drives the real
+activity at the matrix's tablet and phone sizes.
+
+The eight screens the Play listing shows also record their content state at the sizes Play's store
+screenshots take (`ScreenshotMatrix.StoreVariants`): a 1080 x 1920 phone and a 2560 x 1440 tablet.
+`mise run android:play:screenshots` copies them, without their alpha channel, into the fastlane
+metadata, and `PlayStoreScreenshotsTest` fails while a store screenshot differs from its reference
+or breaks one of Play's size, ratio or count rules -- so re-recording a screen means running that
+task too.
 
 Run locally with `mise run rust:coverage`, `mise run ts:coverage`, `mise run android:test` and
 `mise run android:screenshot`. Both use the same commands CI

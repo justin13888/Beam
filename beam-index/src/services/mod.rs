@@ -1,3 +1,4 @@
+pub mod admin_log;
 pub mod enrichment;
 pub mod filesystem_probe;
 pub mod hash;
