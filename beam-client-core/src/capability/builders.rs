@@ -168,6 +168,10 @@ pub struct MediaSourceBuilder {
 
 impl MediaSourceBuilder {
     /// A 1080p H.264 + AAC MP4, the least surprising thing a library holds.
+    ///
+    /// Its container is what the server's FFmpeg probe actually stores for an
+    /// MP4 -- the matching demuxer list, not the single name `mp4` -- so every
+    /// test that does not set one exercises the value a real source carries.
     #[must_use]
     pub fn new(file_id: &str) -> Self {
         Self {
@@ -175,7 +179,7 @@ impl MediaSourceBuilder {
                 file_id: file_id.to_owned(),
                 size_bytes: 4_000_000_000,
                 duration_secs: Some(7200.0),
-                container: Some("mp4".to_owned()),
+                container: Some("mov,mp4,m4a,3gp,3g2,mj2".to_owned()),
                 mime_type: Some("video/mp4".to_owned()),
                 video_codec: Some("h264".to_owned()),
                 width: Some(1920),
