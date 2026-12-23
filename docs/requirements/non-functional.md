@@ -197,6 +197,41 @@ requirements (referenced below as FR-xxx).
   | `soak_db_acquire_timeouts` | 0 | 0 | database pool acquires that timed out |
   | `failed_checks_pct` | 0 | 0 | requests answered other than as the contract says, percent |
   | `dropped_iterations` | 0 | 0 | arrivals a scenario could not start for want of a free user |
+- **NFR-309**: The Android release build MUST ship a baseline profile generated from its startup
+  and browse journeys, and cold startup and library-grid scrolling MUST stay within the budgets
+  below ([#535](https://github.com/justin13888/beam/issues/535)). `mise run android:baselineprofile`
+  regenerates the committed profile (`beam-android/baselineprofile`). `android:release` fails when
+  that profile does not cover the app's start and the library grid, or when the bundle or the APK
+  carries no profile. `mise run android:benchmark` runs the macrobenchmarks
+  (`beam-android/benchmark`) on the release app as R8 shrinks it, with the profile. They run on an
+  emulator signed in to the stack `android:e2e` starts, with 60 one-second titles added to its
+  library. The task reads this table and fails when a budget is missed; there is no second copy.
+  Each row names the test, the metric and the statistic it bounds in the run's
+  `benchmarkData.json`. Cold startup is process start to the first frame, which is sign-in: until
+  [#553](https://github.com/justin13888/beam/issues/553) is fixed, a cold start lands there even
+  with a stored session. A frame's duration is the CPU time it took to produce, and its overrun is
+  how far it missed its deadline, negative when it made it. A scroll iteration flings the grid to
+  its end and back, about 450 frames.
+
+  Each budget is twice its baseline, rounded up to 10 ms. A baseline is the worst of three runs, on
+  2026-12-23 on NFR-308's reference host at a 1-minute load average of 28-47. The device was an
+  API 36 `google_apis` x86_64 emulator with 4 cores, booted headless with `-gpu guest`, so the
+  guest renders in software. API 36 because the API 37 AVD cannot reach the stack until
+  [#552](https://github.com/justin13888/beam/issues/552) is fixed.
+
+  These are the host's numbers as much as the app's. Software rendering under that load puts a
+  median frame above 100 ms, and the startup medians vary more between runs than the profile
+  changes them: with the profile they ranged from 916 to 2,157 ms, and with no compilation from
+  1,094 to 2,483 ms. So the budgets catch an app that got twice as slow on this host, not one that
+  got a little slower. Re-measure the baselines before holding another host, or a hardware GPU, to
+  them, as NFR-308 says of its bounds.
+
+  | Bound | Test | Metric | Statistic | Limit | Baseline | What it bounds |
+  |---|---|---|---|---|---|---|
+  | `startup_cold_ttid_median_ms` | `coldStartBaselineProfile` | `timeToInitialDisplayMs` | `median` | 4320 | 2156.7 | cold start to the first frame, with the profile |
+  | `scroll_frame_duration_p50_ms` | `scrollLibraryGridBaselineProfile` | `frameDurationCpuMs` | `P50` | 260 | 127.0 | the median frame's CPU time, flinging the library grid |
+  | `scroll_frame_duration_p90_ms` | `scrollLibraryGridBaselineProfile` | `frameDurationCpuMs` | `P90` | 600 | 299.2 | the 90th percentile frame's, over the same flings |
+  | `scroll_frame_overrun_p90_ms` | `scrollLibraryGridBaselineProfile` | `frameOverrunMs` | `P90` | 830 | 413.4 | how late the 90th percentile frame was, over the same flings |
 
 ## NFR-4xx — Operability
 
