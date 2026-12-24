@@ -59,8 +59,8 @@ internal fun needsLocalNetworkRequest(
  * The [LocalNetworkAccess] of the current screen, asking through the
  * activity's result registry.
  *
- * [sdkInt] is the device's level; a test names another, since Robolectric
- * cannot yet run API 37 itself.
+ * [sdkInt] is the device's level; a test names an older one, since the unit
+ * tests all run on API 37.
  */
 @Composable
 public fun rememberLocalNetworkAccess(sdkInt: Int = Build.VERSION.SDK_INT): LocalNetworkAccess {

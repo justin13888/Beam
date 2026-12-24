@@ -54,10 +54,10 @@ import java.util.concurrent.TimeoutException
  *
  * Every subclass runs under `@GraphicsMode(NATIVE)`, as `DownloadArtworkTest`
  * does, so that every test here that builds a core shares one Robolectric
- * sandbox. The native core is loaded once per JVM, and each sandbox that
- * loads the bindings registers its own key-value store callbacks with it,
- * replacing the last sandbox's: a core built in any other sandbox then calls
- * back into handles that sandbox never issued, and its calls never return.
+ * sandbox, and a core that outlives its test still calls back into the
+ * handles it was given. The other classes here load the bindings in sandboxes
+ * and a class loader of their own, in any order; [InMemoryKeyValueStore] is
+ * what keeps those from taking a core's callbacks away.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 abstract class DownloadRepositoryHarness {

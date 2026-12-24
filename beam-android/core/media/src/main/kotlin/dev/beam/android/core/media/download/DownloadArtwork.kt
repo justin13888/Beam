@@ -5,6 +5,8 @@ import coil3.ImageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.Path.Companion.toOkioPath
 import java.io.File
@@ -32,7 +34,8 @@ import java.security.MessageDigest
  * The copy is what makes the lifetime match. The loader's disk cache is a
  * shared LRU with a size cap, so enough browsing pushes any entry in it out;
  * a file of the app's own in [directory] is deleted only by [release], which the
- * download manager calls when the last download showing the poster goes.
+ * download manager calls when the last download showing the poster goes, and by
+ * [releaseAll], which it calls when every download goes.
  *
  * @param directory where pinned posters are kept, one file per poster URL.
  *   Under `filesDir` rather than `cacheDir`, because the system clears the
@@ -48,6 +51,14 @@ public class DownloadArtwork(
     private val loader: () -> ImageLoader,
 ) {
     /**
+     * Held while a poster is found kept, and while one is found unused and
+     * deleted. A download is recorded before its poster is pinned, so a pin
+     * that found a poster kept is one whose record the deletion then reads,
+     * and a pin that comes later finds the poster gone and fetches it again.
+     */
+    private val keeping = Mutex()
+
+    /**
      * Fetch [url] and keep a copy of it at [pathFor] until [release].
      *
      * Never throws for a network or storage failure: a poster is decoration on
@@ -57,7 +68,7 @@ public class DownloadArtwork(
      */
     public suspend fun pin(url: String) {
         val target = fileFor(url)
-        if (withContext(Dispatchers.IO) { target.exists() }) return
+        if (keeping.withLock { withContext(Dispatchers.IO) { target.exists() } }) return
         val images = loader()
         val request =
             ImageRequest
@@ -91,12 +102,40 @@ public class DownloadArtwork(
     public fun pathFor(url: String): String = fileFor(url).absolutePath
 
     /**
-     * Stop keeping the copy at [path], a path [pathFor] named. A path outside
-     * [directory] is not this store's to delete, and is left alone.
+     * Stop keeping the copy at [path], a path [pathFor] named, unless [inUse]
+     * answers it among the paths still shown. A path outside [directory] is
+     * not this store's to delete, and is left alone.
      */
-    public fun release(path: String) {
-        val kept = File(path)
-        if (kept.parentFile?.canonicalFile == directory.canonicalFile) kept.delete()
+    public suspend fun release(
+        path: String,
+        inUse: suspend () -> Set<String>,
+    ) {
+        keeping.withLock {
+            if (path in inUse()) return
+            withContext(Dispatchers.IO) {
+                val kept = File(path)
+                if (kept.parentFile?.canonicalFile == directory.canonicalFile) kept.delete()
+            }
+        }
+    }
+
+    /**
+     * Stop keeping every copy except those [inUse] answers as still shown,
+     * whether or not anything ever named it, along with whatever an
+     * interrupted copy left behind.
+     */
+    public suspend fun releaseAll(inUse: suspend () -> Set<String>) {
+        keeping.withLock {
+            val shown = inUse()
+            withContext(Dispatchers.IO) {
+                directory
+                    .listFiles()
+                    .orEmpty()
+                    // A copy still being written is as much in use as its target.
+                    .filterNot { it.absolutePath.removeSuffix(PARTIAL_SUFFIX) in shown }
+                    .forEach(File::delete)
+            }
+        }
     }
 
     private fun copyOut(

@@ -23,7 +23,8 @@ import org.robolectric.RobolectricTestRunner
  * Android 17, and connects whatever the answer (#552). Adding a server from
  * settings opens this same screen, so it is covered here too.
  *
- * Robolectric runs API 36, so API 37 is named to the request rather than run.
+ * Robolectric runs API 37, the level that first asks; the level below it is
+ * named to the request rather than run.
  */
 @RunWith(RobolectricTestRunner::class)
 class AuthLocalNetworkTest {

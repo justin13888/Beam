@@ -55,6 +55,7 @@ class BeamAppLibraryTest {
     @Before
     fun setUp() {
         hilt.inject()
+        allowLocalNetwork()
         // No fetchers, so every poster fails locally rather than reaching for
         // a server that does not exist.
         refuseArtwork()

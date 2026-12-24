@@ -14,6 +14,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
 import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.ServerSummary
 
@@ -21,8 +22,13 @@ import uniffi.beam_client_core.ServerSummary
  * A fetch in a process no screen has opened: the system restarted the download
  * service, or the launcher drew the widget. The app's own call factory, over
  * the real core and what a signed-in device has stored.
+ *
+ * It draws nothing. `@GraphicsMode(NATIVE)` puts it in the one Robolectric
+ * sandbox every test here that builds a core has to share, for the reason
+ * `DownloadRepositoryHarness` gives.
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StoredSessionFetchTest {
     private val beam = MockWebServer()
 

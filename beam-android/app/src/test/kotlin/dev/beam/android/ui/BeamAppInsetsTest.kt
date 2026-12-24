@@ -73,6 +73,7 @@ class BeamAppInsetsTest {
     @Before
     fun setUp() {
         hilt.inject()
+        allowLocalNetwork()
         refuseArtwork()
         catalog.libraryList = listOf(Fixtures.library(name = FIRST_LIBRARY))
     }

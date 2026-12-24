@@ -1,11 +1,14 @@
 package dev.beam.android.ui
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
@@ -15,10 +18,13 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dev.beam.android.MainActivity
+import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
+import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.refuseArtwork
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -60,17 +66,24 @@ class BeamAppListDetailTest {
     @Inject
     lateinit var playback: FakePlaybackRepository
 
+    @Inject
+    lateinit var preferences: FakePreferencesRepository
+
     private val zone: TimeZone = TimeZone.getDefault()
 
     @Before
     fun setUp() {
         hilt.inject()
+        allowLocalNetwork()
         // No fetchers, so every poster fails locally rather than reaching for
         // a server that does not exist.
         refuseArtwork()
         // Screens show dates in the device's zone; the reference must not
         // depend on the host's.
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        // Beam's own palette: a wallpaper's is the platform's to change, and
+        // the references would change with it.
+        runBlocking { preferences.update { it.copy(paletteSource = PaletteSource.Brand) } }
         playback.continueWatchingRows = emptyList()
         playback.historyPage = HistoryPage(emptyList(), 0uL, endCursor = null, hasNextPage = false)
         catalog.libraryList =
@@ -92,11 +105,11 @@ class BeamAppListDetailTest {
     @Config(qualifiers = TABLET)
     fun `on a wide window a library opens beside the list, and back returns to the list alone`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.onAllNodesWithText("Libraries").onFirst().performClick()
+            compose.onAllNodesWithText("Libraries").onFirst().chooseWithoutTouch()
             compose.waitForIdle()
             compose.onNodeWithText(CHOOSE_A_LIBRARY).assertIsDisplayed()
 
-            compose.onNodeWithText("Television").performClick()
+            compose.onNodeWithText("Television").chooseWithoutTouch()
             compose.waitForIdle()
 
             compose.onNodeWithText("Cinema").assertIsDisplayed()
@@ -171,11 +184,11 @@ class BeamAppListDetailTest {
     @Config(qualifiers = TABLET)
     fun `on a wide window watch history opens beside settings, and back closes it`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.onAllNodesWithText("Settings").onFirst().performClick()
+            compose.onAllNodesWithText("Settings").onFirst().chooseWithoutTouch()
             compose.waitForIdle()
             assertNoNodeWithText(NOTHING_WATCHED)
 
-            compose.onNodeWithText("Watch history").performClick()
+            compose.onNodeWithText("Watch history").chooseWithoutTouch()
             compose.waitForIdle()
 
             compose.onNodeWithText(NOTHING_WATCHED).assertIsDisplayed()
@@ -186,6 +199,17 @@ class BeamAppListDetailTest {
             assertNoNodeWithText(NOTHING_WATCHED)
             compose.onNodeWithText("Watch history").assertIsDisplayed()
         }
+    }
+
+    /**
+     * Clicks as a screen reader does, for what a screenshot follows.
+     *
+     * A touch leaves a ripple behind, which the renderer animates by the
+     * host's clock (robolectric/robolectric#11973), so a capture would hold it
+     * at a different point on every run.
+     */
+    private fun SemanticsNodeInteraction.chooseWithoutTouch() {
+        performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun pressBack(
