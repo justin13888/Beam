@@ -393,7 +393,10 @@ backup:
     pullPolicy: IfNotPresent
   # The claim dumps are written to, mounted at /backups.
   persistence:
-    # Use an existing PersistentVolumeClaim instead of creating one.
+    # Use an existing PersistentVolumeClaim instead of creating one. Needed
+    # where the StorageClass binds on first use (WaitForFirstConsumer) and the
+    # install waits (`helm --wait`, Flux by default): no pod mounts the claim
+    # before the first backup, so waiting for the chart's own times out.
     existingClaim: ""
     # Empty uses the cluster's default StorageClass.
     storageClass: ""

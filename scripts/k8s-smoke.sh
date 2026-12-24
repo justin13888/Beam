@@ -120,7 +120,7 @@ kube() { kubectl --namespace "$namespace" "$@"; }
 # What a failure needs to be diagnosed, printed before the cluster goes.
 diagnose() {
     echo "k8s:smoke: $1; the cluster as it stands:" >&2
-    kube get pods,jobs,services,ingress,events -o wide >&2 || true
+    kube get pods,jobs,persistentvolumeclaims,services,ingress,events -o wide >&2 || true
     echo "--- the migration Job's log (kept when it fails) ---" >&2
     kube logs "job/$release-migrate" --all-containers --tail=200 >&2 || true
     echo "--- the backup Job's log ---" >&2

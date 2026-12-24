@@ -1,0 +1,16 @@
+# The claim the smoke's backup writes to, which smoke-values.yaml names in
+# backup.persistence.existingClaim. It is not the chart's own because k3s's
+# StorageClass binds a claim only once a pod mounts it, the backup's first pod
+# comes after the install, and `helm install --wait` waits for every claim it
+# created to be bound. Nothing waits for this one: it stays Pending until the
+# script starts the backup Job.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: beam-smoke-backups
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

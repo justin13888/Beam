@@ -70,4 +70,5 @@ backup:
   enabled: true
   schedule: "0 0 1 1 *"
   persistence:
-    size: 1Gi
+    # k8s-smoke/backup-claim.yaml, which says why the chart does not create it.
+    existingClaim: beam-smoke-backups

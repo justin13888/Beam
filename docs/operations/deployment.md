@@ -273,7 +273,10 @@ has less than `trickplay.minFreeBytes` (2 GiB) free, and making them resumes onc
 **Backups.** `backup.enabled` adds a `CronJob` that dumps the database with `pg_dump` from the
 `postgres` image (`backup.image`, default `18.6`; its major version must be at least the server's)
 to a claim mounted at `/backups`, and keeps the newest `backup.keep` dumps. Leave it off where
-Postgres is already backed up where it runs (CloudNativePG, a managed database). Copying dumps
+Postgres is already backed up where it runs (CloudNativePG, a managed database). Under `helm --wait`
+or Flux, on a StorageClass that binds on first use (k3s's default does), create the claim yourself
+and name it in `backup.persistence.existingClaim`, or the install times out:
+[installs that wait](backup-restore.md#taking-a-backup). Copying dumps
 off the cluster, and restoring one, are in [`backup-restore.md`](backup-restore.md).
 
 **TheTVDB.** `tvdb.apiKey` and `tvdb.pin`, or `tvdb.existingSecret` holding the key under
