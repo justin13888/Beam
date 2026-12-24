@@ -149,14 +149,7 @@ public class FakeServerRepository(
                 "https://beam.justinchung.net/reference/errors/#device-login-unsupported",
             )
         }
-        return DeviceLoginPrompt(
-            deviceHandle = "handle-1",
-            userCode = "BCDF-GHJK",
-            verificationUri = "https://idp.test/device",
-            verificationUriComplete = null,
-            expiresInSecs = 600uL,
-            intervalSecs = 5u,
-        )
+        return deviceLoginPrompt()
     }
 
     override suspend fun awaitDeviceLogin(
