@@ -28,9 +28,10 @@ import org.robolectric.Shadows
 /**
  * Asking for the local network permission before connecting (#552).
  *
- * Robolectric runs API 36 (gradle/robolectric/robolectric.properties), so API
- * 37 is the level these name to the request rather than the one they run on;
- * the permission check and the result registry are the real ones either way.
+ * Robolectric runs API 37 (gradle/robolectric/robolectric.properties), the
+ * level that first asks. The level below it is only named to the request, not
+ * run; the permission check is the real one either way, and [PermissionPrompts]
+ * answers in place of the system's prompt.
  */
 @RunWith(RobolectricTestRunner::class)
 class LocalNetworkPermissionTest {

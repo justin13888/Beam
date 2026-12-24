@@ -51,6 +51,7 @@ class BeamAppPseudoLocaleTest {
     @Before
     fun setUp() {
         hilt.inject()
+        allowLocalNetwork()
         // As in BeamAppBackStackTest: no poster may reach for the network.
         refuseArtwork()
         playback.continueWatchingRows = emptyList()

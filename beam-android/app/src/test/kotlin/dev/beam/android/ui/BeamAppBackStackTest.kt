@@ -62,6 +62,7 @@ class BeamAppBackStackTest {
     @Before
     fun setUp() {
         hilt.inject()
+        allowLocalNetwork()
         // Every poster is a URL on a server that does not exist. A loader with
         // no fetchers registered fails each one locally instead of reaching
         // for the network, which these tests must never touch.
