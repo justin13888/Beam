@@ -151,7 +151,12 @@ echo ""
 
 echo "Checking Frontend Configuration:"
 check_var "C_APP_TITLE"
-check_var "C_STREAM_SERVER_URL" true
+# Set but empty is a choice: the web app calls the origin it was loaded from.
+if [ -z "${C_STREAM_SERVER_URL-unset}" ]; then
+    echo "✅ C_STREAM_SERVER_URL is empty: the web app calls the origin it is served from"
+else
+    check_var "C_STREAM_SERVER_URL" true
+fi
 echo ""
 
 echo "Checking Port Mappings:"

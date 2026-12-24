@@ -320,10 +320,11 @@ and a second copy of a policy is one more to keep in agreement.
   For the API alone the strict choice is `default-src 'none'; frame-ancestors 'none'`.
 - **The web client's CSP is not a toggle.** The `beam-web` image's Caddy configuration always sends
   `Content-Security-Policy` (scripts and styles from its own origin only, connections, images and
-  media to the API origin it was built against, no framing), with `X-Content-Type-Options`,
-  `X-Frame-Options: DENY` and `Referrer-Policy`. It is derived from `C_STREAM_SERVER_URL` at build
-  time, so it cannot disagree with what the bundle requests. It sends no HSTS: Caddy there serves
-  plain HTTP behind the proxy.
+  media to its own origin and any other API origin it was built against, no framing), with `X-Content-Type-Options`,
+  `X-Frame-Options: DENY` and `Referrer-Policy`. The published image is built against none: the
+  bundle calls the origin the page came from, and the policy is `'self'` alone. An image built with
+  `C_STREAM_SERVER_URL` takes both from that one argument, so the policy cannot disagree with what
+  the bundle requests. It sends no HSTS: Caddy there serves plain HTTP behind the proxy.
 
 Neither header is in the OpenAPI document: whether either is sent is deployment configuration, and
 the document may not depend on that (ADR-0010) -- the reason the CORS headers are not described

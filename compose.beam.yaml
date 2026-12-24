@@ -193,14 +193,17 @@ services:
         # Pass build-time environment variables for Vite. C_STREAM_SERVER_URL
         # is baked into the bundle, and the image's Content-Security-Policy
         # admits that URL's origin for API calls, artwork and playback -- so
-        # changing it means rebuilding the image (`compose build web`).
+        # changing it means rebuilding the image (`compose build web`). Set
+        # but empty, the app calls whatever origin it was loaded from, which
+        # is right only behind a proxy that routes /v1 there to the server;
+        # here the two are on ports, and hosts, of their own.
         C_APP_TITLE: ${C_APP_TITLE:-Beam}
-        C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL:-http://localhost:8000}
+        C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL-http://localhost:8000}
     environment:
       # Informational only: Caddy reads neither, and setting them here changes
       # neither the bundle nor the Content-Security-Policy (see the build args).
       C_APP_TITLE: ${C_APP_TITLE:-Beam}
-      C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL:-http://localhost:8000}
+      C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL-http://localhost:8000}
     ports:
       # Loopback only, like the server's port. Off-host browsers reach the web
       # app through Traefik's TLS router (`beam.localhost`) below; on every
