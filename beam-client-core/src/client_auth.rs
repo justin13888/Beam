@@ -146,8 +146,9 @@ enum Offer {
 struct Seen {
     offer: Offer,
     /// Whether the server has since answered a request, which says it was
-    /// content with what it was offered. From then on a dropped connection is
-    /// only a dropped connection; an alert still means what it says.
+    /// content with that offer. From then on, and until the offer changes, a
+    /// dropped connection is only a dropped connection; an alert still means
+    /// what it says.
     answered: bool,
 }
 
@@ -189,7 +190,13 @@ impl ClientAuth {
     }
 
     fn offered(&self, offer: Offer) {
-        self.seen.lock().expect("client auth lock").offer = offer;
+        let mut seen = self.seen.lock().expect("client auth lock");
+        if seen.offer != offer {
+            *seen = Seen {
+                offer,
+                answered: false,
+            };
+        }
     }
 
     /// The server answered with `status`.

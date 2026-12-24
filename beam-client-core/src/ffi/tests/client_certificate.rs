@@ -416,6 +416,36 @@ async fn a_certificate_the_device_lost_is_named_as_unavailable() {
     );
 }
 
+/// The server was content with the certificate it was shown, which says nothing
+/// of the connection after, made with none.
+#[tokio::test]
+async fn a_certificate_lost_after_an_answer_is_still_named() {
+    fn one_answer(presented: bool) -> (&'static str, String, String) {
+        let (status, headers, body) = healthy(presented);
+        (status, format!("{headers}connection: close\r\n"), body)
+    }
+
+    for version in [&TLS12, &TLS13] {
+        let setup = Setup::new();
+        let terminator = setup.start(&[version], Policy::RequireSilently, one_answer);
+        let id = setup.add(&terminator).await;
+        let leaf = setup.authority.client(&rcgen::PKCS_ECDSA_P256_SHA256, None);
+        setup.choose(&id, &leaf).await.expect("usable");
+        let probe = || setup.client.probe_server(id.clone());
+        probe().await.expect("reachable");
+
+        setup.device.remove(ALIAS);
+        assert_eq!(
+            probe().await,
+            Err(rejected(ClientCertificateProblem::Unavailable)),
+            "{version:?}"
+        );
+
+        setup.device.install(ALIAS, &leaf);
+        probe().await.expect("reachable again");
+    }
+}
+
 /// Found out when it is chosen, and the choice before it stands.
 #[tokio::test]
 async fn a_certificate_that_cannot_sign_is_never_kept() {

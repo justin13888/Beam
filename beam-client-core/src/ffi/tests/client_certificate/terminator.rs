@@ -97,7 +97,8 @@ pub(super) enum Policy {
     Ignore,
     /// It refuses a connection without a good one, and says so in an alert.
     Require,
-    /// As [`Self::Require`], closing the connection without a word.
+    /// As [`Self::Require`], closing the connection without a word, and
+    /// resuming no session.
     RequireSilently,
     /// It finishes every handshake and leaves the rest to its answer, as
     /// nginx does.
@@ -142,11 +143,15 @@ impl Terminator {
             }
             Policy::Ask => builder.with_client_cert_verifier(Arc::new(AnyClient)),
         };
-        let config = Arc::new(
-            builder
-                .with_single_cert(vec![server.der.clone()], server.private_key())
-                .expect("a server config"),
-        );
+        let mut config = builder
+            .with_single_cert(vec![server.der.clone()], server.private_key())
+            .expect("a server config");
+        if policy == Policy::RequireSilently {
+            // Every connection is asked afresh, as by a terminator that was
+            // restarted: a resumed session asks for no certificate.
+            config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+        }
+        let config = Arc::new(config);
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("an address");
