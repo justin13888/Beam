@@ -42,3 +42,38 @@ services:
       # config's mount there explains.
       - ./beam-android/e2e/traefik.yaml:/etc/traefik/dynamic.yaml:ro,z
       - ${BEAM_ANDROID_E2E_TLS_DIR:?set by scripts/android-e2e.sh}:/certs:ro,z
+
+  # A second terminator, for the server only its own people can reach (#562):
+  # its certificate is from a private authority the script generates, and its
+  # *default* TLS options refuse a handshake without a client certificate from
+  # that authority. Default, because the emulator connects by address and a
+  # client sends no server name for one, so a per-host option would never
+  # apply. A process of its own for the same reason: e2e-tls's default has to
+  # ask for nothing.
+  e2e-private-tls:
+    image: docker.io/traefik:v3.7.12
+    profiles: [android-e2e-private]
+    network_mode: host
+    command:
+      - --entrypoints.private.address=127.0.0.1:8445
+      - --entrypoints.private-dex.address=127.0.0.1:8446
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+    volumes:
+      - ./beam-android/e2e/traefik-private.yaml:/etc/traefik/dynamic.yaml:ro,z
+      - ${BEAM_ANDROID_E2E_PRIVATE_DIR:?set by scripts/android-e2e.sh}:/certs:ro,z
+
+  # That server's identity provider. The journey signs in in the app's browser,
+  # which follows the provider's own redirects, so unlike the other journeys'
+  # it needs an issuer that is one address on the host and on the emulator, and
+  # the server's callback registered. The script derives its config from
+  # dex/config.yaml.
+  e2e-private-dex:
+    image: ghcr.io/dexidp/dex:v2.45.1
+    profiles: [android-e2e-private]
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    ports:
+      - "127.0.0.1:5559:5556"
+    volumes:
+      - ${BEAM_ANDROID_E2E_PRIVATE_DIR:?set by scripts/android-e2e.sh}/dex.yaml:/etc/dex/config.yaml:ro,z
+      # Served at /dex/theme/logo.png: the poster of the server's one title.
+      - ${BEAM_ANDROID_E2E_PRIVATE_DIR:?set by scripts/android-e2e.sh}/poster.png:/srv/dex/web/themes/light/logo.png:ro,z

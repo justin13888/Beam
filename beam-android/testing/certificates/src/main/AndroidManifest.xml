@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The app under test, whose strings the journey reads and which it starts. -->
+    <queries>
+        <package android:name="dev.beam.android.debug" />
+    </queries>
+
+    <!-- testOnly, because only a test-only owner can give the device up again. -->
+    <application android:testOnly="true">
+        <receiver
+            android:name=".DeviceOwner"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
