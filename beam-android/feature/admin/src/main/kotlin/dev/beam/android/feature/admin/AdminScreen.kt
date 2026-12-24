@@ -70,39 +70,39 @@ internal fun AdminScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
+        when {
+            content != null -> {
+                AdminContent(
+                    state = content,
+                    onScan = onScan,
+                    onDeleteLibrary = onDeleteLibrary,
+                    onSetUserDisabled = onSetUserDisabled,
+                    onTelemetryRange = onTelemetryRange,
+                    onCreateLibrary = onCreateLibrary,
+                    onRefresh = onRetry,
+                    onOpen = onOpen,
+                )
+            }
+
+            state is LoadState.Failure -> {
+                BeamErrorState(
+                    message = state.message.asString(),
+                    onRetry = onRetry.takeIf { state.retryable },
+                    modifier = Modifier.clearOfNavigationBar(),
+                )
+            }
+
+            else -> {
+                BeamLoading()
+            }
+        }
+
+        // Last, so it is drawn over the list's rows, which are opaque.
         SnackbarHost(
             hostState = snackbarHost,
             modifier = Modifier.align(Alignment.BottomCenter).clearOfNavigationBar(),
         )
-    }
-
-    when {
-        content != null -> {
-            AdminContent(
-                state = content,
-                onScan = onScan,
-                onDeleteLibrary = onDeleteLibrary,
-                onSetUserDisabled = onSetUserDisabled,
-                onTelemetryRange = onTelemetryRange,
-                onCreateLibrary = onCreateLibrary,
-                onRefresh = onRetry,
-                onOpen = onOpen,
-                modifier = modifier,
-            )
-        }
-
-        state is LoadState.Failure -> {
-            BeamErrorState(
-                message = state.message.asString(),
-                onRetry = onRetry.takeIf { state.retryable },
-                modifier = modifier.clearOfNavigationBar(),
-            )
-        }
-
-        else -> {
-            BeamLoading(modifier)
-        }
     }
 }
 
@@ -116,7 +116,6 @@ private fun AdminContent(
     onCreateLibrary: (name: String, rootPath: String) -> Unit,
     onRefresh: () -> Unit,
     onOpen: (AdminPage) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val status = state.status
     var isAddingLibrary by rememberSaveable { mutableStateOf(false) }
@@ -147,7 +146,7 @@ private fun AdminContent(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge)),
     ) {
         item(key = "server-header") { SectionHeader(title = stringResource(R.string.admin_section_server)) }
