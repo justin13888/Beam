@@ -51,4 +51,23 @@ struct BeamFailureTests {
         #expect(!refused.isRetryable)
         #expect(!malformed.isRetryable)
     }
+
+    /// A server behind mutual TLS is named as one. Retrying sends the same
+    /// nothing, and signing in is what it stands in the way of.
+    @Test("a client certificate this app cannot send is no reason to retry")
+    func clientCertificatesAreNamed() {
+        let required = BeamFailure.from(
+            BeamError.ClientCertificateRequired(host: "beam.test")
+        )
+        let rejected = BeamFailure.from(
+            BeamError.ClientCertificateRejected(host: "beam.test", reason: .refused)
+        )
+
+        for failure in [required, rejected] {
+            #expect(failure.message.contains("beam.test"))
+            #expect(failure.message.contains("client certificate"))
+            #expect(!failure.isRetryable)
+            #expect(!failure.requiresSignIn)
+        }
+    }
 }

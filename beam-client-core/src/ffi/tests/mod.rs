@@ -7,6 +7,7 @@ use crate::transport::CannedBackend;
 
 mod admin;
 mod catalog;
+mod client_certificate;
 mod device_login;
 mod download;
 mod drain;
@@ -1660,6 +1661,7 @@ fn failure(
         retry_after_secs: None,
         message: "the transport's own words".to_owned(),
         problem,
+        broken: None,
     }
 }
 
@@ -2025,6 +2027,7 @@ async fn clocked_client() -> (
     let client = BeamClient::over(
         Arc::clone(&storage) as Arc<dyn KeyValueStore>,
         Arc::clone(&clock) as Arc<dyn Clock>,
+        None,
     );
     let id = sign_in_to(&client, "https://beam.test", "opaque-value").await;
     (client, id, storage, clock)
@@ -2097,8 +2100,12 @@ impl SelfSignedServer {
         .with_no_client_auth()
         .with_single_cert(vec![certified.cert.der().clone()], key)
         .expect("a server config");
-        let client_config =
-            crate::tls::client_config(Arc::clone(&self.trust)).expect("a client config");
+        let client_config = crate::tls::client_config(
+            Arc::clone(&self.trust),
+            None,
+            crate::client_auth::ClientAuth::new(None, None, Vec::new()),
+        )
+        .expect("a client config");
 
         let mut server = rustls::ServerConnection::new(Arc::new(server_config)).expect("a server");
         let mut client = rustls::ClientConnection::new(

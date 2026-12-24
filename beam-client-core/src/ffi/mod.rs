@@ -10,10 +10,12 @@
 //! plumbing every request shares. Each API resource adds its own exported
 //! `impl` block in a submodule: `playback`, `catalog`, `preferences`,
 //! `progress`, `telemetry`, `download` and `admin`. `device_login` adds the
-//! device grant's poll loop.
+//! device grant's poll loop, and `client_certificate` the server probe and the
+//! client certificate a server may ask for.
 
 mod admin;
 mod catalog;
+mod client_certificate;
 mod device_login;
 mod download;
 mod playback;
@@ -29,10 +31,12 @@ use crate::api::Client as GeneratedClient;
 use crate::api::{MiddlewareBackend, ReqwestBackend};
 use crate::capability::DeviceProfile;
 use crate::catalog::{DeviceSession, ServerHealth};
+use crate::client_auth::{ClientAuth, HandshakeBackend};
 use crate::clock::{Clock, SystemClock};
 use crate::download::DownloadStore;
 use crate::error::BeamError;
 use crate::ports::kv::KeyValueStore;
+use crate::ports::platform_tls::PlatformTls;
 use crate::progress::{ProgressQueue, ProgressThrottle};
 use crate::servers::{ServerRecord, normalize_base_url, server_id_for};
 use crate::session::{
@@ -215,6 +219,8 @@ struct ServerContext {
     /// The certificates the user has accepted for this server, and the last
     /// one the verifier turned away.
     trust: Arc<crate::tls::TrustDecision>,
+    /// The client certificate this server is offered, and how it took it.
+    auth: Arc<ClientAuth>,
 }
 
 impl ServerContext {
@@ -285,6 +291,10 @@ impl std::fmt::Debug for ServerContext {
 /// - [`BeamError::Network`] when no response arrived;
 /// - [`BeamError::UntrustedCertificate`] when the handshake met a certificate
 ///   the user has not accepted;
+/// - [`BeamError::ClientCertificateRequired`] when the server asks for a TLS
+///   client certificate and none is chosen, and
+///   [`BeamError::ClientCertificateRejected`] when it did not accept the one
+///   that is;
 /// - [`BeamError::Protocol`] when the response did not match the contract the
 ///   client was generated from;
 /// - [`BeamError::Unauthenticated`] when there is no session, and
@@ -295,6 +305,8 @@ impl std::fmt::Debug for ServerContext {
 #[derive(Debug, uniffi::Object)]
 pub struct BeamClient {
     storage: Arc<dyn KeyValueStore>,
+    /// The device's certificate store, on a platform that has given one.
+    platform_tls: Option<Arc<dyn PlatformTls>>,
     clock: Arc<dyn Clock>,
     /// Every server's download records, over [`Self::storage`].
     downloads: DownloadStore,
@@ -337,7 +349,7 @@ impl BeamClient {
     #[uniffi::constructor]
     #[must_use]
     pub fn new(storage: Arc<dyn KeyValueStore>) -> Arc<Self> {
-        Self::over(storage, Arc::new(SystemClock))
+        Self::over(storage, Arc::new(SystemClock), None)
     }
 
     /// Load the server registry and any stored sessions.
@@ -911,24 +923,8 @@ impl BeamClient {
     /// [`BeamError::Network`], not retryable, when the rebuilt HTTP client
     /// cannot be built.
     pub async fn forget_certificates(&self, server_id: String) -> Result<(), BeamError> {
-        let (record, cookie, state) = {
-            let servers = self.servers.read().expect("servers lock");
-            let context = servers
-                .get(&server_id)
-                .ok_or_else(|| BeamError::UnknownServer {
-                    server_id: server_id.clone(),
-                })?;
-            let mut record = context.record.clone();
-            record.trusted_fingerprints.clear();
-            (record, context.cookie.get(), context.state.clone())
-        };
-        // The session comes across with the cookie. Withdrawing a certificate
-        // is a trust decision and says nothing about who is signed in; letting
-        // `install` derive the state afresh reset a signed-in server to
-        // `Expired`, so forgetting a certificate told the viewer their session
-        // had expired.
-        self.install(record.clone(), cookie, state)?;
-        self.persist_record(&record).await
+        self.reinstall(&server_id, |record| record.trusted_fingerprints.clear())
+            .await
     }
 
     /// The certificates the user has accepted for a server.
@@ -1015,10 +1011,15 @@ impl BeamClient {
     /// [`Self::new`] is this over the system clock; a test passes a
     /// `TestClock`, so the throttle interval and the queue's back-off are
     /// asserted to the second rather than raced against the wall clock.
-    fn over(storage: Arc<dyn KeyValueStore>, clock: Arc<dyn Clock>) -> Arc<Self> {
+    fn over(
+        storage: Arc<dyn KeyValueStore>,
+        clock: Arc<dyn Clock>,
+        platform_tls: Option<Arc<dyn PlatformTls>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             downloads: DownloadStore::new(Arc::clone(&storage)),
             storage,
+            platform_tls,
             clock,
             servers: RwLock::new(HashMap::new()),
             active: RwLock::new(None),
@@ -1028,6 +1029,28 @@ impl BeamClient {
             abandoned_sessions: RwLock::new(HashSet::new()),
             announcer: SessionAnnouncer::default(),
         })
+    }
+
+    /// Change a server's record in a way its live connections cannot follow:
+    /// rebuild its HTTP client over the new one, and store it.
+    ///
+    /// The session comes across with the cookie. What is changed is whom this
+    /// device trusts, or how it identifies itself, and says nothing about who
+    /// is signed in; letting `install` derive the state afresh reset a
+    /// signed-in server to `Expired`, so forgetting a certificate told the
+    /// viewer their session had expired.
+    async fn reinstall(
+        &self,
+        server_id: &str,
+        change: impl FnOnce(&mut ServerRecord),
+    ) -> Result<(), BeamError> {
+        let (record, cookie, state) = self.with_context(server_id, |context| {
+            let mut record = context.record.clone();
+            change(&mut record);
+            (record, context.cookie.get(), context.state.clone())
+        })?;
+        self.install(record.clone(), cookie, state)?;
+        self.persist_record(&record).await
     }
 
     /// Build a server's context from scratch and put it in the registry.
@@ -1056,9 +1079,19 @@ impl BeamClient {
         let trust = Arc::new(crate::tls::TrustDecision::new(
             record.trusted_fingerprints.clone(),
         ));
-        let tls = crate::tls::client_config(Arc::clone(&trust))?;
+        let auth = ClientAuth::new(
+            self.platform_tls.clone(),
+            record.client_certificate_alias.clone(),
+            record.client_certificate_schemes.clone(),
+        );
+        let tls = crate::tls::client_config(
+            Arc::clone(&trust),
+            self.platform_tls.clone(),
+            Arc::clone(&auth),
+        )?;
         let http = reqwest::Client::builder()
             .use_preconfigured_tls(tls)
+            .redirect(client_certificate::same_origin_redirects())
             .build()
             .map_err(|error| BeamError::Network {
                 detail: format!("could not build an HTTP client: {error}"),
@@ -1069,7 +1102,10 @@ impl BeamClient {
         // pool and TLS session cache outlive everything but a trust change.
         // They serve the core's own API calls; the platform player and
         // downloads fetch media over their own HTTP stack.
-        let transport: Arc<dyn crate::api::HttpBackend> = Arc::new(ReqwestBackend::new(http));
+        let transport: Arc<dyn crate::api::HttpBackend> = Arc::new(HandshakeBackend::new(
+            Arc::new(ReqwestBackend::new(http)),
+            Arc::clone(&auth),
+        ));
         let cookie = Arc::new(SessionCookie::new(cookie));
         let client = Self::client_over(transport, &middleware, &record.base_url, &cookie)?;
 
@@ -1088,6 +1124,7 @@ impl BeamClient {
             queue,
             telemetry: Arc::new(TelemetryQueue::new()),
             trust,
+            auth,
         };
         self.servers
             .write()
@@ -1385,6 +1422,12 @@ impl BeamClient {
             self.with_context(server_id, |context| context.trust.take_rejection())
         {
             return BeamError::UntrustedCertificate { host, details };
+        }
+
+        // Then the client certificate, whose refusal looks like a dropped
+        // connection or a proxy's own page.
+        if let Some(refused) = self.client_certificate_error(server_id, failure) {
+            return refused;
         }
 
         match failure.kind {

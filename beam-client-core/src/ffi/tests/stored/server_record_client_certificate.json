@@ -1,0 +1,18 @@
+{
+  "id": "https://beam.local:8000",
+  "display_name": "Home",
+  "base_url": "https://beam.local:8000",
+  "added_at_unix": 1767225600,
+  "trusted_fingerprints": [],
+  "client_certificate_alias": "Ada's phone",
+  "client_certificate_schemes": [
+    "ecdsa_p256_sha256",
+    "ecdsa_p384_sha384",
+    "rsa_pss_sha256",
+    "rsa_pss_sha384",
+    "rsa_pss_sha512",
+    "rsa_pkcs1_sha256",
+    "rsa_pkcs1_sha384",
+    "rsa_pkcs1_sha512"
+  ]
+}

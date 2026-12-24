@@ -10,6 +10,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.CertificateDetails
+import uniffi.beam_client_core.ClientCertificateProblem
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * RFC 9457's "the status code is the whole story", which is what the core
@@ -112,6 +115,27 @@ class BeamErrorsTest {
         val failure = BeamException.UntrustedCertificate("beam.local", certificate()).toFailure()
 
         assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `each trouble with a client certificate reads differently and names the server`() {
+        val expiredUnix = 1_767_225_600L
+        val failures =
+            listOf(BeamException.ClientCertificateRequired("beam.local")) +
+                listOf(
+                    ClientCertificateProblem.Unavailable,
+                    ClientCertificateProblem.Expired(expiredUnix),
+                    ClientCertificateProblem.Refused,
+                ).map { BeamException.ClientCertificateRejected("beam.local", it) }
+
+        val messages = failures.map { it.toFailure().message.read() }
+
+        assertEquals("$messages", failures.size, messages.toSet().size)
+        messages.forEach { assertTrue(it, it.contains("beam.local")) }
+        val date = DateFormat.getDateInstance().format(Date(expiredUnix * 1_000))
+        assertTrue(messages[2], messages[2].contains(date))
+        // Choosing a certificate is what helps, not the same request again.
+        assertFalse(failures.any { it.toFailure().retryable })
     }
 
     @Test

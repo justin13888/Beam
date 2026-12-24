@@ -47,6 +47,7 @@ pub mod api {
 
 pub mod capability;
 pub mod catalog;
+pub mod client_auth;
 pub mod clock;
 pub mod demux;
 pub mod download;
@@ -86,6 +87,7 @@ pub use error::{BeamError, StorageError};
 pub use ffi::{PlaybackHttpConfig, RebufferMonitor, ServerHttpConfig};
 pub use paging::{CursorPager, PageAdvance};
 pub use ports::kv::KeyValueStore;
+pub use ports::platform_tls::{ClientIdentity, ClientKeyScheme, PlatformTls, PlatformTlsError};
 pub use progress::{ProgressOutcome, ProgressQueue, ProgressThrottle, QueuedProgress};
 pub use resolution::resolution_label;
 pub use servers::{ServerRecord, normalize_base_url, server_id_for};
@@ -97,7 +99,7 @@ pub use telemetry::{
 };
 pub use timeline::{PartPosition, part_absolute_ms, part_locate};
 pub use tls::{TrustDecision, install_crypto_provider};
-pub use trust::CertificateDetails;
+pub use trust::{CertificateDetails, ClientCertificateProblem};
 
 uniffi::setup_scaffolding!();
 

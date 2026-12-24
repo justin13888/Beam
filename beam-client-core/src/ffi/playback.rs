@@ -42,6 +42,15 @@ pub struct ServerHttpConfig {
     pub trusted_fingerprints: Vec<String>,
     /// The host those fingerprints apply to.
     pub host: String,
+    /// The client certificate to offer this server, by its name in the
+    /// platform's store, when one is chosen. For [`Self::base_url`]'s host and
+    /// port alone: a redirect elsewhere must not be offered it.
+    #[uniffi(default = None)]
+    pub client_certificate_alias: Option<String>,
+    /// Whether that certificate's key can only sign for TLS 1.2, so that
+    /// offering 1.3 would leave it unused.
+    #[uniffi(default = false)]
+    pub client_certificate_needs_tls12: bool,
 }
 
 /// Everything the platform player needs to fetch bytes itself.
@@ -71,6 +80,13 @@ pub struct PlaybackHttpConfig {
     /// The host those fingerprints apply to. A fingerprint is permission to
     /// trust one certificate for one server, never a wildcard.
     pub pinned_host: String,
+    /// The client certificate to offer the server; see
+    /// [`ServerHttpConfig::client_certificate_alias`].
+    #[uniffi(default = None)]
+    pub client_certificate_alias: Option<String>,
+    /// See [`ServerHttpConfig::client_certificate_needs_tls12`].
+    #[uniffi(default = false)]
+    pub client_certificate_needs_tls12: bool,
 }
 
 /// Everything the platform player needs to play one source, part by part.
@@ -98,6 +114,13 @@ pub struct PlaybackPlan {
     /// player attaches [`Self::headers`] only to requests for this origin, so
     /// a redirect elsewhere loses the session at the hop that leaves.
     pub base_url: String,
+    /// The client certificate to offer the server; see
+    /// [`ServerHttpConfig::client_certificate_alias`].
+    #[uniffi(default = None)]
+    pub client_certificate_alias: Option<String>,
+    /// See [`ServerHttpConfig::client_certificate_needs_tls12`].
+    #[uniffi(default = false)]
+    pub client_certificate_needs_tls12: bool,
 }
 
 /// A media grant (ADR-0022): URLs that fetch one file with no session
@@ -323,6 +346,8 @@ impl BeamClient {
             headers,
             trusted_fingerprints,
             host,
+            client_certificate_alias,
+            client_certificate_needs_tls12,
         } = server;
 
         // Built by hand, because `build.rs` omits the delivery operations from
@@ -347,6 +372,8 @@ impl BeamClient {
             headers,
             trusted_fingerprints,
             pinned_host: host,
+            client_certificate_alias,
+            client_certificate_needs_tls12,
         })
     }
 
@@ -374,6 +401,8 @@ impl BeamClient {
             headers,
             trusted_fingerprints,
             pinned_host,
+            client_certificate_alias,
+            client_certificate_needs_tls12,
         } = self.playback_config(file_id.clone())?;
         let base_url = self.server_http_config()?.base_url;
 
@@ -406,6 +435,8 @@ impl BeamClient {
             trusted_fingerprints,
             pinned_host,
             base_url,
+            client_certificate_alias,
+            client_certificate_needs_tls12,
         })
     }
 
@@ -444,11 +475,6 @@ impl BeamClient {
 
         let cookie = context.cookie.get().ok_or(BeamError::Unauthenticated)?;
         let cookie = cookie.expose_secret();
-        let base_url = context.record.base_url.clone();
-        let host = url::Url::parse(&base_url)
-            .ok()
-            .and_then(|parsed| parsed.host_str().map(str::to_owned))
-            .unwrap_or_default();
 
         let mut headers = HashMap::new();
         headers.insert(
@@ -457,10 +483,12 @@ impl BeamClient {
         );
 
         Ok(ServerHttpConfig {
-            base_url,
+            base_url: context.record.base_url.clone(),
             headers,
             trusted_fingerprints: context.record.trusted_fingerprints.clone(),
-            host,
+            host: context.record.host(),
+            client_certificate_alias: context.record.client_certificate_alias.clone(),
+            client_certificate_needs_tls12: context.record.client_certificate_needs_tls12(),
         })
     }
 }

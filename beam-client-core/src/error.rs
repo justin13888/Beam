@@ -6,7 +6,7 @@
 //! certificate", "retry", or "this file will not play on this device". The
 //! mapping between the two lives in [`crate::transport`].
 
-use crate::trust::CertificateDetails;
+use crate::trust::{CertificateDetails, ClientCertificateProblem};
 
 /// A failure the foreign caller can act on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -141,6 +141,23 @@ pub enum BeamError {
         details: CertificateDetails,
     },
 
+    /// The server lets nobody in without a TLS client certificate, and none
+    /// has been chosen for it on this device.
+    #[error("{host} requires a client certificate")]
+    ClientCertificateRequired {
+        /// The host that asked.
+        host: String,
+    },
+
+    /// The server did not accept the client certificate chosen for it.
+    #[error("{host} did not accept the client certificate: {reason:?}")]
+    ClientCertificateRejected {
+        /// The host that refused.
+        host: String,
+        /// What was wrong with it, as far as this device can tell.
+        reason: ClientCertificateProblem,
+    },
+
     /// A response did not match the contract the client was generated from.
     #[error("malformed response: {detail}")]
     Protocol {
@@ -196,13 +213,14 @@ impl BeamError {
     /// happened, is pointless.
     ///
     /// This is the question the playback-progress queue asks, and it is not
-    /// the complement of [`is_retryable`](Self::is_retryable). Three failures
+    /// the complement of [`is_retryable`](Self::is_retryable). Some failures
     /// are not retryable *now* and yet are the whole reason the queue exists:
-    /// an expired session, a missing one, and a certificate the user has not
-    /// yet trusted. Each clears the moment the user acts, and the sample is
-    /// then accepted unchanged -- dropping it would lose exactly the resume
-    /// point that an interrupted session is supposed to preserve. Every
-    /// variant is named so a new one has to say which side it is on.
+    /// an expired session, a missing one, a certificate the user has not
+    /// yet trusted, and a client certificate they have yet to choose. Each
+    /// clears the moment the user acts, and the sample is then accepted
+    /// unchanged -- dropping it would lose exactly the resume point that an
+    /// interrupted session is supposed to preserve. Every variant is named so
+    /// a new one has to say which side it is on.
     #[must_use]
     pub fn is_permanent(&self) -> bool {
         match self {
@@ -218,11 +236,14 @@ impl BeamError {
             | Self::PlainHttpRefused { .. } => true,
             // Carried on the error, decided once at the transport.
             Self::Server { retryable, .. } | Self::Network { retryable, .. } => !*retryable,
-            // Cured by the user acting: signing in, or trusting the
-            // certificate. The sample waits for them.
-            Self::SessionExpired | Self::Unauthenticated | Self::UntrustedCertificate { .. } => {
-                false
-            }
+            // Cured by the user acting: signing in, trusting the
+            // certificate, or choosing one of their own. The sample waits for
+            // them.
+            Self::SessionExpired
+            | Self::Unauthenticated
+            | Self::UntrustedCertificate { .. }
+            | Self::ClientCertificateRequired { .. }
+            | Self::ClientCertificateRejected { .. } => false,
             // Cured by time or by the device: the limiter's window passes, the
             // disk is emptied, the keystore unlocks.
             Self::RateLimited { .. } | Self::Storage { .. } => false,
@@ -398,6 +419,13 @@ mod tests {
                     is_self_signed: true,
                     is_expired: false,
                 },
+            },
+            BeamError::ClientCertificateRequired {
+                host: "beam.test".to_owned(),
+            },
+            BeamError::ClientCertificateRejected {
+                host: "beam.test".to_owned(),
+                reason: ClientCertificateProblem::Refused,
             },
         ] {
             assert!(

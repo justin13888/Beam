@@ -5,6 +5,9 @@ import dev.beam.android.core.model.pluralText
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
 import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.ClientCertificateProblem
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * A failure, already phrased for a person.
@@ -104,6 +107,14 @@ private fun BeamException.sentence(): UiText =
             uiText(R.string.error_untrusted_certificate)
         }
 
+        is BeamException.ClientCertificateRequired -> {
+            uiText(R.string.error_client_certificate_required, host)
+        }
+
+        is BeamException.ClientCertificateRejected -> {
+            reason.sentence(host)
+        }
+
         is BeamException.Protocol -> {
             uiText(R.string.error_protocol)
         }
@@ -112,3 +123,28 @@ private fun BeamException.sentence(): UiText =
             uiText(R.string.error_storage)
         }
     }
+
+/** Whether choosing another client certificate is what would put this right. */
+public fun BeamException.isAboutClientCertificate(): Boolean =
+    this is BeamException.ClientCertificateRequired || this is BeamException.ClientCertificateRejected
+
+private fun ClientCertificateProblem.sentence(host: String): UiText =
+    when (this) {
+        is ClientCertificateProblem.Unavailable -> {
+            uiText(R.string.error_client_certificate_unavailable, host)
+        }
+
+        is ClientCertificateProblem.Expired -> {
+            uiText(
+                R.string.error_client_certificate_expired,
+                host,
+                DateFormat.getDateInstance().format(Date(notAfterUnix * MILLIS_PER_SECOND)),
+            )
+        }
+
+        is ClientCertificateProblem.Refused -> {
+            uiText(R.string.error_client_certificate_refused, host)
+        }
+    }
+
+private const val MILLIS_PER_SECOND = 1_000L

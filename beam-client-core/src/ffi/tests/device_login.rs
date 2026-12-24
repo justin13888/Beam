@@ -46,6 +46,7 @@ async fn clocked_device_client(
     let client = BeamClient::over(
         Arc::new(InMemoryKeyValueStore::new()),
         Arc::clone(&clock) as Arc<dyn Clock>,
+        None,
     );
     let id = client
         .add_server("https://beam.test".to_owned(), None)

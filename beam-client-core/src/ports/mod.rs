@@ -12,3 +12,4 @@ pub mod byte_source;
 // absolute path from within this crate.
 pub mod contract;
 pub mod kv;
+pub mod platform_tls;
