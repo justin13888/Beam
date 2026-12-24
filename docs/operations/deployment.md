@@ -14,9 +14,9 @@ Each release publishes multi-arch (`linux/amd64`, `linux/arm64`) images to
 versioned `X.Y.Z` (see [FluxCD](#fluxcd)). A release candidate is tagged `vX.Y.Z-rc.N` alone and
 never moves `X.Y` or `latest`, so until the first final release neither of those exists: name the
 candidate's tag. The [releases page](https://github.com/justin13888/beam/releases) lists them; until
-it lists one there is no image to pull. `compose.beam.yaml` builds both images from the in-repo Containerfiles, and
-`beam-server/Containerfile` compiles FFmpeg from source, so expect the first `compose build` to be
-slow. See
+it lists one there is no image to pull. `compose.beam.yaml` builds both images from the in-repo
+Containerfiles, and `beam-server/Containerfile` compiles FFmpeg from source, so expect the first
+`compose build` to be slow. See
 [ADR-0009](../architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
 Merging the `chore: release` pull request publishes a release. While the project is in a candidate

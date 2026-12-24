@@ -90,7 +90,7 @@ what runs.
   release whose build failed: `gh workflow run release.yml -f tag=v0.2.0-rc.1`, on `master`. The
   source and its mise tasks come from the tag, the workflows from `master`. It replaces whatever the
   first attempt published. Repairing a release that is no longer the newest leaves `latest`, `X.Y`,
-  the docs site and Play's internal track where they are. For a passing failure, such as a registry
+  the docs site and Play's internal track where they are. For a transient failure, such as a registry
   timeout, re-running the failed jobs of the original run is enough.
 
 What a rehearsal cannot show is the registry, Play or Cloudflare accepting an upload.
