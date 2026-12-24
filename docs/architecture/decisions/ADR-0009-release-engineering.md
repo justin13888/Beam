@@ -64,6 +64,37 @@ per-crate versions would carry no information.
 `ghcr.io/justin13888/beam-web` (tagged `vX.Y.Z`, `X.Y`, and `latest`), attaches `openapi.json`,
 `beam-web-dist.tar.gz`, and `SHA256SUMS`, and deploys the docs site.
 
+**Releases are candidates until the series is left.** (Amended — issue #564.) The `"."` package in
+`release-please-config.json` sets `"versioning": "prerelease"`, `"prerelease": true` and
+`"prerelease-type": "rc.1"`, so the first release after `0.1.0` is `v0.2.0-rc.1`, a GitHub
+pre-release, and each release pull request merged after it is `rc.2`, `rc.3` and so on. A candidate's
+images are tagged `vX.Y.Z-rc.N` alone: `X.Y` and `latest` belong to final releases. Leaving the
+series is one commit, typed `build(release)` so that release-please counts it, that sets
+`"prerelease": false`; the pending release pull request then proposes `v0.2.0`. Setting it back to
+`true` starts the next series. Never put `release-as` in the configuration: it is not consumed by
+the release it names, so every later pull request would propose that same version again.
+
+**A release is rehearsed before it is cut, and repaired without spending a version.** (Amended —
+issue #564.) Everything a release builds and publishes is one reusable workflow,
+`release-build.yml`, with two callers. Neither copies a job of the other's, so what is rehearsed is
+what runs.
+
+- `release-rehearsal.yml` runs it with `publish: false` on every pull request that touches the
+  release path, and by hand (`gh workflow run release-rehearsal.yml -f version=0.2.0`). It builds all
+  four images, prints the tags they would get, packages the chart, builds the APK and the bundle,
+  and, where the signing secrets exist, signs them and prints the certificate. Its token can only
+  read, and GitHub gives a fork's pull request no secret, so a fork's build is unsigned. The version
+  is the release pull request's own there, and otherwise the next candidate after `version.txt`,
+  written into the files `release-please-config.json` lists by `release:apply-version`.
+- `release.yml` runs it with `publish: true` when release-please cuts a release, and again for a
+  release whose build failed: `gh workflow run release.yml -f tag=v0.2.0-rc.1`, on `master`. The
+  source and its mise tasks come from the tag, the workflows from `master`. It replaces whatever the
+  first attempt published. Repairing a release that is no longer the newest leaves `latest`, `X.Y`,
+  the docs site and Play's internal track where they are. For a passing failure, such as a registry
+  timeout, re-running the failed jobs of the original run is enough.
+
+What a rehearsal cannot show is the registry, Play or Cloudflare accepting an upload.
+
 **Beam stays on `0.x` until leaving it is decided.** (Amended — issue #427.) Beam is pre-alpha and
 its migrations may be destructive, so a `1.0.0` would promise a stability it does not have. The
 `"."` package in `release-please-config.json` sets `bump-minor-pre-major` and
@@ -83,7 +114,7 @@ hours. This depends on the repository being public, where arm64 runners are free
 
 `beam-web/openapi.json` is a **build-context input**, not something the image generates. The web
 image previously compiled FFmpeg and the entire Rust workspace across four stages purely to run
-`cargo run --example export_openapi`. CI and `release.yml` now run `mise run codegen:openapi` before
+`cargo run --example export_openapi`. CI and the release workflow now run `mise run codegen:openapi` before
 building. The cost is that a bare `podman compose build web` requires that task first; the image
 fails with an explicit message when the spec is absent.
 
@@ -98,14 +129,16 @@ you but produces per-crate tags, contradicting the single-version decision above
 would let a Rust-only pull request merge without the TypeScript jobs having run. `ci-ok` fails
 unless every job either succeeded or was skipped.
 
-**Two prerequisites must be configured by a repository admin**, or the release train does not run:
+**One prerequisite must be configured by a repository admin**, or the release train does not run:
+**`RELEASE_PLEASE_TOKEN`**, a fine-grained PAT with `contents: write` and `pull-requests: write`.
+Pull requests created with the default `GITHUB_TOKEN` do not trigger workflows, so without this the
+release pull request shows zero status checks and branch protection blocks its merge. The
+`Cargo.lock` sync push needs it for the same reason.
 
-- **`RELEASE_PLEASE_TOKEN`** — a fine-grained PAT with `contents: write` and `pull-requests: write`.
-  Pull requests created with the default `GITHUB_TOKEN` do not trigger workflows, so without this
-  the release pull request shows zero status checks and branch protection blocks its merge. The
-  `Cargo.lock` sync push needs it for the same reason.
-- **A bootstrap tag** matching `.release-please-manifest.json` (`v0.1.0`), so release-please has a
-  baseline rather than walking the entire history.
+No bootstrap tag is needed. (Corrected — issue #564; this ADR used to ask for a `v0.1.0` tag.)
+release-please takes its baseline version from `.release-please-manifest.json`. A `v0.1.0` tag on a
+recent commit would do harm: the commits before it would count as released, and be missing from the
+first changelog and from the version bump it derives.
 
 A release branch release-please opened before a change to `release-please-config.json`
 (`release-please--branches--master--components--beam`) carries what the old configuration
@@ -123,10 +156,15 @@ release attaches the Android APK, the App Bundle (`beam-vX.Y.Z.aab`), the R8 map
 uploaded to Play symbolicates its crashes and ANRs with nothing else uploaded. Without the secrets
 below the APK and bundle are unsigned, exactly as `ci` builds them; a release meant for Play needs:
 
-- **`ANDROID_KEYSTORE_BASE64`** — the upload keystore, base64-encoded (`base64 -w0 upload.jks`).
+- **`ANDROID_KEYSTORE_BASE64`** — the signing keystore, base64-encoded (`base64 -w0 beam.jks`).
   The workflow decodes it into the runner's temporary directory; Gradle takes it only as a path.
+  (Corrected — issue #564.) This key signs the APK on the GitHub Release, so it is the app's signing
+  key and not only the upload key. Enrol the same key as the **app signing key** in Play App Signing
+  ("use your own key", exported with the PEPK tool the Console offers). With a key Google generates,
+  Play re-signs the app, and neither the Play build nor the GitHub APK can update the other. Losing
+  the key means every sideloaded install has to be reinstalled.
 - **`ANDROID_KEYSTORE_PASSWORD`**, **`ANDROID_KEY_ALIAS`**, **`ANDROID_KEY_PASSWORD`** — the
-  keystore's password, and the alias and password of the upload key inside it.
+  keystore's password, and the alias and password of the key inside it.
 - **`PLAY_SERVICE_ACCOUNT_JSON`** (optional) — the JSON key of a Google Cloud service account
   invited to the Play Console with release permission for the app. With it and the four above, the
   release workflow runs `android:publish:internal`, which uploads that same signed bundle to the
@@ -137,6 +175,17 @@ below the APK and bundle are unsigned, exactly as `ci` builds them; a release me
   writes the notes from `CHANGELOG.md` where they were not committed. Play's API cannot create an
   app, so the first bundle is uploaded by hand in the Play Console; every release after it is
   uploaded by the workflow.
+- **`PLAY_RELEASE_STATUS`** (optional) — a repository variable, not a secret: `COMPLETED`, the
+  default, or `DRAFT`. While the app itself is a draft in the Console, Play refuses a completed
+  release, so set it to `DRAFT` (`gh variable set PLAY_RELEASE_STATUS --body DRAFT`) and delete it
+  once the app is published.
+
+**The Android `versionCode` is derived from the version.** (Amended — issue #564.) It is
+`major * 1000000 + minor * 10000 + patch * 100 + n`, where `n` is the candidate's number, 1 to 98, or
+99 for a final release: `0.1.0` is 10099, `0.2.0-rc.1` is 20001 and `0.2.0` is 20099. Android and Play
+order builds by this code alone, so each candidate needs its own, below the final release it leads
+to. Any other suffix, and a minor or patch above 99, fails the build. A code Play already has is
+skipped rather than refused, which is what lets a repair upload again.
 
 The four signing values reach Gradle as `BEAM_ANDROID_KEYSTORE` (a path),
 `BEAM_ANDROID_KEYSTORE_PASSWORD`, `BEAM_ANDROID_KEY_ALIAS` and `BEAM_ANDROID_KEY_PASSWORD`, from the
