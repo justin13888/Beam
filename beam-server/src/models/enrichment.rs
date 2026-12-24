@@ -284,23 +284,15 @@ pub struct RefreshQueued {
     pub queued_count: u64,
 }
 
-/// A metadata provider enrichment can use.
-///
-/// Closed at the providers `/v1` was frozen with (ADR-0021): a value added
-/// to an enumeration a response carries breaks every client that decodes
-/// it strictly. A provider added since -- TheTVDB (issue #267) -- is
-/// reported in the admin status's `metadata_providers` alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-#[serde(rename_all = "snake_case")]
+/// A metadata provider this server names itself. On the wire a provider is a
+/// string ([`MetadataProviderStatus::provider`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataProvider {
     Tmdb,
     Anilist,
 }
 
 impl MetadataProvider {
-    /// Every provider of the frozen set, in the order enrichment asks them.
-    pub const ALL: [MetadataProvider; 2] = [MetadataProvider::Tmdb, MetadataProvider::Anilist];
-
     /// The name `available_providers` reports it by.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -323,18 +315,7 @@ pub enum EnrichmentProviderState {
     Unavailable,
 }
 
-/// One provider's configuration, for the admin status (FR-307).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct EnrichmentProviderStatus {
-    pub provider: MetadataProvider,
-    pub state: EnrichmentProviderState,
-    /// What to do about it, when it is not configured or unavailable.
-    pub detail: Option<String>,
-}
-
-/// One metadata provider's configuration, for the admin status (FR-307):
-/// every provider this server has, where [`EnrichmentProviderStatus`] has
-/// the frozen set alone.
+/// One metadata provider's configuration, for the admin status (FR-307).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub struct MetadataProviderStatus {
     /// The provider's name, as a match names it -- `tmdb` in `tmdb:603`:
@@ -345,26 +326,6 @@ pub struct MetadataProviderStatus {
     pub state: EnrichmentProviderState,
     /// What to do about it, when it is not configured or unavailable.
     pub detail: Option<String>,
-}
-
-impl MetadataProviderStatus {
-    /// The same status in the frozen list, for a provider that list has.
-    #[must_use]
-    pub fn frozen(&self) -> Option<EnrichmentProviderStatus> {
-        let Self {
-            provider,
-            state,
-            detail,
-        } = self;
-        let provider = MetadataProvider::ALL
-            .into_iter()
-            .find(|known| known.as_str() == provider)?;
-        Some(EnrichmentProviderStatus {
-            provider,
-            state: *state,
-            detail: detail.clone(),
-        })
-    }
 }
 
 /// The title an `enrichment` admin event reports on (FR-309).
@@ -436,14 +397,6 @@ mod tests {
         for source in domain_pin::PinSource::ALL {
             let wire = serde_json::to_string(&PinSource::from(source)).expect("serializes");
             assert_eq!(wire.trim_matches('"'), source.as_str());
-        }
-    }
-
-    #[test]
-    fn every_provider_is_spelled_on_the_wire_as_available_providers_names_it() {
-        for provider in MetadataProvider::ALL {
-            let wire = serde_json::to_string(&provider).expect("serializes");
-            assert_eq!(wire.trim_matches('"'), provider.as_str());
         }
     }
 }

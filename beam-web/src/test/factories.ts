@@ -276,7 +276,6 @@ export function adminStatus(overrides: Partial<AdminStatus> = {}): AdminStatus {
 		version: "0.1.0",
 		counts: { users: 1, libraries: 1, files: 0 },
 		enrichment: { pending: 0, enriched: 0, unmatched: 0, failed: 0 },
-		enrichment_providers: [],
 		metadata_providers: [],
 		recent_scans: [],
 		watcher: {

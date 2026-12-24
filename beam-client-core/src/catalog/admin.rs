@@ -245,7 +245,6 @@ impl AdminStatus {
             enrichment,
             // Which metadata providers are configured (issue #185) is an operator
             // diagnostic the native admin screens do not show yet.
-            enrichment_providers: _,
             metadata_providers: _,
             recent_scans,
             uptime_secs,
@@ -517,7 +516,7 @@ mod tests {
         let json = format!(
             r#"{{"uptime_secs":{uptime},"version":"1.2.3","counts":{counts},
                 "enrichment":{{"pending":4,"enriched":100,"unmatched":5,"failed":1}},
-                "enrichment_providers":[],"metadata_providers":[],
+                "metadata_providers":[],
                 "recent_scans":[
                     {{"level":"warning","message":"skipped 2","created_at":"2026-01-01T00:00:00Z"}},
                     {{"level":"info","message":"done","created_at":"2026-01-01T00:00:10Z"}}],

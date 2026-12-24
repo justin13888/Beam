@@ -200,7 +200,6 @@ async fn a_scan_already_running_is_a_409() {
 const ADMIN_STATUS: &str = r#"{"uptime_secs":3600,"version":"1.2.3",
     "counts":{"users":3,"libraries":2,"files":120},
     "enrichment":{"pending":4,"enriched":100,"unmatched":5,"failed":1},
-    "enrichment_providers":[{"provider":"tmdb","state":"configured"}],
     "metadata_providers":[{"provider":"tvdb","state":"not_configured","detail":"set a key"}],
     "recent_scans":[{"level":"warning","message":"skipped 2 files",
                      "created_at":"2026-01-01T00:00:00Z"}],

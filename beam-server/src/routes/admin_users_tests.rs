@@ -479,32 +479,8 @@ async fn the_status_endpoint_reports_counts_queue_state_and_recent_scans() {
     assert_eq!(body.enrichment.failed, 1);
     assert_eq!(body.enrichment.enriched, 0);
     assert_eq!(body.enrichment.unmatched, 0);
-    // FR-307: no token and AniList off -- neither provider is configured,
-    // and the status says what to set.
-    assert_eq!(
-        body.enrichment_providers
-            .iter()
-            .map(|status| (status.provider, status.state))
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                crate::models::MetadataProvider::Tmdb,
-                crate::models::EnrichmentProviderState::NotConfigured
-            ),
-            (
-                crate::models::MetadataProvider::Anilist,
-                crate::models::EnrichmentProviderState::NotConfigured
-            ),
-        ]
-    );
-    assert!(
-        body.enrichment_providers[0]
-            .detail
-            .as_deref()
-            .is_some_and(|detail| detail.contains("BEAM_TMDB_API_TOKEN"))
-    );
-    // Issue #267: every provider, TheTVDB included, in the list that is no
-    // frozen enumeration.
+    // FR-307: no provider is asked for, so none is configured, and the status
+    // says what to set.
     assert_eq!(
         body.metadata_providers
             .iter()
@@ -524,6 +500,12 @@ async fn the_status_endpoint_reports_counts_queue_state_and_recent_scans() {
                 crate::models::EnrichmentProviderState::NotConfigured
             ),
         ]
+    );
+    assert!(
+        body.metadata_providers[0]
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("BEAM_TMDB_API_TOKEN"))
     );
     assert!(
         body.metadata_providers[2]
