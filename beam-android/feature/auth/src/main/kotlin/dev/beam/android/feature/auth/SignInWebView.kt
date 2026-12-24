@@ -70,6 +70,9 @@ internal fun SignInWebView(
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                 webViewClient = SignInWebViewClient(url, trustedFingerprints, onSessionCookie)
+                // An earlier session's cookie is still in the jar, and would
+                // be taken for this sign-in's at the first page.
+                forgetSession(url)
                 loadUrl(url)
             }
         },
@@ -127,6 +130,7 @@ internal class SignInWebViewClient(
     private val onSessionCookie: (String) -> Unit,
     private val decision: PinnedCertificateDecision = CorePinnedCertificateDecision,
     private val nowUnix: () -> Long = { System.currentTimeMillis() / MILLIS_PER_SECOND },
+    private val cookieFor: (String) -> String? = ::sessionCookie,
 ) : WebViewClient() {
     override fun onPageFinished(
         view: WebView?,
@@ -137,7 +141,11 @@ internal class SignInWebViewClient(
         // expected redirect: the OIDC flow's exact hop count depends on the
         // provider and on whether the viewer already had a session, so the
         // cookie's appearance is the only reliable signal.
-        sessionCookie(finishedUrl ?: signInUrl)?.let(onSessionCookie)
+        //
+        // Always the server's own cookie, whatever page finished: the flow ends
+        // on the web app, which may be on another host than the API, and the
+        // jar gives a cookie only for the host that set it.
+        cookieFor(signInUrl)?.let(onSessionCookie)
     }
 
     // Not calling super: its default is `cancel()`, which `decide` already
@@ -209,6 +217,30 @@ internal class SignInWebViewClient(
 
 /** The session cookie's value from the cookie jar for [url], if it is there yet. */
 internal fun sessionCookie(url: String): String? = CookieManager.getInstance().getCookie(url)?.let(::sessionCookieIn)
+
+/**
+ * Takes the server's session cookie out of the WebView's jar, so that the next
+ * one found there is one a sign-in has just set. The session itself is
+ * untouched: the app keeps its own copy of the credential.
+ */
+private fun forgetSession(url: String) {
+    val jar = CookieManager.getInstance()
+    expiredSessionCookies(url, SESSION_COOKIES).forEach { jar.setCookie(url, it) }
+}
+
+/**
+ * `Set-Cookie` values that delete the cookies [names] on the server [url] is
+ * on. With the attributes the server sets them with, or a jar would refuse
+ * them: a `__Host-` name is accepted, expired or not, only as `Secure` and
+ * `Path=/`.
+ */
+internal fun expiredSessionCookies(
+    url: String,
+    names: List<String>,
+): List<String> {
+    val secure = if (url.toUri().scheme.equals("https", ignoreCase = true)) "; Secure" else ""
+    return names.map { "$it=; Path=/; Max-Age=0$secure" }
+}
 
 /**
  * The session cookie's value in a `Cookie` header's worth of [cookies], under
