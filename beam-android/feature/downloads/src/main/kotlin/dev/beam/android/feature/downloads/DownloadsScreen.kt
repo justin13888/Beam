@@ -1,6 +1,8 @@
 package dev.beam.android.feature.downloads
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,18 +11,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -54,6 +64,7 @@ public fun DownloadsRoute(
         onPause = viewModel::pause,
         onResume = viewModel::resume,
         onRemove = viewModel::remove,
+        onRemoveAll = viewModel::removeAll,
         modifier = modifier,
     )
 }
@@ -66,14 +77,34 @@ internal fun DownloadsScreen(
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onRemoveAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (state.isEmpty) {
-        BeamEmptyState(
-            title = stringResource(R.string.downloads_empty_title),
-            description = stringResource(R.string.downloads_empty_description),
-            modifier = modifier,
+    var confirmingRemoveAll by remember { mutableStateOf(false) }
+    if (confirmingRemoveAll) {
+        RemoveAllDialog(
+            onConfirm = {
+                confirmingRemoveAll = false
+                onRemoveAll()
+            },
+            onDismiss = { confirmingRemoveAll = false },
         )
+    }
+
+    if (state.isEmpty) {
+        // Offered with nothing listed too: a download whose record this build
+        // cannot read still holds its files, is not in the list, and has no
+        // other way to be deleted. Below the empty state rather than as its
+        // action, whose filled button would make deleting the screen's
+        // main invitation. Scrolls, so a large font on a short window can still
+        // reach the button.
+        Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+            BeamEmptyState(
+                title = stringResource(R.string.downloads_empty_title),
+                description = stringResource(R.string.downloads_empty_description),
+            )
+            RemoveAllButton(onClick = { confirmingRemoveAll = true })
+        }
         return
     }
 
@@ -87,7 +118,40 @@ internal fun DownloadsScreen(
         section("in-progress", inProgressTitle, state.inProgress, onPlay, onPause, onResume, onRemove)
         section("failed", failedTitle, state.failed, onPlay, onPause, onResume, onRemove)
         section("downloaded", downloadedTitle, state.completed, onPlay, onPause, onResume, onRemove)
+        item(key = "remove-all") { RemoveAllButton(onClick = { confirmingRemoveAll = true }) }
     }
+}
+
+@Composable
+private fun RemoveAllButton(onClick: () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        TextButton(onClick = onClick) { Text(stringResource(R.string.downloads_delete_all)) }
+    }
+}
+
+/** Asks before deleting every download, since it cannot be undone. */
+@Composable
+private fun RemoveAllDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.downloads_delete_all_title)) },
+        // Scrolls, so a large font on a short window can still reach the end.
+        text = {
+            Text(
+                stringResource(R.string.downloads_delete_all_body),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.downloads_delete_all_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.downloads_cancel)) }
+        },
+    )
 }
 
 private fun LazyListScope.section(

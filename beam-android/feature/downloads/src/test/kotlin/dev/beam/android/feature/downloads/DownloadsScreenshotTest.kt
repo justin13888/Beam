@@ -33,7 +33,14 @@ class DownloadsScreenshotTest(
     @Test
     fun screenshot() {
         composeRule.captureScreen("downloads", case) { state ->
-            DownloadsScreen(state = downloadsIn(state), onPlay = {}, onPause = {}, onResume = {}, onRemove = {})
+            DownloadsScreen(
+                state = downloadsIn(state),
+                onPlay = {},
+                onPause = {},
+                onResume = {},
+                onRemove = {},
+                onRemoveAll = {},
+            )
         }
     }
 

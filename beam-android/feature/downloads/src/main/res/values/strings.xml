@@ -10,6 +10,13 @@
     <string name="downloads_pause">Pause %1$s</string>
     <string name="downloads_resume">Resume %1$s</string>
     <string name="downloads_delete">Delete %1$s</string>
+    <!-- Shown with an empty list too: a download this version cannot read is
+         not listed, but its files are still on the device. -->
+    <string name="downloads_delete_all">Delete all downloads</string>
+    <string name="downloads_delete_all_title">Delete all downloads?</string>
+    <string name="downloads_delete_all_body">Every video and subtitle Beam has downloaded to this device is deleted, including any that this version of Beam cannot list. This cannot be undone.</string>
+    <string name="downloads_delete_all_confirm">Delete</string>
+    <string name="downloads_cancel">Cancel</string>
     <!-- A failed download with no reason recorded: retrying picks up where it stopped. -->
     <string name="downloads_status_failed">The download stopped. It will resume when you retry it.</string>
     <string name="downloads_status_waiting_for_wifi">Waiting for Wi-Fi</string>
