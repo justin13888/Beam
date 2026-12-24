@@ -213,9 +213,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - run: mise run rust:fmt
 
   rust-lockfile:
@@ -226,9 +224,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - run: mise run rust:lockfile
 
   ffmpeg-version:
@@ -385,9 +381,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - run: mise run rust:deny
 
   rust-clippy:
@@ -402,9 +396,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
       - run: mise run rust:clippy
@@ -422,9 +414,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
 
@@ -469,9 +459,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
 
@@ -503,9 +491,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/install-rust-build-deps
       # Also puts the FFmpeg CLI, with libx264, on PATH: the tier renders its
       # fixture media with it.
@@ -524,9 +510,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
 
@@ -694,9 +678,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
       - run: mise run android:lint
@@ -709,9 +691,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
       - run: mise run android:test
@@ -733,9 +713,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
       - run: mise run android:screenshot
@@ -759,9 +737,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
       - run: mise run android:build
@@ -779,9 +755,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
       - run: mise run android:minify
@@ -831,9 +805,7 @@ jobs:
         with:
           xcode-version: "26.0"
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       # The runner image has no iOS simulator runtime; the action explains why
       # the install is retried.
       - uses: ./.github/actions/install-ios-simulator-runtime
@@ -852,9 +824,7 @@ jobs:
         with:
           xcode-version: "26.0"
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       # The runner image has no iOS simulator runtime; the action explains why
       # the install is retried.
       - uses: ./.github/actions/install-ios-simulator-runtime
@@ -886,9 +856,7 @@ jobs:
         with:
           xcode-version: "26.0"
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       # The runner image has no iOS simulator runtime; the action explains why
       # the install is retried.
       - uses: ./.github/actions/install-ios-simulator-runtime

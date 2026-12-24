@@ -89,11 +89,12 @@ minimum_test_timeout = 60.0
 #
 # A mutant that replaces a body with a constant routinely produces
 # unused_variables, unreachable_code or unused_mut. If anything in the
-# environment denies warnings -- actions-rust-lang/setup-rust-toolchain sets
-# RUSTFLAGS="-D warnings" unless given `rustflags: ""`, which every job in
-# ci.yml does -- those mutants come back "unviable" and silently vanish from the
-# denominator. This makes the result independent of the ambient RUSTFLAGS rather
-# than dependent on remembering to override it.
+# environment denies warnings through RUSTFLAGS, those mutants come back
+# "unviable" and silently vanish from the denominator. This makes the result
+# independent of the ambient RUSTFLAGS rather than dependent on remembering to
+# override it. It does not cover CARGO_BUILD_WARNINGS=deny, which fails a build
+# on a capped warning too and which actions-rust-lang/setup-rust-toolchain sets
+# by default, so the jobs in mutants.yml that mutate Rust turn that off.
 cap_lints = true
 
 # --- File filters -----------------------------------------------------------
