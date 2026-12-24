@@ -34,6 +34,7 @@ import dev.beam.android.MainActivity
 import dev.beam.android.R
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.ffi.repository.PlaybackRepository
+import dev.beam.android.core.ffi.repository.ServerRepository
 import uniffi.beam_client_core.ContinueWatchingEntry
 
 /**
@@ -53,18 +54,13 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
         context: Context,
         id: GlanceId,
     ) {
-        val repository =
-            EntryPointAccessors
-                .fromApplication(context, WidgetEntryPoint::class.java)
-                .playbackRepository()
+        val graph = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
 
         // Fetched before `provideContent` rather than inside it: a widget's
         // composition has no lifecycle to launch a coroutine from, and a
         // failure here must still render something rather than leaving the
         // widget blank on the home screen forever.
-        val entries =
-            runCatching { repository.continueWatching(WIDGET_LIMIT) }
-                .getOrDefault(emptyList())
+        val entries = entries(graph.serverRepository(), graph.playbackRepository())
 
         provideContent {
             GlanceTheme {
@@ -73,17 +69,40 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
         }
     }
 
+    /**
+     * What to list, or nothing where the server cannot say. The launcher
+     * updates the widget in a process that may have started for that alone, so
+     * the stored servers are read first.
+     */
+    internal suspend fun entries(
+        servers: ServerRepository,
+        playback: PlaybackRepository,
+    ): List<ContinueWatchingEntry> =
+        runCatching {
+            servers.restore()
+            playback.continueWatching(WIDGET_LIMIT)
+        }.getOrDefault(emptyList())
+
     /** Internal rather than private only so `ContinueWatchingWidgetTest` can render it. */
     @Composable
     internal fun WidgetContent(entries: List<ContinueWatchingEntry>) {
         val context = LocalContext.current
+        val surface =
+            GlanceModifier
+                .fillMaxSize()
+                .background(GlanceTheme.colors.widgetBackground)
+                .cornerRadius(16.dp)
+                .padding(BeamSpacing.Compact)
         Column(
+            // The list is one target rather than one per row: every row opens
+            // the same place, and a row is a line of text, well under the
+            // 48dp a finger or a switch needs.
             modifier =
-                GlanceModifier
-                    .fillMaxSize()
-                    .background(GlanceTheme.colors.widgetBackground)
-                    .cornerRadius(16.dp)
-                    .padding(BeamSpacing.Compact),
+                if (entries.isEmpty()) {
+                    surface
+                } else {
+                    surface.clickable(actionStartActivity(MainActivity::class.java))
+                },
             verticalAlignment = Alignment.Top,
         ) {
             Text(
@@ -102,11 +121,7 @@ internal class ContinueWatchingWidget : GlanceAppWidget() {
 
             entries.forEach { entry ->
                 Row(
-                    modifier =
-                        GlanceModifier
-                            .fillMaxWidth()
-                            .padding(top = BeamSpacing.Small)
-                            .clickable(actionStartActivity(MainActivity::class.java)),
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = BeamSpacing.Small),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -142,4 +157,6 @@ internal class ContinueWatchingWidgetReceiver : GlanceAppWidgetReceiver() {
 @InstallIn(SingletonComponent::class)
 internal interface WidgetEntryPoint {
     fun playbackRepository(): PlaybackRepository
+
+    fun serverRepository(): ServerRepository
 }

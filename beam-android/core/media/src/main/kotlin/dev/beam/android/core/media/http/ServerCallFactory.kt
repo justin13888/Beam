@@ -1,5 +1,6 @@
 package dev.beam.android.core.media.http
 
+import kotlinx.coroutines.runBlocking
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -87,17 +88,22 @@ public class ServerCallFactory internal constructor(
          *
          * The core keys a server by its origin, so at most one server matches.
          *
-         * @param servers every known server, signed in or not.
+         * @param servers every known server, signed in or not. May wait for
+         *   the stored registry to be read: a download the system restarts is
+         *   fetching before any screen has asked for it, and without waiting
+         *   its request would go out signed out and fail for good. The wait
+         *   blocks the caller, which for Media3 and Coil alike is a thread
+         *   they keep for loading.
          * @param configFor the config of one server by id, or `null` when it
          *   has no session.
          */
         fun signedInServers(
             clients: BeamHttpClientFactory,
-            servers: () -> List<ServerSummary>,
+            servers: suspend () -> List<ServerSummary>,
             configFor: (serverId: String) -> ServerHttpConfig?,
         ): ServerCallFactory =
             ServerCallFactory(clients) { url ->
-                servers()
+                runBlocking { servers() }
                     .firstOrNull { server -> server.baseUrl.toHttpUrlOrNull()?.let(url::sameOrigin) == true }
                     ?.let { server -> configFor(server.id) }
             }

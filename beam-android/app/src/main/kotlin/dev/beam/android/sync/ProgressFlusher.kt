@@ -26,9 +26,9 @@ import kotlin.time.Duration.Companion.seconds
  * sends the queue only when asked. Each server's queue goes to that server
  * with its own session, whichever is active, so this asks on two triggers:
  *
- * - **the set of signed-in servers changes**, which covers the start (the
- *   restore publishes the list, so this waits for it) and a sign-in after a
- *   server refused the session;
+ * - **the set of signed-in servers changes**, which covers the start (this
+ *   reads the stored registry itself, since the process may have been started
+ *   with no screen to do it) and a sign-in after a server refused the session;
  * - **a network comes back** after there was none.
  *
  * and then keeps asking while the core says something is left. The core stops
@@ -54,6 +54,11 @@ internal class ProgressFlusher
     ) {
         /** Drain on every trigger, until the caller's scope is cancelled. */
         suspend fun run() {
+            try {
+                servers.restore()
+            } catch (_: BeamException) {
+                // Unreadable now; the screen that reads it next publishes it.
+            }
             val signedIn =
                 servers.servers
                     .map { known ->
