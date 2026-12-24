@@ -204,12 +204,11 @@ public class BeamDownloadManager internal constructor(
         // The records go first, as in every removal here: the list the screen
         // shows is re-read when Media3 reports the removal, and a record still
         // there then would stay on screen with nothing left to report it gone.
-        val removed = core.removeAllDownloads()
+        core.removeAllDownloads()
         commands.removeAll()
-        removed
-            .mapNotNull(DownloadRecord::artworkPath)
-            .distinct()
-            .forEach(artwork::release)
+        // By what is on disk: an unreadable record is erased without being
+        // answered. A download queued meanwhile keeps its poster.
+        artwork.releaseAll(::shownPosters)
     }
 
     /**
@@ -242,10 +241,11 @@ public class BeamDownloadManager internal constructor(
      * one of them and is released with the last.
      */
     private suspend fun releaseIfUnused(path: String) {
-        if (core.downloads().none { it.artworkPath == path }) {
-            artwork.release(path)
-        }
+        artwork.release(path, ::shownPosters)
     }
+
+    /** The path of every poster a download still shows. */
+    private suspend fun shownPosters(): Set<String> = core.downloads().mapNotNull(DownloadRecord::artworkPath).toSet()
 
     internal companion object {
         /**
