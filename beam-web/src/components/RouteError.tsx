@@ -1,15 +1,9 @@
-import { useRouter } from "@tanstack/react-router";
+import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/problem";
 
-export function RouteError({
-	error,
-	reset,
-}: {
-	error: Error;
-	reset: () => void;
-}) {
+export function RouteError({ error, reset }: ErrorComponentProps) {
 	const router = useRouter();
 
 	const handleRetry = () => {
@@ -39,7 +33,8 @@ export function RouteError({
 				) : (
 					import.meta.env.DEV && (
 						<p className="text-red-400 text-sm max-w-md mx-auto font-mono bg-gray-900/60 rounded p-3">
-							{error.message}
+							{/* The router hands over whatever was thrown, which need not be an Error. */}
+							{error instanceof Error ? error.message : String(error)}
 						</p>
 					)
 				)}
