@@ -96,8 +96,9 @@ internal fun DownloadsScreen(
         // cannot read still holds its files, is not in the list, and has no
         // other way to be deleted. Below the empty state rather than as its
         // action, whose filled button would make deleting the screen's
-        // main invitation.
-        Column(modifier = modifier) {
+        // main invitation. Scrolls, so a large font on a short window can still
+        // reach the button.
+        Column(modifier = modifier.verticalScroll(rememberScrollState())) {
             BeamEmptyState(
                 title = stringResource(R.string.downloads_empty_title),
                 description = stringResource(R.string.downloads_empty_description),

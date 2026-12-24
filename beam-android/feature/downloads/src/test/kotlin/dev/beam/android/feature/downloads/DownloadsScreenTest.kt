@@ -2,11 +2,13 @@ package dev.beam.android.feature.downloads
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
@@ -53,6 +55,19 @@ class DownloadsScreenTest {
         composeRule.setScreen(fontScale = LargestFontScale) { Downloads(ScreenState.Empty) }
 
         composeRule.assertAccessible()
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h240dp-land-xhdpi")
+    fun `an empty list in a short window at the largest font scale scrolls to deleting every download`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Downloads(ScreenState.Empty) }
+
+        // Out of sight at first, or this window would not be short enough to
+        // prove anything.
+        composeRule.onNodeWithText(DELETE_ALL).assertIsNotDisplayed()
+        composeRule.onNodeWithText(DELETE_ALL).performScrollTo().performClick()
+
+        composeRule.onNodeWithText(CONFIRM_TITLE).assertIsDisplayed()
     }
 
     @Test
