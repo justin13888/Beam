@@ -21,9 +21,13 @@ import coil3.request.SuccessResult
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.http.BeamImageLoader
 import dev.beam.android.core.media.http.ServerCallFactory
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -108,6 +112,7 @@ class DownloadArtworkTest {
     private lateinit var database: StandaloneDatabaseProvider
     private lateinit var cache: SimpleCache
     private lateinit var media3: DownloadManager
+    private val storage = InMemoryKeyValueStore()
     private lateinit var core: BeamClient
     private lateinit var artwork: DownloadArtwork
     private lateinit var downloads: BeamDownloadManager
@@ -135,7 +140,7 @@ class DownloadArtworkTest {
             )
         // Only the artwork is under test; the media bytes are not fetched.
         media3.pauseDownloads()
-        core = BeamClient(InMemoryKeyValueStore())
+        core = BeamClient(storage)
         artwork = DownloadArtwork(context, temp.newFolder("download-artwork")) { loader }
         downloads = BeamDownloadManager(media3, InProcessDownloadCommands { media3 }, core, artwork)
     }
@@ -281,6 +286,76 @@ class DownloadArtworkTest {
         }
 
     @Test
+    fun `removing every download deletes the poster of a record that cannot be read`() =
+        runTest {
+            enqueue(F1, POSTER)
+            val interrupted = partialCopyOf(OTHER_POSTER)
+            // The list as a build with another record format would leave it.
+            val key = storage.listKeys("downloads/").single()
+            storage.put(key, """[{"written_by":"another build"}]""")
+            assertEquals("no readable record", emptyList<String>(), core.downloads().map { it.fileId })
+            assertTrue(isOnDisk(POSTER))
+
+            downloads.removeAll()
+
+            assertFalse(isOnDisk(POSTER))
+            assertFalse("what an interrupted copy left", interrupted.exists())
+        }
+
+    @Test
+    fun `a download queued while every other is being removed keeps its poster`() =
+        runTest {
+            lateinit var copying: File
+            val inner = InProcessDownloadCommands { media3 }
+            val commands =
+                object : DownloadCommands by inner {
+                    // The records are gone by now and the posters are not.
+                    override fun removeAll() {
+                        inner.removeAll()
+                        runBlocking {
+                            enqueue(E1, POSTER)
+                            enqueue(F2, OTHER_POSTER)
+                        }
+                        copying = partialCopyOf(OTHER_POSTER)
+                    }
+                }
+            enqueue(F1, POSTER)
+            enqueue(E2, THIRD_POSTER)
+            downloads = BeamDownloadManager(media3, commands, core, artwork)
+
+            downloads.removeAll()
+
+            assertEquals(setOf(E1, F2), core.downloads().map { it.fileId }.toSet())
+            assertTrue("a poster a removed download also showed", isOnDisk(POSTER))
+            assertTrue("a poster of its own", isOnDisk(OTHER_POSTER))
+            assertTrue("a copy still being written", copying.exists())
+            assertFalse("a removed download's", isOnDisk(THIRD_POSTER))
+        }
+
+    @Test
+    fun `a poster pinned while it is being deleted is kept again`() =
+        runTest {
+            val deletions: List<suspend (suspend () -> Set<String>) -> Unit> =
+                listOf(
+                    { inUse -> artwork.release(artwork.pathFor(POSTER), inUse) },
+                    { inUse -> artwork.releaseAll(inUse) },
+                )
+            deletions.forEach { delete ->
+                artwork.pin(POSTER)
+                lateinit var pinning: Job
+
+                // Pinned after the records were read: they cannot name it.
+                delete {
+                    pinning = launch(start = CoroutineStart.UNDISPATCHED) { artwork.pin(POSTER) }
+                    emptySet()
+                }
+                pinning.join()
+
+                assertTrue(isOnDisk(POSTER))
+            }
+        }
+
+    @Test
     fun `a poster shared with a download cleared by remove-all is released with the last`() =
         runTest {
             enqueue(E1, POSTER)
@@ -365,9 +440,14 @@ class DownloadArtworkTest {
     /** Whether a copy of [url] is kept on disk. */
     private fun isOnDisk(url: String): Boolean = File(artwork.pathFor(url)).isFile
 
+    /** What a copy of [url] cut short, or still running, has on disk. */
+    private fun partialCopyOf(url: String): File =
+        File("${artwork.pathFor(url)}.partial").apply { writeBytes(POSTER_PNG) }
+
     private companion object {
         const val POSTER = "https://beam.test/v1/artwork/media/m1/poster"
         const val OTHER_POSTER = "https://beam.test/v1/artwork/media/m2/poster"
+        const val THIRD_POSTER = "https://beam.test/v1/artwork/media/m3/poster"
         const val STALL_TIMEOUT_SECONDS = 10L
         const val F1 = "f1000000-0000-4000-8000-000000000001"
         const val F2 = "f2000000-0000-4000-8000-000000000002"
