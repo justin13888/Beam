@@ -82,16 +82,21 @@ what runs.
 - `release-rehearsal.yml` runs it with `publish: false` on every pull request that touches the
   release path, and by hand (`gh workflow run release-rehearsal.yml -f version=0.2.0`). It builds all
   four images, prints the tags they would get, packages the chart, builds the APK and the bundle,
-  and, where the signing secrets exist, signs them and prints the certificate. Its token can only
-  read, and GitHub gives a fork's pull request no secret, so a fork's build is unsigned. The version
-  is the release pull request's own there, and otherwise the next candidate after `version.txt`,
-  written into the files `release-please-config.json` lists by `release:apply-version`.
+  and, where the signing secrets exist, signs them and prints the certificate. It uploads neither
+  signed file: anyone can download an artifact of a public repository, and a rehearsal may build
+  unmerged code. Its token can only read, and GitHub gives a fork's pull request no secret, so a
+  fork's build is unsigned. The version is the release pull request's own there, and otherwise the
+  next candidate after `version.txt`, written into the files `release-please-config.json` lists by
+  `release:apply-version`.
 - `release.yml` runs it with `publish: true` when release-please cuts a release, and again for a
-  release whose build failed: `gh workflow run release.yml -f tag=v0.2.0-rc.1`, on `master`. The
-  source and its mise tasks come from the tag, the workflows from `master`. It replaces whatever the
-  first attempt published. Repairing a release that is no longer the newest leaves `latest`, `X.Y`,
-  the docs site and Play's internal track where they are. For a transient failure, such as a registry
-  timeout, re-running the failed jobs of the original run is enough.
+  release whose build failed: `gh workflow run release.yml -f tag=v0.2.0-rc.1`, on `master`. Only
+  the workflow files come from `master`. The source, its mise tasks and the composite actions in
+  `.github/actions` come from the tag, so a defect in any of those needs a new version. A repair
+  replaces whatever the first attempt published. Repairing a release that is no longer the newest
+  leaves `latest`, `X.Y`, the docs site and Play's internal track where they are. For a transient
+  failure, such as a registry timeout, re-running the failed jobs of the original run is enough for
+  7 days. After that the artifacts its jobs hand to each other have expired, and the repair above is
+  the way.
 
 What a rehearsal cannot show is the registry, Play or Cloudflare accepting an upload.
 

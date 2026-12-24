@@ -9,6 +9,9 @@ name: Release build
 # No `permissions` here on purpose: every job gets what its caller grants. The
 # rehearsal grants read access alone, so its token could not publish even if a
 # condition below were wrong.
+#
+# A release keeps the artifacts its jobs hand to each other for 7 days, which is
+# how long re-running its failed jobs works; after that, repair it (release.yml).
 
 on:
   workflow_call:
@@ -155,7 +158,7 @@ jobs:
         with:
           name: openapi-spec
           path: beam-web/openapi.json
-          retention-days: 1
+          retention-days: ${{ inputs.publish && 7 || 1 }}
 
   # Built on native runners rather than under QEMU: beam-server compiles FFmpeg
   # from source, and emulated arm64 would take hours. Each build pushes by
@@ -234,10 +237,10 @@ jobs:
           name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ inputs.publish && 7 || 1 }}
 
   image-manifest:
-    name: Publish ${{ matrix.image }} manifest
+    name: ${{ inputs.publish && 'Publish' || 'Check' }} the ${{ matrix.image }} manifest
     needs: [plan, images]
     runs-on: ubuntu-latest
     strategy:
@@ -292,7 +295,7 @@ jobs:
   # version source (ADR-0009); the job refuses to publish a chart whose
   # version is not the release's.
   chart:
-    name: Publish the Helm chart
+    name: ${{ inputs.publish && 'Publish' || 'Package' }} the Helm chart
     needs: [plan, image-manifest]
     runs-on: ubuntu-latest
     env:
@@ -401,11 +404,22 @@ jobs:
           BEAM_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
         run: mise run android:release:verify
 
+      # Anyone can download an artifact of a public repository, and a rehearsal
+      # may build unmerged code, so what it signs with the release key never
+      # leaves the runner. Placeholders stand in for the two files, so that
+      # release-assets still rehearses its packaging.
       - name: Collect the artifacts
+        env:
+          PUBLISH: ${{ inputs.publish }}
         run: |
           mkdir -p dist
-          cp beam-android/app/build/outputs/apk/release/*.apk dist/beam-android.apk
-          cp beam-android/app/build/outputs/bundle/release/app-release.aab dist/beam-android.aab
+          if [ "$PUBLISH" = true ]; then
+            cp beam-android/app/build/outputs/apk/release/*.apk dist/beam-android.apk
+            cp beam-android/app/build/outputs/bundle/release/app-release.aab dist/beam-android.aab
+          else
+            echo "withheld: a rehearsal does not upload the APK" > dist/beam-android.apk
+            echo "withheld: a rehearsal does not upload the App Bundle" > dist/beam-android.aab
+          fi
           cp beam-android/app/build/outputs/mapping/release/mapping.txt dist/beam-android-mapping.txt
           cp beam-android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip \
             dist/beam-android-native-debug-symbols.zip
@@ -414,7 +428,7 @@ jobs:
         with:
           name: android-release
           path: dist/*
-          retention-days: 1
+          retention-days: ${{ inputs.publish && 7 || 1 }}
 
       # The Play upload's dry run, with or without PLAY_SERVICE_ACCOUNT_JSON:
       # lays out and lists the listing text, the store screenshots and this
@@ -451,7 +465,7 @@ jobs:
   # download below fails this job instead of attaching a partial release.
   # `!cancelled()` rather than `always()`: a cancelled run attaches nothing.
   release-assets:
-    name: Attach release assets
+    name: ${{ inputs.publish && 'Attach' || 'Package' }} the release assets
     needs: [plan, openapi, android-apk]
     if: >-
       !cancelled()
@@ -504,7 +518,7 @@ jobs:
   # tags or releases, so the released docs must be pushed with wrangler. Skips
   # silently until the two Cloudflare secrets are configured.
   docs-deploy:
-    name: Deploy docs site
+    name: ${{ inputs.publish && 'Deploy' || 'Build' }} the docs site
     needs: [plan]
     if: needs.plan.outputs.newest == 'true'
     runs-on: ubuntu-latest

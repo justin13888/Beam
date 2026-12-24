@@ -8,8 +8,9 @@ name: Release
 # A release whose build failed is repaired without spending a new version, by
 # running this workflow by hand on master with the release's tag:
 #   gh workflow run release.yml -f tag=v0.2.0-rc.1
-# It rebuilds the source at the tag with the workflows on master, and replaces
-# what the first attempt did publish.
+# Only the workflow files come from master. The source, its mise tasks and the
+# composite actions in .github/actions come from the tag, so a fix to one of
+# those needs a new version. It replaces what the first attempt did publish.
 #
 # One prerequisite, documented in docs/architecture/decisions/ADR-0009:
 # RELEASE_PLEASE_TOKEN, a fine-grained PAT with contents:write and
