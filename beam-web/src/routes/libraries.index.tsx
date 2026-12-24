@@ -24,6 +24,9 @@ import { RouteError } from "../components/RouteError";
 
 type Library = components["schemas"]["Library"];
 
+/** The problem type of a 409 to a scan of a library already being scanned. */
+const SCAN_IN_PROGRESS = "#library-scan-in-progress";
+
 // `/libraries/` -- an index route, not a layout.
 //
 // While this file was `libraries.tsx` the router treated it as the *parent* of
@@ -124,7 +127,12 @@ export function LibrariesPage() {
 				params: { path: { id: libraryId } },
 				credentials: "include",
 			});
-			if (error) throw apiError(error, "Failed to scan library");
+			if (!error) return "started";
+			const failure = apiError(error, "Failed to scan library");
+			// Creating a library scans it at once, so this is an ordinary answer:
+			// the scan being asked for is already under way.
+			if (failure.code.endsWith(SCAN_IN_PROGRESS)) return "already-running";
+			throw failure;
 		},
 	});
 
@@ -166,9 +174,13 @@ export function LibrariesPage() {
 	const handleScan = async (libraryId: string, libraryName: string) => {
 		setScanningIds((prev) => new Set(prev).add(libraryId));
 		try {
-			await scanLibraryMutation.mutateAsync(libraryId);
+			const outcome = await scanLibraryMutation.mutateAsync(libraryId);
 			invalidateLibraries();
-			toast.info(`Scan started for "${libraryName}"`);
+			toast.info(
+				outcome === "started"
+					? `Scan started for "${libraryName}"`
+					: `"${libraryName}" is already being scanned`,
+			);
 		} catch (err) {
 			toast.error(
 				`Failed to scan "${libraryName}": ${err instanceof Error ? err.message : "unknown error"}`,

@@ -71,9 +71,13 @@ test("the admin adds a library and a scan indexes the fixture", async () => {
 		page.getByText(`Library "${LIBRARY_NAME}" created`),
 	).toBeVisible();
 
+	// Creating the library already started its first scan. Whether that one is
+	// still running when this click lands is a race, and either answer is right.
 	await page.getByTitle("Scan library").click();
 	await expect(
-		page.getByText(`Scan started for "${LIBRARY_NAME}"`),
+		page
+			.getByText(`Scan started for "${LIBRARY_NAME}"`)
+			.or(page.getByText(`"${LIBRARY_NAME}" is already being scanned`)),
 	).toBeVisible();
 
 	// The scan runs in the background; the library's file list is where its

@@ -37,6 +37,9 @@ type LibraryFile = components["schemas"]["LibraryFile"];
 type FileIndexStatus = components["schemas"]["FileIndexStatus"];
 type FileContentType = components["schemas"]["FileContentType"];
 
+/** The problem type of a 409 to a scan of a library already being scanned. */
+const SCAN_IN_PROGRESS = "#library-scan-in-progress";
+
 export const Route = createFileRoute("/libraries/$id")({
 	validateSearch: parseTitleSearch,
 	errorComponent: RouteError,
@@ -252,7 +255,12 @@ function LibraryDetailPage({
 				params: { path: { id } },
 				credentials: "include",
 			});
-			if (error) throw apiError(error, "Failed to scan library");
+			if (!error) return "started";
+			const failure = apiError(error, "Failed to scan library");
+			// Creating a library scans it at once, so this is an ordinary answer:
+			// the scan being asked for is already under way.
+			if (failure.code.endsWith(SCAN_IN_PROGRESS)) return "already-running";
+			throw failure;
 		},
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["library", id] });
@@ -262,6 +270,7 @@ function LibraryDetailPage({
 
 	const [scanning, setScanning] = useState(false);
 	const [scanError, setScanError] = useState<string | null>(null);
+	const [alreadyScanning, setAlreadyScanning] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [statusFilter, setStatusFilter] = useState<FileIndexStatus | "all">(
 		"all",
@@ -271,9 +280,11 @@ function LibraryDetailPage({
 
 	const handleScan = async () => {
 		setScanError(null);
+		setAlreadyScanning(false);
 		setScanning(true);
 		try {
-			await scanLibraryMutation.mutateAsync();
+			const outcome = await scanLibraryMutation.mutateAsync();
+			setAlreadyScanning(outcome === "already-running");
 			refetch();
 		} catch (err) {
 			setScanError(err instanceof Error ? err.message : "Scan failed");
@@ -399,6 +410,11 @@ function LibraryDetailPage({
 							</div>
 							{scanError && (
 								<p className="text-red-400 text-sm">Scan failed: {scanError}</p>
+							)}
+							{alreadyScanning && (
+								<output className="text-gray-400 text-sm">
+									This library is already being scanned.
+								</output>
 							)}
 						</div>
 					</div>
