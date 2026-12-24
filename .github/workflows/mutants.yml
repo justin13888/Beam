@@ -59,14 +59,15 @@ jobs:
           # base branch ref must both be present.
           fetch-depth: 0
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          # setup-rust-toolchain defaults RUSTFLAGS to "-D warnings". Under
-          # mutation that turns every mutant which merely provokes a warning
-          # (unused_variables, unreachable_code) into an "unviable" result,
-          # silently shrinking the denominator. .cargo/mutants.toml also sets
-          # cap_lints, but do not rely on only one of the two.
-          rustflags: ""
+          # setup-rust-toolchain denies rustc warnings by default, through
+          # CARGO_BUILD_WARNINGS. Under mutation that turns every mutant which
+          # merely provokes a warning (unused_variables, unreachable_code) into
+          # an "unviable" result, silently shrinking the denominator.
+          # .cargo/mutants.toml's cap_lints does not cover it: a warning capped
+          # at `warn` is still one this setting fails on.
+          build-warnings: warn
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
 
@@ -128,9 +129,7 @@ jobs:
         run: echo "list=$(jq -nc --argjson n "$MUTANTS_SHARDS" '[range(0; $n)]')" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
       - run: mise run rust:test
@@ -156,9 +155,9 @@ jobs:
           df -h /
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          rustflags: ""
+          build-warnings: warn # see `diff`, above
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
 
@@ -202,9 +201,7 @@ jobs:
       - uses: jdx/mise-action@v4
       # The Gradle build generates the UniFFI bindings from beam-client-core,
       # so the Rust toolchain is needed even though no Rust is mutated here.
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ""
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
 

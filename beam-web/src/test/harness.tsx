@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	type AnyRouter,
 	createMemoryHistory,
 	createRouter,
 	RouterProvider,
@@ -12,6 +13,16 @@ import {
 } from "@testing-library/react";
 import { type AuthContextType, AuthProvider, useAuth } from "@/hooks/auth";
 import { routeTree } from "@/routeTree.gen";
+
+/** Mirrors `main.tsx`: the router must not mount until `GET /v1/me` has
+ * resolved, or a guard reads a transient logged-out state. */
+function App({ router }: { router: AnyRouter }) {
+	const auth = useAuth();
+	if (auth.isLoading) {
+		return <div data-testid="auth-loading" />;
+	}
+	return <RouterProvider router={router} context={{ auth }} />;
+}
 
 /**
  * Render the application at `path` with a **real** router.
@@ -56,20 +67,10 @@ export function renderRoute(
 		defaultPendingMinMs: 0,
 	});
 
-	/** Mirrors `main.tsx`: the router must not mount until `GET /v1/me` has
-	 * resolved, or a guard reads a transient logged-out state. */
-	function App() {
-		const auth = useAuth();
-		if (auth.isLoading) {
-			return <div data-testid="auth-loading" />;
-		}
-		return <RouterProvider router={router} context={{ auth }} />;
-	}
-
 	const result = render(
 		<AuthProvider>
 			<QueryClientProvider client={queryClient}>
-				<App />
+				<App router={router} />
 			</QueryClientProvider>
 		</AuthProvider>,
 	);

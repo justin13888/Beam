@@ -18,14 +18,17 @@
 #
 # `ksp` is a bare version, not the `<kotlin>-<ksp>` form: KSP 2 has its own
 # version line and does not track Kotlin's, so this pin need not trail `kotlin`.
-agp = "9.3.2"
+agp = "9.5.3"
 # Lint's own artifacts, for Beam's custom checks in :lint. Lint is versioned
-# as AGP plus 23 in the major (AGP 9.3.2 runs lint 32.3.2), so this moves with
+# as AGP plus 23 in the major (AGP 9.5.3 runs lint 32.5.3), so this moves with
 # `agp` and with nothing else: a check compiled against another lint API is
 # skipped by the lint that runs it, with only a warning to say so.
-lint = "32.3.2"
-kotlin = "2.4.10"
-ksp = "2.3.11"
+lint = "32.5.3"
+# Not 2.5 yet: Hilt's processor (2.60.1, and 2.61) reads Kotlin metadata up to
+# 2.4 and fails on anything newer, a library built with 2.5 included, which is
+# what holds `coil` to 3.6.
+kotlin = "2.4.21"
+ksp = "2.3.16"
 
 # Platform. The SDK now ships minor platform versions, so compileSdk is paired
 # with compileSdkMinor -- the installed platform is android-37.2.
@@ -36,9 +39,9 @@ targetSdk = "37"
 
 # Compose. The BOM governs every androidx.compose artifact; material3 is listed
 # only so the Expressive components can be referenced without a version.
-composeBom = "2026.08.00"
-material3 = "1.4.0"
-adaptiveNavigationSuite = "1.4.0"
+composeBom = "2026.12.00"
+material3 = "1.5.0"
+adaptiveNavigationSuite = "1.5.0"
 
 # AndroidX
 activityCompose = "1.13.0"
@@ -46,7 +49,7 @@ coreKtx = "1.19.0"
 coreSplashscreen = "1.2.0"
 lifecycle = "2.11.0"
 navigation3 = "1.1.7"
-datastore = "1.2.1"
+datastore = "1.3.0"
 glance = "1.2.0"
 media3 = "1.11.0"
 # Only for window-testing, which no BOM governs: the version the adaptive
@@ -59,11 +62,11 @@ hilt = "2.60.1"
 hiltNavigationCompose = "1.4.0"
 
 # Libraries
-coil = "3.6.0"
+coil = "3.6.3"
 jna = "5.19.1"
 kotlinxCoroutines = "1.11.0"
-kotlinxSerialization = "1.11.0"
-okhttp = "5.5.0"
+kotlinxSerialization = "1.13.0"
+okhttp = "5.5.1"
 desugarJdkLibs = "2.1.5"
 
 # Release. Gradle Play Publisher uploads the release bundle to Play's internal
@@ -73,15 +76,15 @@ playPublisher = "4.1.2"
 
 # Test
 junit = "4.13.2"
-robolectric = "4.16.1"
+robolectric = "4.18.1"
 # The preinstrumented Android jar Robolectric runs the tests against. It moves
 # with `robolectric` and with the `sdk` pinned in
-# gradle/robolectric/robolectric.properties: this is the jar Robolectric 4.16.1
+# gradle/robolectric/robolectric.properties: this is the jar Robolectric 4.18.1
 # names for API 36. Gradle resolves it and the tests run with
 # `robolectric.offline=true`, so a mismatch fails every Robolectric test with
 # "Unable to locate dependency" rather than quietly downloading another one.
-robolectricAndroidAll = "16-robolectric-13921718-i7"
-roborazzi = "1.73.0"
+robolectricAndroidAll = "16-robolectric-13921718-2-i7"
+roborazzi = "1.83.0"
 turbine = "1.2.1"
 androidxTestExt = "1.3.0"
 # The instrumented end-to-end tier (`android:e2e`, #534): the runner that

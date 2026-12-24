@@ -11,6 +11,12 @@ min_version = "2026.5.0"
 
 [tools]
 bun = "1.4.0"
+# bun installs the JS packages and runs the scripts, but the tools those scripts
+# start (astro, vite, vitest, wrangler) have a `node` shebang, so the Node they
+# run on is whatever is first on PATH. Astro 7.4 refuses anything below 22.23.4,
+# which a host's or a runner image's own Node may be. The major is the one
+# `@types/node` describes.
+node = "26.15.1"
 hk = "1.57.0"
 "github:convco/convco" = "0.7.1"
 "aqua:EmbarkStudios/cargo-deny" = "0.20.2"
@@ -1837,9 +1843,9 @@ printf '%s' "$PR_TITLE" | convco check --from-stdin --strip
 
 [tasks."check:ffmpeg-version"]
 description = "Assert FFmpeg is pinned to the same version everywhere it is built"
-# Four places have to agree, not three. `ffmpeg-next = "9.0"` is a caret
+# Four places have to agree, not three. `ffmpeg-next = "9.1"` is a caret
 # requirement, so the manifest string is a floor rather than a pin: cargo is
-# free to resolve 9.1, and ffmpeg-sys-next's minor is not incidental -- its
+# free to resolve 9.2, and ffmpeg-sys-next's minor is not incidental -- its
 # build.rs clones `release/{major}.{minor}` to vendor FFmpeg, so the resolved
 # minor IS the FFmpeg the local `build` feature compiles against (ADR-0007).
 # A lockfile-only bump would therefore move the vendored FFmpeg off the version
