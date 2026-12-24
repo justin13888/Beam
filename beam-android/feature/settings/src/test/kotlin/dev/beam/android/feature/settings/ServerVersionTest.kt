@@ -54,7 +54,7 @@ class ServerVersionTest {
     @Test
     fun `a server that does not answer leaves its version unknown and the account shown`() =
         runTest {
-            val servers = server().apply { failOnce = BeamException.Network("unreachable") }
+            val servers = server().apply { failOnce = BeamException.Network("unreachable", true) }
             val model = viewModel(servers)
             testScheduler.advanceUntilIdle()
 
