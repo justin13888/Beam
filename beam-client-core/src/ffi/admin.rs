@@ -44,10 +44,7 @@ impl BeamClient {
         after: Option<String>,
     ) -> Result<AdminUserPage, BeamError> {
         let (server_id, client, record) = self.active_context()?;
-        let params = crate::api::ListAdminUsersParams {
-            first: first.map(i64::from),
-            after,
-        };
+        let params = crate::api::ListAdminUsersParams { first, after };
         let response = self
             .send(&server_id, client.list_admin_users(params))
             .await?;
@@ -73,7 +70,7 @@ impl BeamClient {
         let wire_user_id = parse_uuid("user_id", &user_id)?;
         let (server_id, client, _) = self.active_context()?;
         let body = crate::api::types::UpdateAdminUserRequest { disabled };
-        self.send(&server_id, client.update_admin_user(wire_user_id, &body))
+        self.send(&server_id, client.update_admin_user(wire_user_id, body))
             .await?;
         Ok(())
     }
@@ -93,10 +90,7 @@ impl BeamClient {
         after: Option<String>,
     ) -> Result<AdminLogPage, BeamError> {
         let (server_id, client, _) = self.active_context()?;
-        let params = crate::api::GetAdminLogsParams {
-            first: first.map(i64::from),
-            after,
-        };
+        let params = crate::api::GetAdminLogsParams { first, after };
         let response = self.send(&server_id, client.get_admin_logs(params)).await?;
         Ok(AdminLogPage::from_generated(response.into_inner()))
     }
@@ -119,9 +113,7 @@ impl BeamClient {
     /// [request failures](BeamClient#request-failures).
     pub async fn admin_events(&self, limit: Option<u32>) -> Result<Vec<AdminEvent>, BeamError> {
         let (server_id, client, _) = self.active_context()?;
-        let params = crate::api::GetAdminEventsParams {
-            first: limit.map(i64::from),
-        };
+        let params = crate::api::GetAdminEventsParams { first: limit };
         let response = self
             .send(&server_id, client.get_admin_events(params))
             .await?;
@@ -148,7 +140,7 @@ impl BeamClient {
     ) -> Result<LibrarySummary, BeamError> {
         let (server_id, client, _) = self.active_context()?;
         let body = crate::api::types::CreateLibraryRequest { name, root_path };
-        let response = self.send(&server_id, client.create_library(&body)).await?;
+        let response = self.send(&server_id, client.create_library(body)).await?;
         Ok(LibrarySummary::from_generated(response.into_inner()))
     }
 
@@ -252,9 +244,9 @@ impl BeamClient {
     ) -> Result<MediaEnrichmentPage, BeamError> {
         let (server_id, client, _) = self.active_context()?;
         let params = crate::api::ListEnrichmentParams {
-            status: status.map(EnrichmentStatus::to_wire),
+            status: status.and_then(EnrichmentStatus::to_wire),
             kind: None,
-            first: first.map(i64::from),
+            first,
             after,
         };
         let response = self
@@ -278,7 +270,7 @@ impl BeamClient {
         let response = self
             .send(&server_id, client.get_media_enrichment(wire_media_id))
             .await?;
-        Ok(MediaEnrichment::from_generated(response.into_inner()))
+        MediaEnrichment::from_generated(response.into_inner())
     }
 
     /// The configured providers' candidates to fix a title's match to, best
@@ -307,7 +299,7 @@ impl BeamClient {
             // title's own name only when `query` is absent, so an emptied
             // field must not send `query=` and match nothing.
             query: query.filter(|text| !text.trim().is_empty()),
-            year: year.map(i64::from),
+            year,
         };
         let response = self
             .send(
@@ -345,9 +337,9 @@ impl BeamClient {
         let (server_id, client, _) = self.active_context()?;
         let body = crate::api::types::FixMatchRequest { external_ref };
         let response = self
-            .send(&server_id, client.fix_media_match(wire_media_id, &body))
+            .send(&server_id, client.fix_media_match(wire_media_id, body))
             .await?;
-        Ok(MediaEnrichment::from_generated(response.into_inner()))
+        MediaEnrichment::from_generated(response.into_inner())
     }
 
     /// Clear an administrator's fixed match: the title goes back to its
@@ -370,8 +362,12 @@ impl BeamClient {
     }
 
     /// Lock exactly `locked_fields` of a title, so enrichment leaves them as
-    /// they are; every field not listed is unlocked. Takes effect from the
-    /// title's next pass.
+    /// they are; every other field [`MetadataField`] names is unlocked. Takes
+    /// effect from the title's next pass.
+    ///
+    /// The server replaces the whole set, so a field a newer server added --
+    /// which no screen of this build could have offered to unlock -- is read
+    /// first and stays locked.
     ///
     /// # Errors
     ///
@@ -388,19 +384,27 @@ impl BeamClient {
     ) -> Result<MediaEnrichment, BeamError> {
         let wire_media_id = parse_uuid("media_id", &media_id)?;
         let (server_id, client, _) = self.active_context()?;
-        let body = crate::api::types::SetFieldLocksRequest {
-            locked_fields: locked_fields
-                .into_iter()
-                .map(MetadataField::to_wire)
-                .collect(),
-        };
+        let current = self
+            .send(&server_id, client.get_media_enrichment(wire_media_id))
+            .await?
+            .into_inner();
+        let body =
+            crate::api::types::SetFieldLocksRequest {
+                locked_fields: locked_fields
+                    .into_iter()
+                    .map(MetadataField::to_wire)
+                    .chain(current.locked_fields.into_iter().filter(|field| {
+                        matches!(field, crate::api::types::MetadataField::Unknown(_))
+                    }))
+                    .collect(),
+            };
         let response = self
             .send(
                 &server_id,
-                client.set_media_field_locks(wire_media_id, &body),
+                client.set_media_field_locks(wire_media_id, body),
             )
             .await?;
-        Ok(MediaEnrichment::from_generated(response.into_inner()))
+        MediaEnrichment::from_generated(response.into_inner())
     }
 
     /// The anonymous library report this server would send now, byte for

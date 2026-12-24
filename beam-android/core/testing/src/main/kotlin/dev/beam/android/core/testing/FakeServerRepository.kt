@@ -298,13 +298,13 @@ public class FakeServerRepository(
         fun originOf(address: String): URI {
             val trimmed = address.trim()
             val parsed = URI(if ("://" in trimmed) trimmed else "https://$trimmed")
-            return URI(parsed.scheme.lowercase(), null, parsed.host.lowercase(), parsed.port, null, null, null)
+            val scheme = parsed.scheme.lowercase()
+            val defaultPort = if (scheme == "http") 80 else 443
+            val port = parsed.port.takeUnless { it == defaultPort } ?: -1
+            return URI(scheme, null, parsed.host.lowercase(), port, null, null, null)
         }
 
-        /** The core's `server_id_for`: scheme, host and any port, joined by dashes. */
-        fun idFor(origin: URI): String =
-            listOfNotNull(origin.scheme, origin.host, origin.port.takeIf { it >= 0 }?.toString())
-                .joinToString("-")
-                .replace(Regex("[.:/]"), "-")
+        /** The core's `server_id_for`: the origin itself, so no two servers share an id. */
+        fun idFor(origin: URI): String = origin.toString()
     }
 }

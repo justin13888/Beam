@@ -181,6 +181,7 @@ internal fun levelLabel(level: LogLevel): Int =
         LogLevel.INFO -> R.string.admin_level_info
         LogLevel.WARNING -> R.string.admin_level_warning
         LogLevel.ERROR -> R.string.admin_level_error
+        LogLevel.UNKNOWN -> R.string.admin_level_unknown
     }
 
 /**

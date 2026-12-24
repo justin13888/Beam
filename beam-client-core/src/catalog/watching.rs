@@ -1,7 +1,7 @@
 //! What a viewer is watching: continue-watching rows and watch history.
 
+use super::absolute;
 use super::media::{EpisodeSummary, MediaKind, MediaSummary};
-use super::{absolute, narrow_u32};
 use crate::api::types as wire;
 use crate::servers::ServerRecord;
 
@@ -133,19 +133,25 @@ pub fn start_position_secs(resume_position_secs: f64, duration_secs: Option<f64>
     if near_end { 0.0 } else { resume_position_secs }
 }
 
-/// Map the server's `media_type` onto the core's own enum.
-pub(super) fn kind_from_wire(media_type: wire::TitleKind) -> MediaKind {
+/// Map the server's `media_type` onto the core's own enum, or `None` for a
+/// kind of title this build does not know.
+///
+/// Every screen opens, plays and labels a title by its kind, so there is
+/// nothing true to show for one without: a list leaves the row out.
+pub(super) fn kind_from_wire(media_type: &wire::TitleKind) -> Option<MediaKind> {
     match media_type {
-        wire::TitleKind::Movie => MediaKind::Movie,
-        wire::TitleKind::Show => MediaKind::Show,
+        wire::TitleKind::Movie => Some(MediaKind::Movie),
+        wire::TitleKind::Show => Some(MediaKind::Show),
+        wire::TitleKind::Unknown(_) => None,
     }
 }
 
 impl ContinueWatchingEntry {
     /// Normalise a generated continue-watching row, from its own display
-    /// fields: no request per row.
+    /// fields: no request per row. `None` for a kind of title this build does
+    /// not know.
     #[must_use]
-    pub fn from_generated(item: wire::ContinueWatchingItem, record: &ServerRecord) -> Self {
+    pub fn from_generated(item: wire::ContinueWatchingItem, record: &ServerRecord) -> Option<Self> {
         let wire::ContinueWatchingItem {
             duration_secs,
             episode_id,
@@ -165,24 +171,25 @@ impl ContinueWatchingEntry {
             episode_title,
             thumbnail_url,
         } = item;
+        let duration_secs = duration_secs.into_option();
         let row = RowDisplay {
-            kind: kind_from_wire(media_type),
+            kind: kind_from_wire(&media_type)?,
             media_id: media_id.to_string(),
-            episode_id: episode_id.map(|id| id.to_string()),
+            episode_id: episode_id.into_option().map(|id| id.to_string()),
             file_id: file_id.to_string(),
             title,
-            poster_url,
-            backdrop_url,
-            episode_number,
-            episode_title,
-            thumbnail_url,
+            poster_url: poster_url.into_option(),
+            backdrop_url: backdrop_url.into_option(),
+            episode_number: episode_number.into_option(),
+            episode_title: episode_title.into_option(),
+            thumbnail_url: thumbnail_url.into_option(),
             duration_secs,
             position_secs,
             played: false,
         };
         let (media, episode) = row.summaries(record);
 
-        Self {
+        Some(Self {
             media_id: row.media_id,
             episode_id: row.episode_id,
             file_id: row.file_id,
@@ -193,8 +200,10 @@ impl ContinueWatchingEntry {
             updated_at_unix: last_played_at.0.unix_timestamp(),
             media: Some(media),
             episode,
+            // A reason a newer server added reads as a title to resume: the
+            // row starts at its own position either way.
             is_next_up: matches!(reason, wire::ContinueWatchingReason::NextUp),
-        }
+        })
     }
 }
 
@@ -207,7 +216,7 @@ struct RowDisplay {
     title: String,
     poster_url: Option<String>,
     backdrop_url: Option<String>,
-    episode_number: Option<i64>,
+    episode_number: Option<u32>,
     episode_title: Option<String>,
     thumbnail_url: Option<String>,
     duration_secs: Option<f64>,
@@ -251,7 +260,7 @@ impl RowDisplay {
         };
         let episode = self.episode_id.as_ref().map(|id| EpisodeSummary {
             id: id.clone(),
-            episode_number: narrow_u32(self.episode_number).unwrap_or(0),
+            episode_number: self.episode_number.unwrap_or(0),
             title: self.episode_title.clone().unwrap_or_default(),
             description: None,
             thumbnail_url: absolute(record, self.thumbnail_url.clone()),
@@ -267,9 +276,10 @@ impl RowDisplay {
 }
 
 impl HistoryEntry {
-    /// Normalise a generated history row, from its own display fields.
+    /// Normalise a generated history row, from its own display fields. `None`
+    /// for a kind of title this build does not know.
     #[must_use]
-    pub fn from_generated(item: wire::HistoryItem, record: &ServerRecord) -> Self {
+    pub fn from_generated(item: wire::HistoryItem, record: &ServerRecord) -> Option<Self> {
         let wire::HistoryItem {
             played,
             duration_secs,
@@ -288,23 +298,24 @@ impl HistoryEntry {
             episode_title,
             thumbnail_url,
         } = item;
+        let duration_secs = duration_secs.into_option();
         let row = RowDisplay {
-            kind: kind_from_wire(media_type),
+            kind: kind_from_wire(&media_type)?,
             media_id: media_id.to_string(),
-            episode_id: episode_id.map(|id| id.to_string()),
+            episode_id: episode_id.into_option().map(|id| id.to_string()),
             file_id: file_id.to_string(),
             title,
-            poster_url,
-            backdrop_url,
-            episode_number,
-            episode_title,
-            thumbnail_url,
+            poster_url: poster_url.into_option(),
+            backdrop_url: backdrop_url.into_option(),
+            episode_number: episode_number.into_option(),
+            episode_title: episode_title.into_option(),
+            thumbnail_url: thumbnail_url.into_option(),
             duration_secs,
             position_secs,
             played,
         };
         let (media, episode) = row.summaries(record);
-        Self {
+        Some(Self {
             media_id: row.media_id,
             episode_id: row.episode_id,
             file_id: row.file_id,
@@ -316,13 +327,13 @@ impl HistoryEntry {
             updated_at_unix: last_played_at.0.unix_timestamp(),
             media: Some(media),
             episode,
-        }
+        })
     }
 }
 
 impl HistoryPage {
     /// Normalise a generated page of watch history, keeping its cursor and
-    /// total.
+    /// total. A row for a kind of title this build does not know is left out.
     #[must_use]
     pub fn from_generated(connection: wire::HistoryConnection, record: &ServerRecord) -> Self {
         let wire::HistoryConnection {
@@ -333,10 +344,10 @@ impl HistoryPage {
         Self {
             items: items
                 .into_iter()
-                .map(|item| HistoryEntry::from_generated(item, record))
+                .filter_map(|item| HistoryEntry::from_generated(item, record))
                 .collect(),
-            total: u64::try_from(total).unwrap_or(0),
-            end_cursor: page_info.end_cursor,
+            total,
+            end_cursor: page_info.end_cursor.into_option(),
             has_next_page: page_info.has_next_page,
         }
     }
@@ -427,7 +438,7 @@ mod tests {
         let make = |media_type: &str| {
             let item: wire::ContinueWatchingItem =
                 serde_json::from_str(&continue_json(media_type, None)).expect("a valid item");
-            ContinueWatchingEntry::from_generated(item, &record())
+            ContinueWatchingEntry::from_generated(item, &record()).expect("a known kind")
         };
         assert_eq!(make("show").kind, MediaKind::Show);
         assert_eq!(make("movie").kind, MediaKind::Movie);
@@ -437,7 +448,7 @@ mod tests {
     fn a_continue_watching_row_carries_its_progress() {
         let json = continue_json("show", Some("00000000-0000-0000-0000-0000000000e1"));
         let item: wire::ContinueWatchingItem = serde_json::from_str(&json).expect("a valid item");
-        let entry = ContinueWatchingEntry::from_generated(item, &record());
+        let entry = ContinueWatchingEntry::from_generated(item, &record()).expect("a known kind");
         assert_eq!(entry.progress_fraction, Some(0.25));
         assert_eq!(entry.updated_at_unix, 1_767_225_600);
         assert_eq!(entry.media_id, "00000000-0000-0000-0000-0000000000a1");
@@ -470,7 +481,7 @@ mod tests {
                        "season_number":2,"episode_number":5,"episode_title":"Truths",
                        "thumbnail_url":"/v1/artwork/episode/e2/still"}"#;
         let item: wire::ContinueWatchingItem = serde_json::from_str(json).expect("a valid item");
-        let entry = ContinueWatchingEntry::from_generated(item, &record());
+        let entry = ContinueWatchingEntry::from_generated(item, &record()).expect("a known kind");
 
         assert!(entry.is_next_up);
         let media = entry.media.expect("the row's title");
@@ -503,7 +514,7 @@ mod tests {
     fn a_movie_row_has_no_episode_and_names_its_file() {
         let json = continue_json("movie", None);
         let item: wire::ContinueWatchingItem = serde_json::from_str(&json).expect("a valid item");
-        let entry = ContinueWatchingEntry::from_generated(item, &record());
+        let entry = ContinueWatchingEntry::from_generated(item, &record()).expect("a known kind");
 
         assert!(entry.episode.is_none());
         let media = entry.media.expect("the row's title");
@@ -528,7 +539,7 @@ mod tests {
                        "last_played_at":"2026-01-01T00:00:00Z","title":"Dark",
                        "episode_number":1,"episode_title":"Secrets"}"#;
         let item: wire::HistoryItem = serde_json::from_str(json).expect("a valid item");
-        let entry = HistoryEntry::from_generated(item, &record());
+        let entry = HistoryEntry::from_generated(item, &record()).expect("a known kind");
         assert!(entry.completed);
         assert_eq!(
             entry.episode_id.as_deref(),
@@ -575,15 +586,6 @@ mod tests {
         let last: wire::HistoryConnection =
             serde_json::from_str(&history_connection(7, "c3", false)).expect("a valid page");
         assert!(!HistoryPage::from_generated(last, &record()).has_next_page);
-    }
-
-    /// The contract's `uint64` reaches the generated client as `i64`; a
-    /// negative total is nonsense and reads as none rather than wrapping.
-    #[test]
-    fn a_negative_history_total_reads_as_zero() {
-        let connection: wire::HistoryConnection =
-            serde_json::from_str(&history_connection(-1, "c2", true)).expect("a valid page");
-        assert_eq!(HistoryPage::from_generated(connection, &record()).total, 0);
     }
 
     proptest::proptest! {

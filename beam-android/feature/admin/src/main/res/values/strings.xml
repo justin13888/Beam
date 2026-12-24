@@ -177,6 +177,8 @@
     <string name="admin_level_info">Info</string>
     <string name="admin_level_warning">Warning</string>
     <string name="admin_level_error">Error</string>
+    <!-- A severity a newer server added. -->
+    <string name="admin_level_unknown">Unknown level</string>
 
     <!-- Library telemetry preview -->
     <string name="admin_library_telemetry_ranges_note">Every number is a range; no title, path or account is included.</string>
@@ -202,6 +204,8 @@
     <string name="admin_library_telemetry_not_sending">Not sending. Set BEAM_TELEMETRY_URL on the server to opt in; this is what it would send.</string>
     <string name="admin_library_telemetry_sending_to">Sending to %s.</string>
     <string name="admin_library_telemetry_configured_collector">the configured collector</string>
+    <!-- A range a newer server added. -->
+    <string name="admin_range_unknown">A range this app does not know</string>
     <string name="admin_count_none">None</string>
     <string name="admin_count_1_to_9">1 to 9</string>
     <string name="admin_count_10_to_99">10 to 99</string>
@@ -225,6 +229,8 @@
     <string name="admin_status_failed">Failed</string>
     <string name="admin_status_pending">Pending</string>
     <string name="admin_status_enriched">Enriched</string>
+    <!-- A status a newer server added. -->
+    <string name="admin_status_unknown">Unknown status</string>
     <string name="admin_status_all">All</string>
     <string name="admin_metadata_empty">No titles have this status.</string>
     <!-- A title followed by its year, e.g. "Heat (1995)". -->

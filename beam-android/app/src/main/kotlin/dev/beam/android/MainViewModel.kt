@@ -7,6 +7,7 @@ import dev.beam.android.core.ffi.DeviceProfiles
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
+import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.UserPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.SessionState
 import javax.inject.Inject
 
@@ -39,6 +41,8 @@ public data class MainUiState(
     val isSessionExpired: Boolean = false,
     /** Whether the signed-in user administers this server. */
     val isAdmin: Boolean = false,
+    /** Whether damaged storage was cleared and the viewer is still to be told. */
+    val storageWasReset: Boolean = false,
     /** The current preferences, which the theme reads. */
     val preferences: UserPreferences = UserPreferences(),
 )
@@ -51,6 +55,7 @@ public class MainViewModel
         private val servers: ServerRepository,
         private val playback: PlaybackRepository,
         private val preferences: PreferencesRepository,
+        private val downloads: DownloadRepository,
         @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(MainUiState())
@@ -60,6 +65,11 @@ public class MainViewModel
             viewModelScope.launch {
                 preferences.preferences.collect { value ->
                     mutableState.update { it.copy(preferences = value) }
+                }
+            }
+            viewModelScope.launch {
+                preferences.storageWasReset.collect { value ->
+                    mutableState.update { it.copy(storageWasReset = value) }
                 }
             }
             viewModelScope.launch {
@@ -110,6 +120,25 @@ public class MainViewModel
                         )
                     }
                 }
+            }
+        }
+
+        /**
+         * The viewer has read that this device's storage was reset.
+         *
+         * The download records went with it, so what is left of the downloads
+         * is bytes that nothing lists and nothing could delete later. They go
+         * first: a process that dies in between tells the viewer again rather
+         * than leaving them.
+         */
+        public fun acknowledgeStorageReset() {
+            viewModelScope.launch {
+                try {
+                    downloads.removeAll()
+                } catch (_: BeamException) {
+                    // Files left behind are no reason to keep the notice up.
+                }
+                preferences.acknowledgeStorageReset()
             }
         }
 

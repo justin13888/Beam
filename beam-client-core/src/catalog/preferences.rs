@@ -15,6 +15,21 @@ pub enum SubtitleMode {
     /// carries -- with none listed, the full track the file marks default --
     /// else what [`SubtitleMode::ForcedOnly`] picks.
     On,
+    /// A mode this build does not know, chosen in a newer client. Saving it
+    /// back keeps whatever the server holds.
+    Unknown,
+}
+
+impl SubtitleMode {
+    /// The mode as the server names it, or `None` for [`Self::Unknown`].
+    pub(crate) fn to_wire(self) -> Option<types::SubtitleMode> {
+        match self {
+            Self::Off => Some(types::SubtitleMode::Off),
+            Self::ForcedOnly => Some(types::SubtitleMode::ForcedOnly),
+            Self::On => Some(types::SubtitleMode::On),
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// The audio and subtitle languages the viewer prefers, most preferred first,
@@ -50,26 +65,28 @@ impl LanguagePreferences {
                 types::SubtitleMode::Off => SubtitleMode::Off,
                 types::SubtitleMode::ForcedOnly => SubtitleMode::ForcedOnly,
                 types::SubtitleMode::On => SubtitleMode::On,
+                types::SubtitleMode::Unknown(_) => SubtitleMode::Unknown,
             },
         }
     }
 
-    /// The wire body that stores these preferences.
+    /// The wire body that stores these preferences, with `wire_mode` as the
+    /// subtitle mode: [`SubtitleMode::to_wire`]'s, or the one the server holds
+    /// where that names none.
     #[must_use]
-    pub fn to_generated(&self) -> types::LanguagePreferenceSettings {
+    pub fn to_generated(
+        &self,
+        wire_mode: types::SubtitleMode,
+    ) -> types::LanguagePreferenceSettings {
         let Self {
             audio_languages,
             subtitle_languages,
-            subtitle_mode,
+            subtitle_mode: _,
         } = self;
         types::LanguagePreferenceSettings {
             audio_languages: audio_languages.clone(),
             subtitle_languages: subtitle_languages.clone(),
-            subtitle_mode: match subtitle_mode {
-                SubtitleMode::Off => types::SubtitleMode::Off,
-                SubtitleMode::ForcedOnly => types::SubtitleMode::ForcedOnly,
-                SubtitleMode::On => types::SubtitleMode::On,
-            },
+            subtitle_mode: wire_mode,
         }
     }
 }

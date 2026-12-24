@@ -157,13 +157,19 @@ impl LibrarySummary {
         Self {
             id: id.to_string(),
             name,
-            description,
+            description: description.into_option(),
             // The record keeps its `size` name and `u32` width (issue #190
             // left the UniFFI surface alone); a count past it saturates.
             size: u32::try_from(file_count).unwrap_or(u32::MAX),
-            last_scan_file_count: last_scan_file_count.and_then(|count| u32::try_from(count).ok()),
-            last_scan_started_at_unix: last_scan_started_at.map(|at| at.0.unix_timestamp()),
-            last_scan_finished_at_unix: last_scan_finished_at.map(|at| at.0.unix_timestamp()),
+            last_scan_file_count: last_scan_file_count
+                .into_option()
+                .and_then(|count| u32::try_from(count).ok()),
+            last_scan_started_at_unix: last_scan_started_at
+                .into_option()
+                .map(|at| at.0.unix_timestamp()),
+            last_scan_finished_at_unix: last_scan_finished_at
+                .into_option()
+                .map(|at| at.0.unix_timestamp()),
         }
     }
 }
@@ -184,7 +190,8 @@ impl ScanJob {
             progress,
             failure,
         } = job;
-        let count = |value: i64| u64::try_from(value).unwrap_or(0);
+        let finished_at = finished_at.into_option();
+        let failure = failure.into_option();
         Self {
             id: id.to_string(),
             library_id: library_id.to_string(),
@@ -193,15 +200,20 @@ impl ScanJob {
                 wire::ScanState::Running => ScanJobState::Running,
                 wire::ScanState::Succeeded => ScanJobState::Succeeded,
                 wire::ScanState::Failed => ScanJobState::Failed,
+                // A state a newer server added is read from what every job
+                // says beside it: whether it has finished, and whether it says
+                // why it failed. So a screen polling a scan until it stops
+                // still stops.
+                wire::ScanState::Unknown(_) if finished_at.is_none() => ScanJobState::Running,
+                wire::ScanState::Unknown(_) if failure.is_some() => ScanJobState::Failed,
+                wire::ScanState::Unknown(_) => ScanJobState::Succeeded,
             },
-            total_count: progress
-                .total_count
-                .and_then(|total| u64::try_from(total).ok()),
-            processed_count: count(progress.processed_count),
-            added_count: count(progress.added_count),
-            changed_count: count(progress.changed_count),
-            failed_count: count(progress.failed_count),
-            missing_count: count(progress.marked_missing_count),
+            total_count: progress.total_count.into_option(),
+            processed_count: progress.processed_count,
+            added_count: progress.added_count,
+            changed_count: progress.changed_count,
+            failed_count: progress.failed_count,
+            missing_count: progress.marked_missing_count,
             finished_at_unix: finished_at.map(|at| at.0.unix_timestamp()),
             failure,
         }
@@ -230,19 +242,26 @@ impl LibraryFileSummary {
             id: id.to_string(),
             library_id: library_id.to_string(),
             path,
-            size_bytes: u64::try_from(size_bytes).unwrap_or(0),
-            container_format,
-            mime_type,
-            duration_secs,
+            size_bytes,
+            container_format: container_format.into_option(),
+            mime_type: mime_type.into_option(),
+            duration_secs: duration_secs.into_option(),
             content_type: match content_type {
                 wire::FileContentType::Movie => FileContentType::Movie,
                 wire::FileContentType::Episode => FileContentType::Episode,
-                wire::FileContentType::Unclassified => FileContentType::Unclassified,
+                // Neither a movie nor an episode, as far as this build can say.
+                wire::FileContentType::Unclassified | wire::FileContentType::Unknown(_) => {
+                    FileContentType::Unclassified
+                }
             },
             status: match status {
                 wire::FileIndexStatus::Known => FileIndexStatus::Known,
                 wire::FileIndexStatus::Changed => FileIndexStatus::Changed,
-                wire::FileIndexStatus::Unknown => FileIndexStatus::Unknown,
+                // The second is the generated catch-all, renamed around the
+                // listed value `unknown`: a status a newer server added.
+                wire::FileIndexStatus::Unknown | wire::FileIndexStatus::Unknown85da5782(_) => {
+                    FileIndexStatus::Unknown
+                }
             },
             scanned_at_unix: scanned_at.0.unix_timestamp(),
         }

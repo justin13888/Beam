@@ -25448,14 +25448,6 @@
         ],
         "description": "Metadata-enrichment queue overview: row counts per state."
       },
-      "MetadataProvider": {
-        "type": "string",
-        "enum": [
-          "tmdb",
-          "anilist"
-        ],
-        "description": "A metadata provider enrichment can use.\n\nClosed at the providers `/v1` was frozen with (ADR-0021): a value added\nto an enumeration a response carries breaks every client that decodes\nit strictly. A provider added since -- TheTVDB (issue #267) -- is\nreported in the admin status's `metadata_providers` alone."
-      },
       "EnrichmentProviderState": {
         "type": "string",
         "enum": [
@@ -25464,29 +25456,6 @@
           "unavailable"
         ],
         "description": "Whether a provider is set up (FR-307)."
-      },
-      "EnrichmentProviderStatus": {
-        "properties": {
-          "provider": {
-            "$ref": "#/components/schemas/MetadataProvider"
-          },
-          "state": {
-            "$ref": "#/components/schemas/EnrichmentProviderState"
-          },
-          "detail": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What to do about it, when it is not configured or unavailable."
-          }
-        },
-        "type": "object",
-        "required": [
-          "provider",
-          "state"
-        ],
-        "description": "One provider's configuration, for the admin status (FR-307)."
       },
       "MetadataProviderStatus": {
         "properties": {
@@ -25510,7 +25479,7 @@
           "provider",
           "state"
         ],
-        "description": "One metadata provider's configuration, for the admin status (FR-307):\nevery provider this server has, where [`EnrichmentProviderStatus`] has\nthe frozen set alone."
+        "description": "One metadata provider's configuration, for the admin status (FR-307)."
       },
       "RecentScan": {
         "properties": {
@@ -25633,19 +25602,12 @@
           "enrichment": {
             "$ref": "#/components/schemas/EnrichmentQueueCounts"
           },
-          "enrichment_providers": {
-            "items": {
-              "$ref": "#/components/schemas/EnrichmentProviderStatus"
-            },
-            "type": "array",
-            "description": "Whether each metadata provider is configured (FR-307): a title only\nan unconfigured provider could match stays un-enriched. TMDB and\nAniList only, the providers `/v1` was frozen with; read\n`metadata_providers` for every provider."
-          },
           "metadata_providers": {
             "items": {
               "$ref": "#/components/schemas/MetadataProviderStatus"
             },
             "type": "array",
-            "description": "Whether each metadata provider this server has is configured\n(FR-307), TheTVDB included, in the order enrichment asks them."
+            "description": "Whether each metadata provider this server has is configured\n(FR-307), in the order enrichment asks them: a title only an\nunconfigured provider could match stays un-enriched."
           },
           "recent_scans": {
             "items": {
@@ -25665,7 +25627,6 @@
           "version",
           "counts",
           "enrichment",
-          "enrichment_providers",
           "metadata_providers",
           "recent_scans",
           "watcher"

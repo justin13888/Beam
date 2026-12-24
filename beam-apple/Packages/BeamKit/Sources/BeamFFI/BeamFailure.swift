@@ -3,7 +3,7 @@ import Foundation
 
 /// A core failure, in the shape a screen needs to react to it.
 ///
-/// The generated `BeamError` has fifteen cases and a screen cares about four
+/// The generated `BeamError` has sixteen cases and a screen cares about four
 /// questions: what do I show, do I offer a retry, do I send them to sign in,
 /// and is there a certificate to decide about. Flattening it here means those
 /// four questions are answered once rather than in ten view models. Mirrors
@@ -88,6 +88,10 @@ public struct BeamFailure: Error, Equatable, Sendable {
             )
         case .InvalidServerUrl(let detail):
             return BeamFailure(message: "That address will not work: \(detail)")
+        case .PlainHttpRefused(let baseUrl):
+            return BeamFailure(
+                message: "\(baseUrl) is not served over HTTPS, which this app requires."
+            )
         case .Unauthenticated:
             return BeamFailure(message: "Sign in to continue.", requiresSignIn: true)
         case .SessionExpired:

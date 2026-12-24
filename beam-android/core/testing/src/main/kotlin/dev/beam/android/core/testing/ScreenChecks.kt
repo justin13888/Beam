@@ -17,6 +17,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
@@ -39,6 +40,7 @@ import org.hamcrest.TypeSafeMatcher
 import org.junit.Assert.assertTrue
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The largest font scale Android offers, and the one every screen is checked at.
@@ -61,6 +63,42 @@ import org.robolectric.Shadows
 public const val LargestFontScale: Float = 2.0f
 
 /**
+ * Replaces the app's image loader with one that has no fetchers, so every
+ * image fails at once and shows its placeholder.
+ *
+ * At once, on the thread that asked, rather than on the IO threads Coil uses
+ * by default. Compose's idle wait does not wait for those, so on a busy host a
+ * screen was sometimes drawn while its artwork was still loading: a shimmer in
+ * place of the icon, and a screenshot that did not match its reference.
+ */
+@OptIn(DelicateCoilApi::class)
+public fun refuseArtwork() {
+    SingletonImageLoader.setUnsafe(
+        ImageLoader
+            .Builder(ApplicationProvider.getApplicationContext())
+            .serviceLoaderEnabled(false)
+            .interceptorCoroutineContext(EmptyCoroutineContext)
+            .fetcherCoroutineContext(EmptyCoroutineContext)
+            .build(),
+    )
+}
+
+/**
+ * Sets the device up for [assertAccessible], for a test that launches an
+ * activity rather than rendering a screen with [setScreen]: artwork that never
+ * loads, a screen reader running, and the device's own font scale at
+ * [fontScale].
+ */
+public fun prepareDevice(fontScale: Float = 1f) {
+    refuseArtwork()
+    turnOnScreenReader()
+    // The override in setScreen reaches only the screen's own window. A dialog
+    // or a bottom sheet is a window of its own, which takes its density from
+    // the device configuration, so the device is set to the same font scale.
+    RuntimeEnvironment.setFontScale(fontScale)
+}
+
+/**
  * Renders [content] as a screen: in Beam's own light or dark scheme, on a
  * surface, at [fontScale].
  *
@@ -71,20 +109,12 @@ public const val LargestFontScale: Float = 2.0f
  * its placeholder at once, which is what a screen looks like offline and is the
  * same on every host.
  */
-@OptIn(DelicateCoilApi::class)
 public fun ComposeContentTestRule.setScreen(
     fontScale: Float = 1f,
     darkTheme: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    SingletonImageLoader.setUnsafe(
-        ImageLoader.Builder(ApplicationProvider.getApplicationContext()).serviceLoaderEnabled(false).build(),
-    )
-    turnOnScreenReader()
-    // The override below reaches only the screen's own window. A dialog or a
-    // bottom sheet is a window of its own, which takes its density from the
-    // device configuration, so the device is set to the same font scale.
-    RuntimeEnvironment.setFontScale(fontScale)
+    prepareDevice(fontScale)
     setContent {
         DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
             BeamTheme(darkTheme = darkTheme, dynamicColor = false) {
@@ -101,7 +131,7 @@ public fun ComposeContentTestRule.setScreen(
  * is a window of its own, and is exactly where an unlabelled close button
  * hides.
  */
-public fun ComposeContentTestRule.assertAccessible() {
+public fun ComposeTestRule.assertAccessible() {
     waitForIdle()
     val roots = onAllNodes(isRoot())
     val options =
@@ -155,7 +185,7 @@ private val disabledTextContrast: Matcher<AccessibilityViewCheckResult> =
  * overflow is reported for every text narrower than its container and says
  * nothing.
  */
-public fun ComposeContentTestRule.assertNoClippedText() {
+public fun ComposeTestRule.assertNoClippedText() {
     val texts =
         onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
             .fetchSemanticsNodes()

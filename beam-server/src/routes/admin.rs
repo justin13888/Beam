@@ -19,7 +19,6 @@ use kynos::response::stream::sse::{Event, KeepAlive, Sse};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::models::enrichment::MetadataProviderStatus;
 use crate::models::time;
 use crate::models::{
     AdminEvent, AdminEventConnection, AdminLogConnection, AdminLogEntry, AdminStatus,
@@ -917,10 +916,6 @@ pub async fn get_admin_status(
             files,
         },
         enrichment: EnrichmentQueueCounts::from(enrichment),
-        enrichment_providers: metadata_providers
-            .iter()
-            .filter_map(MetadataProviderStatus::frozen)
-            .collect(),
         metadata_providers,
         recent_scans: recent_scans.into_iter().map(RecentScan::from).collect(),
         watcher,

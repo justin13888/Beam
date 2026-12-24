@@ -8,7 +8,7 @@ use crate::progress::{
     ThrottleDecision, backoff_secs,
 };
 use crate::session::SessionState;
-use crate::transport::TransportFailure;
+use crate::transport::{TransportFailure, nullable};
 use std::sync::Arc;
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -57,7 +57,7 @@ impl BeamClient {
             };
 
         let body = crate::api::types::ReportProgressRequest {
-            duration_secs: duration,
+            duration_secs: nullable(duration),
             position_secs: position,
         };
         // Whatever becomes of the send, the position is also recorded on the
@@ -70,8 +70,7 @@ impl BeamClient {
         // queued to overwrite it. On a failed send it is recorded after the
         // sample is queued, so a failure here cannot lose the retry.
         let recorded = self.last_positions(&server_id);
-        match TransportFailure::capture(client.report_playback_progress(wire_file_id, &body)).await
-        {
+        match TransportFailure::capture(client.report_playback_progress(wire_file_id, body)).await {
             Ok(response) => {
                 queue.remove(&file_id).await?;
                 recorded.record(&file_id, position, duration).await?;
@@ -389,10 +388,10 @@ impl BeamClient {
                 break;
             };
             let body = crate::api::types::ReportProgressRequest {
-                duration_secs: entry.duration_secs,
+                duration_secs: nullable(entry.duration_secs),
                 position_secs: entry.position_secs,
             };
-            match TransportFailure::capture(client.report_playback_progress(wire_file_id, &body))
+            match TransportFailure::capture(client.report_playback_progress(wire_file_id, body))
                 .await
             {
                 Ok(_) => {

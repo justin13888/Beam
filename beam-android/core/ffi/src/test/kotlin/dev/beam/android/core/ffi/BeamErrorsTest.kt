@@ -123,6 +123,7 @@ class BeamErrorsTest {
                 BeamException.NoActiveServer(),
                 BeamException.UnknownServer("s1"),
                 BeamException.InvalidServerUrl("nope"),
+                BeamException.PlainHttpRefused("http://beam.local"),
                 BeamException.Unauthenticated(),
                 BeamException.SessionExpired(),
                 BeamException.Forbidden("no", ABOUT_BLANK),

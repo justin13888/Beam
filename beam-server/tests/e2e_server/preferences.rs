@@ -13,7 +13,7 @@ const ENGLISH: &[u8] = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n\n";
 /// The language of the subtitle track `client` is told to start `title` on.
 async fn chosen_subtitle(client: &api::Client, title: Uuid) -> Option<String> {
     let source = first_source(client, title).await;
-    let index = source.default_subtitle_track_index?;
+    let index = source.default_subtitle_track_index.into_option()?;
     let position = usize::try_from(index).expect("a track index fits");
     let track = source
         .subtitle_tracks
@@ -23,6 +23,7 @@ async fn chosen_subtitle(client: &api::Client, title: Uuid) -> Option<String> {
         track
             .language
             .clone()
+            .into_option()
             .expect("each sidecar names its language"),
     )
 }
@@ -55,7 +56,7 @@ async fn language_preferences_are_stored_per_viewer_and_choose_the_subtitle_trac
         .await
         .subtitle_tracks
         .into_iter()
-        .map(|track| track.language)
+        .map(|track| track.language.into_option())
         .collect();
     assert_eq!(tracks.len(), 2, "both sidecars are tracks: {tracks:?}");
 
@@ -65,7 +66,7 @@ async fn language_preferences_are_stored_per_viewer_and_choose_the_subtitle_trac
     // Stored as ISO 639-2/B, whatever form each language was sent in, and
     // read back as stored.
     let stored = viewer
-        .set_language_preferences(&settings(&["fr", "English"], api::types::SubtitleMode::On))
+        .set_language_preferences(settings(&["fr", "English"], api::types::SubtitleMode::On))
         .await
         .expect("set the viewer's preferences")
         .into_inner();
@@ -90,7 +91,7 @@ async fn language_preferences_are_stored_per_viewer_and_choose_the_subtitle_trac
     );
 
     viewer
-        .set_language_preferences(&settings(&["ger", "eng"], api::types::SubtitleMode::On))
+        .set_language_preferences(settings(&["ger", "eng"], api::types::SubtitleMode::On))
         .await
         .expect("change the viewer's preferences");
     assert_eq!(
@@ -100,7 +101,7 @@ async fn language_preferences_are_stored_per_viewer_and_choose_the_subtitle_trac
     );
 
     viewer
-        .set_language_preferences(&settings(&["fre"], api::types::SubtitleMode::Off))
+        .set_language_preferences(settings(&["fre"], api::types::SubtitleMode::Off))
         .await
         .expect("turn the viewer's subtitles off");
     assert_eq!(
@@ -115,7 +116,7 @@ async fn language_preferences_are_stored_per_viewer_and_choose_the_subtitle_trac
         "a language that is not one",
         422,
         viewer
-            .set_language_preferences(&settings(&["not a language"], api::types::SubtitleMode::On))
+            .set_language_preferences(settings(&["not a language"], api::types::SubtitleMode::On))
             .await,
     );
     let unchanged = viewer

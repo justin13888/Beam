@@ -1,0 +1,51 @@
+[
+  {
+    "media_id": "00000000-0000-0000-0000-000000000007",
+    "title": "Arrival",
+    "subtitle": "Director's cut",
+    "artwork_path": "/files/download-artwork/ab12",
+    "queued_at_unix": 1767225600,
+    "plan": {
+      "server_id": "https://beam.local:8000",
+      "title_id": "00000000-0000-0000-0000-000000000007",
+      "file_id": "c1c1c1c1-0000-4000-8000-000000000001",
+      "episode_id": null,
+      "parts": [
+        {
+          "file_id": "c1c1c1c1-0000-4000-8000-000000000001",
+          "part_number": 1,
+          "download_url": "https://beam.local:8000/v1/files/c1c1c1c1-0000-4000-8000-000000000001/download",
+          "size_bytes": 3000,
+          "duration_secs": 3000.5
+        }
+      ],
+      "subtitles": [
+        {
+          "sidecar_id": "5d5d5d5d-0000-4000-8000-000000000002",
+          "part_file_id": "c1c1c1c1-0000-4000-8000-000000000001",
+          "url": "https://beam.local:8000/v1/files/c1c1c1c1-0000-4000-8000-000000000001/subtitles/5d5d5d5d-0000-4000-8000-000000000002",
+          "codec": "subrip",
+          "language": "spa",
+          "title": null,
+          "is_default": false,
+          "is_forced": true,
+          "is_hearing_impaired": false
+        }
+      ]
+    },
+    "transfers": {
+      "5d5d5d5d-0000-4000-8000-000000000002": {
+        "state": "failed",
+        "downloaded_bytes": 0,
+        "total_bytes": null,
+        "failure_message": "The server refused it."
+      },
+      "c1c1c1c1-0000-4000-8000-000000000001": {
+        "state": "waiting_for_network",
+        "downloaded_bytes": 1200,
+        "total_bytes": 3000,
+        "failure_message": null
+      }
+    }
+  }
+]

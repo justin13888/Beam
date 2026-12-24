@@ -166,7 +166,10 @@ async fn a_dump_restored_into_a_fresh_database_serves_the_same_catalogue_users_a
             .expect("read Severance")
             .into_inner(),
     );
-    let first_episode = show.seasons[0].episodes[0].file_id.expect("E01 has a file");
+    let first_episode = show.seasons[0].episodes[0]
+        .file_id
+        .into_option()
+        .expect("E01 has a file");
     report(&admin.api, arrival_file, 2.5, Some(6.0)).await;
     report(&viewer, first_episode, 5.9, Some(6.0)).await;
     admin

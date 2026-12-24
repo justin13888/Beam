@@ -4,17 +4,15 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
-import coil3.serviceLoaderEnabled
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dev.beam.android.MainActivity
 import dev.beam.android.R
 import dev.beam.android.core.testing.FakePlaybackRepository
+import dev.beam.android.core.testing.refuseArtwork
 import org.junit.After
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -50,14 +48,11 @@ class BeamAppPseudoLocaleTest {
     @Inject
     lateinit var playback: FakePlaybackRepository
 
-    @OptIn(DelicateCoilApi::class)
     @Before
     fun setUp() {
         hilt.inject()
         // As in BeamAppBackStackTest: no poster may reach for the network.
-        SingletonImageLoader.setUnsafe(
-            ImageLoader.Builder(ApplicationProvider.getApplicationContext()).serviceLoaderEnabled(false).build(),
-        )
+        refuseArtwork()
         playback.continueWatchingRows = emptyList()
     }
 

@@ -70,8 +70,7 @@ The admin **Status** tab shows each title's enrichment state, so you can tell "n
 apart from "tried and found nothing", and whether each provider is configured: TMDB shows as
 `not_configured` until `BEAM_TMDB_API_TOKEN` is set, and a provider that is set but whose client
 could not start shows as `unavailable` (the server log says why). `GET /v1/admin/status` lists
-every provider in `metadata_providers`; its older `enrichment_providers` list carries TMDB and
-AniList only.
+every provider in `metadata_providers`.
 
 `GET /v1/admin/enrichment?status=unmatched` (or `failed`) lists the titles to fix, newest first,
 each with the reason it was left that way.

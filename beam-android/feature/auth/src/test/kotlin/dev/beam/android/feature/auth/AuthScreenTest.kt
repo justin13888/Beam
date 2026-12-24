@@ -102,7 +102,7 @@ class AuthScreenTest {
         addressForm.copy(
             pendingTrust =
                 PendingTrust(
-                    serverId = "https-beam-local-8000",
+                    serverId = "https://beam.local:8000",
                     host = "beam.local",
                     details =
                         CertificateDetails(

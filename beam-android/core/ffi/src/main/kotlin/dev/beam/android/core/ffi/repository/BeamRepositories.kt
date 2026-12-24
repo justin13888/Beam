@@ -3,6 +3,8 @@ package dev.beam.android.core.ffi.repository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.BrowseQuery
 import uniffi.beam_client_core.DeviceLoginPrompt
@@ -76,12 +78,30 @@ internal class BeamServerRepository
     ) : ServerRepository {
         override val servers: Flow<List<ServerSummary>> = changes.servers
 
-        override suspend fun restore(): List<ServerSummary> = client.restore()
+        private val restoring = Mutex()
+        private var isRestored = false
 
+        // Read once, not once per caller: the core's restore rebuilds every
+        // server from what is stored, so a second one would put back a session
+        // the server had since refused, under calls already in flight.
+        override suspend fun restore(): List<ServerSummary> =
+            restoring.withLock {
+                if (!isRestored) {
+                    client.restore()
+                    isRestored = true
+                }
+                client.listServers()
+            }
+
+        // After the stored registry is read, so that adding a server this
+        // device already knows finds it rather than replacing it.
         override suspend fun addServer(
             baseUrl: String,
             displayName: String?,
-        ): ServerSummary = client.addServer(baseUrl, displayName)
+        ): ServerSummary {
+            restore()
+            return client.addServer(baseUrl, displayName)
+        }
 
         override suspend fun selectServer(serverId: String) = client.selectServer(serverId)
 

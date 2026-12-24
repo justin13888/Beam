@@ -43,13 +43,21 @@ use crate::telemetry::{TelemetryClientKind, TelemetryQueue};
 use crate::transport::{ABOUT_BLANK, FailureKind, SessionMiddleware, TransportFailure, classify};
 use secrecy::{ExposeSecret, SecretString};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-/// Storage key holding the list of known server ids.
-const SERVER_INDEX_KEY: &str = "servers/index";
+/// The prefix every server's record is stored under: `servers/{id}`.
+///
+/// The keys are the registry. There is no list of ids beside them, which one
+/// bad write could empty and which an unreadable record would fall out of.
+const SERVERS_KEY_PREFIX: &str = "servers/";
+
+fn server_key(server_id: &str) -> String {
+    format!("{SERVERS_KEY_PREFIX}{server_id}")
+}
 
 /// Storage key holding the currently selected server id.
-const ACTIVE_SERVER_KEY: &str = "servers/active";
+const ACTIVE_SERVER_KEY: &str = "active_server";
 
 /// A server as the UI sees it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -228,10 +236,6 @@ impl ServerContext {
     }
 }
 
-/// The `components.securitySchemes` key the spec declares for the session
-/// cookie; the name a credential is registered under.
-const SESSION_SCHEME: &str = "BeamSession";
-
 /// What the credential provider says when the server has no session.
 ///
 /// Reaches the façade only as the type of `Error::RequestConstruction`'s
@@ -248,16 +252,16 @@ const NO_SESSION: &str = "no BeamSession cookie is registered for this server";
 /// awaits this while building a secured request -- before `build()` and before
 /// the request reaches the transport -- so a server with no session still
 /// refuses the call rather than sending it uncredentialled.
-fn session_credential(holder: &Arc<SessionCookie>) -> crate::api::Credential {
+fn session_provider(holder: &Arc<SessionCookie>) -> crate::api::TokenProvider {
     let holder = Arc::clone(holder);
-    crate::api::Credential::Provider(Arc::new(move || {
+    Arc::new(move || {
         let holder = Arc::clone(&holder);
         Box::pin(async move {
             holder
                 .get()
                 .ok_or_else(|| crate::api::AuthError::new(NO_SESSION))
         })
-    }))
+    })
 }
 
 impl std::fmt::Debug for ServerContext {
@@ -299,6 +303,8 @@ pub struct BeamClient {
     device_profile: RwLock<Option<DeviceProfile>>,
     /// Which kind of client playback telemetry reports as.
     client_kind: RwLock<TelemetryClientKind>,
+    /// Whether an `http://` server is refused. See [`Self::refuse_plain_http`].
+    plain_http_refused: AtomicBool,
     /// Servers whose rejected cookie is still in the platform keystore.
     ///
     /// `ClearCookie` on the 401 path is swallowed rather than returned -- the
@@ -364,11 +370,23 @@ impl BeamClient {
         self.announcer.register(observer);
     }
 
+    /// Refuse to add a server whose address is `http://`, from now on.
+    ///
+    /// For a platform that blocks plain HTTP. This core's own requests would
+    /// go through, so such a server could be added and signed in to, and then
+    /// its artwork, its sign-in page and every film would fail with an error
+    /// that names none of that.
+    pub fn refuse_plain_http(&self) {
+        self.plain_http_refused.store(true, Ordering::Relaxed);
+    }
+
     /// Add a server, or return the existing one if it is already known.
     ///
     /// # Errors
     ///
     /// Returns [`BeamError::InvalidServerUrl`] for an unusable address,
+    /// [`BeamError::PlainHttpRefused`] for an `http://` one where
+    /// [`Self::refuse_plain_http`] was called,
     /// [`BeamError::Storage`] when the registry cannot be written, and
     /// [`BeamError::Network`], not retryable, when the server's HTTP client
     /// cannot be built.
@@ -432,18 +450,25 @@ impl BeamClient {
 impl BeamClient {
     /// [`Self::restore`], without the announcement.
     async fn restore_registry(&self) -> Result<Vec<ServerSummary>, BeamError> {
-        let ids: Vec<String> = match self.storage.get(SERVER_INDEX_KEY.to_owned()).await? {
-            Some(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-            None => Vec::new(),
-        };
-
-        for id in ids {
-            let Some(raw) = self.storage.get(format!("servers/{id}")).await? else {
+        for key in self
+            .storage
+            .list_keys(SERVERS_KEY_PREFIX.to_owned())
+            .await?
+        {
+            let Some(raw) = self.storage.get(key.clone()).await? else {
                 continue;
             };
-            let Ok(record) = serde_json::from_str::<ServerRecord>(&raw) else {
-                continue;
+            // Left out, not deleted: the record and its session stay where
+            // they are for a build that can read it, and adding the server
+            // again replaces it.
+            let record = match serde_json::from_str::<ServerRecord>(&raw) {
+                Ok(record) => record,
+                Err(error) => {
+                    tracing::warn!(key, %error, "a stored server could not be read");
+                    continue;
+                }
             };
+            let id = record.id.clone();
             let session = if self.is_abandoned(&id) {
                 // A cookie the device could not delete is not a session: the
                 // server rejected it, and registering it again would put it
@@ -487,16 +512,14 @@ impl BeamClient {
     ) -> Result<ServerSummary, BeamError> {
         let origin = normalize_base_url(base_url)?;
         let id = server_id_for(&origin);
+        if origin.scheme() == "http" && self.plain_http_refused.load(Ordering::Relaxed) {
+            return Err(BeamError::PlainHttpRefused { base_url: id });
+        }
 
         // Adding a server already present is idempotent rather than an error:
         // the user typing the same address twice means "go there", not "fail".
         if !self.servers.read().expect("servers lock").contains_key(&id) {
             let record = ServerRecord::new(&origin, display_name, self.clock.now_unix());
-            // Installed before persisting, because `persist_record` writes the
-            // index from the in-memory map. Persisting first wrote an index
-            // that did not yet contain this server, so the very first server
-            // added was never in it -- and `restore` found nothing, sending
-            // the viewer back to the address field on every cold start.
             self.install(record.clone(), None, SessionState::LoggedOut)?;
             self.persist_record(&record).await?;
         }
@@ -546,7 +569,7 @@ impl BeamClient {
             .write()
             .expect("servers lock")
             .remove(server_id);
-        self.storage.remove(format!("servers/{server_id}")).await?;
+        self.storage.remove(server_key(server_id)).await?;
         self.storage.remove_secret(session_key(server_id)).await?;
         self.storage.remove_secret(identity_key(server_id)).await?;
         self.forget_abandoned(server_id);
@@ -572,7 +595,7 @@ impl BeamClient {
         if was_active {
             self.storage.remove(ACTIVE_SERVER_KEY.to_owned()).await?;
         }
-        self.persist_index().await
+        Ok(())
     }
 
     /// Tell the observer the server list, if it has changed since it was last
@@ -658,9 +681,9 @@ impl BeamClient {
             device_handle: started.device_handle,
             user_code: started.user_code,
             verification_uri: started.verification_uri,
-            verification_uri_complete: started.verification_uri_complete,
-            expires_in_secs: u64::try_from(started.expires_in_secs).unwrap_or(0),
-            interval_secs: u32::try_from(started.interval_secs).unwrap_or(u32::MAX),
+            verification_uri_complete: started.verification_uri_complete.into_option(),
+            expires_in_secs: started.expires_in_secs,
+            interval_secs: started.interval_secs,
         })
     }
 
@@ -688,13 +711,13 @@ impl BeamClient {
         let client = self.client_for(&server_id)?;
         let body = crate::api::types::DeviceLoginPoll { device_handle };
         let answer = self
-            .send(&server_id, client.poll_device_login(&body))
+            .send(&server_id, client.poll_device_login(body))
             .await?
             .into_inner();
         match answer {
             crate::api::PollDeviceLoginResponse::Status202(pending) => {
                 Ok(DeviceLoginStep::Waiting {
-                    interval_secs: u32::try_from(pending.interval_secs).unwrap_or(u32::MAX),
+                    interval_secs: pending.interval_secs,
                     slow_down: pending.status == crate::api::types::DeviceLoginWait::SlowDown,
                 })
             }
@@ -1001,6 +1024,7 @@ impl BeamClient {
             active: RwLock::new(None),
             device_profile: RwLock::new(None),
             client_kind: RwLock::new(TelemetryClientKind::default()),
+            plain_http_refused: AtomicBool::new(false),
             abandoned_sessions: RwLock::new(HashSet::new()),
             announcer: SessionAnnouncer::default(),
         })
@@ -1095,7 +1119,7 @@ impl BeamClient {
                     detail: error.to_string(),
                 }
             })?;
-        Ok(client.with_credential(SESSION_SCHEME, session_credential(cookie)))
+        Ok(client.with_beam_session_provider(session_provider(cookie)))
     }
 
     /// Re-point one server's client at a canned transport, keeping its
@@ -1470,9 +1494,9 @@ impl BeamClient {
         Ok(UserSummary {
             id: me.id.to_string(),
             display_name: me.display_name,
-            email: me.email,
+            email: me.email.into_option(),
             is_admin: me.is_admin,
-            avatar_url: me.avatar_url,
+            avatar_url: me.avatar_url.into_option(),
         })
     }
 
@@ -1504,26 +1528,7 @@ impl BeamClient {
         let encoded = serde_json::to_string(record).map_err(|error| BeamError::Storage {
             detail: error.to_string(),
         })?;
-        self.storage
-            .put(format!("servers/{}", record.id), encoded)
-            .await?;
-        self.persist_index().await
-    }
-
-    async fn persist_index(&self) -> Result<(), BeamError> {
-        let ids: Vec<String> = self
-            .servers
-            .read()
-            .expect("servers lock")
-            .keys()
-            .cloned()
-            .collect();
-        let encoded = serde_json::to_string(&ids).map_err(|error| BeamError::Storage {
-            detail: error.to_string(),
-        })?;
-        self.storage
-            .put(SERVER_INDEX_KEY.to_owned(), encoded)
-            .await?;
+        self.storage.put(server_key(&record.id), encoded).await?;
         Ok(())
     }
 }

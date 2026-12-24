@@ -243,7 +243,7 @@ mod uptime {
 /// asked for but unavailable, or not asked for -- and what to set.
 #[test]
 fn each_providers_status_follows_what_is_asked_for_and_what_is_in_use() {
-    use crate::models::enrichment::{EnrichmentProviderState as State, MetadataProvider};
+    use crate::models::enrichment::EnrichmentProviderState as State;
 
     let config = |token: Option<&str>, anilist: bool, tvdb: Option<&str>| ServerConfig {
         tmdb_api_token: token.map(str::to_owned),
@@ -314,21 +314,6 @@ fn each_providers_status_follows_what_is_asked_for_and_what_is_in_use() {
                 "only a provider that is not in use says what to do: {status:?}"
             );
         }
-        // The frozen list is the same statuses, for TMDB and AniList alone:
-        // TheTVDB is no value of its enumeration.
-        let frozen: Vec<(MetadataProvider, State)> = statuses
-            .iter()
-            .filter_map(MetadataProviderStatus::frozen)
-            .map(|s| (s.provider, s.state))
-            .collect();
-        assert_eq!(
-            frozen,
-            vec![
-                (MetadataProvider::Tmdb, tmdb),
-                (MetadataProvider::Anilist, anilist)
-            ],
-            "{available:?}"
-        );
     }
     let unset = provider_statuses(&config(None, false, None), &[]);
     let hint = |index: usize| unset[index].detail.clone().unwrap();

@@ -29,6 +29,8 @@ pub enum LogLevel {
     Warning,
     /// A failure.
     Error,
+    /// A severity this build does not know, from a newer server.
+    Unknown,
 }
 
 /// What part of the server an event came from.
@@ -212,6 +214,7 @@ impl LogLevel {
             wire::LogLevel::Info => Self::Info,
             wire::LogLevel::Warning => Self::Warning,
             wire::LogLevel::Error => Self::Error,
+            wire::LogLevel::Unknown(_) => Self::Unknown,
         }
     }
 }
@@ -219,17 +222,11 @@ impl LogLevel {
 /// The admin log category as the text the UniFFI record carries: the server's
 /// own spelling, so a native screen shows what the web admin shows.
 ///
-/// Read from the generated enum's own serialisation rather than restated
-/// here, so a category the server adds or respells reaches the record as the
-/// server spells it, with no table in this crate to fall out of step.
-fn log_category_name(category: wire::AdminLogCategory) -> String {
-    match serde_json::to_value(category) {
-        Ok(serde_json::Value::String(name)) => name,
-        // A unit variant serialises as its name; anything else would be a
-        // generator change, reported as what it serialised to rather than
-        // hidden behind a guess.
-        other => format!("{other:?}"),
-    }
+/// The generated enum's own wire value rather than one restated here, so a
+/// category the server adds or respells reaches the record as the server
+/// spells it, with no table in this crate to fall out of step.
+fn log_category_name(category: &wire::AdminLogCategory) -> String {
+    category.to_string()
 }
 
 /// An instant as the RFC 3339 text the UniFFI record's `created_at` has
@@ -248,7 +245,6 @@ impl AdminStatus {
             enrichment,
             // Which metadata providers are configured (issue #185) is an operator
             // diagnostic the native admin screens do not show yet.
-            enrichment_providers: _,
             metadata_providers: _,
             recent_scans,
             uptime_secs,
@@ -259,17 +255,17 @@ impl AdminStatus {
         } = status;
         Self {
             version,
-            uptime_secs: u64::try_from(uptime_secs).unwrap_or(0),
+            uptime_secs,
             counts: AdminCounts {
-                libraries: u64::try_from(counts.libraries).unwrap_or(0),
-                files: u64::try_from(counts.files).unwrap_or(0),
-                users: u64::try_from(counts.users).unwrap_or(0),
+                libraries: counts.libraries,
+                files: counts.files,
+                users: counts.users,
             },
             enrichment: EnrichmentCounts {
-                pending: u64::try_from(enrichment.pending).unwrap_or(0),
-                enriched: u64::try_from(enrichment.enriched).unwrap_or(0),
-                failed: u64::try_from(enrichment.failed).unwrap_or(0),
-                unmatched: u64::try_from(enrichment.unmatched).unwrap_or(0),
+                pending: enrichment.pending,
+                enriched: enrichment.enriched,
+                failed: enrichment.failed,
+                unmatched: enrichment.unmatched,
             },
             recent_scans: recent_scans
                 .into_iter()
@@ -299,8 +295,8 @@ impl AdminUser {
         Self {
             id: id.to_string(),
             display_name,
-            email,
-            avatar_url: absolute(record, avatar_url),
+            email: email.into_option(),
+            avatar_url: absolute(record, avatar_url.into_option()),
             is_admin,
             disabled,
             created_at_unix: created_at.0.unix_timestamp(),
@@ -323,12 +319,12 @@ impl AdminLogEntry {
         Self {
             id: id.to_string(),
             level: LogLevel::from_wire(level),
-            category: log_category_name(category),
+            category: log_category_name(&category),
             message,
             // `details` is an untyped JSON value in the contract, so it is
             // carried across the boundary as text and rendered verbatim
             // rather than being given a shape the server never promised.
-            details: details.map(|value| value.to_string()),
+            details: details.into_option().map(|value| value.to_string()),
             created_at: created_at_rfc3339(&created_at.0),
         }
     }
@@ -348,8 +344,8 @@ impl AdminUserPage {
                 .into_iter()
                 .map(|user| AdminUser::from_generated(user, record))
                 .collect(),
-            total: u64::try_from(total).unwrap_or(0),
-            end_cursor: page_info.end_cursor,
+            total,
+            end_cursor: page_info.end_cursor.into_option(),
             has_next_page: page_info.has_next_page,
         }
     }
@@ -370,8 +366,8 @@ impl AdminLogPage {
                 .into_iter()
                 .map(AdminLogEntry::from_generated)
                 .collect(),
-            total: u64::try_from(total).unwrap_or(0),
-            end_cursor: page_info.end_cursor,
+            total,
+            end_cursor: page_info.end_cursor.into_option(),
             has_next_page: page_info.has_next_page,
         }
     }
@@ -405,13 +401,14 @@ impl AdminEvent {
                 }
                 // An enrichment outcome (issue #185) has no category of its own in
                 // the native apps yet; it reads as the server event it is.
-                wire::AdminEventCategory::Enrichment | wire::AdminEventCategory::System => {
-                    EventCategory::System
-                }
+                // Nor has a category a newer server added.
+                wire::AdminEventCategory::Enrichment
+                | wire::AdminEventCategory::System
+                | wire::AdminEventCategory::Unknown(_) => EventCategory::System,
             },
             message,
-            library_id: library_id.map(|id| id.to_string()),
-            library_name,
+            library_id: library_id.into_option().map(|id| id.to_string()),
+            library_name: library_name.into_option(),
             timestamp_unix: occurred_at.0.unix_timestamp(),
         }
     }
@@ -436,17 +433,15 @@ impl ServerHealth {
             detail: database_detail,
         } = database;
         Self {
-            status: match status {
-                wire::HealthState::Healthy => "healthy",
-                wire::HealthState::Degraded => "degraded",
-            }
-            .to_owned(),
+            status: status.to_string(),
             version,
-            uptime_secs: u64::try_from(uptime_secs).unwrap_or(0),
-            database: match (database_status, database_detail) {
+            uptime_secs,
+            database: match (database_status, database_detail.into_option()) {
                 (wire::CheckStatus::Ok, _) => "ok".to_owned(),
-                (wire::CheckStatus::Error, Some(detail)) => format!("error: {detail}"),
-                (wire::CheckStatus::Error, None) => "error".to_owned(),
+                // An error, or a status a newer server added: named as the
+                // server names it, with whatever it said about it.
+                (status, Some(detail)) => format!("{status}: {detail}"),
+                (status, None) => status.to_string(),
             },
         }
     }
@@ -511,7 +506,7 @@ mod tests {
             let category: wire::AdminLogCategory =
                 serde_json::from_value(spelling.clone()).expect("a declared category");
             assert_eq!(
-                serde_json::Value::String(log_category_name(category)),
+                serde_json::Value::String(log_category_name(&category)),
                 *spelling
             );
         }
@@ -521,7 +516,7 @@ mod tests {
         let json = format!(
             r#"{{"uptime_secs":{uptime},"version":"1.2.3","counts":{counts},
                 "enrichment":{{"pending":4,"enriched":100,"unmatched":5,"failed":1}},
-                "enrichment_providers":[],"metadata_providers":[],
+                "metadata_providers":[],
                 "recent_scans":[
                     {{"level":"warning","message":"skipped 2","created_at":"2026-01-01T00:00:00Z"}},
                     {{"level":"info","message":"done","created_at":"2026-01-01T00:00:10Z"}}],
@@ -569,26 +564,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_negative_admin_count_reads_as_zero_rather_than_wrapping() {
-        // The schema's minimum is not enforced by the generated client, so a
-        // negative value decodes; it must not become 18 quintillion users.
-        let status = AdminStatus::from_generated(admin_status(
-            r#"{"users":-1,"libraries":2,"files":-5}"#,
-            "-7",
-        ));
-
-        assert_eq!(status.uptime_secs, 0);
-        assert_eq!(
-            (
-                status.counts.users,
-                status.counts.libraries,
-                status.counts.files
-            ),
-            (0, 2, 0)
-        );
-    }
-
     fn admin_user(avatar: &str) -> wire::AdminUser {
         let json = format!(
             r#"{{"id":"00000000-0000-0000-0000-0000000000b1","display_name":"Bea",
@@ -630,11 +605,9 @@ mod tests {
         );
     }
 
-    /// A page of the log keeps its cursor and total; a negative total, which
-    /// the contract's `uint64` cannot mean, reads as none.
     #[test]
-    fn a_page_of_the_log_carries_its_cursor_and_a_negative_total_reads_as_zero() {
-        let page = |total: i64, has_next_page: bool| {
+    fn a_page_of_the_log_carries_its_cursor_and_total() {
+        let page = |total: u64, has_next_page: bool| {
             let json = format!(
                 r#"{{"items":[{{"id":"00000000-0000-0000-0000-000000000001","level":"info",
                       "category":"library_scan","message":"done",
@@ -653,8 +626,7 @@ mod tests {
         assert_eq!(first.items.len(), 1);
         assert_eq!(first.items[0].message, "done");
 
-        let last = page(-3, false);
-        assert_eq!(last.total, 0);
+        let last = page(40, false);
         assert!(!last.has_next_page);
     }
 

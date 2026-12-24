@@ -35,10 +35,9 @@
 /// which kynos emits as bare names rather than as fully-qualified Rust paths --
 /// hence `browse_media` and `MediaMetadata` rather than
 /// `beam_server_routes_media_browse_media` and
-/// `BeamServerModelsMediaMediaMetadata`. Stripping the module path can make two
-/// formerly distinct names collide, and spargen disambiguates those with a hash
-/// suffix: the `sort_order` *query parameter* is `types::SortOrderFe86ad6c`,
-/// because `types::SortOrder` is already the schema enum of the same shape.
+/// `BeamServerModelsMediaMediaMetadata`. Two names that would collide are told
+/// apart by a hash suffix: the catch-all of an enum that already lists the
+/// value `unknown` is `FileIndexStatus::Unknown85da5782`.
 /// Callers outside this crate should use the hand-written wrappers rather than
 /// these names directly.
 pub mod api {
@@ -59,6 +58,7 @@ pub mod progress;
 pub mod resolution;
 pub mod servers;
 pub mod session;
+mod stored;
 pub mod telemetry;
 pub mod timeline;
 pub mod tls;
@@ -132,25 +132,38 @@ mod tests {
         });
 
         let decoded_movie: MediaMetadata = serde_json::from_value(movie).expect("movie decodes");
-        let MediaMetadata::MediaMetadataVariant1(decoded_movie) = decoded_movie else {
+        let MediaMetadata::Movie(decoded_movie) = decoded_movie else {
             panic!("a movie must decode to the movie branch");
         };
         assert_eq!(decoded_movie.title.original, "Arrival");
 
         let decoded_show: MediaMetadata = serde_json::from_value(show).expect("show decodes");
-        let MediaMetadata::MediaMetadataVariant0(decoded_show) = decoded_show else {
+        let MediaMetadata::Show(decoded_show) = decoded_show else {
             panic!("a show must decode to the show branch");
         };
         assert_eq!(decoded_show.title.original, "Severance");
     }
 
+    /// A kind of title a newer server added decodes as itself, never as one of
+    /// the kinds this build knows (ADR-0021).
+    #[test]
+    fn media_metadata_keeps_a_kind_this_build_does_not_know() {
+        let concert = serde_json::json!({ "media_type": "concert", "id": "x" });
+        let MediaMetadata::Unknown(title) =
+            serde_json::from_value(concert).expect("an unknown kind decodes")
+        else {
+            panic!("an unknown kind must not decode as a known one");
+        };
+        assert_eq!(title.tag(), "concert");
+    }
+
     /// A payload matching no branch must be rejected, not silently coerced
-    /// into one of them: an unknown tag, a missing tag, and the single-key
-    /// wrapper the server no longer sends (wire rule R9).
+    /// into one of them: a missing tag, a known tag without its fields, and
+    /// the single-key wrapper the server no longer sends (wire rule R9).
     #[test]
     fn media_metadata_rejects_an_unknown_shape() {
         for neither in [
-            serde_json::json!({ "media_type": "episode", "id": "x" }),
+            serde_json::json!({ "media_type": "movie", "id": "x" }),
             serde_json::json!({ "id": "11111111-1111-4111-8111-111111111111" }),
             serde_json::json!({ "Movie": {
                 "id": "11111111-1111-4111-8111-111111111111",

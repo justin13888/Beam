@@ -81,14 +81,21 @@ const TRICKPLAY_DELIVERY: [(OmitMethod, &str); 2] = [
 fn main() {
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo");
 
-    let mut spec = spargen::Spec::new("api/openapi.json").carve(false);
+    // An installed app outlives the server release it was built against, so a
+    // value a later server adds must decode rather than fail the response
+    // holding it (ADR-0021). String enums are open by default; both settings
+    // are named so that a change to spargen's defaults cannot close them.
+    let mut spec = spargen::Spec::new("api/openapi.json")
+        .with_carve(spargen::Carve::Off)
+        .with_closed_enums(spargen::StringEnums::Open)
+        .with_open_unions(spargen::UnionTags::Open);
     for (method, path) in MEDIA_DELIVERY
         .into_iter()
         .chain(ARTWORK)
         .chain(SUBTITLE_DELIVERY)
         .chain(TRICKPLAY_DELIVERY)
     {
-        spec = spec.omit_rule(OmitRule::operation(method, path));
+        spec = spec.add_omit_rule(OmitRule::operation(method, path));
     }
 
     let build = spec.build(format!("{out_dir}/beam_api.rs"));

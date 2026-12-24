@@ -2,11 +2,16 @@
 //!
 //! The generated types are faithful to the OpenAPI document, which makes them
 //! correct but awkward to render: every scalar field carries its own alias
-//! (`Titleoriginal` rather than `String`), optional numbers arrive as `i64`
-//! because JSON Schema has no unsigned type, and image URLs are
-//! server-relative. Translating once here means no screen has to know
-//! any of that, and it means the same normalisation is shared by every native
-//! client rather than reimplemented per platform.
+//! (`TitleOriginal` rather than `String`), an optional field tells an absent
+//! key from a `null`, and image URLs are server-relative. Translating once
+//! here means no screen has to know any of that, and it means the same
+//! normalisation is shared by every native client rather than reimplemented
+//! per platform.
+//!
+//! It is also where a value a newer server added stops (ADR-0021). The
+//! generated enums hold one as `Unknown`; each conversion says what that means
+//! to a viewer -- a row left out, a label that says "unknown", the nearest
+//! meaning this build has -- and never fails the response over it.
 //!
 //! Nothing in this module talks to the network. It is a pure mapping layer, so
 //! it is exhaustively testable against hand-built generated values.
@@ -46,20 +51,17 @@ pub use watching::{
     ContinueWatchingEntry, HistoryEntry, HistoryPage, progress_fraction, start_position_secs,
 };
 
+use crate::error::BeamError;
 use crate::servers::ServerRecord;
 
 // -- conversions ----------------------------------------------------------
-//
-// Every numeric narrowing below is deliberate. The server's own types are
-// unsigned, but JSON Schema has no unsigned integer, so kynos's `uint32` and
-// `uint64` formats reach the generated client as `i64`. A negative value is
-// therefore impossible in practice and meaningless if it occurred; each
-// conversion treats one as absent rather than wrapping it into an enormous
-// positive, which would render as a 4-billion-minute runtime.
 
-/// Narrow a signed metadata integer, discarding a nonsensical negative.
-fn narrow_u32(value: Option<i64>) -> Option<u32> {
-    value.and_then(|raw| u32::try_from(raw).ok())
+/// What opening a title of a kind this build does not know answers with:
+/// nothing here can present it, and asking again changes nothing.
+fn unknown_kind(kind: &str) -> BeamError {
+    BeamError::Protocol {
+        detail: format!("this app does not know how to show a {kind}; update it"),
+    }
 }
 
 /// The server's 0-10 TMDB rating as the percentage the UniFFI record has
@@ -88,11 +90,27 @@ fn absolute(record: &ServerRecord, url: Option<String>) -> Option<String> {
 /// Fixtures the catalog's tests share.
 #[cfg(test)]
 mod test_support {
+    use super::{MediaDetail, MediaSummary};
     use crate::servers::{ServerRecord, normalize_base_url};
 
     /// A server to resolve relative artwork against.
     pub(super) fn record() -> ServerRecord {
         let origin = normalize_base_url("https://beam.local:8000").expect("a valid origin");
         ServerRecord::new(&origin, Some("Test"), 0)
+    }
+
+    /// Parsing the wire shape rather than hand-building the generated structs
+    /// means these tests also assert the contract the server actually
+    /// publishes, not just this module's arithmetic.
+    fn node(json: &str) -> crate::api::types::MediaMetadata {
+        serde_json::from_str(json).expect("the fixture should match the generated type")
+    }
+
+    pub(super) fn tile(json: &str) -> MediaSummary {
+        MediaSummary::from_generated(node(json), &record()).expect("a known kind")
+    }
+
+    pub(super) fn detail(json: &str) -> MediaDetail {
+        MediaDetail::from_generated(node(json), &record()).expect("a known kind")
     }
 }

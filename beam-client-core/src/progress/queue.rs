@@ -8,6 +8,7 @@
 use crate::clock::Clock;
 use crate::error::StorageError;
 use crate::ports::kv::KeyValueStore;
+use crate::stored::StoredList;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -120,10 +121,10 @@ impl ProgressQueue {
         let Some(raw) = self.storage.get(self.key()).await? else {
             return Ok(Vec::new());
         };
-        // A corrupted queue is discarded rather than propagated: it holds
-        // nothing the user cannot regenerate by pressing play, and failing
-        // every future write over it would be worse.
-        let entries: Vec<QueuedProgress> = serde_json::from_str(&raw).unwrap_or_default();
+        // A sample that cannot be read is dropped at the next write rather
+        // than kept: it could not be aged out, and it holds nothing the user
+        // cannot regenerate by pressing play. The samples beside it stand.
+        let entries = StoredList::<QueuedProgress>::read(&self.key(), &raw).entries;
 
         let now = self.clock.now_unix();
         let mut live: Vec<QueuedProgress> = entries

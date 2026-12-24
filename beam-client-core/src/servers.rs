@@ -13,21 +13,18 @@ use crate::error::BeamError;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-/// A stable identifier for a server, derived from its origin.
+/// A stable identifier for a server: its canonical origin
+/// (`https://beam.local:8000`), as RFC 6454 serialises one.
 ///
 /// Deterministic rather than random, so re-adding the same server is
-/// idempotent and the identity survives a reinstall. Readable rather than
-/// hashed, because it appears in storage keys and log lines, and an operator
-/// debugging a stale pin benefits from seeing which host it belongs to.
+/// idempotent and the identity survives a reinstall. The origin itself rather
+/// than a spelling of it with the punctuation replaced: `media.home.lan` and
+/// `media-home.lan` are two servers, and an identifier that flattened both to
+/// one would have them share a session cookie, trust pins and downloads. An
+/// operator reading a storage key or a log line sees which host it belongs to.
 #[must_use]
 pub fn server_id_for(origin: &Url) -> String {
-    let host = origin.host_str().unwrap_or_default();
-    let scheme = origin.scheme();
-    match origin.port() {
-        Some(port) => format!("{scheme}-{host}-{port}"),
-        None => format!("{scheme}-{host}"),
-    }
-    .replace(['.', ':', '/'], "-")
+    origin.origin().ascii_serialization()
 }
 
 /// Normalise a user-typed address into an origin.
@@ -188,15 +185,36 @@ mod tests {
     }
 
     #[test]
-    fn the_identifier_is_stable_and_readable() {
-        assert_eq!(
-            server_id_for(&url("https://beam.local:8000")),
-            "https-beam-local-8000"
-        );
-        assert_eq!(
-            server_id_for(&url("https://beam.local")),
-            "https-beam-local"
-        );
+    fn the_identifier_is_the_canonical_origin() {
+        for (typed, id) in [
+            (
+                "https://beam.local:8000/libraries",
+                "https://beam.local:8000",
+            ),
+            ("https://beam.local:443", "https://beam.local"),
+            ("BEAM.local", "https://beam.local"),
+            ("http://[::1]:8000", "http://[::1]:8000"),
+        ] {
+            assert_eq!(server_id_for(&url(typed)), id, "{typed}");
+        }
+    }
+
+    /// Two servers whose addresses differ only in punctuation are two
+    /// servers: every key a session or a download is stored under is built
+    /// from this.
+    #[test]
+    fn hosts_differing_only_in_punctuation_are_different_servers() {
+        let ids: std::collections::BTreeSet<String> = [
+            "https://media.home.lan",
+            "https://media-home.lan",
+            "https://media-home-lan",
+            "https://media.home-8000",
+            "https://media.home:8000",
+        ]
+        .into_iter()
+        .map(|address| server_id_for(&url(address)))
+        .collect();
+        assert_eq!(ids.len(), 5, "{ids:?}");
     }
 
     #[test]
@@ -366,13 +384,22 @@ mod proptests {
             prop_assert_eq!(origin.fragment(), None);
         }
 
-        /// An identifier is a key in the platform's store and a path segment
-        /// in the queue's key, so it never carries a separator.
+        /// Two addresses share an identifier exactly when they name one
+        /// origin, so no two servers ever share what is stored under it.
         #[test]
-        fn an_identifier_carries_no_separator((typed, _host, _port) in typed_address()) {
-            let origin = normalize_base_url(&typed).expect("a typed address normalises");
-            let id = server_id_for(&origin);
-            prop_assert!(!id.contains(['/', ':', '.']), "{}", id);
+        fn an_identifier_names_one_origin(
+            (one, ..) in typed_address(),
+            (other, ..) in typed_address(),
+        ) {
+            let one = normalize_base_url(&one).expect("a typed address normalises");
+            let other = normalize_base_url(&other).expect("a typed address normalises");
+            prop_assert_eq!(
+                server_id_for(&one) == server_id_for(&other),
+                one.origin() == other.origin()
+            );
+            // The identifier is itself an address of the same server.
+            let named = normalize_base_url(&server_id_for(&one)).expect("an origin");
+            prop_assert_eq!(named.origin(), one.origin());
         }
     }
 }

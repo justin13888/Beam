@@ -41,7 +41,7 @@ async fn progress_follows_the_title_across_sources_and_watched_state_sticks() {
         .items;
     assert_eq!(sources.len(), 2, "two editions, two sources");
     assert!(sources[0].is_primary && !sources[1].is_primary);
-    assert_eq!(sources[1].edition.as_deref(), Some("Director's Cut"));
+    assert_eq!(sources[1].edition, "Director's Cut".to_owned().into());
     let (primary, cut) = (sources[0].file_id, sources[1].file_id);
 
     let untouched = progress(&admin, arrival).await;
@@ -50,7 +50,7 @@ async fn progress_follows_the_title_across_sources_and_watched_state_sticks() {
         (
             untouched.position_secs,
             untouched.play_count,
-            untouched.last_file_id
+            untouched.last_file_id.into_option()
         ),
         (0.0, 0, None)
     );
@@ -58,7 +58,7 @@ async fn progress_follows_the_title_across_sources_and_watched_state_sticks() {
     // Started on the cut: the title resumes there, not on the primary.
     report(&admin.api, cut, 2.0, Some(6.0)).await;
     let state = progress(&admin, arrival).await;
-    assert_eq!((state.position_secs, state.last_file_id), (2.0, Some(cut)));
+    assert_eq!((state.position_secs, state.last_file_id), (2.0, cut.into()));
     let shelf = continue_watching(&admin.api).await;
     assert_eq!(shelf.len(), 1);
     assert_eq!(shelf[0].reason, api::types::ContinueWatchingReason::Resume);
@@ -70,7 +70,7 @@ async fn progress_follows_the_title_across_sources_and_watched_state_sticks() {
     let state = progress(&admin, arrival).await;
     assert_eq!(
         (state.position_secs, state.last_file_id),
-        (3.0, Some(primary))
+        (3.0, primary.into())
     );
 
     // A position past the end is refused, and changes nothing.
@@ -81,9 +81,9 @@ async fn progress_follows_the_title_across_sources_and_watched_state_sticks() {
             .api
             .report_playback_progress(
                 primary,
-                &api::types::ReportProgressRequest {
+                api::types::ReportProgressRequest {
                     position_secs: 60.0,
-                    duration_secs: Some(6.0),
+                    duration_secs: 6.0.into(),
                 },
             )
             .await,
@@ -180,8 +180,8 @@ async fn an_episode_offers_the_next_and_only_the_last_part_finishes_a_movie() {
     let episodes = &show.seasons[0].episodes;
     assert_eq!(episodes.len(), 2);
     let (e01, e02) = (&episodes[0], &episodes[1]);
-    let e01_file = e01.file_id.expect("E01 has a file");
-    let e02_file = e02.file_id.expect("E02 has a file");
+    let e01_file = e01.file_id.into_option().expect("E01 has a file");
+    let e02_file = e02.file_id.into_option().expect("E02 has a file");
 
     let finished = report(&admin.api, e01_file, 5.9, Some(6.0)).await;
     assert!(finished.played);
@@ -191,7 +191,7 @@ async fn an_episode_offers_the_next_and_only_the_last_part_finishes_a_movie() {
     assert_eq!(next.reason, api::types::ContinueWatchingReason::NextUp);
     assert_eq!(
         (next.media_id, next.episode_id, next.file_id),
-        (severance, Some(e02.id), e02_file)
+        (severance, e02.id.into(), e02_file)
     );
     assert_eq!(next.position_secs, 0.0, "the next episode from its start");
     assert_eq!(next.media_type, api::types::TitleKind::Show);
@@ -274,7 +274,7 @@ async fn subtitle_files_are_served_as_stored_and_as_webvtt() {
             (
                 track.origin.clone(),
                 track.codec.as_str(),
-                track.language.as_deref(),
+                track.language.as_option().map(String::as_str),
                 track.is_forced,
             )
         })
@@ -299,8 +299,16 @@ async fn subtitle_files_are_served_as_stored_and_as_webvtt() {
     );
     let track = &source.subtitle_tracks[0];
     assert!(track.is_text);
-    let stored_url = track.url.clone().expect("a sidecar has a URL");
-    let webvtt_url = track.webvtt_url.clone().expect("a SubRip file converts");
+    let stored_url = track
+        .url
+        .clone()
+        .into_option()
+        .expect("a sidecar has a URL");
+    let webvtt_url = track
+        .webvtt_url
+        .clone()
+        .into_option()
+        .expect("a SubRip file converts");
 
     let base = admin.stack.base_url().to_owned();
     let stored = raw_get(&base, &stored_url, Some(&admin.session), None).await;

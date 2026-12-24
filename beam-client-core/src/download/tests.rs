@@ -595,7 +595,85 @@ async fn overlapping_writes_do_not_undo_each_other() {
     assert_eq!(held, vec!["a1".to_owned(), "a2".to_owned()]);
 }
 
-/// An unreadable list reads as empty rather than failing every render.
+/// A record this build cannot read is left out of the list, and neither
+/// takes the records beside it with it nor is erased by the next write.
+#[tokio::test]
+async fn an_unreadable_record_costs_only_itself_and_survives_every_write() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    let store = store_over(&storage);
+    let key = || "downloads/server-a".to_owned();
+    let file_ids = |downloads: Vec<StoredDownload>| -> Vec<String> {
+        downloads.into_iter().map(|d| d.plan.file_id).collect()
+    };
+    store
+        .insert(stored(plan_of("server-a", &[("a1", None)], &[]), 1))
+        .await
+        .expect("inserted");
+    let newer = serde_json::json!({"format": 2, "files": ["a9"]});
+    let raw = storage.get(key()).await.expect("get").expect("stored");
+    let mut list: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("a list");
+    list.insert(0, newer.clone());
+    storage
+        .put(key(), serde_json::to_string(&list).expect("encodes"))
+        .await
+        .expect("put");
+
+    assert_eq!(file_ids(store.all().await.expect("all")), ["a1"]);
+
+    store
+        .insert(stored(plan_of("server-a", &[("a2", None)], &[]), 2))
+        .await
+        .expect("inserted");
+    store
+        .report(vec![report("a1", DownloadState::Completed, 10, Some(10))])
+        .await
+        .expect("reported");
+    for file_id in ["a1", "a2"] {
+        store.remove(file_id).await.expect("removed");
+    }
+
+    let raw = storage.get(key()).await.expect("get").expect("still held");
+    assert_eq!(
+        serde_json::from_str::<Vec<serde_json::Value>>(&raw).expect("a list"),
+        [newer]
+    );
+}
+
+/// Removing a server answers the downloads this build can read and keeps the
+/// one it cannot: unanswered, its bytes would otherwise be left on the device
+/// with no record naming them. Removing everything takes it too.
+#[tokio::test]
+async fn removing_a_server_keeps_the_record_it_cannot_answer() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    let store = store_over(&storage);
+    let key = || format!("downloads/{SERVER}");
+    store
+        .insert(stored(plan_of(SERVER, &[("a1", None)], &[]), 1))
+        .await
+        .expect("inserted");
+    let newer = serde_json::json!({"format": 2, "files": ["a9"]});
+    let raw = storage.get(key()).await.expect("get").expect("stored");
+    let mut list: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("a list");
+    list.push(newer.clone());
+    storage
+        .put(key(), serde_json::to_string(&list).expect("encodes"))
+        .await
+        .expect("put");
+
+    let removed = store.remove_server(SERVER).await.expect("remove_server");
+    let removed: Vec<&str> = removed.iter().map(|d| d.plan.file_id.as_str()).collect();
+    assert_eq!(removed, ["a1"]);
+    let raw = storage.get(key()).await.expect("get").expect("still held");
+    assert_eq!(
+        serde_json::from_str::<Vec<serde_json::Value>>(&raw).expect("a list"),
+        [newer]
+    );
+
+    assert_eq!(store.remove_all().await.expect("remove_all"), []);
+    assert!(storage.is_empty());
+}
+
+/// A list that is no list reads as empty rather than failing every render.
 #[tokio::test]
 async fn an_unreadable_list_reads_as_empty() {
     let storage = Arc::new(InMemoryKeyValueStore::new());

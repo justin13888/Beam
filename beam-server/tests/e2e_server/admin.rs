@@ -66,64 +66,78 @@ async fn an_administrator_fixes_a_match_over_an_nfo_and_clears_it() {
     let heat = admin.title("Heat").await.id;
 
     let pinned = enrichment(&admin, heat).await;
-    assert_eq!(pinned.pinned_ref.as_deref(), Some("tmdb:949"));
+    assert_eq!(pinned.pinned_ref, "tmdb:949".to_owned().into());
     assert_eq!(
         pinned.pin_source,
-        Some(api::types::MediaEnrichmentpinSource::Nfo)
+        api::types::MediaEnrichmentPinSource::Nfo.into()
     );
     let unpinned = enrichment(&admin, arrival).await;
-    assert_eq!((unpinned.pinned_ref, unpinned.pin_source), (None, None));
+    assert_eq!(
+        (
+            unpinned.pinned_ref.as_option(),
+            unpinned.pin_source.as_option()
+        ),
+        (None, None)
+    );
 
     assert_refused(
         "a match to a provider that is not configured",
         409,
-        admin.api.fix_media_match(arrival, &fix("anilist:21")).await,
+        admin.api.fix_media_match(arrival, fix("anilist:21")).await,
     );
     assert_refused(
         "a match to an id another title is pinned to",
         409,
-        admin.api.fix_media_match(arrival, &fix("tmdb:949")).await,
+        admin.api.fix_media_match(arrival, fix("tmdb:949")).await,
     );
     assert_refused(
         "a match to no provider's id",
         422,
-        admin.api.fix_media_match(arrival, &fix("nope")).await,
+        admin.api.fix_media_match(arrival, fix("nope")).await,
     );
     assert_refused(
         "a match of no title",
         404,
         admin
             .api
-            .fix_media_match(Uuid::new_v4(), &fix("tmdb:329865"))
+            .fix_media_match(Uuid::new_v4(), fix("tmdb:329865"))
             .await,
     );
     let untouched = enrichment(&admin, arrival).await;
-    assert_eq!(untouched.pinned_ref, None, "a refused fix pins nothing");
+    assert_eq!(
+        untouched.pinned_ref.as_option(),
+        None,
+        "a refused fix pins nothing"
+    );
 
     // Over the NFO's pin: the administrator's outranks it.
     let fixed = admin
         .api
-        .fix_media_match(heat, &fix("tmdb:1"))
+        .fix_media_match(heat, fix("tmdb:1"))
         .await
         .expect("fix Heat's match");
     assert_eq!(fixed.status().as_u16(), 202, "the fetch is queued, not run");
     let fixed = fixed.into_inner();
     assert_eq!(fixed.media_id, heat);
-    assert_eq!(fixed.pinned_ref.as_deref(), Some("tmdb:1"));
+    assert_eq!(fixed.pinned_ref, "tmdb:1".to_owned().into());
     assert_eq!(
         fixed.pin_source,
-        Some(api::types::MediaEnrichmentpinSource::Admin)
+        api::types::MediaEnrichmentPinSource::Admin.into()
     );
-    assert_eq!(fixed.matched_ref, None, "the old match is cleared");
+    assert_eq!(
+        fixed.matched_ref.as_option(),
+        None,
+        "the old match is cleared"
+    );
 
     // A rescan reads the NFO again, and the administrator's pin stands.
     admin.scan_ok(library).await;
     let after_rescan = enrichment(&admin, heat).await;
     assert_eq!(
-        (after_rescan.pinned_ref.as_deref(), after_rescan.pin_source),
+        (after_rescan.pinned_ref, after_rescan.pin_source),
         (
-            Some("tmdb:1"),
-            Some(api::types::MediaEnrichmentpinSource::Admin)
+            "tmdb:1".to_owned().into(),
+            api::types::MediaEnrichmentPinSource::Admin.into()
         ),
         "no NFO replaces an administrator's pin"
     );
@@ -135,10 +149,10 @@ async fn an_administrator_fixes_a_match_over_an_nfo_and_clears_it() {
         .expect("clear Heat's fixed match");
     let cleared = enrichment(&admin, heat).await;
     assert_eq!(
-        (cleared.pinned_ref.as_deref(), cleared.pin_source),
+        (cleared.pinned_ref, cleared.pin_source),
         (
-            Some("tmdb:949"),
-            Some(api::types::MediaEnrichmentpinSource::Nfo)
+            "tmdb:949".to_owned().into(),
+            api::types::MediaEnrichmentPinSource::Nfo.into()
         ),
         "clearing the fix goes back to the NFO's pin"
     );
@@ -149,7 +163,10 @@ async fn an_administrator_fixes_a_match_over_an_nfo_and_clears_it() {
         .clear_media_match(arrival)
         .await
         .expect("clear a match nobody fixed");
-    assert_eq!(enrichment(&admin, arrival).await.pinned_ref, None);
+    assert_eq!(
+        enrichment(&admin, arrival).await.pinned_ref.as_option(),
+        None
+    );
 
     admin.finish().await;
 }
@@ -179,7 +196,7 @@ async fn field_locks_are_set_whole_and_only_by_an_administrator() {
 
     let set = admin
         .api
-        .set_media_field_locks(arrival, &locks(&[Field::Title, Field::Poster]))
+        .set_media_field_locks(arrival, locks(&[Field::Title, Field::Poster]))
         .await
         .expect("lock Arrival's title and poster")
         .into_inner();
@@ -193,14 +210,14 @@ async fn field_locks_are_set_whole_and_only_by_an_administrator() {
     // The set is replaced whole, not merged.
     let replaced = admin
         .api
-        .set_media_field_locks(arrival, &locks(&[Field::Genres]))
+        .set_media_field_locks(arrival, locks(&[Field::Genres]))
         .await
         .expect("lock only Arrival's genres")
         .into_inner();
     assert_eq!(replaced.locked_fields, [Field::Genres]);
     let none = admin
         .api
-        .set_media_field_locks(arrival, &locks(&[]))
+        .set_media_field_locks(arrival, locks(&[]))
         .await
         .expect("unlock everything")
         .into_inner();
@@ -211,7 +228,7 @@ async fn field_locks_are_set_whole_and_only_by_an_administrator() {
         422,
         admin
             .api
-            .set_media_field_locks(severance.id, &locks(&[Field::Title, Field::Runtime]))
+            .set_media_field_locks(severance.id, locks(&[Field::Title, Field::Runtime]))
             .await,
     );
     assert!(
@@ -223,7 +240,7 @@ async fn field_locks_are_set_whole_and_only_by_an_administrator() {
     );
     admin
         .api
-        .set_media_field_locks(severance.id, &locks(&[Field::Title]))
+        .set_media_field_locks(severance.id, locks(&[Field::Title]))
         .await
         .expect("a show's title locks");
 
@@ -237,13 +254,13 @@ async fn field_locks_are_set_whole_and_only_by_an_administrator() {
         "a viewer locking a field",
         403,
         viewer
-            .set_media_field_locks(arrival, &locks(&[Field::Title]))
+            .set_media_field_locks(arrival, locks(&[Field::Title]))
             .await,
     );
     assert_refused(
         "a viewer fixing a match",
         403,
-        viewer.fix_media_match(arrival, &fix("tmdb:329865")).await,
+        viewer.fix_media_match(arrival, fix("tmdb:329865")).await,
     );
     assert_refused(
         "a viewer clearing a match",

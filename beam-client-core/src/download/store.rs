@@ -10,6 +10,7 @@
 use super::{StoredDownload, TransferReport};
 use crate::error::StorageError;
 use crate::ports::kv::KeyValueStore;
+use crate::stored::StoredList;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -50,17 +51,22 @@ impl DownloadStore {
     ///
     /// Propagates storage failures.
     pub async fn for_server(&self, server_id: &str) -> Result<Vec<StoredDownload>, StorageError> {
-        let Some(raw) = self.storage.get(Self::key(server_id)).await? else {
-            return Ok(Vec::new());
-        };
-        // An unreadable list is read as empty rather than failing every
-        // render after it: the screen stays usable, and the next write
-        // replaces it. What is lost is the labels on bytes the platform still
-        // holds, which removing everything clears.
-        Ok(serde_json::from_str(&raw).unwrap_or_else(|error| {
-            tracing::warn!(%error, server_id, "discarding an unreadable download list");
-            Vec::new()
-        }))
+        Ok(self.load(server_id).await?.entries)
+    }
+
+    /// One server's list as stored. A record this build cannot read is not
+    /// shown, but every write puts it back: the bytes it names are still on
+    /// the device, and a build that can read it is the only thing that can say
+    /// what they are.
+    async fn load(&self, server_id: &str) -> Result<StoredList<StoredDownload>, StorageError> {
+        let key = Self::key(server_id);
+        Ok(match self.storage.get(key.clone()).await? {
+            Some(raw) => StoredList::read(&key, &raw),
+            None => StoredList {
+                entries: Vec::new(),
+                unreadable: Vec::new(),
+            },
+        })
     }
 
     /// Every server's downloads, oldest first.
@@ -88,7 +94,7 @@ impl DownloadStore {
     pub async fn insert(&self, download: StoredDownload) -> Result<StoredDownload, StorageError> {
         let _writing = self.writes.lock().await;
         let server_id = download.plan.server_id.clone();
-        let mut entries = self.for_server(&server_id).await?;
+        let mut list = self.load(&server_id).await?;
         let shares_a_part = |existing: &StoredDownload| {
             download.plan.parts.iter().any(|part| {
                 existing
@@ -98,11 +104,11 @@ impl DownloadStore {
                     .any(|held| held.file_id == part.file_id)
             })
         };
-        if let Some(existing) = entries.iter().find(|existing| shares_a_part(existing)) {
+        if let Some(existing) = list.entries.iter().find(|existing| shares_a_part(existing)) {
             return Ok(existing.clone());
         }
-        entries.push(download.clone());
-        self.write(&server_id, &entries).await?;
+        list.entries.push(download.clone());
+        self.write(&server_id, &list).await?;
         Ok(download)
     }
 
@@ -118,16 +124,16 @@ impl DownloadStore {
         reports: Vec<TransferReport>,
     ) -> Result<Vec<StoredDownload>, StorageError> {
         let _writing = self.writes.lock().await;
-        let mut by_server: BTreeMap<String, (Vec<StoredDownload>, bool)> = BTreeMap::new();
+        let mut by_server: BTreeMap<String, (StoredList<StoredDownload>, bool)> = BTreeMap::new();
         for server_id in self.server_ids().await? {
-            let entries = self.for_server(&server_id).await?;
-            by_server.insert(server_id, (entries, false));
+            let list = self.load(&server_id).await?;
+            by_server.insert(server_id, (list, false));
         }
         for report in reports {
             // A report for an item no download holds -- one removed while its
             // transfer was still being torn down -- changes nothing.
-            let holder = by_server.values_mut().find_map(|(entries, changed)| {
-                entries
+            let holder = by_server.values_mut().find_map(|(list, changed)| {
+                list.entries
                     .iter_mut()
                     .find(|entry| entry.holds_item(&report.item_id))
                     .map(|entry| (entry, changed))
@@ -139,11 +145,11 @@ impl DownloadStore {
             }
         }
         let mut all = Vec::new();
-        for (server_id, (entries, changed)) in by_server {
+        for (server_id, (list, changed)) in by_server {
             if changed {
-                self.write(&server_id, &entries).await?;
+                self.write(&server_id, &list).await?;
             }
-            all.extend(entries);
+            all.extend(list.entries);
         }
         sort(&mut all);
         Ok(all)
@@ -158,13 +164,14 @@ impl DownloadStore {
     pub async fn remove(&self, file_id: &str) -> Result<Option<StoredDownload>, StorageError> {
         let _writing = self.writes.lock().await;
         for server_id in self.server_ids().await? {
-            let mut entries = self.for_server(&server_id).await?;
-            if let Some(index) = entries
+            let mut list = self.load(&server_id).await?;
+            if let Some(index) = list
+                .entries
                 .iter()
                 .position(|entry| entry.plan.file_id == file_id)
             {
-                let removed = entries.remove(index);
-                self.write(&server_id, &entries).await?;
+                let removed = list.entries.remove(index);
+                self.write(&server_id, &list).await?;
                 return Ok(Some(removed));
             }
         }
@@ -174,6 +181,11 @@ impl DownloadStore {
     /// Forget every download from `server_id`, answering them. Every other
     /// server's are left alone.
     ///
+    /// A record this build cannot read stays: it cannot be answered, so the
+    /// platform would never be told to delete the bytes it names, and erasing
+    /// it would leave them with nothing that says what they are. A build that
+    /// can read it lists it again, server or no server.
+    ///
     /// # Errors
     ///
     /// Propagates storage failures.
@@ -182,12 +194,15 @@ impl DownloadStore {
         server_id: &str,
     ) -> Result<Vec<StoredDownload>, StorageError> {
         let _writing = self.writes.lock().await;
-        let removed = self.for_server(server_id).await?;
-        self.storage.remove(Self::key(server_id)).await?;
+        let mut list = self.load(server_id).await?;
+        let removed = std::mem::take(&mut list.entries);
+        self.write(server_id, &list).await?;
         Ok(removed)
     }
 
-    /// Forget every download, answering them.
+    /// Forget every download, answering them. Records this build cannot read
+    /// go too, because the platform deletes every item it holds here rather
+    /// than only the ones answered.
     ///
     /// # Errors
     ///
@@ -214,13 +229,27 @@ impl DownloadStore {
         Ok(ids)
     }
 
-    async fn write(&self, server_id: &str, entries: &[StoredDownload]) -> Result<(), StorageError> {
-        if entries.is_empty() {
+    async fn write(
+        &self,
+        server_id: &str,
+        list: &StoredList<StoredDownload>,
+    ) -> Result<(), StorageError> {
+        let StoredList {
+            entries,
+            unreadable,
+        } = list;
+        if entries.is_empty() && unreadable.is_empty() {
             return self.storage.remove(Self::key(server_id)).await;
         }
-        let raw = serde_json::to_string(entries).map_err(|error| StorageError::Unavailable {
-            detail: format!("could not encode the download list: {error}"),
-        })?;
+        let raw = entries
+            .iter()
+            .map(serde_json::to_value)
+            .chain(unreadable.iter().cloned().map(Ok))
+            .collect::<Result<Vec<serde_json::Value>, _>>()
+            .and_then(|values| serde_json::to_string(&values))
+            .map_err(|error| StorageError::Unavailable {
+                detail: format!("could not encode the download list: {error}"),
+            })?;
         self.storage.put(Self::key(server_id), raw).await
     }
 }

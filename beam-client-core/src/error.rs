@@ -29,6 +29,18 @@ pub enum BeamError {
         detail: String,
     },
 
+    /// The address is `http://`, on a platform that carries no plain HTTP.
+    ///
+    /// Its own variant because the address is a fine one and the server may be
+    /// working: what the viewer needs told is that this app reaches a server
+    /// over HTTPS only. See
+    /// [`BeamClient::refuse_plain_http`](crate::ffi::BeamClient::refuse_plain_http).
+    #[error("{base_url} is not served over HTTPS")]
+    PlainHttpRefused {
+        /// The address, normalised.
+        base_url: String,
+    },
+
     /// There is no session for this server; the caller should sign in.
     #[error("not authenticated")]
     Unauthenticated,
@@ -202,7 +214,8 @@ impl BeamError {
             | Self::Forbidden { .. }
             | Self::NotFound { .. }
             | Self::Protocol { .. }
-            | Self::InvalidServerUrl { .. } => true,
+            | Self::InvalidServerUrl { .. }
+            | Self::PlainHttpRefused { .. } => true,
             // Carried on the error, decided once at the transport.
             Self::Server { retryable, .. } | Self::Network { retryable, .. } => !*retryable,
             // Cured by the user acting: signing in, or trusting the

@@ -2,11 +2,13 @@ package dev.beam.android
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.UserPreferences
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.FakeServerRepository
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.di.NoDownloads
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -51,12 +53,54 @@ class MainViewModelTest {
         servers: FakeServerRepository = FakeServerRepository(listOf(Fixtures.server(isActive = true))),
         playback: FakePlaybackRepository = FakePlaybackRepository(),
         preferences: FakePreferencesRepository = FakePreferencesRepository(),
+        downloads: DownloadRepository = NoDownloads(),
     ) = MainViewModel(
         servers = servers,
         playback = playback,
         preferences = preferences,
+        downloads = downloads,
         context = ApplicationProvider.getApplicationContext(),
     )
+
+    @Test
+    fun `a storage reset is told once, and clears the downloads nothing lists any more`() =
+        runTest(dispatcher) {
+            val preferences = FakePreferencesRepository(storageWasReset = true)
+            var toldWhenDownloadsWent: Boolean? = null
+            val downloads =
+                object : DownloadRepository by NoDownloads() {
+                    override suspend fun removeAll() {
+                        toldWhenDownloadsWent = !preferences.storageWasReset.value
+                    }
+                }
+            val viewModel = viewModel(preferences = preferences, downloads = downloads)
+            testScheduler.advanceUntilIdle()
+            assertTrue(viewModel.state.value.storageWasReset)
+            assertEquals("nothing is deleted until the viewer has read it", null, toldWhenDownloadsWent)
+
+            viewModel.acknowledgeStorageReset()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("the files go before the notice does", false, toldWhenDownloadsWent)
+            assertFalse(viewModel.state.value.storageWasReset)
+            assertFalse(preferences.storageWasReset.value)
+        }
+
+    @Test
+    fun `a storage reset can be dismissed though the downloads could not be cleared`() =
+        runTest(dispatcher) {
+            val preferences = FakePreferencesRepository(storageWasReset = true)
+            val downloads =
+                object : DownloadRepository by NoDownloads() {
+                    override suspend fun removeAll() = throw BeamException.Storage("the disk is busy")
+                }
+            val viewModel = viewModel(preferences = preferences, downloads = downloads)
+
+            viewModel.acknowledgeStorageReset()
+            testScheduler.advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.storageWasReset)
+        }
 
     @Test
     fun `toggling software decode updates the core's profile`() =

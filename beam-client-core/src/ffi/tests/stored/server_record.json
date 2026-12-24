@@ -1,0 +1,7 @@
+{
+  "id": "https://beam.local:8000",
+  "display_name": "Home",
+  "base_url": "https://beam.local:8000",
+  "added_at_unix": 1767225600,
+  "trusted_fingerprints": ["AA:BB:CC"]
+}

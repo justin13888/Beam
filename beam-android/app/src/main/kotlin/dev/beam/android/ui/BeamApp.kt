@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
@@ -104,7 +105,12 @@ public fun BeamApp(
     val isImmersive = current is Player || current is SignIn
 
     if (isImmersive) {
-        BeamNavDisplay(backStack, selectedTab, isAdmin, modifier.fillMaxSize()) { selectedTab = it }
+        // Without the scaffold's own surface nothing sets a background or a
+        // content colour, and sign-in was black text on the launch theme's
+        // near-black window.
+        Surface(modifier.fillMaxSize()) {
+            BeamNavDisplay(backStack, selectedTab, isAdmin, Modifier.fillMaxSize()) { selectedTab = it }
+        }
         return
     }
 

@@ -38,7 +38,17 @@ public interface ServerRepository {
     /** The known servers, re-emitted whenever one is added, chosen or removed. */
     public val servers: Flow<List<ServerSummary>>
 
-    /** Load the registry and any stored sessions. Called once at app start. */
+    /**
+     * The known servers, with their stored sessions, read from this device the
+     * first time and from memory after that.
+     *
+     * Every way into the app waits for this before it asks anything of a
+     * server, because the system starts the process for the download service,
+     * the widget or the media session as readily as for a screen, and until
+     * the registry has been read there is no server and no session. Safe to
+     * call from all of them at once: one reads and the rest wait for it. A
+     * read that failed is tried again by the next caller.
+     */
     public suspend fun restore(): List<ServerSummary>
 
     /** Add a server by address, and make it the active one. */

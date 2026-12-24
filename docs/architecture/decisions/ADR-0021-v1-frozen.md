@@ -22,9 +22,25 @@ be upgraded in step with the server it talks to.
 **`/v1` is frozen.** A change that would break a client generated from the current document -- a
 removed or renamed operation, field or enum value, a type narrowed, a status or problem type a
 client relies on changed -- is made under `/v2`, never by editing `/v1` in place. Adding is not
-breaking: a new operation, a new optional field, a new list's connection. A new problem type on an
-existing status is additive on the wire but not to a spargen client, which decodes a closed set
-([getkono/spargen#268](https://github.com/getkono/spargen/issues/268)); it is made knowing that.
+breaking: a new operation, a new optional field, a new list's connection, a new problem type on an
+existing status, a new enum value, a new kind in a tagged union.
+
+**A client tolerates a value it was not built with.** This rule was settled before the first release
+([#561](https://github.com/justin13888/beam/issues/561)), because an installed app cannot be taught
+it later. `beam-client-core` generates its client with every string enum and every tagged union open
+(`beam-client-core/build.rs`), so an unlisted value decodes into a catch-all that keeps its
+spelling. What the app does with one is decided once, in the core, by what the value is for:
+
+| The value | What the client does |
+|---|---|
+| Names something the viewer reads (a log level, an enrichment status, a size range, a subtitle mode) | It reaches the app as `Unknown`, or as the server spelled it, and the row is shown. |
+| Decides how something behaves (a scan's state, a subtitle's origin, a marker's kind) | It is worked out from the fields beside it, or left out where nothing beside it tells. The file still plays. |
+| Is a kind of title (`media_type`, `kind`) | The title is left out of lists; opening it directly is a `Protocol` error naming the kind. |
+| Is part of a set the client writes back whole (locked fields, the subtitle mode) | It is sent back as it was read. A write never erases a value the app could not show. |
+| Is a problem `type` | The error is classified by its status, and carries the `type` as sent. |
+
+So a new value must be one an older client can skip without being wrong. A value whose
+misunderstanding would harm a viewer is a new field or a `/v2` route, not a new value.
 
 **The conventions are executable.** `beam-server/src/routes/conventions_tests.rs` walks the exported
 document and fails on any violation, with no exception list -- a schema that cannot comply is
@@ -48,5 +64,8 @@ release pull request. The contract's version is the path prefix.
   calls the old one. That cost is the point; it is what keeps "small" breaks from accumulating.
 - A new list starts life as a connection, and may start unpaged (`items` is everything,
   `page_info` one complete page) and page later without a break.
+- An enum added to the contract is open without anyone choosing it. The test
+  `every_enum_in_the_contract_decodes_a_value_it_does_not_list` fails until it is listed there,
+  which is the prompt to decide what its unknown value does.
 - The rules guard the document Beam emits, not Kynos or spargen: a gap in either is fixed upstream
-  (CLAUDE.md rule 3), as the `MediaMetadata` tagging waits on spargen today.
+  (CLAUDE.md rule 3).

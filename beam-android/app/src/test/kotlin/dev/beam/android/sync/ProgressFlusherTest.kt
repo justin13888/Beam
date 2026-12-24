@@ -72,6 +72,18 @@ class ProgressFlusherTest {
         }
 
     @Test
+    fun a_process_started_with_no_screen_drains_what_an_earlier_run_queued() =
+        runTest {
+            val servers = FakeServerRepository(listOf(Fixtures.server(id = "home", isActive = true)))
+            val playback = FakePlaybackRepository().apply { pending = 2u }
+            backgroundScope.launch { ProgressFlusher(servers, playback, Network(initial = true)).run() }
+
+            testScheduler.runCurrent()
+
+            assertEquals("nothing else had read the stored servers", 0u, playback.pending)
+        }
+
+    @Test
     fun the_retry_waits_exactly_as_long_as_the_core_names_and_stops_when_it_names_none() =
         runTest {
             val servers = FakeServerRepository(listOf(Fixtures.server(id = "home", isActive = true)), restored = true)

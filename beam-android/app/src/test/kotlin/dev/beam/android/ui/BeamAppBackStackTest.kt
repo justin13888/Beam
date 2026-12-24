@@ -7,11 +7,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
-import coil3.serviceLoaderEnabled
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -20,6 +17,7 @@ import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeServerRepository
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.testing.refuseArtwork
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.After
@@ -61,16 +59,13 @@ class BeamAppBackStackTest {
     @Inject
     lateinit var playback: FakePlaybackRepository
 
-    @OptIn(DelicateCoilApi::class)
     @Before
     fun setUp() {
         hilt.inject()
         // Every poster is a URL on a server that does not exist. A loader with
         // no fetchers registered fails each one locally instead of reaching
         // for the network, which these tests must never touch.
-        SingletonImageLoader.setUnsafe(
-            ImageLoader.Builder(ApplicationProvider.getApplicationContext()).serviceLoaderEnabled(false).build(),
-        )
+        refuseArtwork()
         // Home's resume row plays rather than opening a title; without it the
         // only way into a title from home is the one these tests take.
         playback.continueWatchingRows = emptyList()

@@ -113,7 +113,7 @@ internal val knownServersForm =
         knownServers =
             listOf(
                 Fixtures.server(),
-                Fixtures.server(id = "https-cabin-8000", displayName = "Cabin", isActive = false),
+                Fixtures.server(id = "https://cabin.local:8000", displayName = "Cabin", isActive = false),
             ),
         address = "beam.local:8000",
     )
@@ -123,7 +123,7 @@ internal val browser =
     AuthUiState(
         address = "beam.local:8000",
         loginUrl = "https://idp.test/authorize",
-        serverId = "https-beam-local-8000",
+        serverId = "https://beam.local:8000",
     )
 
 /** A device code waiting for approval. */

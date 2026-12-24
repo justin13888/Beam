@@ -20,6 +20,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.beam.android.core.ffi.repository.PlaybackRepository
+import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
 import dev.beam.android.core.media.download.BeamDownloadManager
 import dev.beam.android.core.media.download.CompletedDownloads
@@ -64,14 +65,15 @@ internal object MediaModule {
     fun serverCallFactory(
         clients: BeamHttpClientFactory,
         client: BeamClient,
+        registry: ServerRepository,
     ): ServerCallFactory =
         ServerCallFactory.signedInServers(
             clients,
             servers = {
-                // The core reads the list from memory and never refuses it;
-                // this keeps a refusal from failing the fetch all the same.
+                // A registry this device cannot read leaves the request
+                // signed out, rather than failing the loader's thread.
                 try {
-                    client.listServers()
+                    registry.restore()
                 } catch (_: BeamException) {
                     emptyList()
                 }

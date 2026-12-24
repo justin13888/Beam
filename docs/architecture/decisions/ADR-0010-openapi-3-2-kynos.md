@@ -92,7 +92,7 @@ What shipped, and where it differs from the decision above.
 | Ranged media delivery | Met: both file operations, and their `HEAD`s, are served by Kynos's `Served` engine over a `ByteSource`; the per-request media type ([getkono/kynos#1115](https://github.com/getkono/kynos/issues/1115)) closed with Kynos 0.5.0 |
 | Cookies, rate limiting, and testing | Met, differently: Beam supplies the token bucket through Kynos's `RateLimitPolicy` seam (below), and the conformance test checks the operation set against the committed contract (below) |
 | Browser toolchain | Met for the document, not for SSE: `openapi-typescript` reads 3.2 once `@redocly/openapi-core` is at 1.34.22, with no fork; it does not model `itemSchema`, so there is no typed subscription |
-| `spargen` | Met: `beam-client-core` generates its client with the `spargen` its `Cargo.toml` names (0.6 at the time of writing) |
+| `spargen` | Met: `beam-client-core` generates its client with the `spargen` its `Cargo.toml` names |
 | Coupling boundary | Met: `kynos` is a dependency of `beam-server` alone, and `beam-auth` has no transport feature left |
 
 - **Kynos arrived as a crates.io release, not a pinned revision.** The decision text required a

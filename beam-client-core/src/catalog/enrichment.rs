@@ -2,9 +2,10 @@
 //! candidates a fix-match picks from, and the fields an administrator locks.
 
 use super::media::MediaKind;
-use super::narrow_u32;
+use super::unknown_kind;
 use super::watching::kind_from_wire;
 use crate::api::types as wire;
+use crate::error::BeamError;
 
 /// Where a title's enrichment stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -17,6 +18,8 @@ pub enum EnrichmentStatus {
     Unmatched,
     /// Gave up after repeated errors.
     Failed,
+    /// A status this build does not know, from a newer server.
+    Unknown,
 }
 
 /// Who pinned a title to its provider id.
@@ -26,6 +29,8 @@ pub enum PinSource {
     Nfo,
     /// An administrator fixed the match.
     Admin,
+    /// Someone this build does not know, from a newer server.
+    Unknown,
 }
 
 /// A piece of a title's metadata an administrator can lock, so enrichment
@@ -125,32 +130,40 @@ impl EnrichmentStatus {
             wire::EnrichmentStatus::Enriched => Self::Enriched,
             wire::EnrichmentStatus::Unmatched => Self::Unmatched,
             wire::EnrichmentStatus::Failed => Self::Failed,
+            wire::EnrichmentStatus::Unknown(_) => Self::Unknown,
         }
     }
 
-    pub(crate) fn to_wire(self) -> wire::EnrichmentStatus {
+    /// The status a list is filtered by, or none for [`Self::Unknown`], which
+    /// names no one status to filter by.
+    pub(crate) fn to_wire(self) -> Option<wire::EnrichmentStatus> {
         match self {
-            Self::Pending => wire::EnrichmentStatus::Pending,
-            Self::Enriched => wire::EnrichmentStatus::Enriched,
-            Self::Unmatched => wire::EnrichmentStatus::Unmatched,
-            Self::Failed => wire::EnrichmentStatus::Failed,
+            Self::Pending => Some(wire::EnrichmentStatus::Pending),
+            Self::Enriched => Some(wire::EnrichmentStatus::Enriched),
+            Self::Unmatched => Some(wire::EnrichmentStatus::Unmatched),
+            Self::Failed => Some(wire::EnrichmentStatus::Failed),
+            Self::Unknown => None,
         }
     }
 }
 
 impl MetadataField {
-    fn from_wire(field: wire::MetadataField) -> Self {
+    /// The field, or `None` for one this build does not know: there is no
+    /// switch to show for it. `BeamClient::set_media_field_locks` keeps such a
+    /// field locked.
+    fn from_wire(field: wire::MetadataField) -> Option<Self> {
         match field {
-            wire::MetadataField::Title => Self::Title,
-            wire::MetadataField::OriginalTitle => Self::OriginalTitle,
-            wire::MetadataField::Description => Self::Description,
-            wire::MetadataField::Year => Self::Year,
-            wire::MetadataField::ReleaseDate => Self::ReleaseDate,
-            wire::MetadataField::Runtime => Self::Runtime,
-            wire::MetadataField::Poster => Self::Poster,
-            wire::MetadataField::Backdrop => Self::Backdrop,
-            wire::MetadataField::Rating => Self::Rating,
-            wire::MetadataField::Genres => Self::Genres,
+            wire::MetadataField::Title => Some(Self::Title),
+            wire::MetadataField::OriginalTitle => Some(Self::OriginalTitle),
+            wire::MetadataField::Description => Some(Self::Description),
+            wire::MetadataField::Year => Some(Self::Year),
+            wire::MetadataField::ReleaseDate => Some(Self::ReleaseDate),
+            wire::MetadataField::Runtime => Some(Self::Runtime),
+            wire::MetadataField::Poster => Some(Self::Poster),
+            wire::MetadataField::Backdrop => Some(Self::Backdrop),
+            wire::MetadataField::Rating => Some(Self::Rating),
+            wire::MetadataField::Genres => Some(Self::Genres),
+            wire::MetadataField::Unknown(_) => None,
         }
     }
 
@@ -172,8 +185,12 @@ impl MetadataField {
 
 impl MediaEnrichment {
     /// Normalise a generated enrichment row.
-    #[must_use]
-    pub fn from_generated(enrichment: wire::MediaEnrichment) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::Protocol`] for a kind of title this build does not
+    /// know.
+    pub fn from_generated(enrichment: wire::MediaEnrichment) -> Result<Self, BeamError> {
         let wire::MediaEnrichment {
             attempt_count,
             enriched_at,
@@ -191,38 +208,42 @@ impl MediaEnrichment {
             updated_at,
             year,
         } = enrichment;
-        Self {
+        Ok(Self {
             media_id: media_id.to_string(),
-            kind: kind_from_wire(kind),
+            kind: kind_from_wire(&kind).ok_or_else(|| unknown_kind(kind.as_str()))?,
             title,
-            year: narrow_u32(year),
+            year: year.into_option(),
             status: EnrichmentStatus::from_wire(status),
-            attempt_count: narrow_u32(Some(attempt_count)).unwrap_or(0),
-            matched_ref,
+            attempt_count,
+            matched_ref: matched_ref.into_option(),
             // A confidence off its 0-1 scale is not one; it is dropped rather
             // than shown as a percentage over a hundred.
             match_confidence: match_confidence
+                .into_option()
                 .filter(|confidence| (0.0..=1.0).contains(confidence)),
-            pinned_ref,
-            pin_source: pin_source.map(|source| match source {
-                wire::MediaEnrichmentpinSource::Nfo => PinSource::Nfo,
-                wire::MediaEnrichmentpinSource::Admin => PinSource::Admin,
+            pinned_ref: pinned_ref.into_option(),
+            pin_source: pin_source.into_option().map(|source| match source {
+                wire::MediaEnrichmentPinSource::Nfo => PinSource::Nfo,
+                wire::MediaEnrichmentPinSource::Admin => PinSource::Admin,
+                wire::MediaEnrichmentPinSource::Unknown(_) => PinSource::Unknown,
             }),
             locked_fields: locked_fields
                 .into_iter()
-                .map(MetadataField::from_wire)
+                .filter_map(MetadataField::from_wire)
                 .collect(),
-            last_error,
-            next_attempt_at_unix: next_attempt_at.map(|at| at.0.unix_timestamp()),
-            enriched_at_unix: enriched_at.map(|at| at.0.unix_timestamp()),
-            updated_at_unix: updated_at.map(|at| at.0.unix_timestamp()),
-        }
+            last_error: last_error.into_option(),
+            next_attempt_at_unix: next_attempt_at
+                .into_option()
+                .map(|at| at.0.unix_timestamp()),
+            enriched_at_unix: enriched_at.into_option().map(|at| at.0.unix_timestamp()),
+            updated_at_unix: updated_at.into_option().map(|at| at.0.unix_timestamp()),
+        })
     }
 }
 
 impl MediaEnrichmentPage {
     /// Normalise a generated page of enrichment rows, keeping its cursor and
-    /// total.
+    /// total. A row for a kind of title this build does not know is left out.
     #[must_use]
     pub fn from_generated(connection: wire::MediaEnrichmentConnection) -> Self {
         let wire::MediaEnrichmentConnection {
@@ -233,10 +254,10 @@ impl MediaEnrichmentPage {
         Self {
             items: items
                 .into_iter()
-                .map(MediaEnrichment::from_generated)
+                .filter_map(|row| MediaEnrichment::from_generated(row).ok())
                 .collect(),
-            total: u64::try_from(total).unwrap_or(0),
-            end_cursor: page_info.end_cursor,
+            total,
+            end_cursor: page_info.end_cursor.into_option(),
             has_next_page: page_info.has_next_page,
         }
     }
@@ -256,8 +277,8 @@ impl MatchCandidate {
         Self {
             external_ref,
             title,
-            original_title,
-            year: narrow_u32(year),
+            original_title: original_title.into_option(),
+            year: year.into_option(),
             score,
         }
     }
@@ -283,7 +304,8 @@ mod tests {
             r#","year":2017,"last_error":"no candidate scored 0.8",
                "next_attempt_at":"2026-01-01T00:00:00Z",
                "updated_at":"2026-01-01T00:00:10Z""#,
-        ));
+        ))
+        .expect("a known kind");
 
         assert_eq!(
             row,
@@ -307,15 +329,15 @@ mod tests {
         );
     }
 
-    /// A pinned title keeps who pinned it; a confidence off its 0-1 scale,
-    /// and a negative year or attempt count, read as absent rather than as a
-    /// number nobody sent.
+    /// A pinned title keeps who pinned it; a confidence off its 0-1 scale
+    /// reads as absent rather than as a number nobody could mean.
     #[test]
     fn a_pinned_title_keeps_its_pin_and_drops_impossible_numbers() {
         let pinned = MediaEnrichment::from_generated(enrichment(
             r#","matched_ref":"tmdb:70523","match_confidence":1.0,
                "pinned_ref":"tmdb:70523","pin_source":"admin""#,
-        ));
+        ))
+        .expect("a known kind");
         assert_eq!(pinned.pinned_ref.as_deref(), Some("tmdb:70523"));
         assert_eq!(pinned.pin_source, Some(PinSource::Admin));
         assert_eq!(pinned.match_confidence, Some(1.0));
@@ -323,14 +345,13 @@ mod tests {
         let impossible = MediaEnrichment::from_generated(
             serde_json::from_str(
                 r#"{"media_id":"00000000-0000-0000-0000-0000000000d1","kind":"movie",
-                "title":"T","status":"enriched","attempt_count":-1,"year":-5,
+                "title":"T","status":"enriched","attempt_count":0,
                 "match_confidence":1.5,"pin_source":"nfo","locked_fields":[]}"#,
             )
             .expect("a valid enrichment row"),
-        );
+        )
+        .expect("a known kind");
         assert_eq!(impossible.match_confidence, None);
-        assert_eq!(impossible.year, None);
-        assert_eq!(impossible.attempt_count, 0);
         assert_eq!(impossible.pin_source, Some(PinSource::Nfo));
     }
 
@@ -350,7 +371,7 @@ mod tests {
         for spelling in declared {
             let field: wire::MetadataField =
                 serde_json::from_value(spelling.clone()).expect("a declared field");
-            let record = MetadataField::from_wire(field);
+            let record = MetadataField::from_wire(field).expect("a field this build knows");
             assert!(
                 seen.insert(record),
                 "{spelling} maps onto a field another did"
@@ -386,37 +407,30 @@ mod tests {
     }
 
     #[test]
-    fn a_page_of_titles_keeps_its_cursor_and_a_negative_total_reads_as_zero() {
-        let page = |total: i64| {
-            let json = format!(
-                r#"{{"items":[{{"media_id":"00000000-0000-0000-0000-0000000000d1","kind":"movie",
-                      "title":"T","status":"failed","attempt_count":5,"locked_fields":[]}}],
-                    "page_info":{{"has_next_page":true,"has_previous_page":false,
-                                  "end_cursor":"e1"}},"total":{total}}}"#
-            );
-            MediaEnrichmentPage::from_generated(serde_json::from_str(&json).expect("a valid page"))
-        };
-        let first = page(31);
+    fn a_page_of_titles_keeps_its_cursor_and_total() {
+        let json = r#"{"items":[{"media_id":"00000000-0000-0000-0000-0000000000d1","kind":"movie",
+                      "title":"T","status":"failed","attempt_count":5,"locked_fields":[]}],
+                    "page_info":{"has_next_page":true,"has_previous_page":false,
+                                  "end_cursor":"e1"},"total":31}"#;
+        let first =
+            MediaEnrichmentPage::from_generated(serde_json::from_str(json).expect("a valid page"));
         assert_eq!(first.total, 31);
         assert_eq!(first.end_cursor.as_deref(), Some("e1"));
         assert!(first.has_next_page);
         assert_eq!(first.items[0].status, EnrichmentStatus::Failed);
-        assert_eq!(page(-1).total, 0);
     }
 
     #[test]
-    fn a_candidate_keeps_its_ref_and_score_and_drops_a_negative_year() {
-        let candidate = |year: &str| {
-            MatchCandidate::from_generated(
-                serde_json::from_str(&format!(
-                    r#"{{"external_ref":"tmdb:603","title":"The Matrix",
-                        "original_title":null,"year":{year},"score":0.92}}"#
-                ))
-                .expect("a valid candidate"),
+    fn a_candidate_keeps_its_ref_and_score() {
+        let candidate = MatchCandidate::from_generated(
+            serde_json::from_str(
+                r#"{"external_ref":"tmdb:603","title":"The Matrix",
+                        "original_title":null,"year":1999,"score":0.92}"#,
             )
-        };
+            .expect("a valid candidate"),
+        );
         assert_eq!(
-            candidate("1999"),
+            candidate,
             MatchCandidate {
                 external_ref: "tmdb:603".to_owned(),
                 title: "The Matrix".to_owned(),
@@ -425,6 +439,5 @@ mod tests {
                 score: 0.92,
             }
         );
-        assert_eq!(candidate("-1").year, None);
     }
 }

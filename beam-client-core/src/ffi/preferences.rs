@@ -38,9 +38,20 @@ impl BeamClient {
         preferences: LanguagePreferences,
     ) -> Result<LanguagePreferences, BeamError> {
         let (server_id, client, _) = self.active_context()?;
-        let body = preferences.to_generated();
+        let mode = match preferences.subtitle_mode.to_wire() {
+            Some(mode) => mode,
+            // The viewer changed a language and left alone a mode this build
+            // cannot name, so the server keeps the one it has.
+            None => {
+                self.send(&server_id, client.get_language_preferences())
+                    .await?
+                    .into_inner()
+                    .subtitle_mode
+            }
+        };
+        let body = preferences.to_generated(mode);
         let response = self
-            .send(&server_id, client.set_language_preferences(&body))
+            .send(&server_id, client.set_language_preferences(body))
             .await?;
         Ok(LanguagePreferences::from_generated(response.into_inner()))
     }
