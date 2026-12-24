@@ -63,7 +63,7 @@ public fun ContinueWatchingCard(
                 episode.title.takeIf { it.isNotBlank() },
             ).joinToString(" ").takeIf { it.isNotEmpty() }
         }
-    val subtitle = listOfNotNull(episodeLabel, progressLabel.takeIf { it.isNotEmpty() }).joinToString(" · ")
+    val subtitle = listOfNotNull(episodeLabel, progressLabel.takeIf { it.isNotEmpty() }).joinMetadata()
     val descriptionId =
         if (entry.isNextUp) R.string.continue_watching_play else R.string.continue_watching_resume
     val description = stringResource(descriptionId, title, subtitle)

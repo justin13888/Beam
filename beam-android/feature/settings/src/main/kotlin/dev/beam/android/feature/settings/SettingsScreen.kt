@@ -42,6 +42,7 @@ import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.ui.ClientCertificatePicker
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.joinMetadata
 import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.ServerSummary
@@ -224,7 +225,7 @@ internal fun SettingsScreen(
                                 is SessionState.Authenticated -> null
                                 else -> notSignedIn
                             },
-                        ).joinToString(" · "),
+                        ).joinMetadata(),
                     )
                 },
                 leadingContent = {

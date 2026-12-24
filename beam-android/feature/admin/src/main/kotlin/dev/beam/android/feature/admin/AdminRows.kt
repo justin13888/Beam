@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.joinMetadata
 import uniffi.beam_client_core.AdminUser
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.ScanJob
@@ -80,7 +81,7 @@ internal fun LibraryRow(
                 // The plural form is chosen by an Int; a count past it reads as "many" either way.
                 val quantity = library.size.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt()
                 val files = pluralStringResource(R.plurals.admin_library_files, quantity, library.size.toLong())
-                Text(listOfNotNull(files, scan?.let(::scanSummary)?.asString()).joinToString(" · "))
+                Text(listOfNotNull(files, scan?.let(::scanSummary)?.asString()).joinMetadata())
                 if (underWay) {
                     // Determinate once the walk has counted the files, until
                     // then an honest "working on it".
@@ -206,7 +207,7 @@ internal fun UserRow(
                     user.email,
                     stringResource(R.string.admin_user_administrator).takeIf { user.isAdmin },
                     stringResource(R.string.admin_user_blocked).takeIf { user.disabled },
-                ).joinToString(" · "),
+                ).joinMetadata(),
             )
         },
         trailingContent = {

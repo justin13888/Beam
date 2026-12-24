@@ -1,6 +1,7 @@
 package dev.beam.android.core.ui
 
 import android.content.res.Resources
+import android.text.BidiFormatter
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalResources
@@ -31,7 +32,12 @@ public fun UiText.resolve(resources: Resources): String =
         }
 
         is UiText.Joined -> {
-            parts.map { it.resolve(resources) }.filter { it.isNotEmpty() }.joinToString(separator)
+            val texts = parts.map { it.resolve(resources) }
+            if (separator == METADATA_SEPARATOR) {
+                texts.joinMetadata(resources)
+            } else {
+                texts.filter { it.isNotEmpty() }.joinToString(separator)
+            }
         }
     }
 
@@ -43,6 +49,29 @@ public fun UiText.resolve(resources: Resources): String =
 @Composable
 @ReadOnlyComposable
 public fun UiText.asString(): String = resolve(LocalResources.current)
+
+/**
+ * These parts as one line of metadata, "1080p · HEVC · 4.2 GB", leaving out
+ * the empty ones.
+ *
+ * Each part keeps its own reading order. Without that, a right-to-left locale
+ * orders the line as one run of text, and a Latin name beside a date lands in
+ * the middle of the date. Where every part already reads in the locale's
+ * direction, nothing is added to it.
+ */
+public fun List<String>.joinMetadata(resources: Resources): String {
+    val bidi = BidiFormatter.getInstance(resources.configuration.locales[0])
+    // Filtered first: an empty part would come back wrapped, and so not empty.
+    return filter { it.isNotEmpty() }.joinToString(METADATA_SEPARATOR) { bidi.unicodeWrap(it) }
+}
+
+/** [joinMetadata] in the current composition's locale. */
+@Composable
+@ReadOnlyComposable
+public fun List<String>.joinMetadata(): String = joinMetadata(LocalResources.current)
+
+/** What parts a metadata line; a [UiText.Joined] with it is one too. */
+private const val METADATA_SEPARATOR = " · "
 
 private fun resolveArgs(
     args: List<Any>,

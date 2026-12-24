@@ -27,6 +27,7 @@ import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.UiText
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.joinMetadata
 import uniffi.beam_client_core.FailureRateRow
 import uniffi.beam_client_core.PlaybackTelemetrySummary
 import uniffi.beam_client_core.RebufferBucketRow
@@ -266,7 +267,7 @@ private fun SwitchRow(row: SourceSwitchRow) {
                         SwitchTrigger.MANUAL -> stringResource(R.string.admin_telemetry_switch_manual)
                         SwitchTrigger.AUTO -> stringResource(R.string.admin_telemetry_switch_auto)
                     },
-                ).joinToString(" · "),
+                ).joinMetadata(),
             )
         },
         trailingContent = { Text(row.count.toString()) },
