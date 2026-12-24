@@ -148,7 +148,8 @@ impl BeamClient {
     }
 
     /// Forget every download from `server_id`, answering them so the
-    /// platform can delete their bytes. Other servers' are left alone.
+    /// platform can delete their bytes. Other servers' are left alone, and so
+    /// is a record this build cannot read, which it could not answer.
     ///
     /// # Errors
     ///

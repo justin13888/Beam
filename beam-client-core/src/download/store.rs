@@ -181,6 +181,11 @@ impl DownloadStore {
     /// Forget every download from `server_id`, answering them. Every other
     /// server's are left alone.
     ///
+    /// A record this build cannot read stays: it cannot be answered, so the
+    /// platform would never be told to delete the bytes it names, and erasing
+    /// it would leave them with nothing that says what they are. A build that
+    /// can read it lists it again, server or no server.
+    ///
     /// # Errors
     ///
     /// Propagates storage failures.
@@ -189,12 +194,15 @@ impl DownloadStore {
         server_id: &str,
     ) -> Result<Vec<StoredDownload>, StorageError> {
         let _writing = self.writes.lock().await;
-        let removed = self.for_server(server_id).await?;
-        self.storage.remove(Self::key(server_id)).await?;
+        let mut list = self.load(server_id).await?;
+        let removed = std::mem::take(&mut list.entries);
+        self.write(server_id, &list).await?;
         Ok(removed)
     }
 
-    /// Forget every download, answering them.
+    /// Forget every download, answering them. Records this build cannot read
+    /// go too, because the platform deletes every item it holds here rather
+    /// than only the ones answered.
     ///
     /// # Errors
     ///
