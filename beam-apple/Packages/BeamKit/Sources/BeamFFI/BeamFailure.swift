@@ -89,7 +89,9 @@ public struct BeamFailure: Error, Equatable, Sendable {
         case .InvalidServerUrl(let detail):
             return BeamFailure(message: "That address will not work: \(detail)")
         case .PlainHttpRefused(let baseUrl):
-            return BeamFailure(message: "\(baseUrl) is not served over HTTPS, which this app requires.")
+            return BeamFailure(
+                message: "\(baseUrl) is not served over HTTPS, which this app requires."
+            )
         case .Unauthenticated:
             return BeamFailure(message: "Sign in to continue.", requiresSignIn: true)
         case .SessionExpired:
