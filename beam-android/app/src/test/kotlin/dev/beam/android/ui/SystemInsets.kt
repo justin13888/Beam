@@ -14,20 +14,31 @@ import kotlin.math.roundToInt
 /** What the system bars take from each end of a window in these suites, in dp and, at `mdpi`, pixels. */
 internal const val STATUS_BAR = 48
 internal const val NAVIGATION_BAR = 48
+private const val KEYBOARD = 200
 
 internal val SYSTEM_BARS: WindowInsetsCompat =
     insets(statusBar = Insets.of(0, STATUS_BAR, 0, 0), navigationBar = Insets.of(0, 0, 0, NAVIGATION_BAR))
+
+/** [SYSTEM_BARS] with the keyboard up. It is measured from the window's edge, so it covers the navigation bar too. */
+internal val SYSTEM_BARS_AND_KEYBOARD: WindowInsetsCompat =
+    insets(
+        statusBar = Insets.of(0, STATUS_BAR, 0, 0),
+        navigationBar = Insets.of(0, 0, 0, NAVIGATION_BAR),
+        keyboard = Insets.of(0, 0, 0, KEYBOARD),
+    )
 
 internal fun insets(
     statusBar: Insets = Insets.NONE,
     navigationBar: Insets = Insets.NONE,
     cutout: Insets = Insets.NONE,
+    keyboard: Insets = Insets.NONE,
 ): WindowInsetsCompat =
     WindowInsetsCompat
         .Builder()
         .setInsets(Type.statusBars(), statusBar)
         .setInsets(Type.navigationBars(), navigationBar)
         .setInsets(Type.displayCutout(), cutout)
+        .setInsets(Type.ime(), keyboard)
         .build()
 
 /** Sends the activity [insets], as a device would. */

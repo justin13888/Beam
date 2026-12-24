@@ -2,19 +2,8 @@ package dev.beam.android.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onLast
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import coil3.SingletonImageLoader
@@ -40,15 +29,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.beam_client_core.HistoryPage
-import uniffi.beam_client_core.Playability
-import uniffi.beam_client_core.SelectionReason
-import uniffi.beam_client_core.SourceSelection
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
 /**
- * What reaches the bottom of the window stays usable above the system
- * navigation bar: a list runs under it, but its last row scrolls clear (#579).
+ * A list runs under the system navigation bar, but its last row scrolls clear
+ * of it (#579). Messages at the bottom are BeamAppMessagesTest's.
  *
  * The real activity, sent the insets a device would send, as in
  * [BeamAppInsetsTest]. Beside a rail nothing else keeps a list clear; on a
@@ -134,26 +120,16 @@ class BeamAppListEndsTest {
     }
 
     @Test
-    @Config(qualifiers = TABLET)
-    fun `beside a rail a message at the bottom is clear of the navigation bar`() {
-        playback.selection =
-            SourceSelection(
-                source = Fixtures.source(),
-                playability = Playability.Hardware,
-                audioTrackIndex = null,
-                reason = SelectionReason.Highest,
-                rejected = emptyList(),
-            )
+    @Config(qualifiers = TABLET_SPLIT)
+    fun `the keyboard adds no room of its own after a list's last row`() {
         launch { scenario ->
-            openTitle()
-            compose.onNodeWithContentDescription("Download for offline").performClick()
-            val message = compose.onNodeWithText("Downloading ${title.title}.")
-            val before = message.bounds()
+            compose.openTab("Explore")
+            val before = roomAfterLastRow("explore")
 
-            scenario.dispatch(SYSTEM_BARS)
+            scenario.dispatch(SYSTEM_BARS_AND_KEYBOARD)
             compose.waitForIdle()
 
-            assertEquals(before.bottom - NAVIGATION_BAR, message.bounds().bottom)
+            assertEquals(before + NAVIGATION_BAR, roomAfterLastRow("explore"))
         }
     }
 
@@ -164,30 +140,9 @@ class BeamAppListEndsTest {
         }
     }
 
-    private fun openLibraries() = openTab("Libraries")
+    private fun openLibraries() = compose.openTab("Libraries")
 
-    private fun openTab(label: String) {
-        compose.onAllNodesWithText(label).onFirst().performClick()
-        compose.waitForIdle()
-    }
-
-    /** Opens the row reading [label], which may be below the fold. */
-    private fun openRow(label: String) {
-        frontList().performScrollToNode(hasText(label))
-        // Not a touch: the row may be partly under the edge it was scrolled to.
-        compose
-            .onAllNodes(hasText(label) and hasClickAction())
-            .onLast()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitForIdle()
-    }
-
-    private fun openTitle() = openRow(title.title)
-
-    private fun openAdmin() {
-        openTab("Settings")
-        openRow("Administration")
-    }
+    private fun openTitle() = compose.openRow(title.title)
 
     /**
      * Every list the app can show under this suite's fakes, and how a viewer
@@ -200,31 +155,29 @@ class BeamAppListEndsTest {
             "libraries" to ::openLibraries,
             "a library" to {
                 openLibraries()
-                openRow(libraries.last().name)
+                compose.openRow(libraries.last().name)
             },
-            "explore" to { openTab("Explore") },
-            "settings" to { openTab("Settings") },
+            "explore" to { compose.openTab("Explore") },
+            "settings" to { compose.openTab("Settings") },
             "history" to {
-                openTab("Settings")
-                openRow("Watch history")
+                compose.openTab("Settings")
+                compose.openRow("Watch history")
             },
-            "administration" to ::openAdmin,
+            "administration" to compose::openAdmin,
             "logs" to {
-                openAdmin()
-                openRow("Logs")
+                compose.openAdmin()
+                compose.openRow("Logs")
             },
             "events" to {
-                openAdmin()
-                openRow("Events")
+                compose.openAdmin()
+                compose.openRow("Events")
             },
             "library telemetry" to {
-                openAdmin()
-                openRow("Library telemetry")
+                compose.openAdmin()
+                compose.openRow("Library telemetry")
             },
             "a title's metadata" to {
-                openAdmin()
-                openRow("Fix matches and lock fields")
-                openRow("$ENRICHED (2017)")
+                compose.openTitleMetadata("$ENRICHED (2017)")
             },
         )
 
@@ -246,19 +199,12 @@ class BeamAppListEndsTest {
         admin.enrichments += AdminFixtures.enrichment(title = ENRICHED)
     }
 
-    /** The list on screen, or the one opened from it where both are. */
-    private fun frontList(): SemanticsNodeInteraction {
-        val lists = compose.onAllNodes(scrollsVertically)
-        val nodes = lists.fetchSemanticsNodes()
-        return lists[nodes.indices.maxBy { nodes[it].boundsInWindow.left }]
-    }
-
     /** In steps: a lazy list can stop short of a distance it only estimated. */
     private fun scrollToEnd() {
         repeat(SCROLLS_AT_MOST) {
-            val range = frontList().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val range = compose.frontList().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             if (range.value() >= range.maxValue()) return
-            frontList().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, FAR) }
+            compose.frontList().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, FAR) }
             compose.waitForIdle()
         }
         fail("the list never reached its end")
@@ -267,7 +213,7 @@ class BeamAppListEndsTest {
     /** What is left between the end of the last row and the end of the list, scrolled as far as it goes. */
     private fun roomAfterLastRow(name: String): Int {
         scrollToEnd()
-        val list = frontList().fetchSemanticsNode()
+        val list = compose.frontList().fetchSemanticsNode()
         val scrolled = list.config[SemanticsProperties.VerticalScrollAxisRange]
         assertTrue("$name is long enough to scroll", scrolled.value() > 0f)
         // A row scrolled past at speed can be kept, unplaced, where it last was.
@@ -286,8 +232,6 @@ class BeamAppListEndsTest {
 
         val title = Fixtures.movie(description = "A contract killer plans his last job. ".repeat(40))
         val libraries = List(ROWS) { Fixtures.library(id = "library-$it", name = "Library $it") }
-        val scrollsVertically =
-            hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
 
         const val PHONE = "w400dp-h800dp-mdpi"
         const val TABLET = "w1280dp-h800dp-land-mdpi"
