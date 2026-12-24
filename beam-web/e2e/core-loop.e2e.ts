@@ -159,6 +159,6 @@ test("the title direct-plays from the original file", async () => {
 			currentTime: expect.any(Number),
 			error: null,
 		});
-		expect(state.currentTime).toBeGreaterThan(1);
+		expect(state.currentTime, JSON.stringify(state)).toBeGreaterThan(1);
 	}).toPass({ timeout: 20_000 });
 });
