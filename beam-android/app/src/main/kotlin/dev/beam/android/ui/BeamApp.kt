@@ -2,7 +2,13 @@ package dev.beam.android.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
@@ -135,7 +141,12 @@ public fun BeamApp(
             }
         },
     ) {
-        BeamNavDisplay(backStack, selectedTab, isAdmin, Modifier.fillMaxSize()) {
+        // Clear of the status bar and any cutout, once for every screen here:
+        // none has an app bar of its own to do it (#573). Not the bottom,
+        // where the navigation bar already stands or, beside a rail, a list
+        // runs to the window's edge.
+        val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        BeamNavDisplay(backStack, selectedTab, isAdmin, Modifier.fillMaxSize().windowInsetsPadding(insets)) {
             selectedTab = it
         }
     }
@@ -290,6 +301,9 @@ private fun BeamNavDisplay(
                             backStack.add(TopLevel.Home)
                             onSelectTab(TopLevel.Home)
                         },
+                        // Here rather than around the display, which it shares
+                        // with the player: that one stays edge to edge.
+                        modifier = Modifier.safeDrawingPadding(),
                     )
                 }
             },
