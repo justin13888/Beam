@@ -95,8 +95,11 @@ what runs.
   replaces whatever the first attempt published. Repairing a release that is no longer the newest
   leaves `latest`, `X.Y`, the docs site and Play's internal track where they are. For a transient
   failure, such as a registry timeout, re-running the failed jobs of the original run is enough for
-  7 days. After that the artifacts its jobs hand to each other have expired, and the repair above is
-  the way.
+  7 days, as long as no newer release exists. After 7 days the artifacts its jobs hand to each other
+  have expired, and the repair above is the way. Once a newer release exists, always use the repair,
+  even within the 7 days: re-running failed jobs reuses what the original run's `plan` job decided
+  when this release was still the newest, and so can move those four back to it. The repair decides
+  again.
 
 What a rehearsal cannot show is the registry, Play or Cloudflare accepting an upload.
 
