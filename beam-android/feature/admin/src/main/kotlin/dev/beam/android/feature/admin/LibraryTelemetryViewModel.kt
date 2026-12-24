@@ -63,6 +63,7 @@ internal fun CountRange.label(): Int =
         CountRange.FROM100_TO999 -> R.string.admin_count_100_to_999
         CountRange.FROM1000_TO9999 -> R.string.admin_count_1000_to_9999
         CountRange.AT_LEAST10000 -> R.string.admin_count_at_least_10000
+        CountRange.UNKNOWN -> R.string.admin_range_unknown
     }
 
 /** A file size range as a person reads it. */
@@ -75,6 +76,7 @@ internal fun FileSizeRange.label(): Int =
         FileSizeRange.FROM10_TO25_GIB -> R.string.admin_file_size_10_to_25_gib
         FileSizeRange.FROM25_TO50_GIB -> R.string.admin_file_size_25_to_50_gib
         FileSizeRange.AT_LEAST50_GIB -> R.string.admin_file_size_at_least_50_gib
+        FileSizeRange.UNKNOWN -> R.string.admin_range_unknown
     }
 
 /** The library's total size range as a person reads it. */
@@ -86,6 +88,7 @@ internal fun TotalSizeRange.label(): Int =
         TotalSizeRange.FROM1_TO10_TIB -> R.string.admin_total_size_1_to_10_tib
         TotalSizeRange.FROM10_TO50_TIB -> R.string.admin_total_size_10_to_50_tib
         TotalSizeRange.AT_LEAST50_TIB -> R.string.admin_total_size_at_least_50_tib
+        TotalSizeRange.UNKNOWN -> R.string.admin_range_unknown
     }
 
 /**

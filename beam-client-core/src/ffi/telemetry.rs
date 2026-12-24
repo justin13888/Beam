@@ -148,7 +148,7 @@ impl BeamClient {
             let size = u32::try_from(batch.len()).unwrap_or(u32::MAX);
             let body = batch_body(client_kind, &batch);
             let Err(failure) =
-                TransportFailure::capture(client.report_playback_telemetry(&body)).await
+                TransportFailure::capture(client.report_playback_telemetry(body)).await
             else {
                 outcome.sent = outcome.sent.saturating_add(size);
                 continue;

@@ -28,6 +28,7 @@
 //! [ADR-0019]: ../../docs/architecture/decisions/ADR-0019-telemetry-posture.md
 
 use crate::api::types as wire;
+use crate::transport::nullable;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
@@ -353,7 +354,7 @@ pub fn batch_body(
                 audio_track_index,
             } => starts.push(wire::PlaybackStartEvent {
                 file_id,
-                audio_track_index: audio_track_index.map(i64::from),
+                audio_track_index: nullable(audio_track_index),
             }),
             PlaybackEvent::StartFailure {
                 file_id,
@@ -367,14 +368,14 @@ pub fn batch_body(
                     FailureStage::Preflight => wire::PlaybackFailureStage::Preflight,
                     FailureStage::Playback => wire::PlaybackFailureStage::Playback,
                 },
-                audio_track_index: audio_track_index.map(i64::from),
+                audio_track_index: nullable(audio_track_index),
             }),
             PlaybackEvent::Rebuffer {
                 file_id,
                 duration_ms,
             } => rebuffers.push(wire::PlaybackRebufferEvent {
                 file_id,
-                duration_ms: i64::from(duration_ms),
+                duration_ms,
             }),
             PlaybackEvent::SourceSwitch {
                 from_file_id,
@@ -462,13 +463,15 @@ impl RebufferBucket {
         Self::AtLeast30Secs,
     ];
 
-    const fn from_wire(bucket: &wire::PlaybackRebufferBucket) -> Self {
+    /// The bucket, or `None` for a range this build does not know.
+    const fn from_wire(bucket: &wire::PlaybackRebufferBucket) -> Option<Self> {
         match bucket {
-            wire::PlaybackRebufferBucket::Under1Secs => Self::Under1Secs,
-            wire::PlaybackRebufferBucket::From1To3Secs => Self::From1To3Secs,
-            wire::PlaybackRebufferBucket::From3To10Secs => Self::From3To10Secs,
-            wire::PlaybackRebufferBucket::From10To30Secs => Self::From10To30Secs,
-            wire::PlaybackRebufferBucket::AtLeast30Secs => Self::AtLeast30Secs,
+            wire::PlaybackRebufferBucket::Under1Secs => Some(Self::Under1Secs),
+            wire::PlaybackRebufferBucket::From1To3Secs => Some(Self::From1To3Secs),
+            wire::PlaybackRebufferBucket::From3To10Secs => Some(Self::From3To10Secs),
+            wire::PlaybackRebufferBucket::From10To30Secs => Some(Self::From10To30Secs),
+            wire::PlaybackRebufferBucket::AtLeast30Secs => Some(Self::AtLeast30Secs),
+            wire::PlaybackRebufferBucket::Unknown(_) => None,
         }
     }
 }
@@ -568,13 +571,13 @@ impl PlaybackTelemetrySummary {
         let mut by_audio_codec = Tally::default();
         let mut by_client = Tally::default();
         for start in &starts {
-            let count = unsigned(start.count);
+            let count = start.count;
             by_video_codec.started(&start.video_codec, count);
             by_audio_codec.started(&start.audio_codec, count);
             by_client.started(&start.client_kind.to_string(), count);
         }
         for failure in &start_failures {
-            let count = unsigned(failure.count);
+            let count = failure.count;
             by_video_codec.failed(&failure.video_codec, count);
             by_audio_codec.failed(&failure.audio_codec, count);
             by_client.failed(&failure.client_kind.to_string(), count);
@@ -586,23 +589,30 @@ impl PlaybackTelemetrySummary {
             .collect();
         for row in &rebuffers {
             for bucket in &row.histogram {
-                *histogram
-                    .entry(RebufferBucket::from_wire(&bucket.bucket))
-                    .or_default() += unsigned(bucket.count);
+                // A range this build has no bar for is counted in the totals
+                // alone.
+                if let Some(range) = RebufferBucket::from_wire(&bucket.bucket) {
+                    *histogram.entry(range).or_default() += bucket.count;
+                }
             }
         }
 
         let mut switches: Vec<SourceSwitchRow> = source_switches
             .into_iter()
-            .map(|row| SourceSwitchRow {
-                client_kind: row.client_kind.to_string(),
-                trigger: match row.trigger {
-                    wire::PlaybackSwitchTrigger::Manual => SwitchTrigger::Manual,
-                    wire::PlaybackSwitchTrigger::Auto => SwitchTrigger::Auto,
-                },
-                from_height_class: row.from_height_class.to_string(),
-                to_height_class: row.to_height_class.to_string(),
-                count: unsigned(row.count),
+            .filter_map(|row| {
+                Some(SourceSwitchRow {
+                    client_kind: row.client_kind.to_string(),
+                    trigger: match row.trigger {
+                        wire::PlaybackSwitchTrigger::Manual => SwitchTrigger::Manual,
+                        wire::PlaybackSwitchTrigger::Auto => SwitchTrigger::Auto,
+                        // A switch nobody this build knows made is counted in
+                        // the totals alone.
+                        wire::PlaybackSwitchTrigger::Unknown(_) => return None,
+                    },
+                    from_height_class: row.from_height_class.to_string(),
+                    to_height_class: row.to_height_class.to_string(),
+                    count: row.count,
+                })
             })
             .collect();
         // Stable on the server's own order for equal counts.
@@ -612,12 +622,12 @@ impl PlaybackTelemetrySummary {
             enabled,
             from: from.0.to_string(),
             to: to.0.to_string(),
-            retention_days: u32::try_from(retention_days).unwrap_or(u32::MAX),
-            started: unsigned(totals.started_count),
-            failed: unsigned(totals.failed_count),
-            rebuffers: unsigned(totals.rebuffer_count),
-            rebuffer_total_ms: unsigned(totals.rebuffer_total_ms),
-            source_switches: unsigned(totals.source_switch_count),
+            retention_days,
+            started: totals.started_count,
+            failed: totals.failed_count,
+            rebuffers: totals.rebuffer_count,
+            rebuffer_total_ms: totals.rebuffer_total_ms,
+            source_switches: totals.source_switch_count,
             by_video_codec: by_video_codec.rows(),
             by_audio_codec: by_audio_codec.rows(),
             by_client: by_client.rows(),
@@ -628,12 +638,6 @@ impl PlaybackTelemetrySummary {
             switches,
         }
     }
-}
-
-/// A count the generated client decodes as `i64` although the schema says it
-/// is never negative.
-fn unsigned(value: i64) -> u64 {
-    u64::try_from(value).unwrap_or(0)
 }
 
 /// Starts and failures per label.

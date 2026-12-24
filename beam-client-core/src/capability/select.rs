@@ -96,12 +96,6 @@ impl MediaSourceView {
         source: crate::api::types::MediaSource,
         record: &ServerRecord,
     ) -> Result<Self, BeamError> {
-        // JSON Schema has no unsigned integer type, so kynos's `uint32`/`uint64`
-        // formats reach the generated client as `i64`. Narrowing here rather than
-        // widening the core's own types keeps "a size cannot be negative" true in
-        // the one place that reasons about sizes; a nonsensical negative is
-        // treated as absent rather than wrapping into an enormous positive.
-        //
         // The view describes one picture: the source's first video track, which
         // the server lists by stream index. The server lists sources primary
         // first, and this keeps that order.
@@ -112,57 +106,52 @@ impl MediaSourceView {
             .map(|part| {
                 Ok(SourcePartView {
                     file_id: part.file_id.to_string(),
-                    part_number: part
-                        .part_number
-                        .and_then(|number| u32::try_from(number).ok()),
-                    size_bytes: u64::try_from(part.size_bytes).unwrap_or(0),
-                    duration_secs: part.duration_secs,
+                    part_number: part.part_number.into_option(),
+                    size_bytes: part.size_bytes,
+                    duration_secs: part.duration_secs.into_option(),
                     stream_url: record.absolute_url(&part.stream_url)?,
                     subtitle_tracks: subtitle_views(part.subtitle_tracks, record)?,
-                    default_subtitle_track_index: part
-                        .default_subtitle_track_index
-                        .and_then(|index| u32::try_from(index).ok()),
+                    default_subtitle_track_index: part.default_subtitle_track_index.into_option(),
                 })
             })
             .collect::<Result<Vec<_>, BeamError>>()?;
         Ok(Self {
             file_id: source.file_id.to_string(),
-            size_bytes: u64::try_from(source.size_bytes).unwrap_or(0),
-            duration_secs: source.duration_secs,
-            container: source.container_format,
-            mime_type: source.mime_type,
+            size_bytes: source.size_bytes,
+            duration_secs: source.duration_secs.into_option(),
+            container: source.container_format.into_option(),
+            mime_type: source.mime_type.into_option(),
             video_codec: video.as_ref().map(|v| v.codec.clone()),
-            width: video.as_ref().and_then(|v| u32::try_from(v.width).ok()),
-            height: video.as_ref().and_then(|v| u32::try_from(v.height).ok()),
-            bit_rate: video
-                .as_ref()
-                .and_then(|v| v.bit_rate)
-                .and_then(|rate| u64::try_from(rate).ok()),
-            hdr_format: video.as_ref().and_then(|v| v.hdr_format.clone()),
+            width: video.as_ref().map(|v| v.width),
+            height: video.as_ref().map(|v| v.height),
+            bit_rate: video.as_ref().and_then(|v| v.bit_rate.into_option()),
+            hdr_format: video.and_then(|v| v.hdr_format.into_option()),
             audio_tracks: source
                 .audio_tracks
                 .into_iter()
                 .map(|track| AudioTrackView {
                     codec: track.codec,
-                    language: track.language,
-                    channels: u16::try_from(track.channels).unwrap_or(0),
+                    language: track.language.into_option(),
+                    channels: track.channels,
                     is_default: track.is_default,
                 })
                 .collect(),
             stream_url: record.absolute_url(&source.stream_url)?,
             download_url: record.absolute_url(&source.download_url)?,
             parts,
-            disc_structure: source.disc_structure.map(|structure| match structure {
-                crate::api::types::MediaSourcediscStructure::Dvd => DiscStructure::Dvd,
-                crate::api::types::MediaSourcediscStructure::BluRay => DiscStructure::BluRay,
+            disc_structure: source.disc_structure.into_option().and_then(|structure| {
+                use crate::api::types::MediaSourceDiscStructure as Wire;
+                match structure {
+                    Wire::Dvd => Some(DiscStructure::Dvd),
+                    Wire::BluRay => Some(DiscStructure::BluRay),
+                    // A structure this build cannot name labels nothing. The
+                    // file plays or does not by its codecs, as any other does.
+                    Wire::Unknown(_) => None,
+                }
             }),
             subtitle_tracks: subtitle_views(source.subtitle_tracks, record)?,
-            default_audio_track_index: source
-                .default_audio_track_index
-                .and_then(|index| u32::try_from(index).ok()),
-            default_subtitle_track_index: source
-                .default_subtitle_track_index
-                .and_then(|index| u32::try_from(index).ok()),
+            default_audio_track_index: source.default_audio_track_index.into_option(),
+            default_subtitle_track_index: source.default_subtitle_track_index.into_option(),
         })
     }
 }
@@ -194,18 +183,31 @@ fn subtitle_views(
                 origin: match origin {
                     crate::api::types::SubtitleOrigin::Embedded => SubtitleOrigin::Embedded,
                     crate::api::types::SubtitleOrigin::Sidecar => SubtitleOrigin::Sidecar,
+                    // An origin a newer server added is read from what the
+                    // two differ in: only a stream of the file has an index
+                    // in it. The track is never dropped, because the server's
+                    // default names one by its place in this list, and a
+                    // sidecar with no URL is one no player is handed.
+                    crate::api::types::SubtitleOrigin::Unknown(_) if index.is_value() => {
+                        SubtitleOrigin::Embedded
+                    }
+                    crate::api::types::SubtitleOrigin::Unknown(_) => SubtitleOrigin::Sidecar,
                 },
-                index: index.and_then(|value| u32::try_from(value).ok()),
-                sidecar_id: sidecar_id.map(|id| id.to_string()),
+                index: index.into_option(),
+                sidecar_id: sidecar_id.into_option().map(|id| id.to_string()),
                 codec,
-                language,
-                title,
+                language: language.into_option(),
+                title: title.into_option(),
                 is_default,
                 is_forced,
                 is_hearing_impaired,
                 is_text,
-                url: url.map(|path| record.absolute_url(&path)).transpose()?,
+                url: url
+                    .into_option()
+                    .map(|path| record.absolute_url(&path))
+                    .transpose()?,
                 webvtt_url: webvtt_url
+                    .into_option()
                     .map(|path| record.absolute_url(&path))
                     .transpose()?,
             })

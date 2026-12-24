@@ -602,13 +602,10 @@ dependency is unhealthy — in practice, the database.
 - **`detail` is not.** It is diagnostic text and it will change.
 - A code is never repurposed. If a condition splits into two, the new one gets a new code.
 
-<Aside type="caution" title="Native clients know only the codes they were built with">
-The Android and Apple apps decode `type` against the codes the server declared when the app was
-built. A code added later — or a `429` from a proxy in front of Beam rather than from Beam — still
-reaches them as its status, with the `type` carried as sent, so falling back to `status` works.
-Apps built before the client generator kept that status
-([getkono/spargen#268](https://github.com/getkono/spargen/issues/268)) see such a response as
-unreadable instead. Web clients read the body directly and are unaffected.
+<Aside type="note" title="An app can meet a code newer than itself">
+A code added after an app was built — or a `429` from a proxy in front of Beam rather than from
+Beam — reaches the Android and Apple apps as its status, with the `type` carried as sent. Do the
+same in your own client: fall back to `status`.
 </Aside>
 
 <LinkCard

@@ -10,6 +10,7 @@ mod catalog;
 mod device_login;
 mod download;
 mod drain;
+mod forward_compat;
 mod playback;
 mod preferences;
 mod progress;

@@ -89,6 +89,42 @@ async fn reading_preferences_carries_each_subtitle_mode() {
     }
 }
 
+/// A mode a newer client chose is left alone: saving a language sends back the
+/// one the server holds, not a mode this build made up.
+#[tokio::test]
+async fn saving_a_language_keeps_a_subtitle_mode_this_build_does_not_know() {
+    const NEWER: &str =
+        r#"{"audio_languages":["eng"],"subtitle_languages":[],"subtitle_mode":"karaoke"}"#;
+    let (client, backend) = client_answering_in_turn(vec![
+        (200, "application/json", NEWER),
+        (200, "application/json", NEWER),
+        (200, "application/json", NEWER),
+    ])
+    .await;
+
+    let read = client.language_preferences().await.expect("decodes");
+    assert_eq!(read.subtitle_mode, SubtitleMode::Unknown);
+    client
+        .set_language_preferences(LanguagePreferences {
+            audio_languages: vec!["fra".to_owned()],
+            ..read
+        })
+        .await
+        .expect("stored");
+
+    let recorded = backend.recorded();
+    let sent = recorded.last().expect("the write was sent");
+    assert_eq!(sent.method, reqwest::Method::PUT);
+    assert_eq!(
+        json_body(sent),
+        serde_json::json!({
+            "audio_languages": ["fra"],
+            "subtitle_languages": [],
+            "subtitle_mode": "karaoke",
+        })
+    );
+}
+
 /// A language the server does not know is its 422, refused as the request's
 /// fault, so a settings screen can say so rather than offer a retry.
 #[tokio::test]

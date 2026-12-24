@@ -313,10 +313,9 @@ width keeps one client from filling the cache with renditions of one poster.
   const-narrowed problems. A generated client therefore sees every code, and `codegen:openapi:check`
   catches a renamed one on its own. The consequence to know: spargen lowers each narrowed `type` to
   a closed set, so a native client decodes only the codes it was generated with. A code the server
-  adds later fails to decode, and since spargen 0.6 that failure keeps the documented status it
-  arrived with, so the core classifies it by that status and carries the new `type` through
-  ([getkono/spargen#268](https://github.com/getkono/spargen/issues/268)); a client generated before
-  that sees an undecodable body with no status. The same holds for a `429` whose body is not Beam's
+  adds later fails to decode, and that failure keeps the documented status it arrived with, so the
+  core classifies it by that status and carries the new `type` through. Enums and tagged unions are
+  open instead: an unlisted value decodes (ADR-0021). The same holds for a `429` whose body is not Beam's
   `rate-limited` problem — a reverse proxy's own rate limiter, or a server older than the code — on
   the three operations that declare one. Two
   framework responses stay wide on purpose: `SessionAuth`'s `403` and the range engine's `416` are
@@ -374,7 +373,7 @@ The OpenAPI 3.2 document is served at `/api-doc/openapi.json`, with a Scalar int
    `beam-client-core/api/openapi.json`. Both copies are committed, and
    `mise run codegen:openapi:check` (part of `mise run ci`) fails when either differs from what the
    router emits, so a wire change is a reviewable diff rather than a silent regeneration.
-2. `spargen` (0.6, 3.2-native; the version is `beam-client-core/Cargo.toml`'s build dependency) generates the Rust client `beam-client-core` exposes to the native
+2. `spargen` (3.2-native; the version is `beam-client-core/Cargo.toml`'s build dependency) generates the Rust client `beam-client-core` exposes to the native
    clients over UniFFI — see [ADR-0012](decisions/ADR-0012-native-client-rust-core.md).
 3. `openapi-typescript` converts the document to `beam-web/src/api.gen.ts`, and `openapi-fetch`
    provides the thin typed client `beam-web` consumes.

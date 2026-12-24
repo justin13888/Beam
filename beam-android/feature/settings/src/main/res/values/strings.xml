@@ -18,6 +18,8 @@
     <string name="settings_subtitle_mode_off">Off</string>
     <string name="settings_subtitle_mode_forced_only">Only for foreign dialogue</string>
     <string name="settings_subtitle_mode_on">Always on</string>
+    <!-- A mode chosen in a newer version of the app. Tapping moves to one this version knows. -->
+    <string name="settings_subtitle_mode_unknown">Set by a newer version of Beam</string>
     <string name="settings_languages_editor_label">Most preferred first</string>
     <string name="settings_languages_editor_hint">Codes or names, separated by commas: ja, English</string>
     <string name="settings_save">Save</string>

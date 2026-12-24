@@ -47,9 +47,7 @@ internal fun LazyListScope.languagePreferenceItems(
                 Modifier
                     .fillMaxWidth()
                     .clickable {
-                        val modes = SubtitleMode.entries
-                        val next = modes[(modes.indexOf(languages.subtitleMode) + 1) % modes.size]
-                        onChange(languages.copy(subtitleMode = next))
+                        onChange(languages.copy(subtitleMode = languages.subtitleMode.next()))
                     },
         )
     }
@@ -63,12 +61,19 @@ internal fun LazyListScope.languagePreferenceItems(
     }
 }
 
+/** The modes a viewer can choose: every one but the stand-in for a mode a newer client chose. */
+private val subtitleModes = SubtitleMode.entries - SubtitleMode.UNKNOWN
+
+/** The mode a tap moves to: the next choice, or the first from a mode this build does not know. */
+internal fun SubtitleMode.next(): SubtitleMode = subtitleModes[(subtitleModes.indexOf(this) + 1) % subtitleModes.size]
+
 @StringRes
 internal fun SubtitleMode.label(): Int =
     when (this) {
         SubtitleMode.OFF -> R.string.settings_subtitle_mode_off
         SubtitleMode.FORCED_ONLY -> R.string.settings_subtitle_mode_forced_only
         SubtitleMode.ON -> R.string.settings_subtitle_mode_on
+        SubtitleMode.UNKNOWN -> R.string.settings_subtitle_mode_unknown
     }
 
 /**

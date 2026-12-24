@@ -266,6 +266,12 @@ impl ProblemDetail {
     }
 }
 
+/// An optional request member: left off the wire when there is nothing to say,
+/// never sent as an explicit `null`.
+pub(crate) fn nullable<T>(value: Option<T>) -> crate::api::Nullable<T> {
+    value.map_or(crate::api::Nullable::Absent, crate::api::Nullable::Value)
+}
+
 /// Turn a failed response into the core's error taxonomy.
 ///
 /// **The status picks the variant, and the problem type rides along.** That
@@ -430,9 +436,13 @@ impl TransportFailure {
             // request produces the identical failure, so offering a retry
             // would be a dead end. So is a protocol failure, and a page link
             // that leads back to a page already read.
-            Error::Protocol(_) | Error::Decode { .. } | Error::PaginationCycle { .. } => {
-                (FailureKind::Malformed, None)
-            }
+            // The last two are pages of a paginator this crate does not use,
+            // and a body over a limit it does not set.
+            Error::Protocol(_)
+            | Error::Decode { .. }
+            | Error::PaginationCycle { .. }
+            | Error::PaginationOriginChanged { .. }
+            | Error::BodyTooLarge { .. } => (FailureKind::Malformed, None),
 
             // `RequestConstruction` covers two unrelated things, and which one
             // this is is *observed* rather than guessed. The façade registers
@@ -1215,7 +1225,7 @@ mod tests {
     }
 
     /// A `reqwest::Error` that classifies as a decode failure, which
-    /// `Error::from_reqwest` files under `Protocol`.
+    /// `TransportError::from_reqwest` files under `Protocol`.
     fn a_reqwest_decode_error() -> reqwest::Error {
         let response = ::http::Response::builder()
             .status(200)
@@ -1272,7 +1282,8 @@ mod tests {
             assert!(!failure.message.is_empty());
         }
 
-        let protocol: Error<String> = Error::from_reqwest(a_reqwest_decode_error());
+        let protocol: Error<String> =
+            Error::from_transport(TransportError::from_reqwest(a_reqwest_decode_error()));
         assert!(matches!(protocol, Error::Protocol(_)), "{protocol:?}");
         assert_eq!(
             TransportFailure::of(&protocol, None).kind,

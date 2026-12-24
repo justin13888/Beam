@@ -96,6 +96,17 @@ class LanguagePreferencesTest {
         }
 
     @Test
+    fun `tapping cycles the modes this build knows and leaves one it does not`() {
+        val cycle = generateSequence(SubtitleMode.OFF) { it.next() }.take(4).toList()
+
+        assertEquals(
+            listOf(SubtitleMode.OFF, SubtitleMode.FORCED_ONLY, SubtitleMode.ON, SubtitleMode.OFF),
+            cycle,
+        )
+        assertEquals(SubtitleMode.OFF, SubtitleMode.UNKNOWN.next())
+    }
+
+    @Test
     fun `typed languages are split at commas, trimmed, in order, without blanks`() {
         assertEquals(listOf("ja", "English", "en-GB"), parseLanguages(" ja, English ,, en-GB ,"))
         assertEquals(emptyList<String>(), parseLanguages("  "))

@@ -11,7 +11,7 @@ use crate::error::BeamError;
 /// The page size [`BeamClient::library_files`] walks a library's files at:
 /// the largest `GET /v1/libraries/{id}/files` takes, so the fewest round
 /// trips.
-const LIBRARY_FILES_PAGE: i64 = 500;
+const LIBRARY_FILES_PAGE: u32 = 500;
 
 #[uniffi::export(async_runtime = "tokio")]
 impl BeamClient {
@@ -48,7 +48,7 @@ impl BeamClient {
         let response = self
             .send(&server_id, client.get_media_detail(wire_media_id))
             .await?;
-        Ok(MediaDetail::from_generated(response.into_inner(), &record))
+        MediaDetail::from_generated(response.into_inner(), &record)
     }
 
     /// Mark a movie, an episode, a season or a whole show watched.
@@ -128,7 +128,7 @@ impl BeamClient {
         if current.show.id != wire_show_id {
             return Ok(None);
         }
-        let Some(next_id) = current.next_episode_id else {
+        let Some(next_id) = current.next_episode_id.into_option() else {
             return Ok(None);
         };
         let next = self
@@ -235,7 +235,7 @@ impl BeamClient {
                     .into_iter()
                     .map(LibraryFileSummary::from_generated),
             );
-            match page.page_info.end_cursor {
+            match page.page_info.end_cursor.into_option() {
                 Some(cursor) if page.page_info.has_next_page => after = Some(cursor),
                 _ => break,
             }
@@ -257,9 +257,7 @@ impl BeamClient {
         limit: Option<u32>,
     ) -> Result<Vec<ContinueWatchingEntry>, BeamError> {
         let (server_id, client, record) = self.active_context()?;
-        let params = crate::api::GetContinueWatchingParams {
-            first: limit.map(i64::from),
-        };
+        let params = crate::api::GetContinueWatchingParams { first: limit };
         let response = self
             .send(&server_id, client.get_continue_watching(params))
             .await?;
@@ -268,7 +266,7 @@ impl BeamClient {
             .into_inner()
             .items
             .into_iter()
-            .map(|item| ContinueWatchingEntry::from_generated(item, &record))
+            .filter_map(|item| ContinueWatchingEntry::from_generated(item, &record))
             .collect())
     }
 
@@ -288,10 +286,7 @@ impl BeamClient {
         after: Option<String>,
     ) -> Result<HistoryPage, BeamError> {
         let (server_id, client, record) = self.active_context()?;
-        let params = crate::api::GetHistoryParams {
-            first: first.map(i64::from),
-            after,
-        };
+        let params = crate::api::GetHistoryParams { first, after };
         let response = self.send(&server_id, client.get_history(params)).await?;
         Ok(HistoryPage::from_generated(response.into_inner(), &record))
     }

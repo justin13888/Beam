@@ -19,6 +19,8 @@ pub enum CountRange {
     From1000To9999,
     /// 10,000 or more.
     AtLeast10000,
+    /// A range this build does not know, from a newer server.
+    Unknown,
 }
 
 /// The size range one file falls into.
@@ -36,6 +38,8 @@ pub enum FileSizeRange {
     From25To50Gib,
     /// 50 GiB or more.
     AtLeast50Gib,
+    /// A range this build does not know, from a newer server.
+    Unknown,
 }
 
 /// The range the server's indexed bytes fall into.
@@ -51,6 +55,8 @@ pub enum TotalSizeRange {
     From10To50Tib,
     /// 50 TiB or more.
     AtLeast50Tib,
+    /// A range this build does not know, from a newer server.
+    Unknown,
 }
 
 /// How many of one named thing -- a container or a codec -- a library holds.
@@ -140,6 +146,7 @@ impl CountRange {
             wire::LibraryCountBucket::From100To999 => Self::From100To999,
             wire::LibraryCountBucket::From1000To9999 => Self::From1000To9999,
             wire::LibraryCountBucket::AtLeast10000 => Self::AtLeast10000,
+            wire::LibraryCountBucket::Unknown(_) => Self::Unknown,
         }
     }
 }
@@ -153,6 +160,7 @@ impl FileSizeRange {
             wire::LibraryFileSizeBucket::From10To25Gib => Self::From10To25Gib,
             wire::LibraryFileSizeBucket::From25To50Gib => Self::From25To50Gib,
             wire::LibraryFileSizeBucket::AtLeast50Gib => Self::AtLeast50Gib,
+            wire::LibraryFileSizeBucket::Unknown(_) => Self::Unknown,
         }
     }
 }
@@ -165,6 +173,7 @@ impl TotalSizeRange {
             wire::LibraryTotalSizeBucket::From1To10Tib => Self::From1To10Tib,
             wire::LibraryTotalSizeBucket::From10To50Tib => Self::From10To50Tib,
             wire::LibraryTotalSizeBucket::AtLeast50Tib => Self::AtLeast50Tib,
+            wire::LibraryTotalSizeBucket::Unknown(_) => Self::Unknown,
         }
     }
 }
@@ -209,9 +218,7 @@ impl LibraryReport {
             video,
         } = codecs;
         Self {
-            // A shape number the contract bounds to `uint32`; a negative one
-            // is none the server could have meant.
-            schema_version: u32::try_from(schema_version).unwrap_or(0),
+            schema_version,
             server_version,
             generated_on: generated_on.0.to_string(),
             libraries: CountRange::from_wire(libraries),
@@ -255,9 +262,9 @@ impl LibraryTelemetryPreview {
         } = preview;
         Self {
             destination_configured,
-            destination_origin,
-            last_sent_at_unix: last_sent_at.map(|at| at.0.unix_timestamp()),
-            next_send_at_unix: next_send_at.map(|at| at.0.unix_timestamp()),
+            destination_origin: destination_origin.into_option(),
+            last_sent_at_unix: last_sent_at.into_option().map(|at| at.0.unix_timestamp()),
+            next_send_at_unix: next_send_at.into_option().map(|at| at.0.unix_timestamp()),
             report: LibraryReport::from_generated(report),
             content_type,
             payload,

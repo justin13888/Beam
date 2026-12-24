@@ -132,6 +132,7 @@ internal fun statusLabel(status: EnrichmentStatus): Int =
         EnrichmentStatus.ENRICHED -> R.string.admin_status_enriched
         EnrichmentStatus.UNMATCHED -> R.string.admin_status_unmatched
         EnrichmentStatus.FAILED -> R.string.admin_status_failed
+        EnrichmentStatus.UNKNOWN -> R.string.admin_status_unknown
     }
 
 @StringRes
@@ -139,7 +140,7 @@ private fun pinSourceLabel(source: PinSource?): Int =
     when (source) {
         PinSource.ADMIN -> R.string.admin_pin_source_admin
         PinSource.NFO -> R.string.admin_pin_source_nfo
-        null -> R.string.admin_pin_source_unknown
+        PinSource.UNKNOWN, null -> R.string.admin_pin_source_unknown
     }
 
 /** A metadata field as the lock list names it. */

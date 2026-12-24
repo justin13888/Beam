@@ -545,14 +545,20 @@ async fn clearing_a_match_deletes_it_and_a_malformed_id_is_never_sent() {
     );
 }
 
-/// The lock set is sent whole, in the server's spelling: every field not
-/// listed is unlocked, so an empty set unlocks everything.
+/// The lock set is sent whole, in the server's spelling: every field this
+/// build knows that is not listed is unlocked, and one it does not know --
+/// which no screen offered to unlock -- stays locked.
 #[tokio::test]
-async fn setting_field_locks_puts_the_whole_set() {
+async fn setting_field_locks_puts_the_whole_set_and_keeps_a_lock_it_cannot_name() {
     use crate::catalog::MetadataField;
+    let newer = r#"{"media_id":"00000000-0000-0000-0000-000000000007","kind":"movie",
+        "title":"T","status":"enriched","attempt_count":0,
+        "locked_fields":["title","tagline"]}"#;
     let (client, backend) = client_answering_in_turn(vec![
         (200, "application/json", PINNED_ENRICHMENT),
         (200, "application/json", PINNED_ENRICHMENT),
+        (200, "application/json", newer),
+        (200, "application/json", newer),
     ])
     .await;
 
@@ -563,7 +569,7 @@ async fn setting_field_locks_puts_the_whole_set() {
         )
         .await
         .expect("answered");
-    client
+    let unlocked = client
         .set_media_field_locks(MEDIA_ID.to_owned(), Vec::new())
         .await
         .expect("answered");
@@ -573,19 +579,27 @@ async fn setting_field_locks_puts_the_whole_set() {
         vec![MetadataField::Title, MetadataField::Poster],
         "the record is what the server answered, not what was asked"
     );
-    let recorded = backend.recorded();
-    assert_eq!(recorded[0].method, reqwest::Method::PUT);
     assert_eq!(
-        recorded[0].url.path(),
+        unlocked.locked_fields,
+        vec![MetadataField::Title],
+        "a field with no switch to show is not listed"
+    );
+    let writes: Vec<_> = backend
+        .recorded()
+        .into_iter()
+        .filter(|request| request.method == reqwest::Method::PUT)
+        .collect();
+    assert_eq!(
+        writes[0].url.path(),
         format!("/v1/admin/media/{MEDIA_ID}/enrichment/locks")
     );
     assert_eq!(
-        json_body(&recorded[0]),
+        json_body(&writes[0]),
         serde_json::json!({"locked_fields": ["original_title", "release_date"]})
     );
     assert_eq!(
-        json_body(&recorded[1]),
-        serde_json::json!({"locked_fields": []})
+        json_body(&writes[1]),
+        serde_json::json!({"locked_fields": ["tagline"]})
     );
 }
 

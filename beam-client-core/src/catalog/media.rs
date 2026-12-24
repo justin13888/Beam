@@ -2,7 +2,7 @@
 //! query that browses them.
 
 use super::watching::start_position_secs;
-use super::{absolute, narrow_u32, rating_percent};
+use super::{absolute, rating_percent, unknown_kind};
 use crate::api::types as wire;
 use crate::error::BeamError;
 use crate::servers::ServerRecord;
@@ -244,20 +244,18 @@ pub struct BrowseQuery {
 }
 
 impl MediaSummary {
-    /// Normalise a generated catalog entry.
-    ///
-    /// The server tags each title with `media_type` beside its fields. spargen
-    /// lowers each `oneOf` branch -- the tag `allOf` the metadata schema -- to
-    /// one struct carrying both, `MediaMetadataVariant0` (`show`) and
-    /// `MediaMetadataVariant1` (`movie`), dispatched on that tag.
-    fn from_generated(node: wire::MediaMetadata, record: &ServerRecord) -> Self {
+    /// Normalise a generated catalog entry, or `None` for a kind of title this
+    /// build does not know: a grid leaves it out rather than showing a tile
+    /// that cannot be opened.
+    pub(super) fn from_generated(node: wire::MediaMetadata, record: &ServerRecord) -> Option<Self> {
         match node {
-            wire::MediaMetadata::MediaMetadataVariant1(movie) => Self::from_movie(&movie, record),
-            wire::MediaMetadata::MediaMetadataVariant0(show) => Self::from_show(&show, record),
+            wire::MediaMetadata::Movie(movie) => Some(Self::from_movie(&movie, record)),
+            wire::MediaMetadata::Show(show) => Some(Self::from_show(&show, record)),
+            wire::MediaMetadata::Unknown(_) => None,
         }
     }
 
-    fn from_movie(movie: &wire::MediaMetadataVariant1, record: &ServerRecord) -> Self {
+    fn from_movie(movie: &wire::MediaMetadataMovie, record: &ServerRecord) -> Self {
         let title = &movie.title;
         Self {
             id: movie.id.to_string(),
@@ -265,29 +263,35 @@ impl MediaSummary {
             title: title
                 .localized
                 .clone()
+                .into_option()
                 .unwrap_or_else(|| title.original.clone()),
             original_title: title.original.clone(),
-            year: narrow_u32(movie.year),
-            description: movie.description.clone(),
-            poster_url: absolute(record, movie.poster_url.clone()),
-            backdrop_url: absolute(record, movie.backdrop_url.clone()),
+            year: movie.year.into_option(),
+            description: movie.description.clone().into_option(),
+            poster_url: absolute(record, movie.poster_url.clone().into_option()),
+            backdrop_url: absolute(record, movie.backdrop_url.clone().into_option()),
             genres: movie.genres.clone(),
-            runtime_minutes: narrow_u32(movie.runtime_mins),
-            tmdb_rating: rating_percent(movie.ratings.as_ref().and_then(|ratings| ratings.tmdb)),
-            file_id: movie.file_id.map(|id| id.to_string()),
+            runtime_minutes: movie.runtime_mins.into_option(),
+            tmdb_rating: rating_percent(
+                movie
+                    .ratings
+                    .as_option()
+                    .and_then(|ratings| ratings.tmdb.into_option()),
+            ),
+            file_id: movie.file_id.into_option().map(|id| id.to_string()),
             season_count: 0,
             episode_count: 0,
             played: movie.user_state.played,
             resume_position_secs: movie.user_state.position_secs,
             start_position_secs: start_position_secs(
                 movie.user_state.position_secs,
-                movie.duration_secs,
+                movie.duration_secs.into_option(),
             ),
             watched_episode_count: 0,
         }
     }
 
-    fn from_show(show: &wire::MediaMetadataVariant0, record: &ServerRecord) -> Self {
+    fn from_show(show: &wire::MediaMetadataShow, record: &ServerRecord) -> Self {
         let title = &show.title;
         // A series' own poster wins. One without -- specials, season-less
         // shows, a series the provider has no art for -- borrows the first
@@ -295,16 +299,19 @@ impl MediaSummary {
         // placeholder. Genres, rating and the season and episode counts are
         // the show's own; browse sends no seasons, only the counts. Runtime
         // is recorded per season, so a tile takes the first there is.
-        let poster = show.poster_url.clone().or_else(|| {
+        let poster = show.poster_url.clone().into_option().or_else(|| {
             show.seasons
                 .iter()
-                .find_map(|season| season.poster_url.clone())
+                .find_map(|season| season.poster_url.clone().into_option())
         });
-        let rating = show.ratings.as_ref().and_then(|ratings| ratings.tmdb);
+        let rating = show
+            .ratings
+            .as_option()
+            .and_then(|ratings| ratings.tmdb.into_option());
         let runtime = show
             .seasons
             .iter()
-            .find_map(|season| season.episode_runtime_mins);
+            .find_map(|season| season.episode_runtime_mins.into_option());
 
         Self {
             id: show.id.to_string(),
@@ -312,26 +319,29 @@ impl MediaSummary {
             title: title
                 .localized
                 .clone()
+                .into_option()
                 .unwrap_or_else(|| title.original.clone()),
             original_title: title.original.clone(),
-            year: narrow_u32(show.year),
-            description: show.description.clone(),
+            year: show.year.into_option(),
+            description: show.description.clone().into_option(),
             poster_url: absolute(record, poster),
-            backdrop_url: absolute(record, show.backdrop_url.clone()),
+            backdrop_url: absolute(record, show.backdrop_url.clone().into_option()),
             genres: show.genres.clone(),
-            runtime_minutes: narrow_u32(runtime),
+            runtime_minutes: runtime,
             tmdb_rating: rating_percent(rating),
             file_id: None,
-            season_count: narrow_u32(Some(show.season_count)).unwrap_or(0),
-            episode_count: narrow_u32(Some(show.episode_count)).unwrap_or(0),
-            played: show.user_state.as_ref().is_some_and(|state| state.played),
+            season_count: show.season_count,
+            episode_count: show.episode_count,
+            played: show
+                .user_state
+                .as_option()
+                .is_some_and(|state| state.played),
             resume_position_secs: 0.0,
             start_position_secs: 0.0,
             watched_episode_count: show
                 .user_state
-                .as_ref()
-                .and_then(|state| narrow_u32(Some(state.watched_episode_count)))
-                .unwrap_or(0),
+                .as_option()
+                .map_or(0, |state| state.watched_episode_count),
         }
     }
 }
@@ -340,18 +350,18 @@ impl EpisodeSummary {
     pub(crate) fn from_generated(episode: &wire::EpisodeMetadata, record: &ServerRecord) -> Self {
         Self {
             id: episode.id.to_string(),
-            episode_number: narrow_u32(Some(episode.episode_number)).unwrap_or(0),
+            episode_number: episode.episode_number,
             title: episode.title.clone(),
-            description: episode.description.clone(),
-            thumbnail_url: absolute(record, episode.thumbnail_url.clone()),
-            air_date: episode.air_date.as_ref().map(|date| date.0.to_string()),
-            duration_secs: episode.duration_secs,
-            file_id: episode.file_id.map(|id| id.to_string()),
+            description: episode.description.clone().into_option(),
+            thumbnail_url: absolute(record, episode.thumbnail_url.clone().into_option()),
+            air_date: episode.air_date.as_option().map(|date| date.0.to_string()),
+            duration_secs: episode.duration_secs.into_option(),
+            file_id: episode.file_id.into_option().map(|id| id.to_string()),
             played: episode.user_state.played,
             resume_position_secs: episode.user_state.position_secs,
             start_position_secs: start_position_secs(
                 episode.user_state.position_secs,
-                episode.duration_secs,
+                episode.duration_secs.into_option(),
             ),
         }
     }
@@ -360,9 +370,9 @@ impl EpisodeSummary {
 impl SeasonSummary {
     fn from_generated(season: &wire::SeasonMetadata, record: &ServerRecord) -> Self {
         Self {
-            season_number: narrow_u32(Some(season.season_number)).unwrap_or(0),
-            poster_url: absolute(record, season.poster_url.clone()),
-            episode_runtime_minutes: narrow_u32(season.episode_runtime_mins),
+            season_number: season.season_number,
+            poster_url: absolute(record, season.poster_url.clone().into_option()),
+            episode_runtime_minutes: season.episode_runtime_mins.into_option(),
             genres: season.genres.clone(),
             episodes: season
                 .episodes
@@ -370,25 +380,34 @@ impl SeasonSummary {
                 .map(|episode| EpisodeSummary::from_generated(episode, record))
                 .collect(),
             id: season.id.to_string(),
-            played: season.user_state.as_ref().is_some_and(|state| state.played),
+            played: season
+                .user_state
+                .as_option()
+                .is_some_and(|state| state.played),
             watched_episode_count: season
                 .user_state
-                .as_ref()
-                .and_then(|state| narrow_u32(Some(state.watched_episode_count)))
-                .unwrap_or(0),
+                .as_option()
+                .map_or(0, |state| state.watched_episode_count),
         }
     }
 }
 
 impl MediaDetail {
     /// Normalise a generated detail response.
-    #[must_use]
-    pub fn from_generated(node: wire::MediaMetadata, record: &ServerRecord) -> Self {
-        match node {
-            wire::MediaMetadata::MediaMetadataVariant1(movie) => Self::Movie {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::Protocol`] for a kind of title this build does not
+    /// know.
+    pub fn from_generated(
+        node: wire::MediaMetadata,
+        record: &ServerRecord,
+    ) -> Result<Self, BeamError> {
+        Ok(match node {
+            wire::MediaMetadata::Movie(movie) => Self::Movie {
                 summary: MediaSummary::from_movie(&movie, record),
             },
-            wire::MediaMetadata::MediaMetadataVariant0(show) => Self::Show {
+            wire::MediaMetadata::Show(show) => Self::Show {
                 summary: MediaSummary::from_show(&show, record),
                 seasons: show
                     .seasons
@@ -396,21 +415,23 @@ impl MediaDetail {
                     .map(|season| SeasonSummary::from_generated(season, record))
                     .collect(),
             },
-        }
+            wire::MediaMetadata::Unknown(title) => return Err(unknown_kind(title.tag())),
+        })
     }
 }
 
 impl MediaPage {
-    /// Normalise a generated connection.
+    /// Normalise a generated connection. A title of a kind this build does not
+    /// know is left out, so a page may hold fewer than were asked for.
     #[must_use]
     pub fn from_generated(connection: wire::MediaConnection, record: &ServerRecord) -> Self {
         let wire::MediaConnection { items, page_info } = connection;
         Self {
             items: items
                 .into_iter()
-                .map(|item| MediaSummary::from_generated(item, record))
+                .filter_map(|item| MediaSummary::from_generated(item, record))
                 .collect(),
-            end_cursor: page_info.end_cursor,
+            end_cursor: page_info.end_cursor.into_option(),
             has_next_page: page_info.has_next_page,
         }
     }
@@ -431,8 +452,7 @@ pub fn browse_params(query: &BrowseQuery) -> Result<crate::api::BrowseMediaParam
                 code: crate::transport::ABOUT_BLANK.to_owned(),
             });
         }
-        Some(value) => Some(i64::from(value)),
-        None => None,
+        first => first,
     };
     // The record carries the id as the string the foreign bindings hold; the
     // wire declares it `format: uuid`, so a malformed one is refused here
@@ -471,9 +491,9 @@ pub fn browse_params(query: &BrowseQuery) -> Result<crate::api::BrowseMediaParam
             MediaTypeFilter::Show => wire::TitleKind::Show,
         }),
         genre: query.genre.clone(),
-        year: query.year.map(i64::from),
-        year_from: query.year_from.map(i64::from),
-        year_to: query.year_to.map(i64::from),
+        year: query.year,
+        year_from: query.year_from,
+        year_to: query.year_to,
         query: query.query.clone(),
         // The record keeps its percentage (issue #190 left the UniFFI surface
         // alone); the wire takes the rating on its own 0-10 scale.
@@ -485,14 +505,7 @@ pub fn browse_params(query: &BrowseQuery) -> Result<crate::api::BrowseMediaParam
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::test_support::record;
-
-    /// Parsing the wire shape rather than hand-building the generated structs
-    /// means these tests also assert the contract the server actually
-    /// publishes, not just this module's arithmetic.
-    fn node(json: &str) -> wire::MediaMetadata {
-        serde_json::from_str(json).expect("the fixture should match the generated type")
-    }
+    use crate::catalog::test_support::{detail, record, tile};
 
     const MOVIE_ID: &str = "11111111-1111-4111-8111-111111111111";
     const MOVIE_FILE_ID: &str = "f1f1f1f1-0000-4000-8000-000000000001";
@@ -551,7 +564,7 @@ mod tests {
 
     #[test]
     fn movie_prefers_the_localized_title_and_keeps_the_original() {
-        let summary = MediaSummary::from_generated(node(MOVIE), &record());
+        let summary = tile(MOVIE);
         assert_eq!(summary.title, "The Samurai");
         assert_eq!(summary.original_title, "Le Samourai");
         assert_eq!(summary.kind, MediaKind::Movie);
@@ -564,14 +577,14 @@ mod tests {
 
     #[test]
     fn a_title_without_a_localized_form_falls_back_to_the_original() {
-        let summary = MediaSummary::from_generated(node(SHOW), &record());
+        let summary = tile(SHOW);
         assert_eq!(summary.title, "Le Bureau");
         assert_eq!(summary.original_title, "Le Bureau");
     }
 
     #[test]
     fn relative_artwork_is_resolved_against_the_serving_server() {
-        let summary = MediaSummary::from_generated(node(MOVIE), &record());
+        let summary = tile(MOVIE);
         assert_eq!(
             summary.poster_url.as_deref(),
             Some("https://beam.local:8000/artwork/m1/poster.jpg")
@@ -600,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_show_prefers_its_own_artwork_over_a_seasons() {
-        let summary = MediaSummary::from_generated(node(SHOW_WITH_ARTWORK), &record());
+        let summary = tile(SHOW_WITH_ARTWORK);
         assert_eq!(
             summary.poster_url.as_deref(),
             Some("https://beam.local:8000/v1/artwork/show/s1/poster")
@@ -615,7 +628,7 @@ mod tests {
     fn a_show_borrows_artwork_from_the_first_season_when_the_show_has_none() {
         // A series with no poster of its own would otherwise render as an
         // untitled grey placeholder.
-        let summary = MediaSummary::from_generated(node(SHOW), &record());
+        let summary = tile(SHOW);
         assert_eq!(summary.backdrop_url, None, "no season carries a backdrop");
         assert_eq!(summary.kind, MediaKind::Show);
         assert_eq!(
@@ -627,7 +640,7 @@ mod tests {
 
     #[test]
     fn a_show_takes_its_genres_rating_and_counts_from_itself() {
-        let summary = MediaSummary::from_generated(node(SHOW), &record());
+        let summary = tile(SHOW);
         assert_eq!(
             summary.genres,
             vec!["Drama".to_owned(), "Thriller".to_owned()]
@@ -643,7 +656,7 @@ mod tests {
     /// does not have.
     #[test]
     fn a_browsed_show_without_seasons_still_carries_its_counts() {
-        let summary = MediaSummary::from_generated(node(BROWSED_SHOW), &record());
+        let summary = tile(BROWSED_SHOW);
         assert_eq!(summary.season_count, 5);
         assert_eq!(summary.episode_count, 50);
         assert_eq!(summary.genres, vec!["Drama".to_owned()]);
@@ -652,7 +665,7 @@ mod tests {
 
     #[test]
     fn show_detail_carries_seasons_with_their_episodes() {
-        let detail = MediaDetail::from_generated(node(SHOW), &record());
+        let detail = detail(SHOW);
         let MediaDetail::Show { seasons, summary } = &detail else {
             panic!("a Show node must lower to a Show detail");
         };
@@ -675,7 +688,7 @@ mod tests {
     fn an_episode_with_no_indexed_file_keeps_a_none_file_id() {
         // Up-next relies on this to skip past episodes that exist in metadata
         // but have nothing to play.
-        let detail = MediaDetail::from_generated(node(SHOW), &record());
+        let detail = detail(SHOW);
         let MediaDetail::Show { seasons, .. } = &detail else {
             panic!("a Show node must lower to a Show detail");
         };
@@ -707,7 +720,7 @@ mod tests {
                 ]}
             ]
         }"#;
-        let detail = MediaDetail::from_generated(node(WATCHED), &record());
+        let detail = detail(WATCHED);
         let MediaDetail::Show { seasons, summary } = &detail else {
             panic!("a Show node must lower to a Show detail");
         };
@@ -728,13 +741,13 @@ mod tests {
             r#""user_state":{"played":false,"position_secs":0.0,"play_count":0}"#,
             r#""user_state":{"played":true,"position_secs":1200.0,"play_count":2}"#,
         );
-        let movie = MediaDetail::from_generated(node(&watched), &record());
+        let movie = detail(&watched);
         assert!(movie.summary().played);
         assert!((movie.summary().resume_position_secs - 1200.0).abs() < f64::EPSILON);
 
         // Browse sends no viewer state for a show; it reads as unwatched
         // rather than failing to decode.
-        let browsed = MediaDetail::from_generated(node(BROWSED_SHOW), &record());
+        let browsed = detail(BROWSED_SHOW);
         assert!(!browsed.summary().played);
         assert_eq!(browsed.summary().watched_episode_count, 0);
     }
@@ -750,9 +763,7 @@ mod tests {
                 r#""position_secs":0.0"#,
                 &format!(r#""position_secs":{position:.1}"#),
             );
-            MediaDetail::from_generated(node(&json), &record())
-                .summary()
-                .start_position_secs
+            detail(&json).summary().start_position_secs
         };
         assert!((movie_at(1200.0) - 1200.0).abs() < f64::EPSILON, "mid");
         assert!(movie_at(6200.0).abs() < f64::EPSILON, "near the end");
@@ -762,9 +773,7 @@ mod tests {
             r#""title":"Return","source_count":1,"user_state":{"played":false,"position_secs":0.0"#,
             r#""title":"Return","source_count":1,"user_state":{"played":false,"position_secs":3100.0"#,
         );
-        let MediaDetail::Show { seasons, summary } =
-            MediaDetail::from_generated(node(&show), &record())
-        else {
+        let MediaDetail::Show { seasons, summary } = detail(&show) else {
             panic!("a Show node must lower to a Show detail");
         };
         let ret = &seasons[1].episodes[0];
@@ -781,7 +790,7 @@ mod tests {
 
     #[test]
     fn movie_detail_lowers_to_the_movie_branch() {
-        let detail = MediaDetail::from_generated(node(MOVIE), &record());
+        let detail = detail(MOVIE);
         assert!(matches!(detail, MediaDetail::Movie { .. }));
         assert_eq!(detail.summary().id, MOVIE_ID);
     }
@@ -880,16 +889,6 @@ mod tests {
         assert!(params.sort_by.is_none());
         assert!(params.genre.is_none());
         assert!(params.library_id.is_none());
-    }
-
-    #[test]
-    fn a_negative_metadata_integer_is_treated_as_absent() {
-        // JSON Schema has no unsigned type, so these arrive as i64. A negative
-        // year is impossible from the server; the point is that it must not
-        // wrap into a plausible-looking enormous number.
-        assert_eq!(narrow_u32(Some(-1)), None);
-        assert_eq!(narrow_u32(Some(1967)), Some(1967));
-        assert_eq!(narrow_u32(None), None);
     }
 
     #[test]

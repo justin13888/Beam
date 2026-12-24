@@ -301,7 +301,7 @@ Kotlin and Swift over UniFFI 0.32 —
 dependency and would drag a Postgres driver into an Android `.so`, and `beam-index` links FFmpeg,
 which does not cross-compile to Android.
 
-- **Generated REST client** (`api/openapi.json` → `$OUT_DIR` via the `spargen` build dependency in `build.rs`, 0.6 at the time of writing):
+- **Generated REST client** (`api/openapi.json` → `$OUT_DIR` via the `spargen` build dependency in `build.rs`):
   every operation in the document, never hand-written. spargen reads OpenAPI 3.2 natively, so this
   side of the contract needed no work when the server moved to Kynos. The document is exported from
   `beam-server`'s own declarations by `mise run codegen:openapi` (which writes both copies) or

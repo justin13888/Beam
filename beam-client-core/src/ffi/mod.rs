@@ -228,10 +228,6 @@ impl ServerContext {
     }
 }
 
-/// The `components.securitySchemes` key the spec declares for the session
-/// cookie; the name a credential is registered under.
-const SESSION_SCHEME: &str = "BeamSession";
-
 /// What the credential provider says when the server has no session.
 ///
 /// Reaches the façade only as the type of `Error::RequestConstruction`'s
@@ -248,16 +244,16 @@ const NO_SESSION: &str = "no BeamSession cookie is registered for this server";
 /// awaits this while building a secured request -- before `build()` and before
 /// the request reaches the transport -- so a server with no session still
 /// refuses the call rather than sending it uncredentialled.
-fn session_credential(holder: &Arc<SessionCookie>) -> crate::api::Credential {
+fn session_provider(holder: &Arc<SessionCookie>) -> crate::api::TokenProvider {
     let holder = Arc::clone(holder);
-    crate::api::Credential::Provider(Arc::new(move || {
+    Arc::new(move || {
         let holder = Arc::clone(&holder);
         Box::pin(async move {
             holder
                 .get()
                 .ok_or_else(|| crate::api::AuthError::new(NO_SESSION))
         })
-    }))
+    })
 }
 
 impl std::fmt::Debug for ServerContext {
@@ -658,9 +654,9 @@ impl BeamClient {
             device_handle: started.device_handle,
             user_code: started.user_code,
             verification_uri: started.verification_uri,
-            verification_uri_complete: started.verification_uri_complete,
-            expires_in_secs: u64::try_from(started.expires_in_secs).unwrap_or(0),
-            interval_secs: u32::try_from(started.interval_secs).unwrap_or(u32::MAX),
+            verification_uri_complete: started.verification_uri_complete.into_option(),
+            expires_in_secs: started.expires_in_secs,
+            interval_secs: started.interval_secs,
         })
     }
 
@@ -688,13 +684,13 @@ impl BeamClient {
         let client = self.client_for(&server_id)?;
         let body = crate::api::types::DeviceLoginPoll { device_handle };
         let answer = self
-            .send(&server_id, client.poll_device_login(&body))
+            .send(&server_id, client.poll_device_login(body))
             .await?
             .into_inner();
         match answer {
             crate::api::PollDeviceLoginResponse::Status202(pending) => {
                 Ok(DeviceLoginStep::Waiting {
-                    interval_secs: u32::try_from(pending.interval_secs).unwrap_or(u32::MAX),
+                    interval_secs: pending.interval_secs,
                     slow_down: pending.status == crate::api::types::DeviceLoginWait::SlowDown,
                 })
             }
@@ -1095,7 +1091,7 @@ impl BeamClient {
                     detail: error.to_string(),
                 }
             })?;
-        Ok(client.with_credential(SESSION_SCHEME, session_credential(cookie)))
+        Ok(client.with_beam_session_provider(session_provider(cookie)))
     }
 
     /// Re-point one server's client at a canned transport, keeping its
@@ -1470,9 +1466,9 @@ impl BeamClient {
         Ok(UserSummary {
             id: me.id.to_string(),
             display_name: me.display_name,
-            email: me.email,
+            email: me.email.into_option(),
             is_admin: me.is_admin,
-            avatar_url: me.avatar_url,
+            avatar_url: me.avatar_url.into_option(),
         })
     }
 

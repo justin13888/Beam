@@ -77,20 +77,15 @@ http-body = "1.0.1"
 # rustls with `ring`, deliberately not `aws-lc-rs`: aws-lc-rs needs cmake and a
 # per-ABI C toolchain, which does not cross-compile cleanly to Android.
 #
-# Held at 0.12 for that reason. reqwest 0.13 collapsed the TLS feature matrix
-# and dropped `rustls-tls-manual-roots-no-provider`; its replacements are
-# `rustls` (which forces aws-lc-rs) and `rustls-no-provider` (which pulls
-# `rustls-platform-verifier`, the thing `src/tls.rs` exists to replace with a
-# trust-on-first-use `ServerCertVerifier`). Neither is usable here.
-#
-# Decided in #132, which moved beam-auth to the workspace's 0.13 (beam-index
-# was already on it): this crate stays on 0.12, so the workspace carries two
-# reqwest majors until the choice changes. Rejected: `rustls-no-provider`,
-# which would ship `rustls-platform-verifier` in the Android `.so` as a dead
-# dependency that duplicates what `src/tls.rs` already does. Revisit when 0.13
-# offers a no-provider rustls feature without the platform verifier.
+# 0.13.5 is the floor spargen 0.8 audits for a generated client (E023), so the
+# 0.12 this crate was held at (#132) is no longer an option. Of 0.13's two rustls
+# features, `rustls` forces aws-lc-rs; `rustls-no-provider` links no provider
+# and leaves the choice to `src/tls.rs`, but also compiles
+# `rustls-platform-verifier`. Nothing calls it: reqwest builds one only when it
+# is given no TLS configuration, and `tls_backend_preconfigured` always gives it
+# this crate's. So it costs build time, not a second trust decision.
 [dependencies.reqwest]
-version = "0.12.28"
+version = "0.13.5"
 default-features = false
 # `stream` is required by the generated client: the admin event stream is a
 # `text/event-stream` operation, and spargen lowers it to an `EventStream<T>`
@@ -99,12 +94,12 @@ features = [
     "charset",
     "http2",
     "json",
-    "rustls-tls-manual-roots-no-provider",
+    "rustls-no-provider",
     "stream",
 ]
 
 [build-dependencies]
-spargen = "0.6.0"
+spargen = "0.8.1"
 
 [dev-dependencies]
 # The invariants the crate's docs state (bounds, idempotence, never-panics on
