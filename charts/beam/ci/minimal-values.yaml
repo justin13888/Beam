@@ -1,7 +1,5 @@
-# The smallest install the chart renders: an image tag (required until a
-# release is published), a public URL and a database.
-image:
-  tag: v0.0.0-ci
+# The smallest install the chart renders: a public URL and a database. The
+# image is the one published with the chart's own version.
 server:
   publicUrl: http://beam.example.test
 database:

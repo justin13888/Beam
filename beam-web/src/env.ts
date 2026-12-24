@@ -12,8 +12,13 @@ export const env = createEnv({
 
 	client: {
 		C_APP_TITLE: z.string().min(1).default("Beam"),
-		/** Beam Stream Server URL (e.g. http://localhost:8000) */
-		C_STREAM_SERVER_URL: z.url(),
+		/**
+		 * The API's origin. Unset -- as in the published image -- it is the
+		 * origin the page was loaded from, so one build serves any host where a
+		 * proxy routes `/v1` to the server. Set only where the API is on another
+		 * origin, as in development (http://localhost:8000).
+		 */
+		C_STREAM_SERVER_URL: z.url().default(() => globalThis.location.origin),
 	},
 
 	/**

@@ -204,11 +204,12 @@ hooks {
             // Seconds once kubeconform's schema cache is warm. mise.toml is in
             // the glob because the three tasks, and the helm and kubeconform
             // pins, live there. ci.yml's helm-chart job runs the same three.
-            // version.txt and deployment.md are in it because
-            // check:chart-invariants reads both: the chart versions must equal
+            // version.txt and the rest are in it because
+            // check:chart-invariants reads them: the chart versions, and every
+            // version release-please rewrites in the documentation, must equal
             // version.txt, and the documented FluxCD install must render.
             ["helm-chart"] {
-                glob = List("charts/**", "mise.toml", "version.txt", "docs/operations/deployment.md")
+                glob = List("charts/**", "mise.toml", "version.txt", "release-please-config.json", "docs/operations/deployment.md", "beam-docs/src/content/docs/operate/kubernetes.mdx")
                 check = "mise run helm:lint && mise run helm:template && mise run check:chart-invariants"
             }
             // A pure grep over the tracked .rs files -- milliseconds, and it catches
@@ -229,6 +230,12 @@ hooks {
             ["file-size"] {
                 glob = List("*.rs", "*.kt", "*.kts", "scripts/file-size-baseline.txt")
                 check = "mise run check:file-size"
+            }
+            // Milliseconds: a `git diff` of the migrations against the latest
+            // release tag, if the clone has one.
+            ["migrations-immutable"] {
+                glob = List("beam-migration/src/*.rs")
+                check = "mise run check:migrations-immutable"
             }
             // No TypeScript, docs, Android or Apple step: each installs
             // node_modules, an SDK or a toolchain and builds or tests a project

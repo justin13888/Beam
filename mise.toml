@@ -828,17 +828,18 @@ depends = ["deps:ffmpeg-build"]
 # passes readiness, serves through the ingress and survives `helm upgrade` --
 # the path FluxCD drives. scripts/k8s-smoke.sh builds beam-server/Containerfile
 # locally, imports it into a k3d cluster with no registry, installs Postgres
-# and Dex from charts/beam/k8s-smoke and the chart with
-# charts/beam/ci/smoke-values.yaml, runs the e2e-server tests that hold against
-# a shared deployed server (the tier's deployed mode, BEAM_E2E_SERVER_URL),
-# upgrades, checks the Deployment rolled to a new pod, signs in again, and
+# and Dex from charts/beam/k8s-smoke, both on certificates of a CA made for the
+# run, and the chart with charts/beam/ci/smoke-values.yaml, whose `extraCA` is
+# all that trusts it, runs the e2e-server tests that hold against
+# a shared deployed server (the tier's deployed mode, BEAM_E2E_SERVER_URL), runs
+# the backup once, upgrades, checks the Deployment rolled to a new pod, signs in again, and
 # deletes the cluster whatever happened. It never touches ~/.kube/config.
 #
 # Deliberately outside `ci` and the pre-push hook: it needs a container
 # runtime (NFR-201), builds the whole server image and takes the better part
 # of an hour on a cold cache. .github/workflows/k8s-smoke.yml runs it nightly.
-# Like the e2e-server tier it needs an FFmpeg CLI with libx264, and it takes
-# the host ports 8000 (Dex's registered callback) and 5557 (the smoke's Dex,
+# Like the e2e-server tier it needs an FFmpeg CLI with libx264, and also openssl;
+# it takes the host ports 8000 (Dex's registered callback) and 5557 (the smoke's Dex,
 # beside a `dev:up` one on 5556). Rootless podman can run it only where the
 # user's systemd slice delegates the cpuset controller, which k3s requires.
 #
@@ -1263,7 +1264,7 @@ trap teardown EXIT INT TERM
 
 e2e run --rm e2e-fixtures
 # Dex first, and healthy, before the server, for the reason dev:up gives:
-# beam-server resolves OIDC discovery once at startup.
+# the first sign-in then never meets a server still retrying discovery.
 e2e up -d --wait postgres dex
 e2e up -d --wait server
 
@@ -2124,6 +2125,14 @@ description = "Assert no Rust or Kotlin file exceeds its line limit unless it is
 # the merge base with origin/master, to refuse a path being added (#362).
 run = "sh scripts/check-file-size.sh"
 
+[tasks."check:migrations-immutable"]
+description = "Assert every migration the latest release shipped is unchanged and still registered first"
+# scripts/check-migrations-immutable.sh says why a shipped migration may not
+# change. It reads the newest `v*` tag HEAD descends from, and passes while there
+# is none. What an upgrade from a release does to a database is proven by
+# `rust:test:pg` (beam-migration/tests/pg_integration/stored_release.rs).
+run = "sh scripts/check-migrations-immutable.sh"
+
 [tasks."check:hook-git-env"]
 description = "Assert git hook steps run without the GIT_DIR/GIT_WORK_TREE a linked worktree's hook carries"
 # Drives the real pre-push `hook-git-env` step through hk, with the environment
@@ -2520,7 +2529,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, an explicit image tag, chart and app versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, image tags that default to the release, one public URL behind every default, a private CA mounted and trusted by every pod that needs it, host aliases and scrub-preview settings that reach the server, chart, app and documented versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2550,8 +2559,7 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      outage into a restart loop that fixes nothing.
 #   6. An Ingress routes the server only under /v1: never `/` or `/metrics`.
 #   7. The chart refuses to render with its defaults (no database, no
-#      public URL, no image tag) rather than rendering a server that cannot
-#      start.
+#      public URL) rather than rendering a server that cannot start.
 #   8. Unless the scenario sets rateLimit.trustForwardedFor, the rate limiter
 #      trusts X-Forwarded-For only when an Ingress routes to a ClusterIP
 #      server Service: through a NodePort or LoadBalancer a client reaches the
@@ -2607,13 +2615,17 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      the migration Job may reach PostgreSQL at the listed peers; only the
 #      server carries egress.extra; the web client may reach nothing.
 #      Without it, none renders.
-#  19. The chart refuses an empty image.tag with a message pointing at
-#      docs/operations/deployment.md, and renders the server from exactly the
-#      repository and tag it is given (issue #447): no release is published,
-#      so the `v<appVersion>` default would name an image that does not exist.
+#  19. Left empty, image.tag and web.image.tag are `v<appVersion>`, the images
+#      release.yml publishes with the chart, so a chart installed from a
+#      release needs neither; a repository and tag that are set reach the pod
+#      verbatim.
 #  20. The chart's version and appVersion are version.txt (issue #519):
 #      release.yml publishes the chart at its own version, and release-please
-#      is the one version source (ADR-0009), writing all three.
+#      is the one version source (ADR-0009), writing all three. So is every
+#      version the documentation and ci/flux-values.yaml pin: each file
+#      release-please's `generic` updater rewrites has at least one marked
+#      line, and every version on a marked line is version.txt, so an example
+#      cannot be left naming an older release.
 #  21. The FluxCD HelmRepository and HelmRelease in
 #      docs/operations/deployment.md install the beam chart from
 #      oci://ghcr.io/justin13888/charts with exactly ci/flux-values.yaml as
@@ -2630,6 +2642,24 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      keeps on uninstall. Its pod mounts no service-account token, and 4, 16
 #      and 18 hold for it like every other pod. The schema refuses keep 0, an
 #      empty schedule, and a deadline under a minute.
+#  23. extraCA reaches every pod that opens a TLS connection of its own -- the
+#      server, the migration Job and the backup -- as one file, from exactly
+#      the Secret or ConfigMap key the scenario names, read-only, and never as
+#      a subPath, which would keep a rotated certificate from a running pod.
+#      The two that run the server image name it in SSL_CERT_DIR and
+#      PGSSLROOTCERT and the image's own bundle in SSL_CERT_FILE, so the
+#      public CAs stay trusted; the backup builds pg_dump's one file from both.
+#      Without it, none of those variables or volumes render. The chart
+#      refuses a Secret and a ConfigMap together.
+#  24. The same three pods carry the scenario's hostAliases verbatim.
+#  25. BEAM_SERVER_URL and BEAM_WEB_URL are server.publicUrl and server.webUrl
+#      without a trailing slash, and BEAM_WEB_URL is the public URL when
+#      webUrl is empty -- never the server's development default. The chart
+#      refuses either with a path.
+#  26. The trickplay values reach the server as BEAM_TRICKPLAY_ENABLED and
+#      BEAM_TRICKPLAY_MIN_FREE_BYTES, in plain digits.
+#  27. server.env takes the proxy variables, in either case, and still refuses
+#      a name that is neither Beam's nor one of them.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -2642,7 +2672,7 @@ trap 'rm -rf "$out"' EXIT
 
 status=0
 if helm template beam "$chart" > /dev/null 2>&1; then
-  echo "FAIL  the chart renders with its default values; it must require a database, server.publicUrl and image.tag"
+  echo "FAIL  the chart renders with its default values; it must require a database and server.publicUrl"
   status=1
 else
   echo "ok    the chart refuses to render with its default values"
@@ -2753,25 +2783,47 @@ else
   status=1
 fi
 
-# 19: an empty image.tag must not render, and the refusal must point at the
-# deployment docs; a tag that is set must reach the server's image verbatim.
-if refusal="$(helm template beam "$chart" -f "$base" --set image.tag= 2>&1 > /dev/null)"; then
-  echo "FAIL  the chart renders with an empty image.tag, naming an image no release has published"
-  status=1
-elif ! printf '%s' "$refusal" | grep -q 'docs/operations/deployment.md'; then
-  echo "FAIL  the chart refuses an empty image.tag without pointing at docs/operations/deployment.md: $refusal"
-  status=1
-else
-  echo "ok    the chart refuses an empty image.tag, pointing at docs/operations/deployment.md"
-fi
-if helm template beam "$chart" -f "$base" --set image.repository=registry.example.test/beam-server \
-  --set image.tag=v9.8.7 --show-only templates/deployment.yaml 2> /dev/null \
-  | grep -q 'image: "registry.example.test/beam-server:v9.8.7"'; then
-  echo "ok    the chart renders the server from the image.repository and image.tag it is given"
-else
-  echo "FAIL  the chart does not render the server from the image.repository and image.tag it is given"
-  status=1
-fi
+# 19: an empty tag is the release's own, for both images; a repository and tag
+# that are set reach the pod verbatim.
+release_tag="v$(cat version.txt)"
+image_is() {
+  if helm template beam "$chart" -f "$base" --set web.enabled=true $2 --show-only "templates/$1" 2> /dev/null \
+    | grep -qF "image: \"$3\""; then
+    echo "ok    templates/$1 with '$2' runs $3"
+  else
+    echo "FAIL  templates/$1 with '$2' does not run $3"
+    status=1
+  fi
+}
+image_is deployment.yaml "--set image.tag=" "ghcr.io/justin13888/beam-server:$release_tag"
+image_is web-deployment.yaml "--set web.image.tag=" "ghcr.io/justin13888/beam-web:$release_tag"
+image_is deployment.yaml "--set image.repository=registry.example.test/beam-server,image.tag=v9.8.7" \
+  "registry.example.test/beam-server:v9.8.7"
+image_is web-deployment.yaml "--set web.image.repository=registry.example.test/beam-web,web.image.tag=v9.8.7" \
+  "registry.example.test/beam-web:v9.8.7"
+
+# 23, 25 and 27, refusal half.
+for setting in extraCA.existingSecret=a,extraCA.existingConfigMap=b \
+  server.publicUrl=https://beam.example.test/beam server.publicUrl=https://beam.example.test/?a=b \
+  server.publicUrl=beam.example.test server.webUrl=https://app.example.test/beam \
+  server.env.SSL_CERT_FILE=/tmp/ca.crt server.env.FTP_PROXY=http://proxy.example.test \
+  server.env.BEAM_TRICKPLAY_ENABLED=false; do
+  if helm template beam "$chart" -f "$base" --set-string "$setting" > /dev/null 2>&1; then
+    echo "FAIL  the chart renders $setting"
+    status=1
+  else
+    echo "ok    the chart refuses $setting"
+  fi
+done
+for name in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+  if helm template beam "$chart" -f "$base" --set-string "server.env.$name=proxy.example.test" \
+    --show-only templates/deployment.yaml 2> /dev/null | grep -A1 -e "- name: $name\$" | grep -q proxy.example.test; then
+    echo "ok    server.env takes $name"
+  else
+    echo "FAIL  server.env does not pass $name to the server"
+    status=1
+  fi
+done
 
 # 20: the chart is published at its own version, so that version and the
 # appVersion the release's images are tagged from must both be version.txt.
@@ -2787,6 +2839,35 @@ for (const field of ["version", "appVersion"]) {
 }
 process.exit(status);
 ' "$chart/Chart.yaml" version.txt || status=1
+bun -e '
+const [configFile, versionFile] = process.argv.slice(1);
+const want = (await Bun.file(versionFile).text()).trim();
+const config = await Bun.file(configFile).json();
+const files = Object.values(config.packages)
+  .flatMap((p) => p["extra-files"] ?? [])
+  .filter((f) => f.type === "generic")
+  .map((f) => f.path);
+// The updater replaces the first version on a line, and only on a line that
+// carries the inline marker or lies between the block markers.
+const version = /\d+\.\d+\.\d+(-[\w.]+)?/g;
+let status = 0;
+for (const file of files) {
+  let block = false;
+  const found = [];
+  for (const [index, line] of (await Bun.file(file).text()).split("\n").entries()) {
+    if (line.includes("x-release-please-start-version")) block = true;
+    else if (line.includes("x-release-please-end")) block = false;
+    else if (block || line.includes("x-release-please-version"))
+      for (const [text] of line.matchAll(version)) found.push({ at: index + 1, text });
+  }
+  const wrong = found.filter((f) => f.text !== want);
+  const lines = found.map((f) => f.at);
+  const ok = !block && found.length > 0 && wrong.length === 0 && new Set(lines).size === lines.length;
+  console.log(`${ok ? "ok   " : "FAIL "} ${file} pins ${versionFile} on each marked line, once a line (lines ${lines.join(", ") || "none"}; not ${want}: ${JSON.stringify(wrong)})`);
+  if (!ok) status = 1;
+}
+process.exit(status);
+' release-please-config.json version.txt || status=1
 
 # 21: the FluxCD example in the deployment docs installs the published chart
 # with exactly the values of ci/flux-values.yaml, which every gate above
@@ -3358,6 +3439,77 @@ for (const scenario of scenarios.sort()) {
       );
     }
   }
+
+  // 23. The backup is postgres, not the server image, so its trust is a file
+  // its own script builds.
+  const ca = { ...defaults.extraCA, ...values.extraCA };
+  const caEnvNames = ["SSL_CERT_FILE", "SSL_CERT_DIR", "PGSSLROOTCERT", "BEAM_EXTRA_CA_FILE"];
+  const tlsPods = workloads.filter((d) => component(d) !== "web");
+  for (const d of tlsPods) {
+    const spec = podTemplate(d).spec ?? {};
+    const container = spec.containers?.[0] ?? {};
+    const containerEnv = new Map((container.env ?? []).map((e) => [e.name, e.value]));
+    const caVolumes = (spec.volumes ?? []).filter((v) => v.name === "extra-ca");
+    const caMounts = (container.volumeMounts ?? []).filter((m) => m.name === "extra-ca");
+    if (!ca.existingSecret && !ca.existingConfigMap) {
+      check(
+        caVolumes.length === 0 && caMounts.length === 0 && caEnvNames.every((n) => !containerEnv.has(n)),
+        `${tag} ${d.metadata.name} has no extra CA volume or variable without extraCA`,
+      );
+      continue;
+    }
+    const items = [{ key: ca.key, path: "ca.crt" }];
+    const wantVolume = ca.existingSecret
+      ? { name: "extra-ca", secret: { secretName: ca.existingSecret, items } }
+      : { name: "extra-ca", configMap: { name: ca.existingConfigMap, items } };
+    check(
+      caVolumes.length === 1 && Bun.deepEquals(caVolumes[0], wantVolume),
+      `${tag} ${d.metadata.name} mounts only the extraCA key (want ${JSON.stringify(wantVolume)}, got ${JSON.stringify(caVolumes)})`,
+    );
+    const dir = caMounts[0]?.mountPath;
+    check(
+      caMounts.length === 1 && caMounts[0].readOnly === true && caMounts[0].subPath === undefined,
+      `${tag} ${d.metadata.name} mounts extraCA read-only and as a directory (${JSON.stringify(caMounts)})`,
+    );
+    if (component(d) === "backup") {
+      const script = (container.args ?? []).join("\n");
+      check(
+        containerEnv.get("BEAM_EXTRA_CA_FILE") === `${dir}/ca.crt` && script.includes("export PGSSLROOTCERT=") && !containerEnv.has("PGSSLROOTCERT"),
+        `${tag} ${d.metadata.name} gives pg_dump the extra CA only when its script finds the URL asks for a check`,
+      );
+    } else {
+      check(
+        containerEnv.get("SSL_CERT_DIR") === dir && containerEnv.get("PGSSLROOTCERT") === `${dir}/ca.crt`,
+        `${tag} ${d.metadata.name} trusts the extra CA for HTTPS and PostgreSQL`,
+      );
+      check(
+        containerEnv.get("SSL_CERT_FILE") === "/etc/ssl/certs/ca-certificates.crt",
+        `${tag} ${d.metadata.name} still trusts the image bundle (got ${JSON.stringify(containerEnv.get("SSL_CERT_FILE"))})`,
+      );
+    }
+  }
+
+  // 24.
+  const wantAliases = values.hostAliases ?? [];
+  for (const d of tlsPods)
+    check(
+      Bun.deepEquals(podTemplate(d).spec?.hostAliases ?? [], wantAliases),
+      `${tag} ${d.metadata.name} has the hostAliases the values set (got ${JSON.stringify(podTemplate(d).spec?.hostAliases ?? [])})`,
+    );
+
+  // 25.
+  const origin = (url) => (url ?? "").replace(/\/$/, "");
+  const wantServerUrl = origin(values.server?.publicUrl);
+  const wantWebUrl = origin(values.server?.webUrl) || wantServerUrl;
+  check(env.get("BEAM_SERVER_URL") === wantServerUrl, `${tag} BEAM_SERVER_URL is server.publicUrl without a trailing slash (got ${JSON.stringify(env.get("BEAM_SERVER_URL"))})`);
+  check(env.get("BEAM_WEB_URL") === wantWebUrl, `${tag} BEAM_WEB_URL is ${JSON.stringify(wantWebUrl)} (got ${JSON.stringify(env.get("BEAM_WEB_URL"))})`);
+
+  // 26.
+  const trickplay = { ...defaults.trickplay, ...values.trickplay };
+  check(
+    env.get("BEAM_TRICKPLAY_ENABLED") === String(trickplay.enabled) && env.get("BEAM_TRICKPLAY_MIN_FREE_BYTES") === String(trickplay.minFreeBytes),
+    `${tag} the trickplay values reach the server (got ${JSON.stringify([env.get("BEAM_TRICKPLAY_ENABLED"), env.get("BEAM_TRICKPLAY_MIN_FREE_BYTES")])})`,
+  );
 }
 process.exit(status);
 ' "$out" || status=1
@@ -4170,9 +4322,9 @@ env = { BEAM_OIDC_ISSUER = "http://dex.beam.localhost:5556/dex", BEAM_OIDC_CLIEN
 run = '''
 set -eu
 . scripts/compose.sh
-# Dex first, and healthy, before the server: beam-server resolves OIDC
-# discovery once at startup and installs a login-disabled client if the issuer
-# is unreachable, so losing this race costs a restart rather than a retry.
+# Dex first, and healthy, before the server: beam-server retries OIDC
+# discovery until the issuer answers, but sign-in is off until then, so losing
+# this race would leave the stack up and not yet usable.
 compose --profile dev-idp up -d --wait postgres dex
 compose --profile dev-idp up -d --wait
 echo
@@ -4299,6 +4451,7 @@ depends = [
     "check:build-commit",
     "check:mutants-skip-fakes",
     "check:file-size",
+    "check:migrations-immutable",
     "check:compose-invariants",
     "helm:lint",
     "helm:template",

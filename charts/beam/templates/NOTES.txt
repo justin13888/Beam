@@ -15,14 +15,22 @@ No ingress is enabled. To reach the API from this machine:
   kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "beam.fullname" . }} 8000:{{ .Values.service.port }}
 {{- end }}
 
-server.publicUrl is {{ .Values.server.publicUrl }}. It must be the origin clients actually
-use: the OIDC redirect URI is derived from it.
-{{- if not (include "beam.webUrl" .) }}
+server.publicUrl is {{ include "beam.publicUrl" . }}. It must be the origin clients actually
+use: the identity provider must list {{ include "beam.publicUrl" . }}/v1/auth/callback
+as a redirect URI. Sign-in returns a browser to {{ include "beam.webUrl" . }}.
+{{- with .Values.oidc.issuer }}
 
-NOTE: BEAM_WEB_URL is not set (web.enabled is false and server.webUrl is empty), so the server
-falls back to its development default, http://localhost:5173, for the post-login redirect and
-the CSRF allow-list. That is fine for native clients alone. If a browser client is served from
-anywhere else, set server.webUrl to its origin.
+The OIDC issuer is {{ . }}. The server pod itself must
+reach it, without a client certificate, and it must not change once users have signed in: accounts
+are keyed by it.
+{{- end }}
+{{- if not (or .Values.ingress.enabled (eq (include "beam.trustForwardedFor" .) "true") (hasKey .Values.server.env "BEAM_TRUSTED_PROXIES")) }}
+
+WARNING: X-Forwarded-For is not trusted. If something this chart did not create is in front of the
+Service -- a Traefik IngressRoute, a Gateway API HTTPRoute -- every client shares its address, and
+so one rate-limit budget, and every session records it. Set rateLimit.trustForwardedFor: true if
+nothing but that proxy can reach the Service, or name the proxy's network in server.env as
+BEAM_TRUSTED_PROXIES.
 {{- end }}
 {{- if ne .Values.service.type "ClusterIP" }}
 

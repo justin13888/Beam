@@ -118,6 +118,8 @@ describe("/explore", () => {
 		expect(query.get("year_to")).toBe("2001");
 		// minRating is 0-10, the scale the API takes it on.
 		expect(query.get("min_rating")).toBe("8");
+		// Every library: an id sent as "undefined" would match none.
+		expect(query.has("library_id")).toBe(false);
 		// An unset cursor must be absent, not the string "undefined".
 		expect(query.has("after")).toBe(false);
 	});

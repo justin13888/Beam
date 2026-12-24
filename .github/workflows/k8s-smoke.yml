@@ -3,7 +3,9 @@ name: Kubernetes smoke
 # The Helm chart on a real Kubernetes API (#521): `mise run k8s:smoke` builds
 # the server image, installs the chart into a throwaway k3d cluster, runs the
 # e2e-server tests that hold against a deployed server through its ingress,
-# upgrades the release and checks it rolls and serves again. Nightly rather
+# upgrades the release and checks it rolls and serves again. The identity
+# provider and PostgreSQL there are on TLS certificates a CA made for the run
+# signed, so a green run also proves the chart's extraCA. Nightly rather
 # than per pull request: it builds the whole server image and makes a cluster,
 # and ci.yml's helm-chart job already renders and validates every scenario --
 # smoke-values.yaml included -- on each chart change. Not a merge gate, and
@@ -29,7 +31,7 @@ permissions:
 
 jobs:
   k8s-smoke:
-    name: Chart installs, migrates, serves and upgrades in k3d
+    name: Chart installs, migrates, serves, backs up and upgrades in k3d
     runs-on: ubuntu-latest
     # A backstop for a run that hangs. A cold build compiles FFmpeg and the
     # release server inside the Containerfile, which alone can take most of

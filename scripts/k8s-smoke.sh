@@ -8,10 +8,15 @@
 #   1. build beam-server/Containerfile with docker or podman
 #   2. create a throwaway k3d cluster and import the image into it
 #   3. install Postgres and Dex (charts/beam/k8s-smoke, compose's services as
-#      manifests), then the chart with charts/beam/ci/smoke-values.yaml:
-#      migrations in the pre-install hook Job, the API behind the ingress
+#      manifests), both on TLS certificates a CA made for this run signed, then
+#      the chart with charts/beam/ci/smoke-values.yaml: that CA in extraCA, the
+#      issuer's name in hostAliases, migrations in the pre-install hook Job, the
+#      API behind the ingress. Nothing else trusts the CA, so the migration Job
+#      completing proves PostgreSQL's sslmode=verify-full, and a sign-in the
+#      https issuer
 #   4. run tests of the e2e-server tier against the ingress, in the tier's
-#      deployed mode (beam-test-support/src/e2e/stack.rs)
+#      deployed mode (beam-test-support/src/e2e/stack.rs), and one backup Job,
+#      whose pg_dump has to trust the same CA
 #   5. `helm upgrade` with a changed pod annotation, check the Deployment
 #      rolled to a new pod, and sign in through it again
 #   6. delete the cluster, whatever happened
@@ -20,7 +25,7 @@
 # migration Job's log and the server's log printed first.
 #
 # Needs a container runtime, k3d, kubectl and helm (mise provides the last
-# three), the FFmpeg CLI with libx264 on PATH -- the tier renders its fixture
+# three), openssl, the FFmpeg CLI with libx264 on PATH -- the tier renders its fixture
 # media with it -- and the host ports 8000 and 5557 free. Docker is preferred
 # where both are installed, as by check:ffmpeg-build, since it is what CI
 # runs; BEAM_CONTAINER overrides. Under podman, k3d talks to podman's Docker
@@ -48,10 +53,9 @@ values=charts/beam/ci/smoke-values.yaml
 # server.publicUrl.
 http_port=8000
 # One fact in three places with charts/beam/k8s-smoke/dex.yaml (the Service's
-# port and ClusterIP) and smoke-values.yaml (oidc.issuer).
+# port) and smoke-values.yaml (oidc.issuer).
 dex_port=5557
-dex_ip=10.43.255.56
-issuer="http://dex.beam.localhost:$dex_port/dex"
+issuer="https://dex.beam.localhost:$dex_port/dex"
 # smoke-values.yaml's one library: its name, and its hostPath on the node.
 library=e2e
 node_library=/srv/beam-e2e
@@ -116,9 +120,11 @@ kube() { kubectl --namespace "$namespace" "$@"; }
 # What a failure needs to be diagnosed, printed before the cluster goes.
 diagnose() {
     echo "k8s:smoke: $1; the cluster as it stands:" >&2
-    kube get pods,jobs,services,ingress,events -o wide >&2 || true
+    kube get pods,jobs,persistentvolumeclaims,services,ingress,events -o wide >&2 || true
     echo "--- the migration Job's log (kept when it fails) ---" >&2
     kube logs "job/$release-migrate" --all-containers --tail=200 >&2 || true
+    echo "--- the backup Job's log ---" >&2
+    kube logs "job/$release-backup-smoke" --all-containers --tail=200 >&2 || true
     echo "--- the server's log ---" >&2
     kube logs "deployment/$release" --all-containers --tail=300 >&2 || true
     exit 1
@@ -144,7 +150,8 @@ esac
 run_test() {
     log="$work/test.log"
     echo "== $1"
-    if ! cargo test --package beam-server --features "$features" --test e2e_server -- \
+    # The tier plays the browser at Dex, so it needs the CA as well.
+    if ! SSL_CERT_FILE="$tls/ca.crt" cargo test --package beam-server --features "$features" --test e2e_server -- \
         --exact "$1" > "$log" 2>&1; then
         cat "$log"
         diagnose "$1 failed"
@@ -174,44 +181,60 @@ fi
 echo "== build the e2e-server tier"
 cargo test --package beam-server --features "$features" --test e2e_server --no-run
 
+# A CA of this run's own, and a certificate from it for each name a pod
+# connects to: `issue NAME HOST` writes NAME.crt and NAME.key.
+echo "== make the private CA"
+tls="$work/tls"
+mkdir "$tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Beam smoke CA" \
+    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -keyout "$tls/ca.key" -out "$tls/ca.crt" 2> /dev/null
+issue() {
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$2" \
+        -keyout "$tls/$1.key" -out "$tls/$1.csr" 2> /dev/null
+    printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "$2" > "$tls/$1.ext"
+    openssl x509 -req -in "$tls/$1.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" -CAcreateserial \
+        -days 2 -extfile "$tls/$1.ext" -out "$tls/$1.crt" 2> /dev/null
+}
+postgres_host="postgres.$namespace.svc.cluster.local"
+issue dex dex.beam.localhost
+issue postgres "$postgres_host"
+
 echo "== create the k3d cluster $cluster"
 k3d cluster delete "$cluster" > /dev/null 2>&1 || true
 # Loopback only, like compose's published Postgres port. The library
 # directory is mounted into the node, where smoke-values.yaml's hostPath
-# library finds it. The alias puts dex.beam.localhost in CoreDNS's NodeHosts.
+# library finds it.
 k3d cluster create "$cluster" \
     --kubeconfig-update-default=false \
     --kubeconfig-switch-context=false \
     --port "127.0.0.1:$http_port:80@loadbalancer" \
     --port "127.0.0.1:$dex_port:$dex_port@loadbalancer" \
     --volume "$library_dir:$node_library@server:0" \
-    --host-alias "$dex_ip:dex.beam.localhost" \
     --wait --timeout 300s
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
 k3d image import "$image" --cluster "$cluster"
 
 echo "== install Postgres and Dex"
 kubectl create namespace "$namespace"
-sed "s#^issuer: .*#issuer: $issuer#" dex/config.yaml > "$work/dex-config.yaml"
-grep -qx "issuer: $issuer" "$work/dex-config.yaml" ||
-    { echo "k8s:smoke: dex/config.yaml has no top-level issuer line to replace" >&2; exit 1; }
+sed -e "s#^issuer: .*#issuer: $issuer#" \
+    -e 's#^  http: 0\.0\.0\.0:5556$#  https: 0.0.0.0:5556\n  tlsCert: /etc/dex-tls/tls.crt\n  tlsKey: /etc/dex-tls/tls.key#' \
+    dex/config.yaml > "$work/dex-config.yaml"
+for line in "issuer: $issuer" "  https: 0.0.0.0:5556" "  tlsKey: /etc/dex-tls/tls.key"; do
+    grep -qxF "$line" "$work/dex-config.yaml" ||
+        { echo "k8s:smoke: dex/config.yaml has no line to turn into \"$line\"" >&2; exit 1; }
+done
 kube create configmap dex-config --from-file="config.yaml=$work/dex-config.yaml"
+for server in dex postgres; do
+    kube create secret tls "$server-tls" --cert="$tls/$server.crt" --key="$tls/$server.key"
+done
+kube create secret generic beam-smoke-ca --from-file="ca.crt=$tls/ca.crt"
 kube create secret generic beam-database \
-    --from-literal="url=postgres://beam:password@postgres.$namespace.svc.cluster.local:5432/beam"
+    --from-literal="url=postgres://beam:password@$postgres_host:5432/beam?sslmode=verify-full"
 kube apply --filename charts/beam/k8s-smoke/
 for dependency in postgres dex; do
     kube rollout status "deployment/$dependency" --timeout=300s ||
         diagnose "$dependency did not become ready"
-done
-
-# beam-server reads the issuer's discovery document once, at startup, so the
-# name must resolve inside the cluster before the chart is installed.
-# CoreDNS picks NodeHosts up on its own reload, within a minute or so.
-attempts=0
-until kube exec deployment/postgres -- getent hosts dex.beam.localhost | grep -q "^${dex_ip}[[:space:]]"; do
-    attempts=$((attempts + 1))
-    [ "$attempts" -lt 60 ] || diagnose "dex.beam.localhost does not resolve to $dex_ip inside the cluster"
-    sleep 2
 done
 
 echo "== install the chart"
@@ -231,6 +254,11 @@ for test in $tests; do
     run_test "$test"
 done
 
+echo "== back the database up"
+kube create job "--from=cronjob/$release-backup" "$release-backup-smoke"
+kube wait --for=condition=complete "job/$release-backup-smoke" --timeout=300s ||
+    diagnose "the backup Job did not complete"
+
 echo "== upgrade the chart"
 before=$(server_pod)
 [ -n "$before" ] || diagnose "no server pod is running before the upgrade"
@@ -243,4 +271,4 @@ after=$(server_pod)
     diagnose "the upgrade did not replace the server pod ($before, now $after)"
 run_test "$after_upgrade"
 
-echo "k8s:smoke: the chart installed, migrated, served and upgraded"
+echo "k8s:smoke: the chart installed, migrated, served, backed up and upgraded behind a private CA"

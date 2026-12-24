@@ -84,6 +84,11 @@ services:
       - BEAM_ARTWORK_MAX_IMAGE_BYTES=${BEAM_ARTWORK_MAX_IMAGE_BYTES:-16777216}
       - BEAM_ARTWORK_NEGATIVE_TTL_SECS=${BEAM_ARTWORK_NEGATIVE_TTL_SECS:-300}
 
+      # Scrub previews under BEAM_DATA_DIR/trickplay: 1-3 MB per hour of video,
+      # and none made while less than the floor is free there.
+      - BEAM_TRICKPLAY_ENABLED=${BEAM_TRICKPLAY_ENABLED:-true}
+      - BEAM_TRICKPLAY_MIN_FREE_BYTES=${BEAM_TRICKPLAY_MIN_FREE_BYTES:-2147483648}
+
       # OIDC auth (see ADR-0003 / docs/architecture/security.md). Login is
       # disabled with a clear error -- not a crash -- until issuer,
       # client_id, and client_secret are all set. Beam is bring-your-own-IdP
@@ -106,9 +111,8 @@ services:
       - BEAM_OIDC_CLIENT_AUTH_METHOD=${BEAM_OIDC_CLIENT_AUTH_METHOD:-client_secret_basic}
       - BEAM_OIDC_SCOPES=${BEAM_OIDC_SCOPES:-openid profile email}
       # The containerized web client is served on :8080 (see the `web` service
-      # below); beam-server's own default is Vite's :5173, which is right for a
-      # host-run server but would send the post-login redirect to a dead port
-      # here.
+      # below); beam-server's own default is BEAM_SERVER_URL, which would send
+      # the post-login redirect to the API's port here.
       #
       # This is also the allowed browser-origin set, not just the redirect
       # target: the CSRF check on writes and the CORS grant on credentialed
@@ -189,14 +193,17 @@ services:
         # Pass build-time environment variables for Vite. C_STREAM_SERVER_URL
         # is baked into the bundle, and the image's Content-Security-Policy
         # admits that URL's origin for API calls, artwork and playback -- so
-        # changing it means rebuilding the image (`compose build web`).
+        # changing it means rebuilding the image (`compose build web`). Set
+        # but empty, the app calls whatever origin it was loaded from, which
+        # is right only behind a proxy that routes /v1 there to the server;
+        # here the two are on ports, and hosts, of their own.
         C_APP_TITLE: ${C_APP_TITLE:-Beam}
-        C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL:-http://localhost:8000}
+        C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL-http://localhost:8000}
     environment:
       # Informational only: Caddy reads neither, and setting them here changes
       # neither the bundle nor the Content-Security-Policy (see the build args).
       C_APP_TITLE: ${C_APP_TITLE:-Beam}
-      C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL:-http://localhost:8000}
+      C_STREAM_SERVER_URL: ${C_STREAM_SERVER_URL-http://localhost:8000}
     ports:
       # Loopback only, like the server's port. Off-host browsers reach the web
       # app through Traefik's TLS router (`beam.localhost`) below; on every

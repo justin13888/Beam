@@ -149,17 +149,26 @@ proxy. The migration Job gets DNS and PostgreSQL only; the web client gets its p
 out. Both are off by default because they only mean something on a CNI that enforces them and with
 peers only the operator knows.
 
-**The web client is opt-in and needs an operator-built image.** The published `beam-web` image
-bakes its API origin in at build time as `http://localhost:8000`, which cannot serve a cluster.
-`web.enabled` therefore requires `web.image.repository` and `web.image.tag`, with no default.
+**The web client is opt-in, and the published image serves any host.** `beam-web` calls the API on
+the origin its page was loaded from unless a build argument names another, and the ingress serves
+both on one host, so `web.enabled` needs no image of the operator's own. (Amended by #563: the image
+used to bake in `http://localhost:8000`, so `web.enabled` required one built for the deployment.)
+
+**A private CA is one value, trusted beside the public ones.** `extraCA` names a Secret or ConfigMap
+key, mounted read-only into the server, migration and backup pods. It is additive because one
+process talks to both a private identity provider and public metadata providers, and it covers
+PostgreSQL as well as HTTPS because a cluster with a private CA usually signs both with it. The
+chart maps it onto the variables the libraries already read (`SSL_CERT_FILE` with `SSL_CERT_DIR`,
+`PGSSLROOTCERT`) rather than onto a Beam setting, so there is no trust configuration of Beam's own to
+keep right. `hostAliases` and the proxy variables cover the other two ways a cluster stands between
+the pod and its identity provider. (#563)
 
 **The chart is versioned with the product.** `charts/beam/Chart.yaml`'s `version` and `appVersion`
-are release-please extra-files. Until a release is published, `image.tag` has no default and is
-required: `beam.image` refuses to render with it empty, pointing at
-`docs/operations/deployment.md`, because the `v<appVersion>` image a release would publish does not
-exist yet and defaulting to it would leave the pod in `ImagePullBackOff` (#447). The refusal is
-unconditional -- release-please bumps `appVersion` but not the template -- so the first release
-pull request removes it and restores `v<appVersion>` as the default tag.
+are release-please extra-files, and `image.tag` and `web.image.tag` default to `v<appVersion>`, so a
+chart and its images move together. So are the documents that pin a version
+(`docs/operations/deployment.md`, `ci/flux-values.yaml`, the user guide's Kubernetes page), and
+`check:chart-invariants` holds every marked line to `version.txt`. (Amended by #563: until a release
+was near, an empty tag was refused, because no `v<appVersion>` image existed (#447).)
 
 **Three gates, over rendered output.** `helm:lint` (strict, schema included), `helm:template`
 (kubeconform `-strict` against the oldest supported and a current Kubernetes), and
@@ -176,14 +185,10 @@ pre-push hook.
   would not exclude each other during an upgrade.
 - An upgrade has a short outage while the old pod stops and the new one starts. That is the price of
   Recreate, and the same outage a Compose `up -d` has.
-- No release has been cut yet, so the chart has no default image tag and refuses to render without
-  `image.tag`. Until the first release pull request restores the `v<appVersion>` default, an
-  operator builds and pushes the image and sets `image.repository` and `image.tag`.
-- The chart is not yet published to a repository; it installs from a checkout.
+- A chart installed from a checkout between releases defaults to an image tag that may not exist yet;
+  the operator sets `image.repository` and `image.tag` to an image they built.
 
-Deferred, each a follow-up rather than part of this decision: publishing the chart as an OCI
-artifact from `release.yml`; a runtime-configurable API origin for `beam-web` so the published image
-works on any host; Gateway API `HTTPRoute` alongside `Ingress`; a local kind + Skaffold
+Deferred, each a follow-up rather than part of this decision: Gateway API `HTTPRoute` alongside `Ingress`; a local kind + Skaffold
 development loop (scope the issue's owner added; the user guide ships an example Argo CD
 `Application` for the chart, but no dev-loop tooling); and multi-replica operation, which needs
 leader election first.

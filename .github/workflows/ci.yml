@@ -155,15 +155,18 @@ jobs:
               - 'beam-web/e2e/**'
               - 'beam-server/Containerfile'
             # check:chart-invariants also reads version.txt (the chart's
-            # version and appVersion must equal it) and
-            # docs/operations/deployment.md (the empty-tag refusal points at
-            # it, and its FluxCD example must install a rendered scenario), so
-            # an edit to either alone must run the job.
+            # version and appVersion must equal it),
+            # docs/operations/deployment.md (its FluxCD example must install a
+            # rendered scenario) and every file release-please-config.json has
+            # the generic updater write the version into (each must name
+            # version.txt's), so an edit to any of them alone must run the job.
             chart:
               - *tooling
               - 'charts/**'
               - 'version.txt'
+              - 'release-please-config.json'
               - 'docs/operations/deployment.md'
+              - 'beam-docs/src/content/docs/operate/kubernetes.mdx'
             # The git hooks themselves: hk.pkl sets every step's environment,
             # and the tasks the steps call live in mise.toml (in *tooling).
             hooks:
@@ -362,6 +365,17 @@ jobs:
       - env:
           BEAM_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: mise run check:file-size
+
+  migrations-immutable:
+    name: Shipped migrations are unchanged
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The latest release tag says which migrations have shipped.
+          fetch-depth: 0
+      - uses: jdx/mise-action@v4
+      - run: mise run check:migrations-immutable
 
   rust-deny:
     name: Supply-chain audit
@@ -901,6 +915,7 @@ jobs:
       - hook-git-env
       - mutants-skip-fakes
       - file-size
+      - migrations-immutable
       - rust-deny
       - rust-clippy
       - rust-test

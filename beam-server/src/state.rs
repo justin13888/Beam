@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use beam_auth::utils::oidc_config::OidcRuntimeConfig;
 use beam_auth::utils::{
     device_auth_store::{DeviceAuthStore, SqlDeviceAuthStore},
-    oidc::{DiscoveredOidcClient, NotConfiguredOidcClient, OidcClient},
+    oidc::{NotConfiguredOidcClient, OidcClient, OidcSettings, RefreshingOidcClient},
     pending_auth_store::{PendingAuthStore, SqlPendingAuthStore},
     repository::{SqlUserRepository, UserRepository},
     session_store::{PgSessionStore, SessionStore},
@@ -56,7 +56,7 @@ use crate::{
         stream_cache::BoundedStreamGrantCache,
         subtitle::{DbSubtitleService, SubtitleService},
         telemetry::LibraryReportService,
-        trickplay::{TrickplayDependencies, TrickplayService},
+        trickplay::{OsFreeSpace, TrickplayDependencies, TrickplayService},
     },
 };
 
@@ -407,37 +407,7 @@ impl AppServices {
         let device_auth_store: Arc<dyn DeviceAuthStore> =
             Arc::new(SqlDeviceAuthStore::with_clock(db.clone(), clock.clone()));
 
-        // Real discovered client when issuer/client_id/client_secret are all
-        // configured and discovery succeeds; a clear "not configured" error
-        // otherwise (login is simply unavailable, never a panic).
-        let oidc_client: Arc<dyn OidcClient> = if config.oidc_configured() {
-            match DiscoveredOidcClient::discover(
-                config.oidc_issuer.as_deref().unwrap_or_default(),
-                config.oidc_client_id.as_deref().unwrap_or_default(),
-                config.oidc_client_secret.as_deref().unwrap_or_default(),
-                config.oidc_client_auth_method,
-                &config.oidc_redirect_url(),
-                config
-                    .oidc_scopes
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect(),
-            )
-            .await
-            {
-                Ok(client) => Arc::new(client),
-                Err(e) => {
-                    tracing::warn!(error = %e, "OIDC discovery failed; login disabled until fixed");
-                    Arc::new(NotConfiguredOidcClient::new(format!(
-                        "OIDC discovery failed: {e}"
-                    )))
-                }
-            }
-        } else {
-            Arc::new(NotConfiguredOidcClient::new(
-                "OIDC not configured (set BEAM_OIDC_ISSUER, BEAM_OIDC_CLIENT_ID, BEAM_OIDC_CLIENT_SECRET)",
-            ))
-        };
+        let oidc_client = connect_oidc(config, clock.clone()).await;
 
         let oidc_config = OidcRuntimeConfig {
             web_url: config.web_url.clone(),
@@ -596,16 +566,19 @@ impl AppServices {
 
         // Beside the artwork cache, under the data directory the audit above
         // proved is inside no library (FR-202).
-        let trickplay = Arc::new(TrickplayService::new(
-            config.data_dir.join("trickplay"),
-            TrickplayDependencies {
-                libraries: library_repo.clone(),
-                files: file_repo.clone(),
-                records: trickplay_repo,
-                generator: Arc::new(beam_index::services::LocalTrickplayGenerator),
-                clock: clock.clone(),
-            },
-        ));
+        let trickplay = Arc::new(
+            TrickplayService::new(
+                config.data_dir.join("trickplay"),
+                TrickplayDependencies {
+                    libraries: library_repo.clone(),
+                    files: file_repo.clone(),
+                    records: trickplay_repo,
+                    generator: Arc::new(beam_index::services::LocalTrickplayGenerator),
+                    clock: clock.clone(),
+                },
+            )
+            .with_config(config.trickplay, Arc::new(OsFreeSpace)),
+        );
         // Writes only to the database: a file's audio is read through its
         // open handle, and nothing is kept on disk (FR-202).
         let markers = Arc::new(MarkerService::new(MarkerDependencies {
@@ -730,6 +703,44 @@ pub(crate) fn wake_enrichment_from_indexer(
     enrichment: &MetadataEnrichmentService,
 ) -> LocalIndexService {
     index.with_enrichment_wake(enrichment.notify_handle())
+}
+
+/// The OIDC client `config` asks for.
+///
+/// With issuer, client id and secret all set, a [`RefreshingOidcClient`] and
+/// the background task that keeps it current: an IdP that is down now, or
+/// rotates its keys later, needs no restart. Otherwise a client whose every
+/// call says which settings are missing -- sign-in is simply unavailable,
+/// never a panic.
+pub(crate) async fn connect_oidc(
+    config: &ServerConfig,
+    clock: Arc<dyn Clock>,
+) -> Arc<dyn OidcClient> {
+    let (Some(issuer), Some(client_id), Some(client_secret)) = (
+        config.oidc_issuer.clone(),
+        config.oidc_client_id.clone(),
+        config.oidc_client_secret.clone(),
+    ) else {
+        return Arc::new(NotConfiguredOidcClient::new(
+            "OIDC not configured (set BEAM_OIDC_ISSUER, BEAM_OIDC_CLIENT_ID, BEAM_OIDC_CLIENT_SECRET)",
+        ));
+    };
+    let settings = OidcSettings {
+        issuer,
+        client_id,
+        client_secret,
+        auth_method: config.oidc_client_auth_method,
+        redirect_url: config.oidc_redirect_url(),
+        scopes: config
+            .oidc_scopes
+            .split_whitespace()
+            .map(str::to_string)
+            .collect(),
+    };
+    let client = Arc::new(RefreshingOidcClient::connect(settings, clock).await);
+    let refreshing = client.clone();
+    tokio::spawn(async move { refreshing.run().await });
+    client
 }
 
 /// Decide which [`EnrichmentProvider`] the configuration asks for.

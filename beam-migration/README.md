@@ -25,6 +25,39 @@ cargo run -p beam-migration -- status
 `up` applies the pending batch all-or-nothing, the same way `beam-server` does at startup
 (`up_all_or_nothing` in `src/lib.rs`): if any migration fails, none of the batch is committed.
 
-> Beam is pre-alpha: destructive migrations (dropping/altering columns without a backward-
-> compatible path) are acceptable for now -- see the migrations under `src/` for examples (e.g.
-> the OIDC cutover migration drops the `users.password_hash`/`username` columns outright).
+## A shipped migration is immutable
+
+Once a release has shipped a migration, its file never changes, and it is never renamed, removed or
+reordered. A database records an applied migration by name alone, so an edit reaches fresh databases
+and no upgraded one, and Beam refuses to start on a ledger naming a migration it does not have. Fix a
+shipped migration with a new one. `mise run check:migrations-immutable` holds the tree to the latest
+release tag, in `mise run ci`, the pre-push hook and CI; a migration no release has shipped is free to
+change.
+
+A new migration may still be destructive while Beam is pre-1.0 (the OIDC cutover, for one, drops
+`users.password_hash` and `username`). It runs on databases people keep, so carry over what they would
+miss, and say in the release notes what is lost. `down` is for development: the supported way back
+from an upgrade is
+[restoring the dump taken before it](../docs/operations/deployment.md#database-migrations).
+
+### The stored release
+
+`tests/fixtures/v0.2.0-rc.1.sql` is the schema and ledger the first release leaves behind.
+`mise run rust:test:pg` loads it, adds data, applies everything newer, and compares the result with a
+fresh database's schema (`tests/pg_integration/stored_release.rs`). Every later release is a point on
+that same path, so the file is not replaced for each one, and once that release is tagged it never
+changes.
+
+Until then, changing an existing migration makes that test fail, and the file has to be written again.
+With an empty database `release` in a PostgreSQL 18 whose superuser is `beam`, and `pg_dump` 18:
+
+```sh
+export DATABASE_URL=postgres://beam:password@localhost:5432/release
+cargo run -p beam-migration -- up
+f=beam-migration/tests/fixtures/v0.2.0-rc.1.sql
+{ head -n 2 $f
+  { pg_dump --schema-only --no-owner --no-privileges "$DATABASE_URL"
+    pg_dump --data-only --inserts --table=seaql_migrations "$DATABASE_URL"
+  } | sed -E '/^(--|SET |SELECT pg_catalog|\\)/d; s/public\.//g; s/^(INSERT .*), [0-9]+\);/\1, 0);/' | cat -s
+} > $f.new && mv $f.new $f
+```

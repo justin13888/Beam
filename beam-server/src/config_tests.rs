@@ -271,6 +271,60 @@ fn redacted_database_url_hides_password_only() {
     );
 }
 
+/// The configuration `load_and_validate` makes of these two URL settings.
+fn with_urls(server_url: &str, web_url: &str) -> Result<ServerConfig, ConfigError> {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("videos")).unwrap();
+    ServerConfig {
+        video_dir: temp.path().join("videos"),
+        data_dir: temp.path().join("data"),
+        server_url: server_url.to_string(),
+        web_url: web_url.to_string(),
+        ..Default::default()
+    }
+    .normalize_and_validate()
+}
+
+#[test]
+fn an_unset_web_url_is_the_servers_own_origin() {
+    for unset in ["", "  "] {
+        let config = with_urls("https://beam.example.com/", unset).unwrap();
+        assert_eq!(config.web_url, "https://beam.example.com");
+    }
+}
+
+#[test]
+fn a_trailing_slash_does_not_reach_the_redirect_uri() {
+    let config = with_urls("https://beam.example.com/", "https://app.example.com:8443/").unwrap();
+    assert_eq!(
+        config.oidc_redirect_url(),
+        "https://beam.example.com/v1/auth/callback"
+    );
+    assert_eq!(config.web_url, "https://app.example.com:8443");
+}
+
+#[test]
+fn a_url_setting_that_is_not_an_origin_is_refused_by_name() {
+    let good = "https://beam.example.com";
+    for bad in [
+        "https://beam.example.com/beam",
+        "https://beam.example.com/?a=b",
+        "https://user@beam.example.com",
+        "ftp://beam.example.com",
+        "beam.example.com",
+    ] {
+        for (server_url, web_url, named) in
+            [(bad, good, "BEAM_SERVER_URL"), (good, bad, "BEAM_WEB_URL")]
+        {
+            let error = with_urls(server_url, web_url).unwrap_err();
+            assert!(
+                matches!(&error, ConfigError::InvalidValue(name, _) if name == named),
+                "{named}={bad}: {error}"
+            );
+        }
+    }
+}
+
 #[test]
 fn cookie_security_verdict_covers_scheme_and_override_combinations() {
     // (server_url, web_url, extra_origins, explicit override, expected)

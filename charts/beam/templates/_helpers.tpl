@@ -63,19 +63,72 @@ app.kubernetes.io/component: web
 {{- end }}
 
 {{/*
-The server image. image.tag is required: no release has been published yet,
-so the `v<appVersion>` tag release.yml would publish for this chart does not
-exist, and defaulting to it would leave the pod in ImagePullBackOff (#447).
-The guard is unconditional -- release-please bumps appVersion but leaves this
-template alone -- so the first release PR must remove it, restoring
-`default (printf "v%s" .Chart.AppVersion) .Values.image.tag` as the tag, or
-the chart keeps requiring an explicit tag after images exist.
+The server and web client images. An empty tag is the one release.yml pushes
+both images under for the release this chart was published with, so a chart and
+its images move together.
 */}}
 {{- define "beam.image" -}}
-{{- if not .Values.image.tag }}
-{{- fail "image.tag is required: no Beam release has been published yet, so the chart has no image to default to. Build and push beam-server/Containerfile and set image.repository and image.tag; see docs/operations/deployment.md (Kubernetes, Images)" }}
+{{- printf "%s:%s" .Values.image.repository (include "beam.imageTag" (list . .Values.image.tag)) }}
 {{- end }}
-{{- printf "%s:%s" .Values.image.repository .Values.image.tag }}
+
+{{- define "beam.webImage" -}}
+{{- printf "%s:%s" .Values.web.image.repository (include "beam.imageTag" (list . .Values.web.image.tag)) }}
+{{- end }}
+
+{{- define "beam.imageTag" -}}
+{{- $root := index . 0 }}
+{{- default (printf "v%s" $root.Chart.AppVersion) (index . 1) }}
+{{- end }}
+
+{{/*
+extraCA, in three parts every pod that opens a TLS connection of its own
+includes: the volume holding only the certificate, its mount, and the variables
+that make the server image's programs trust it beside the public CAs.
+
+SSL_CERT_FILE and SSL_CERT_DIR are read together by the server's TLS stack
+(rustls-native-certs), and naming either replaces its built-in search, so the
+image's own bundle is named beside the extra one. PGSSLROOTCERT is the
+PostgreSQL driver's (sqlx), which adds it to its own roots and consults it only
+under sslmode=verify-ca or verify-full.
+
+The mount is the whole directory rather than a subPath, so a rotated
+certificate reaches a running pod.
+*/}}
+{{- define "beam.extraCaEnabled" -}}
+{{- if or .Values.extraCA.existingSecret .Values.extraCA.existingConfigMap }}true{{ end }}
+{{- end }}
+
+{{- define "beam.extraCaFile" -}}
+/etc/beam/extra-ca/ca.crt
+{{- end }}
+
+{{- define "beam.extraCaEnv" -}}
+- name: SSL_CERT_FILE
+  value: /etc/ssl/certs/ca-certificates.crt
+- name: SSL_CERT_DIR
+  value: {{ include "beam.extraCaFile" . | dir }}
+- name: PGSSLROOTCERT
+  value: {{ include "beam.extraCaFile" . }}
+{{- end }}
+
+{{- define "beam.extraCaMount" -}}
+- name: extra-ca
+  mountPath: {{ include "beam.extraCaFile" . | dir }}
+  readOnly: true
+{{- end }}
+
+{{- define "beam.extraCaVolume" -}}
+- name: extra-ca
+  {{- if .Values.extraCA.existingSecret }}
+  secret:
+    secretName: {{ .Values.extraCA.existingSecret }}
+  {{- else }}
+  configMap:
+    name: {{ .Values.extraCA.existingConfigMap }}
+  {{- end }}
+    items:
+      - key: {{ .Values.extraCA.key }}
+        path: ca.crt
 {{- end }}
 
 {{/*
@@ -159,15 +212,16 @@ The NetworkPolicy egress rules every pod running the server image needs: DNS
 {{- end }}
 
 {{/*
-BEAM_WEB_URL: explicit, else the public URL when the web client is served from
-the same origin, else unset (the server's own default).
+BEAM_SERVER_URL and BEAM_WEB_URL, without the trailing slash the schema allows:
+the OIDC redirect URI is the first with a path appended. The web client's is
+the public URL unless it is served from another origin.
 */}}
-{{- define "beam.webUrl" -}}
-{{- if .Values.server.webUrl }}
-{{- .Values.server.webUrl }}
-{{- else if .Values.web.enabled }}
-{{- .Values.server.publicUrl }}
+{{- define "beam.publicUrl" -}}
+{{- .Values.server.publicUrl | trimSuffix "/" }}
 {{- end }}
+
+{{- define "beam.webUrl" -}}
+{{- default (include "beam.publicUrl" .) (.Values.server.webUrl | trimSuffix "/") }}
 {{- end }}
 
 {{/*
@@ -233,6 +287,9 @@ refuses them as well as `helm install`.
 {{- end }}
 {{- if and .Values.migrations.job.enabled (not .Values.database.existingSecret) }}
 {{- fail "migrations.job.enabled requires database.existingSecret: the Job is a pre-install hook, which runs before the Secret the chart creates for database.url exists" }}
+{{- end }}
+{{- if and .Values.extraCA.existingSecret .Values.extraCA.existingConfigMap }}
+{{- fail "set only one of extraCA.existingSecret and extraCA.existingConfigMap" }}
 {{- end }}
 {{- $names := dict }}
 {{- range .Values.libraries }}

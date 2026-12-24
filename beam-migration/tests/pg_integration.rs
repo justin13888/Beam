@@ -1,6 +1,7 @@
 //! The opt-in `pg-integration` tier for beam-migration, against a real
 //! Postgres: the upgrade path is all-or-nothing and safe beside a concurrent
-//! migrator ([`upgrade_path`]), and each data-carrying migration transforms
+//! migrator ([`upgrade_path`]), a stored release's database upgrades to the
+//! schema a fresh one gets ([`stored_release`]), and each data-carrying migration transforms
 //! what it finds and reverses ([`migrations`]).
 //!
 //! Compiled to nothing unless `--features pg-integration` is passed, so the
@@ -13,5 +14,7 @@
 
 #[path = "pg_integration/migrations.rs"]
 mod migrations;
+#[path = "pg_integration/stored_release.rs"]
+mod stored_release;
 #[path = "pg_integration/upgrade_path.rs"]
 mod upgrade_path;

@@ -33,6 +33,7 @@ oidc = [
     "utils",
     "dep:openidconnect",
     "dep:reqwest",
+    "dep:tokio",
 ]
 test-utils = ["utils", "beam-domain/test-utils"]
 # The feature set cargo-mutants builds this package with.
@@ -74,6 +75,8 @@ sha2 = { workspace = true, optional = true }
 # in the build graph through `digest`, so this adds no crate.
 subtle = { version = "2.6.1", optional = true }
 thiserror = { workspace = true, optional = true }
+# The lock sign-ins share one key refresh through (`RefreshingOidcClient`).
+tokio = { workspace = true, optional = true }
 tracing = { workspace = true, features = ["log"], optional = true }
 uuid = { workspace = true, optional = true }
 

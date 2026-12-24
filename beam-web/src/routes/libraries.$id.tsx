@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	ArrowLeft,
@@ -20,6 +20,12 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { components } from "@/api.gen";
+import {
+	parseTitleSearch,
+	TitleBrowser,
+	type TitleNavigate,
+	type TitleSearch,
+} from "@/components/TitleBrowser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/auth";
@@ -32,13 +38,24 @@ type FileIndexStatus = components["schemas"]["FileIndexStatus"];
 type FileContentType = components["schemas"]["FileContentType"];
 
 export const Route = createFileRoute("/libraries/$id")({
+	validateSearch: parseTitleSearch,
 	errorComponent: RouteError,
 	component: RouteComponent,
 });
 
 function RouteComponent() {
 	const { id } = Route.useParams();
-	return <LibraryDetailPage libraryId={id} />;
+	const search = Route.useSearch();
+	const navigate = useNavigate({ from: Route.fullPath });
+	return (
+		<LibraryDetailPage
+			libraryId={id}
+			search={search}
+			navigate={(opts) =>
+				navigate({ search: opts.search, replace: opts.replace })
+			}
+		/>
+	);
 }
 
 function formatFileSize(bytes: number): string {
@@ -160,9 +177,16 @@ function SortHeader({
 	);
 }
 
-/** Exported for component tests (see `libraries.$id.test.tsx`). The route
- * supplies the `$id` path param; the page itself is framework-agnostic. */
-export function LibraryDetailPage({ libraryId: id }: { libraryId: string }) {
+/** One library: its titles to browse, and below them its files and scans. */
+function LibraryDetailPage({
+	libraryId: id,
+	search,
+	navigate,
+}: {
+	libraryId: string;
+	search: TitleSearch;
+	navigate: TitleNavigate;
+}) {
 	const { isAuthenticated } = useAuth();
 	const queryClient = useQueryClient();
 
@@ -232,6 +256,7 @@ export function LibraryDetailPage({ libraryId: id }: { libraryId: string }) {
 		},
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["library", id] });
+			queryClient.invalidateQueries({ queryKey: ["media", "search", id] });
 		},
 	});
 
@@ -378,6 +403,25 @@ export function LibraryDetailPage({ libraryId: id }: { libraryId: string }) {
 						</div>
 					</div>
 				</div>
+
+				{/* The library's titles. Independent of the file list below: a
+				    library's files load page by page, and browsing need not wait. */}
+				{library && (
+					<section aria-label="Titles" className="mb-10">
+						<TitleBrowser
+							// Another library starts from its own search, not this one's.
+							key={id}
+							search={search}
+							navigate={navigate}
+							libraryId={id}
+							emptyMessage="No titles in this library yet. Scan it to index its files."
+						/>
+					</section>
+				)}
+
+				{library && (
+					<h2 className="mb-4 text-xl font-semibold text-white">Files</h2>
+				)}
 
 				{/* Body — conditional on loading/error/not-found */}
 				{loading ? (

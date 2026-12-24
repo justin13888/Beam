@@ -54,10 +54,21 @@ committed to the repo. It models admin the same way a real provider would: only
 and points `BEAM_OIDC_ADMIN_CLAIM` at `groups`, so `user@beam.localhost` signs in as a non-admin.
 </Aside>
 
-Beam must be able to reach the issuer's `.well-known/openid-configuration` at startup.
-Beam verifies the provider's TLS certificate against the system trust store, so a provider behind a
-private CA works once that CA is installed on the host or in the image. Requests to the provider
-give up after 30 seconds, so a provider that never answers fails discovery instead of hanging startup.
+The Beam server itself must be able to reach the issuer's `.well-known/openid-configuration`, and
+without presenting a client certificate. If it cannot when it starts, sign-in is off until it can:
+Beam keeps retrying, at least once a minute. After that it reads the document and the provider's
+signing keys again every hour, so a key rotation needs no restart. Requests to the provider give up
+after 30 seconds, so one that never answers does not hang startup.
+
+Beam verifies the provider's TLS certificate against the system trust store. For a provider behind a
+private CA, use the Helm chart's [`extraCA`](/operate/kubernetes/#a-private-certificate-authority),
+or install the CA on the host or in the image.
+
+<Aside type="caution" title="Settle the issuer URL before anyone signs in">
+Beam keys each account by the issuer URL and the provider's user id. If `BEAM_OIDC_ISSUER` changes
+later -- even to another name for the same provider -- everyone's next sign-in makes a new, empty
+account, and the old one's watch history stays behind.
+</Aside>
 
 ## Sign-in on a TV or another device without a browser
 
@@ -88,7 +99,7 @@ curl -s <BEAM_OIDC_ISSUER>/.well-known/openid-configuration | grep device_author
 
 If nothing is printed, the provider does not offer the grant (or it is switched off for Beam's
 client), and devices without a browser cannot sign in. Enable it at your provider — each provider
-guide below says where — and **restart Beam**, which reads the discovery document at startup.
+guide below says where — and restart Beam, or wait up to an hour for it to read the document again.
 Nothing needs to be set in Beam itself.
 
 <Aside type="caution" title="Only enter a code you started yourself">

@@ -11,9 +11,9 @@ import { env } from "@/env";
  */
 export const apiClient = createClient<paths>({
 	baseUrl: env.C_STREAM_SERVER_URL,
-	// The session cookie is the only credential, and the API is a different
-	// origin from the app in every supported deployment, so every request needs
-	// this. Set once here rather than per call: a call site that forgets it
+	// The session cookie is the only credential, and the API may be another
+	// origin than the app's (it is in development), where a request carries no
+	// cookie without this. Set once here rather than per call: a call site that forgets it
 	// silently makes an unauthenticated request, which surfaces as a confusing
 	// 401 rather than as a mistake.
 	credentials: "include",

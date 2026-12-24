@@ -5,6 +5,8 @@ use std::fmt;
 use std::path::PathBuf;
 use thiserror::Error;
 
+use crate::bootstrap::{origin_setting, url_origin};
+
 /// Configuration error type
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -43,6 +45,7 @@ pub struct ServerConfig {
     #[config(env = "BEAM_BIND_ADDRESS", default = "0.0.0.0:8000")]
     pub bind_address: String,
 
+    /// The server's externally visible origin, without a path.
     #[config(env = "BEAM_SERVER_URL", default = "http://localhost:8000")]
     pub server_url: String,
 
@@ -256,7 +259,8 @@ pub struct ServerConfig {
 
     /// Base URL of the web client; the OIDC callback redirects here on
     /// success, and it's implicitly allowed as a CSRF-safe request Origin.
-    #[config(env = "BEAM_WEB_URL", default = "http://localhost:5173")]
+    /// Empty -- the default -- means `server_url`: one origin for both.
+    #[config(env = "BEAM_WEB_URL", default = "")]
     pub web_url: String,
 
     /// Comma-separated extra Origins to accept on state-changing requests,
@@ -384,6 +388,10 @@ pub struct ServerConfig {
     /// HSTS and CSP, each off unless set (issue #526).
     #[config(nested)]
     pub response_headers: crate::bootstrap::ResponseHeaderConfig,
+
+    /// Whether scrub previews are made, and the disk they must leave free.
+    #[config(nested)]
+    pub trickplay: crate::services::trickplay::TrickplayConfig,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -445,6 +453,7 @@ impl fmt::Debug for ServerConfig {
             playback_telemetry_retention_days,
             libraries,
             response_headers,
+            trickplay,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -515,6 +524,7 @@ impl fmt::Debug for ServerConfig {
             )
             .field("libraries", libraries)
             .field("response_headers", response_headers)
+            .field("trickplay", trickplay)
             .finish()
     }
 }
@@ -553,22 +563,6 @@ fn redact_url_password(url: &str) -> String {
         &userinfo[..colon],
         &rest[at..]
     )
-}
-
-/// `scheme://host[:port]` of an `http`/`https` URL with a host, or `None`
-/// for anything else. The one parse both validation and redaction use, so a
-/// URL the server accepts is always one it can print safely.
-pub(crate) fn url_origin(raw: &str) -> Option<String> {
-    let uri: http::Uri = raw.parse().ok()?;
-    let scheme = uri.scheme_str()?;
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let host = uri.host().filter(|host| !host.is_empty())?;
-    Some(match uri.port_u16() {
-        Some(port) => format!("{scheme}://{host}:{port}"),
-        None => format!("{scheme}://{host}"),
-    })
 }
 
 /// Startup assessment of the cookie `Secure`-flag configuration; see
@@ -745,6 +739,11 @@ impl ServerConfig {
     /// touching the filesystem; then paths, which create directories.
     pub(crate) fn normalize_and_validate(mut self) -> Result<Self, ConfigError> {
         self.normalize_values();
+        self.server_url = origin_setting("BEAM_SERVER_URL", &self.server_url)?;
+        self.web_url = match self.web_url.trim() {
+            "" => self.server_url.clone(),
+            web_url => origin_setting("BEAM_WEB_URL", web_url)?,
+        };
         self.validate_values()?;
         self.validate_paths()?;
         Ok(self)
