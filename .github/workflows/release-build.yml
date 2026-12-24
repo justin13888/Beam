@@ -365,17 +365,19 @@ jobs:
 
       # Gradle takes the keystore as a path, never inline, so the secret is
       # decoded into the runner's temporary directory, which the runner
-      # discards with the job. Exported only when it exists: an empty
-      # BEAM_ANDROID_KEYSTORE beside the other three would be a partial
-      # configuration, which the build refuses.
+      # discards with the job. The path is an output, handed to the steps that
+      # sign: exported to the whole job, it would reach a Gradle step without
+      # the three passwords beside it, and the build refuses a partial
+      # configuration.
       - name: Decode the signing keystore
+        id: keystore
         if: env.HAS_KEYSTORE == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           keystore="$RUNNER_TEMP/release.keystore"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          echo "BEAM_ANDROID_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+          echo "path=$keystore" >> "$GITHUB_OUTPUT"
 
       # Builds every ABI, unlike a debug build which produces only the
       # emulator's x86_64. An APK missing arm64-v8a installs on a phone and
@@ -386,6 +388,7 @@ jobs:
       # partial signing configuration instead of shipping an unsigned bundle.
       - name: Build the release APK and App Bundle
         env:
+          BEAM_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
           BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -394,6 +397,8 @@ jobs:
       # Every ABI and its symbols, the version, and -- where there is a
       # keystore -- the certificate the APK is signed with.
       - name: Check the APK and the bundle
+        env:
+          BEAM_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
         run: mise run android:release:verify
 
       - name: Collect the artifacts
@@ -431,6 +436,7 @@ jobs:
           inputs.publish && needs.plan.outputs.newest == 'true'
           && env.HAS_PLAY_SERVICE_ACCOUNT == 'true' && env.HAS_KEYSTORE == 'true'
         env:
+          BEAM_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
           BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
