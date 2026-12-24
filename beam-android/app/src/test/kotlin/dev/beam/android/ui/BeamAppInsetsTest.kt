@@ -2,9 +2,7 @@ package dev.beam.android.ui
 
 import android.graphics.Rect
 import android.view.SurfaceView
-import android.view.View
 import android.view.ViewGroup
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,9 +11,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.graphics.Insets
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsCompat.Type
 import androidx.core.view.descendants
 import androidx.test.core.app.ActivityScenario
 import coil3.SingletonImageLoader
@@ -39,7 +34,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import javax.inject.Inject
-import kotlin.math.roundToInt
 
 /**
  * Every screen but the player keeps clear of the system bars and cutouts the
@@ -49,7 +43,8 @@ import kotlin.math.roundToInt
  * window has none, so a screen that ignores them looks right until it is given
  * some. Every window here is `mdpi`, so a dp is a pixel. Positions are
  * compared before and after the insets arrive, so an inset applied twice --
- * by the shell and by a screen -- fails as surely as one not applied.
+ * by the shell and by a screen -- fails as surely as one not applied. That a
+ * list's last row clears the navigation bar is BeamAppListEndsTest's.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -98,6 +93,7 @@ class BeamAppInsetsTest {
             val before = firstRow().bounds()
 
             scenario.dispatch(insets(cutout = Insets.of(CUTOUT, 0, CUTOUT, 0)))
+            compose.waitForIdle()
 
             assertEquals(before.left + CUTOUT, firstRow().bounds().left)
             assertEquals(before.right - CUTOUT, firstRow().bounds().right)
@@ -111,6 +107,7 @@ class BeamAppInsetsTest {
             val before = firstRow().bounds()
 
             scenario.dispatch(insets(cutout = Insets.of(CUTOUT, 0, 0, 0)))
+            compose.waitForIdle()
 
             assertEquals(before.left + CUTOUT, firstRow().bounds().left)
         }
@@ -121,6 +118,7 @@ class BeamAppInsetsTest {
         launch { scenario ->
             openLibraries()
             scenario.dispatch(SYSTEM_BARS)
+            compose.waitForIdle()
 
             assertEquals(
                 scenario.windowBounds().bottom,
@@ -147,6 +145,7 @@ class BeamAppInsetsTest {
             val listBefore = list.bounds()
 
             scenario.dispatch(SYSTEM_BARS)
+            compose.waitForIdle()
 
             assertEquals(headingBefore.top + STATUS_BAR, heading.bounds().top)
             assertEquals(listBefore.bottom - NAVIGATION_BAR, list.bounds().bottom)
@@ -165,6 +164,7 @@ class BeamAppInsetsTest {
             val closeBefore = close.bounds()
 
             scenario.dispatch(SYSTEM_BARS)
+            compose.waitForIdle()
 
             assertEquals(scenario.windowBounds(), scenario.pictureBounds())
             // The insets did arrive: the controls keep clear of them.
@@ -178,6 +178,7 @@ class BeamAppInsetsTest {
             val before = firstRow().bounds()
 
             scenario.dispatch(SYSTEM_BARS)
+            compose.waitForIdle()
 
             assertEquals(before.top + STATUS_BAR, firstRow().bounds().top)
         }
@@ -196,31 +197,9 @@ class BeamAppInsetsTest {
 
     private fun firstRow() = compose.onNodeWithText(FIRST_LIBRARY)
 
-    private fun ActivityScenario<MainActivity>.dispatch(insets: WindowInsetsCompat) {
-        onActivity { ViewCompat.dispatchApplyWindowInsets(it.window.decorView, insets) }
-        compose.waitForIdle()
-    }
-
-    private fun ActivityScenario<MainActivity>.windowBounds(): Rect = boundsOf { it }
-
     /** Where the platform view the video is drawn on sits in the window. */
     private fun ActivityScenario<MainActivity>.pictureBounds(): Rect =
         boundsOf { decor -> (decor as ViewGroup).descendants.single { it is SurfaceView } }
-
-    private fun ActivityScenario<MainActivity>.boundsOf(find: (View) -> View): Rect {
-        val bounds = Rect()
-        onActivity { activity ->
-            val view = find(activity.window.decorView)
-            val (left, top) = IntArray(2).also(view::getLocationInWindow)
-            bounds.set(left, top, left + view.width, top + view.height)
-        }
-        return bounds
-    }
-
-    private fun SemanticsNodeInteraction.bounds(): Rect =
-        fetchSemanticsNode().boundsInWindow.run {
-            Rect(left.roundToInt(), top.roundToInt(), right.roundToInt(), bottom.roundToInt())
-        }
 
     private companion object {
         const val FIRST_LIBRARY = "Cinema"
@@ -230,23 +209,6 @@ class BeamAppInsetsTest {
         const val PHONE_SIDEWAYS = "w800dp-h400dp-land-mdpi"
         const val TABLET = "w1280dp-h800dp-land-mdpi"
 
-        const val STATUS_BAR = 48
-        const val NAVIGATION_BAR = 48
         const val CUTOUT = 40
-
-        val SYSTEM_BARS =
-            insets(statusBar = Insets.of(0, STATUS_BAR, 0, 0), navigationBar = Insets.of(0, 0, 0, NAVIGATION_BAR))
-
-        fun insets(
-            statusBar: Insets = Insets.NONE,
-            navigationBar: Insets = Insets.NONE,
-            cutout: Insets = Insets.NONE,
-        ): WindowInsetsCompat =
-            WindowInsetsCompat
-                .Builder()
-                .setInsets(Type.statusBars(), statusBar)
-                .setInsets(Type.navigationBars(), navigationBar)
-                .setInsets(Type.displayCutout(), cutout)
-                .build()
     }
 }

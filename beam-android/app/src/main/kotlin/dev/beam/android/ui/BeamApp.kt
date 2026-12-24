@@ -51,6 +51,7 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.encodeToSavedState
 import dev.beam.android.R
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.ui.ProvideListInsets
 import dev.beam.android.feature.admin.AdminRoute
 import dev.beam.android.feature.auth.AuthRoute
 import dev.beam.android.feature.detail.DetailRoute
@@ -142,12 +143,17 @@ public fun BeamApp(
         },
     ) {
         // Clear of the status bar and any cutout, once for every screen here:
-        // none has an app bar of its own to do it (#573). Not the bottom,
-        // where the navigation bar already stands or, beside a rail, a list
-        // runs to the window's edge.
+        // none has an app bar of its own to do it (#573). Not the bottom: the
+        // navigation bar already stands there or, beside a rail, a list runs to
+        // the window's edge and only its last row is brought clear (#579).
         val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-        BeamNavDisplay(backStack, selectedTab, isAdmin, Modifier.fillMaxSize().windowInsetsPadding(insets)) {
-            selectedTab = it
+        ProvideListInsets { measured ->
+            BeamNavDisplay(
+                backStack,
+                selectedTab,
+                isAdmin,
+                Modifier.fillMaxSize().windowInsetsPadding(insets).then(measured),
+            ) { selectedTab = it }
         }
     }
 }

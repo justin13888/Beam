@@ -42,6 +42,7 @@ import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.ui.ClientCertificatePicker
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionState
@@ -184,7 +185,7 @@ internal fun SettingsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge),
+        contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge)),
     ) {
         state.user?.let { user ->
             item(key = "account-header") { SectionHeader(title = stringResource(R.string.settings_account)) }

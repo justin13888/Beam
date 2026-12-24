@@ -68,7 +68,7 @@ public fun MediaGrid(
     modifier: Modifier = Modifier,
     state: LazyGridState = rememberLazyGridState(),
     onLoadMore: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(BeamSpacing.Medium),
+    contentPadding: PaddingValues = listContentPadding(PaddingValues(BeamSpacing.Medium)),
 ) {
     if (onLoadMore != null) {
         val shouldLoadMore by remember(state, items.size) {

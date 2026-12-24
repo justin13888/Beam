@@ -28,6 +28,8 @@ import dev.beam.android.core.model.pluralText
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.LibrarySummary
 
 /** Libraries, wired to its view model. */
@@ -60,7 +62,7 @@ internal fun LibrariesScreen(
         !libraries.isNullOrEmpty() -> {
             LazyColumn(
                 modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = BeamSpacing.Small),
+                contentPadding = listContentPadding(PaddingValues(vertical = BeamSpacing.Small)),
             ) {
                 items(libraries, key = { it.id }) { library ->
                     ListItem(
@@ -90,7 +92,7 @@ internal fun LibrariesScreen(
             BeamErrorState(
                 message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
-                modifier = modifier,
+                modifier = modifier.clearOfNavigationBar(),
             )
         }
 
@@ -102,7 +104,7 @@ internal fun LibrariesScreen(
             BeamEmptyState(
                 title = stringResource(R.string.libraries_empty_title),
                 description = stringResource(R.string.libraries_empty_description),
-                modifier = modifier,
+                modifier = modifier.clearOfNavigationBar(),
             )
         }
     }

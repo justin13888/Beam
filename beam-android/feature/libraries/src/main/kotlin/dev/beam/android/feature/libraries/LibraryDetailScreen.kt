@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import dev.beam.android.core.designsystem.component.BeamEmptyState
+import dev.beam.android.core.ui.clearOfNavigationBar
 
 /**
  * The detail pane beside the libraries list on a wide window, before a library
@@ -21,6 +22,6 @@ public fun LibraryDetailPlaceholder(modifier: Modifier = Modifier) {
         title = stringResource(R.string.libraries_choose_title),
         description = stringResource(R.string.libraries_choose_description),
         icon = Icons.Rounded.VideoLibrary,
-        modifier = modifier,
+        modifier = modifier.clearOfNavigationBar(),
     )
 }

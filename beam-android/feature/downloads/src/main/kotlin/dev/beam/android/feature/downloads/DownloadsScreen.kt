@@ -46,6 +46,8 @@ import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.DownloadRecord
 import uniffi.beam_client_core.DownloadState
 import java.io.File
@@ -98,7 +100,7 @@ internal fun DownloadsScreen(
         // action, whose filled button would make deleting the screen's
         // main invitation. Scrolls, so a large font on a short window can still
         // reach the button.
-        Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+        Column(modifier = modifier.verticalScroll(rememberScrollState()).clearOfNavigationBar()) {
             BeamEmptyState(
                 title = stringResource(R.string.downloads_empty_title),
                 description = stringResource(R.string.downloads_empty_description),
@@ -113,7 +115,7 @@ internal fun DownloadsScreen(
     val downloadedTitle = stringResource(R.string.downloads_section_downloaded)
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = BeamSpacing.Small),
+        contentPadding = listContentPadding(PaddingValues(vertical = BeamSpacing.Small)),
     ) {
         section("in-progress", inProgressTitle, state.inProgress, onPlay, onPause, onResume, onRemove)
         section("failed", failedTitle, state.failed, onPlay, onPause, onResume, onRemove)
