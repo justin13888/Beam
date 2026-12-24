@@ -8,13 +8,17 @@
 package dev.beam.android.core.media.session
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -53,11 +57,7 @@ public class PlaybackService : MediaSessionService() {
             // handleAudioFocus =
             true,
         )
-        mediaSession =
-            MediaSession
-                .Builder(this, player)
-                .setSessionActivity(openAppIntent())
-                .build()
+        mediaSession = playbackSession(this, player, openAppIntent())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -90,6 +90,50 @@ public class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }
+}
+
+/** The session the service publishes; [openApp] is what tapping its notification does. */
+internal fun playbackSession(
+    context: Context,
+    player: Player,
+    openApp: PendingIntent,
+): MediaSession =
+    MediaSession
+        .Builder(context, player)
+        .setSessionActivity(openApp)
+        .setCallback(TrustedControllersOnly)
+        .build()
+
+/**
+ * Lets this app and the system control playback, and no other app.
+ *
+ * The service has to be exported for the system to find it, so any app can ask
+ * to connect. Media3 calls a controller trusted when it runs as this app or as
+ * the system, holds the system-only `MEDIA_CONTENT_CONTROL` or
+ * `STATUS_BAR_SERVICE` permission, or is a notification listener the viewer
+ * enabled: the media notification and lock screen, Bluetooth, Android Auto,
+ * Assistant, a watch. Its default leaves an untrusted controller unable to
+ * play or pause, but still connected and told what is playing; here it is
+ * turned away.
+ *
+ * Headset buttons do not pass through here. They reach the session as key
+ * events, which Media3 runs as the media notification's controller -- one of
+ * this app's own. Android lets any app send a media key to whatever is
+ * playing, so another app can still press play or pause that way, as it can
+ * for every media app; it learns nothing of what is playing by doing so.
+ */
+private object TrustedControllersOnly : MediaSession.Callback {
+    override fun onConnectAsync(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): ListenableFuture<MediaSession.ConnectionResult> =
+        Futures.immediateFuture(
+            if (controller.isTrusted) {
+                MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
+            } else {
+                MediaSession.ConnectionResult.reject()
+            },
+        )
 }
 
 /** Hands out the one [ExoPlayer] the app owns. */
