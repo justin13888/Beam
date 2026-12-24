@@ -40,6 +40,11 @@ metrics = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 metrics-process = { workspace = true }
 mutants = { workspace = true }
+# `statvfs(3)`, for the free space scrub previews must leave
+# (services/trickplay.rs), and in the tests a FIFO put in a subtitle file's
+# place, which delivery must refuse without waiting on it. Already in the tree
+# through beam-index.
+rustix = { version = "1.1", features = ["fs"] }
 sea-orm = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -67,11 +72,6 @@ mockall = "0.15.0"
 # library unless that feature is on.
 beam-test-support = { path = "../beam-test-support" }
 proptest = "1.11.0"
-
-# A FIFO put in a subtitle file's place, which delivery must refuse without
-# waiting on it. Already in the tree through beam-index.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "1.1", features = ["fs"] }
 
 [features]
 # The server end-to-end tier (#191): `tests/e2e_server.rs` against a composed

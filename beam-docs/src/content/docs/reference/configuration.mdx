@@ -55,6 +55,9 @@ Names only — follow the link above for values.
 **Storage** — `BEAM_VIDEO_DIR`, `BEAM_DATA_DIR`, `BEAM_LIBRARIES` (with `HOST_VIDEO_DIR` and `HOST_DATA_DIR` as the
 host-side mounts in Compose)
 
+**Scrub previews** — `BEAM_TRICKPLAY_ENABLED`, `BEAM_TRICKPLAY_MIN_FREE_BYTES` (made under
+`BEAM_DATA_DIR` at 1-3 MB per hour of video)
+
 **Indexing** — `BEAM_SCAN_INTERVAL_SECS`, `BEAM_WATCH_ENABLED`, `BEAM_WATCH_DEBOUNCE_MS`,
 `BEAM_WATCH_POLL_INTERVAL_SECS`, `BEAM_SCAN_IGNORE`, `BEAM_MISSING_FILE_GRACE_DAYS`,
 `BEAM_SCAN_SETTLE_SECS`

@@ -3,7 +3,7 @@
 //! (issue #265). The FFmpeg generator itself is tested against real media
 //! in `beam-index`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -716,4 +716,114 @@ async fn a_file_that_cannot_be_opened_is_a_failure() {
 
     assert_eq!(h.service.run_pass().await.unwrap().deferred, 1);
     assert_eq!(log.counter_total("beam_trickplay_failures_total"), 1);
+}
+
+/// A disk with as much free as it is told, which goes down by a sheet's worth
+/// each time it is measured.
+#[derive(Debug)]
+struct StandInDisk {
+    available: Mutex<std::io::Result<u64>>,
+}
+
+const SHEET_COST: u64 = 100;
+
+impl StandInDisk {
+    fn with(available: u64) -> Arc<Self> {
+        Arc::new(Self {
+            available: Mutex::new(Ok(available)),
+        })
+    }
+
+    fn set(&self, available: std::io::Result<u64>) {
+        *self.available.lock().unwrap() = available;
+    }
+}
+
+impl FreeSpace for StandInDisk {
+    fn available_bytes(&self, path: &Path) -> std::io::Result<u64> {
+        assert!(path.exists(), "{} cannot be measured", path.display());
+        match &mut *self.available.lock().unwrap() {
+            Ok(available) => {
+                let now = *available;
+                *available = now.saturating_sub(SHEET_COST);
+                Ok(now)
+            }
+            Err(error) => Err(std::io::Error::from(error.kind())),
+        }
+    }
+}
+
+impl Harness {
+    fn limited(mut self, config: TrickplayConfig, disk: Arc<StandInDisk>) -> Self {
+        self.service = self.service.with_config(config, disk);
+        self
+    }
+}
+
+#[tokio::test]
+async fn a_pass_stops_making_sheets_at_the_free_space_floor_and_resumes_above_it() {
+    let floor = TrickplayConfig {
+        enabled: true,
+        min_free_bytes: 1_000,
+    };
+    // Room for exactly one: the second measurement is under the floor.
+    let disk = StandInDisk::with(1_000);
+    let h = Harness::new(Outcome::Sheets(1))
+        .await
+        .limited(floor, disk.clone());
+    for name in ["a.mkv", "b.mkv", "c.mkv"] {
+        h.file(name, 1).await;
+    }
+
+    let report = h.service.run_pass().await.unwrap();
+    assert_eq!((report.made, report.out_of_space), (1, 2));
+
+    // A disk nobody can measure is not written to either.
+    disk.set(Err(std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied,
+    )));
+    let report = h.service.run_pass().await.unwrap();
+    assert_eq!((report.made, report.out_of_space), (0, 2));
+
+    // Being out of space is not a failure of the file: no backoff to wait out.
+    disk.set(Ok(1_000_000));
+    let report = h.service.run_pass().await.unwrap();
+    assert_eq!((report.made, report.out_of_space), (2, 0));
+}
+
+#[tokio::test]
+async fn turned_off_no_sheets_are_made_and_a_deleted_files_are_still_removed() {
+    let h = Harness::new(Outcome::Sheets(1)).await;
+    let file = h.file("a.mkv", 1).await;
+    assert_eq!(h.service.run_pass().await.unwrap().made, 1);
+    let sheets = h.file_dir(&file);
+    assert!(sheets.exists());
+
+    let h = h.limited(
+        TrickplayConfig {
+            enabled: false,
+            min_free_bytes: 0,
+        },
+        StandInDisk::with(0),
+    );
+    h.file("b.mkv", 1).await;
+    let purged = h.service.root().join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&purged).unwrap();
+    assert_eq!(h.service.run_pass().await.unwrap(), PassReport::default());
+    assert!(sheets.exists(), "what was made is still served");
+
+    assert!(!purged.exists(), "a deleted file's are not kept");
+}
+
+#[test]
+fn the_real_disk_reports_no_more_than_it_holds() {
+    let dir = TempDir::new().unwrap();
+    let stat = rustix::fs::statvfs(dir.path()).unwrap();
+    let available = OsFreeSpace.available_bytes(dir.path()).unwrap();
+    assert!(available <= stat.f_blocks * stat.f_frsize);
+    assert!(
+        OsFreeSpace
+            .available_bytes(&dir.path().join("missing"))
+            .is_err()
+    );
 }

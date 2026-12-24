@@ -388,6 +388,10 @@ pub struct ServerConfig {
     /// HSTS and CSP, each off unless set (issue #526).
     #[config(nested)]
     pub response_headers: crate::bootstrap::ResponseHeaderConfig,
+
+    /// Whether scrub previews are made, and the disk they must leave free.
+    #[config(nested)]
+    pub trickplay: crate::services::trickplay::TrickplayConfig,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -449,6 +453,7 @@ impl fmt::Debug for ServerConfig {
             playback_telemetry_retention_days,
             libraries,
             response_headers,
+            trickplay,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -519,6 +524,7 @@ impl fmt::Debug for ServerConfig {
             )
             .field("libraries", libraries)
             .field("response_headers", response_headers)
+            .field("trickplay", trickplay)
             .finish()
     }
 }

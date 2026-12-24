@@ -56,7 +56,7 @@ use crate::{
         stream_cache::BoundedStreamGrantCache,
         subtitle::{DbSubtitleService, SubtitleService},
         telemetry::LibraryReportService,
-        trickplay::{TrickplayDependencies, TrickplayService},
+        trickplay::{OsFreeSpace, TrickplayDependencies, TrickplayService},
     },
 };
 
@@ -566,16 +566,19 @@ impl AppServices {
 
         // Beside the artwork cache, under the data directory the audit above
         // proved is inside no library (FR-202).
-        let trickplay = Arc::new(TrickplayService::new(
-            config.data_dir.join("trickplay"),
-            TrickplayDependencies {
-                libraries: library_repo.clone(),
-                files: file_repo.clone(),
-                records: trickplay_repo,
-                generator: Arc::new(beam_index::services::LocalTrickplayGenerator),
-                clock: clock.clone(),
-            },
-        ));
+        let trickplay = Arc::new(
+            TrickplayService::new(
+                config.data_dir.join("trickplay"),
+                TrickplayDependencies {
+                    libraries: library_repo.clone(),
+                    files: file_repo.clone(),
+                    records: trickplay_repo,
+                    generator: Arc::new(beam_index::services::LocalTrickplayGenerator),
+                    clock: clock.clone(),
+                },
+            )
+            .with_config(config.trickplay, Arc::new(OsFreeSpace)),
+        );
         // Writes only to the database: a file's audio is read through its
         // open handle, and nothing is kept on disk (FR-202).
         let markers = Arc::new(MarkerService::new(MarkerDependencies {

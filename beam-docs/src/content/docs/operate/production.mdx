@@ -57,6 +57,10 @@ before you depend on an instance.
 
 - Keep your media mounted read-only (`:ro`, as `compose.beam.yaml` ships it) for defence in depth.
 - Put `BEAM_DATA_DIR` and the database volume on storage you back up.
+- Size `BEAM_DATA_DIR` for scrub previews: 1-3 MB per hour of video, so roughly 2-6 GB for 1,000
+  two-hour films, beside a 1 GB artwork cache. Beam stops making previews while less than
+  `BEAM_TRICKPLAY_MIN_FREE_BYTES` (2 GiB) is free, and `BEAM_TRICKPLAY_ENABLED=false` turns them
+  off.
 
 ## What Beam does not do for you
 
