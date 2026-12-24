@@ -123,6 +123,22 @@ restore() {
         --dbname="$(socket_url "$db" "$restorer")" "$newest"
 }
 
+# Build beam-migration and print the path Cargo reports for it, so that nothing
+# here or in the drill assumes how Cargo lays out its target directory.
+# shellcheck disable=SC2016 # the single-quoted program is JavaScript
+build_migration() {
+    # Assigned before it is parsed: a pipeline would hide a failed build.
+    messages=$(cargo build --package beam-migration --bin beam-migration \
+        --message-format=json-render-diagnostics)
+    printf '%s\n' "$messages" | bun -e '
+const built = (await Bun.stdin.text()).split("\n").filter((line) => line.startsWith("{"))
+  .map((line) => JSON.parse(line))
+  .filter((m) => m.reason === "compiler-artifact" && m.target.name === "beam-migration" && m.executable);
+if (built.length !== 1) throw new Error(`expected one beam-migration executable, cargo reported ${built.length}`);
+process.stdout.write(built[0].executable);
+'
+}
+
 drill() {
     port=${BEAM_BACKUP_DRILL_POSTGRES_PORT:-55432}
     export POSTGRES_HOST_PORT="$port"
@@ -137,8 +153,8 @@ drill() {
         *prebuilt-ffmpeg*) features="$features,beam-server/prebuilt-ffmpeg" ;;
         *vendored-ffmpeg*) features="$features,beam-server/vendored-ffmpeg" ;;
     esac
-    # The drill runs the beam-migration binary it finds beside itself.
-    cargo build --package beam-migration --bin beam-migration
+    BEAM_BACKUP_DRILL_MIGRATION=$(build_migration)
+    export BEAM_BACKUP_DRILL_MIGRATION
     cargo test --package beam-server --features "$features" --test e2e_server \
         -- --ignored --exact backup::a_dump_restored_into_a_fresh_database_serves_the_same_catalogue_users_and_progress
 }

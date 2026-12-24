@@ -6,8 +6,9 @@
 //!
 //! Ignored in the tier's normal run, and run by `mise run ops:backup-drill`
 //! alone: the dump and the restore happen next to the composed Postgres,
-//! through `scripts/backup-drill.sh`, which that task points
-//! [`DRILL_HOOK_ENV`] at. Unset, the drill fails rather than skipping.
+//! through `scripts/backup-drill.sh`, which points [`DRILL_HOOK_ENV`] at
+//! itself and [`MIGRATION_ENV`] at the `beam-migration` it built. With either
+//! unset, the drill fails rather than skipping.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,6 +26,10 @@ use crate::common::{
 /// The program that dumps and restores a database beside the composed
 /// Postgres: `HOOK dump DATABASE` and `HOOK restore DATABASE`.
 const DRILL_HOOK_ENV: &str = "BEAM_BACKUP_DRILL_HOOK";
+
+/// The path of the `beam-migration` binary that migrates the restored
+/// database.
+const MIGRATION_ENV: &str = "BEAM_BACKUP_DRILL_MIGRATION";
 
 /// What a backup must carry, as the API reports it: the catalogue, the
 /// users, and each user's progress.
@@ -93,22 +98,16 @@ fn hook(action: &str, database: &EphemeralDatabase) {
     );
 }
 
-/// The `beam-migration` binary built beside this test: the task builds it
-/// first, into the same target directory.
+/// The `beam-migration` binary the task built, at the path Cargo gave it.
 fn migration_binary() -> PathBuf {
-    let test = std::env::current_exe().expect("the test binary's path");
-    // target/<profile>/deps/e2e_server-<hash>
-    let profile = test
-        .parent()
-        .and_then(Path::parent)
-        .expect("a test binary inside target/<profile>/deps");
-    let binary = profile.join(format!("beam-migration{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        binary.exists(),
-        "{} is missing: `mise run ops:backup-drill` builds it before the drill",
-        binary.display()
-    );
-    binary
+    std::env::var_os(MIGRATION_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            panic!(
+                "the backup drill migrates with a built beam-migration: set {MIGRATION_ENV}, or \
+                 run `mise run ops:backup-drill`, which does"
+            )
+        })
 }
 
 /// `beam-migration up` against `database`, as the runbook runs it.
