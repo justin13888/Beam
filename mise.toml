@@ -1838,6 +1838,184 @@ printf '%s' "$PR_TITLE" | convco check --from-stdin --strip
 '''
 
 # ---------------------------------------------------------------------------
+# Releases (ADR-0009)
+#
+# What the release workflows run besides building: .github/workflows/release.yml
+# publishes, release-rehearsal.yml does everything but, and both call
+# release-build.yml.
+# ---------------------------------------------------------------------------
+
+[tasks."release:sync-lockfile"]
+description = "Refresh the workspace's own entries in Cargo.lock after a version bump"
+# Not `--offline`: a fresh runner has no registry index, and cargo needs one to
+# resolve even though `--workspace` changes nothing but the beam-* entries.
+run = "cargo update --workspace"
+
+[tasks."release:next-candidate"]
+description = "Print the release candidate that would follow version.txt"
+# What a rehearsal builds when nobody names a version: always a pre-release, so
+# it covers what a final release does not.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+version=${VERSION:-$(cat version.txt)}
+if [[ $version =~ ^([0-9]+\\.[0-9]+\\.[0-9]+)-rc\\.([0-9]+)$ ]]; then
+    echo "${BASH_REMATCH[1]}-rc.$((BASH_REMATCH[2] + 1))"
+elif [[ $version =~ ^([0-9]+)\\.([0-9]+)\\.[0-9]+$ ]]; then
+    echo "${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1)).0-rc.1"
+else
+    echo "release:next-candidate: version.txt holds $version, neither X.Y.Z nor X.Y.Z-rc.N" >&2
+    exit 1
+fi
+"""
+
+[tasks."release:plan"]
+description = "Print the version and image tags of the release $TAG names"
+# TAG is the release's tag. NEWEST_RELEASE and NEWEST_FINAL are the newest
+# release, and the newest that is not a pre-release, in the repository; either
+# may be empty. Prints `key=value` lines for $GITHUB_OUTPUT.
+#
+# `latest` and X.Y follow the newest final release alone: a release candidate
+# never takes them, and neither does the repair of a release since superseded.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+number='(0|[1-9][0-9]*)'
+if ! [[ ${TAG:-} =~ ^v$number\\.$number\\.$number(-rc\\.[1-9][0-9]*)?$ ]]; then
+    printf 'release:plan: a release tag is vX.Y.Z or vX.Y.Z-rc.N, not %q\\n' "${TAG:-}" >&2
+    exit 1
+fi
+image_tags=$TAG
+if [ -z "${BASH_REMATCH[4]}" ] && [ "$TAG" = "${NEWEST_FINAL:-}" ]; then
+    image_tags="$TAG ${BASH_REMATCH[1]}.${BASH_REMATCH[2]} latest"
+fi
+newest=false
+if [ "$TAG" = "${NEWEST_RELEASE:-}" ]; then newest=true; fi
+echo "tag=$TAG"
+echo "version=${TAG#v}"
+echo "image_tags=$image_tags"
+echo "newest=$newest"
+"""
+
+[tasks."release:apply-version"]
+description = "Write $VERSION everywhere release-please would, for a rehearsal"
+# The files are release-please's own list (release-please-config.json), so this
+# cannot fall out of step with it; a kind of entry it does not know fails. It
+# also gives CHANGELOG.md the section Play's release notes are read from. The
+# result is for building, never for committing: release-please owns the version.
+# BEAM_RELEASE_TREE names another tree to edit, as check:release-plan does.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+cd "${BEAM_RELEASE_TREE:-.}"
+bun -e '
+const fs = require("node:fs");
+const version = process.env.VERSION ?? "";
+if (!/^[0-9]+[.][0-9]+[.][0-9]+(-rc[.][0-9]+)?$/.test(version)) {
+  throw new Error(`VERSION must be X.Y.Z or X.Y.Z-rc.N, not ${JSON.stringify(version)}`);
+}
+const semver = /[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z_.]+)?/;
+const rewrite = (path, edit) => {
+  const before = fs.readFileSync(path, "utf8");
+  fs.writeFileSync(path, edit(before));
+  console.log(`release:apply-version: ${path}`);
+};
+const replaceOnce = (path, text, pattern) => {
+  if (!pattern.test(text)) throw new Error(`${path}: no version to rewrite`);
+  return text.replace(pattern, (_, before, after) => before + version + after);
+};
+const generic = (path, text) => {
+  let inBlock = false;
+  let changed = 0;
+  const lines = text.split("\\n").map((line) => {
+    if (line.includes("x-release-please-start-version")) inBlock = true;
+    else if (line.includes("x-release-please-end")) inBlock = false;
+    else if ((inBlock || line.includes("x-release-please-version")) && semver.test(line)) {
+      changed += 1;
+      return line.replace(semver, version);
+    }
+    return line;
+  });
+  if (changed === 0) throw new Error(`${path}: no version to rewrite`);
+  return lines.join("\\n");
+};
+
+const config = JSON.parse(fs.readFileSync("release-please-config.json", "utf8")).packages["."];
+for (const { type, path, jsonpath } of config["extra-files"]) {
+  rewrite(path, (text) => {
+    if (type === "generic") return generic(path, text);
+    if (type === "json" && jsonpath === "$.version") {
+      return replaceOnce(path, text, /^([ \\t]*"version": ")[^"]*(")/m);
+    }
+    if (type === "toml" && jsonpath === "$.workspace.package.version") {
+      return replaceOnce(path, text, /(^\\[workspace[.]package\\]\\nversion = ")[^"]*(")/m);
+    }
+    throw new Error(`${path}: release:apply-version does not know how to edit ${type} ${jsonpath}`);
+  });
+}
+fs.writeFileSync("version.txt", `${version}\\n`);
+rewrite(config["changelog-path"], (text) => {
+  if (text.includes(`\\n## [${version}]`)) return text;
+  const section = `## [${version}](https://github.com/justin13888/Beam/releases/tag/v${version})\\n\\n### Features\\n\\n* rehearse the release\\n\\n`;
+  return text.replace(/^## /m, () => `${section}## `);
+});
+'
+"""
+
+[tasks."check:release-plan"]
+description = "Assert which tags each kind of release publishes, and that a bump reaches every versioned file"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+status=0
+expect() {
+    if [ "$2" = "$3" ]; then
+        echo "ok   $1"
+    else
+        printf 'FAIL %s\\n  want: %s\\n  got:  %s\\n' "$1" "$3" "$2" >&2
+        status=1
+    fi
+}
+# plan TAG NEWEST_RELEASE NEWEST_FINAL
+plan() {
+    TAG=$1 NEWEST_RELEASE=$2 NEWEST_FINAL=$3 mise run --quiet release:plan 2>/dev/null \
+        | sed -n 's/^\\(image_tags\\|newest\\)=//p' | paste -sd, || true
+}
+next() { VERSION=$1 mise run --quiet release:next-candidate 2>/dev/null || echo refused; }
+
+expect "a release candidate takes its own tag alone" \
+    "$(plan v0.2.0-rc.1 v0.2.0-rc.1 '')" "v0.2.0-rc.1,true"
+expect "a final release takes X.Y and latest" \
+    "$(plan v0.2.0 v0.2.0 v0.2.0)" "v0.2.0 0.2 latest,true"
+expect "a final release followed by a candidate keeps X.Y and latest" \
+    "$(plan v0.2.0 v0.3.0-rc.1 v0.2.0)" "v0.2.0 0.2 latest,false"
+expect "a superseded release takes neither" \
+    "$(plan v0.2.0 v0.2.1 v0.2.1)" "v0.2.0,false"
+for tag in '' 0.2.0 v0.2 v0.2.0-beta.1 v0.2.0-rc1 v0.2.0-rc.0 'v0.2.0 latest' $'v0.2.0\\nnewest=true'; do
+    expect "the tag $(printf %q "$tag") is refused" "$(plan "$tag" "$tag" "$tag")" ""
+done
+expect "a candidate is followed by the next one" "$(next 0.2.0-rc.9)" "0.2.0-rc.10"
+expect "a final release is followed by the next minor's first" "$(next 0.2.3)" "0.3.0-rc.1"
+expect "any other version is refused" "$(next 0.2.0-beta.1)" "refused"
+
+# Over a copy of the tracked files, so the checkout is left alone.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mapfile -t files < <(bun -e '
+const config = require("./release-please-config.json").packages["."];
+for (const { path } of config["extra-files"]) console.log(path);
+console.log(config["changelog-path"]);
+')
+tar -cf - release-please-config.json version.txt "${files[@]}" | tar -xf - -C "$work"
+BEAM_RELEASE_TREE=$work VERSION=9.8.7-rc.6 mise run --quiet release:apply-version >/dev/null || status=1
+for file in version.txt "${files[@]}"; do
+    grep -qF 9.8.7-rc.6 "$work/$file" && got=bumped || got=unchanged
+    expect "$file takes the version" "$got" bumped
+done
+exit "$status"
+"""
+
+# ---------------------------------------------------------------------------
 # Consistency guards
 # ---------------------------------------------------------------------------
 
@@ -1916,7 +2094,7 @@ description = "Assert every server image build passes the commit beam_build_info
 #     beam-server declares it as an ARG and exports it as ENV before that RUN,
 #     and after `cargo chef cook`, so a new commit never invalidates the
 #     cached dependency layers.
-#   * release.yml: the build-push step passes it, scoped to beam-server (the
+#   * release-build.yml: the build-push step passes it, scoped to beam-server (the
 #     matrix builds other images from the same step).
 #   * ts:e2e: its image build passes it.
 run = '''
@@ -1945,8 +2123,8 @@ if ! awk -v name="$name" '
     status=1
 fi
 
-if ! grep -qE "^[[:space:]]*build-args:.*matrix\.image == 'beam-server'.*$name=" .github/workflows/release.yml; then
-    echo ".github/workflows/release.yml: the image build passes no $name build-arg scoped to beam-server" >&2
+if ! grep -qE "^[[:space:]]*build-args:.*matrix\.image == 'beam-server'.*$name=" .github/workflows/release-build.yml; then
+    echo ".github/workflows/release-build.yml: the image build passes no $name build-arg scoped to beam-server" >&2
     status=1
 fi
 
@@ -1972,7 +2150,7 @@ description = "Build the ffmpeg-builder stage of beam-server/Containerfile (need
 # never compiles anything, so a version that does not configure or `make` on
 # `debian:trixie-slim` -- a different distro and apt set from the composite
 # action's ubuntu-latest build -- passes it. Until this task existed, the only
-# job that built this Containerfile was release.yml's `images`, gated on
+# job that built this Containerfile was the release workflow's `images`, gated on
 # `release_created == 'true'` -- so any such failure surfaced *after* the tag
 # and the GitHub Release, leaving a released version with no server image. This
 # builds the FFmpeg stage alone, which is the half of the image that the FFmpeg
@@ -1986,7 +2164,7 @@ description = "Build the ffmpeg-builder stage of beam-server/Containerfile (need
 # to beam-server/Containerfile alone -- the only file the stage reads.
 #
 # docker first, podman second -- the reverse of scripts/compose.sh, and for a
-# reason. This gate exists to prove release.yml's `docker buildx build`
+# reason. This gate exists to prove release-build.yml's `docker buildx build`
 # succeeds, so where both are installed it must exercise the same builder.
 # `podman buildx build` is an alias for `podman build`, so the invocation is
 # identical either way. BEAM_CONTAINER overrides, as BEAM_COMPOSE does.
@@ -3606,8 +3784,8 @@ wait_for = ["android:lint", "android:test", "android:screenshot"]
 # `isShrinkResources` are set on the release build type alone (see
 # AndroidApplicationConventionPlugin), with `android.enableR8.fullMode=true` in
 # gradle.properties. Without this task the first thing to exercise R8 is
-# `android:release`, which `.github/workflows/release.yml` runs only after the
-# tag is cut -- so a toolchain bump that R8 rejects lands green and breaks after
+# `android:release`, which `.github/workflows/release-build.yml` runs only once the
+# tag is cut, or in a rehearsal -- so a toolchain bump that R8 rejects lands green and breaks after
 # release. That is the gap the Kotlin comment in gradle/libs.versions.toml
 # leans on, so it has to be real.
 #
@@ -3695,6 +3873,44 @@ for entry in assets/dexopt/baseline.prof assets/dexopt/baseline.profm; do
 done
 echo "android:release: the bundle and the APK carry the baseline profile"
 '''
+
+[tasks."android:release:verify"]
+description = "Check the APK and bundle android:release built: every ABI, the version, and the signature"
+depends = ["android:sdk"]
+# With BEAM_ANDROID_KEYSTORE set the APK has to be signed, and the certificate is
+# printed so it can be compared with the one Play lists; without it the APK is
+# unsigned and only its contents are checked.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+build_tools="$ANDROID_SDK_ROOT/build-tools/37.0.0"
+outputs=beam-android/app/build/outputs
+apk=$(find "$outputs/apk/release" -name '*.apk')
+aab=$outputs/bundle/release/app-release.aab
+[ -f "$apk" ] || { echo "android:release:verify: expected one APK, found: $apk" >&2; exit 1; }
+apk_files=$(unzip -Z1 "$apk")
+aab_files=$(unzip -Z1 "$aab")
+carries() {
+    grep -qxF "$2" <<<"$1" || { echo "android:release:verify: $3 is missing $2" >&2; exit 1; }
+}
+for abi in arm64-v8a armeabi-v7a x86_64; do
+    carries "$apk_files" "lib/$abi/libbeam_client_core.so" "the APK"
+    carries "$aab_files" "base/lib/$abi/libbeam_client_core.so" "the bundle"
+    carries "$aab_files" "BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi/libbeam_client_core.so.dbg" "the bundle"
+done
+badging=$("$build_tools/aapt2" dump badging "$apk")
+package=$(head -n1 <<<"$badging")
+echo "$package"
+grep -qF " versionName='$(cat version.txt)' " <<<"$package" || {
+    echo "android:release:verify: the APK is not version $(cat version.txt)" >&2
+    exit 1
+}
+if [ -n "${BEAM_ANDROID_KEYSTORE:-}" ]; then
+    "$build_tools/apksigner" verify --print-certs "$apk"
+else
+    echo "android:release:verify: no keystore, so the APK is unsigned"
+fi
+"""
 
 [tasks."android:publish:internal"]
 description = "Upload the release bundle android:release built, its notes and the store listing to Play's internal track"
@@ -4459,6 +4675,7 @@ depends = [
     "rust:lockfile",
     "check:ffmpeg-version",
     "check:build-commit",
+    "check:release-plan",
     "check:mutants-skip-fakes",
     "check:file-size",
     "check:migrations-immutable",

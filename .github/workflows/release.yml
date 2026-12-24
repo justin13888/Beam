@@ -2,43 +2,52 @@ name: Release
 
 # release-please watches conventional commits on master and keeps a
 # `chore: release vX.Y.Z` pull request open. Merging that pull request tags the
-# commit and creates the GitHub Release, which in turn triggers the image,
-# artifact, and docs jobs below.
+# commit and creates the GitHub Release, and release-build.yml then builds and
+# publishes the images, the chart, the Android app, the web assets and the docs.
 #
-# Two prerequisites, documented in docs/architecture/decisions/ADR-0009:
-#   - RELEASE_PLEASE_TOKEN, a fine-grained PAT with contents:write and
-#     pull-requests:write. Without it the release pull request is created by
-#     GITHUB_TOKEN, which by design does not trigger workflows, so ci.yml never
-#     runs on it and branch protection blocks the merge.
-#   - A bootstrap tag matching .release-please-manifest.json, so release-please
-#     has a baseline instead of walking the entire history.
+# A release whose build failed is repaired without spending a new version, by
+# running this workflow by hand on master with the release's tag:
+#   gh workflow run release.yml -f tag=v0.2.0-rc.1
+# It rebuilds the source at the tag with the workflows on master, and replaces
+# what the first attempt did publish.
+#
+# One prerequisite, documented in docs/architecture/decisions/ADR-0009:
+# RELEASE_PLEASE_TOKEN, a fine-grained PAT with contents:write and
+# pull-requests:write. Without it the release pull request is created by
+# GITHUB_TOKEN, which by design does not trigger workflows, so ci.yml never runs
+# on it and branch protection blocks the merge.
 
 on:
   push:
     branches: [master]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the existing release to repair, e.g. v0.2.0-rc.1
+        type: string
+        required: true
 
+# A repair has its own group: a push queued behind it would otherwise replace it.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ inputs.tag || 'push' }}
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
-  packages: write
-
-env:
-  REGISTRY: ghcr.io
+  contents: read
 
 jobs:
   release-please:
     name: Release pull request
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       prs_created: ${{ steps.release.outputs.prs_created }}
       pr: ${{ steps.release.outputs.pr }}
       tag_name: ${{ steps.release.outputs.tag_name }}
-      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
@@ -64,6 +73,8 @@ jobs:
     needs: [release-please]
     if: needs.release-please.outputs.prs_created == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       BEAM_CARGO_FEATURES: ""
     steps:
@@ -80,7 +91,7 @@ jobs:
           build-warnings: warn
 
       - name: Refresh workspace entries in Cargo.lock
-        run: cargo update --workspace --offline
+        run: mise run release:sync-lockfile
 
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
@@ -101,386 +112,33 @@ jobs:
           git commit -m "chore: sync Cargo.lock and the OpenAPI document for the release"
           git push
 
-  # Generated once and shared: beam-web's image and the release assets both need
-  # the spec, and producing it means compiling FFmpeg and the Rust workspace.
-  openapi:
-    name: Export OpenAPI spec
+  publish:
+    name: Publish
     needs: [release-please]
     if: needs.release-please.outputs.release_created == 'true'
-    runs-on: ubuntu-latest
-    env:
-      BEAM_CARGO_FEATURES: ""
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-      - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          build-warnings: warn
-      - uses: ./.github/actions/install-rust-build-deps
-      - uses: ./.github/actions/setup-ffmpeg
-      - uses: ./.github/actions/bun-install
+    permissions: &publish-permissions
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release-build.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+      publish: true
+    secrets: &publish-secrets
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      - run: mise run codegen:openapi
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: openapi-spec
-          path: beam-web/openapi.json
-          retention-days: 1
-
-  # Built on native runners rather than under QEMU: beam-server compiles FFmpeg
-  # from source, and emulated arm64 would take hours. Each build pushes by
-  # digest; image-manifest then joins the digests under the human-facing tags.
-  images:
-    name: Build ${{ matrix.image }} (${{ matrix.platform.arch }})
-    needs: [release-please, openapi]
-    if: needs.release-please.outputs.release_created == 'true'
-    runs-on: ${{ matrix.platform.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [beam-server, beam-web]
-        platform:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-
-      # beam-web/Containerfile expects the spec in the build context.
-      - uses: actions/download-artifact@v8
-        with:
-          name: openapi-spec
-          path: beam-web
-
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # The commit the release tag checked out, not github.sha: the image's
-      # beam_build_info{commit} must name the source it was built from.
-      - name: Resolve the built commit
-        id: commit
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push by digest
-        id: build
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ${{ matrix.image }}/Containerfile
-          platforms: linux/${{ matrix.platform.arch }}
-          provenance: false
-          # Only beam-server's Containerfile declares BEAM_GIT_COMMIT.
-          build-args: ${{ matrix.image == 'beam-server' && format('BEAM_GIT_COMMIT={0}', steps.commit.outputs.sha) || '' }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
-
-      - name: Export the digest
-        run: |
-          mkdir -p /tmp/digests
-          touch "/tmp/digests/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
-          path: /tmp/digests/*
-          retention-days: 1
-
-  image-manifest:
-    name: Publish ${{ matrix.image }} manifest
-    needs: [release-please, images]
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        image: [beam-server, beam-web]
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: digests-${{ matrix.image }}-*
-          path: /tmp/digests
-          merge-multiple: true
-
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/metadata-action@v6
-        id: meta
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
-          tags: |
-            type=semver,pattern=v{{version}},value=${{ needs.release-please.outputs.tag_name }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-please.outputs.tag_name }}
-            type=raw,value=latest
-
-      - name: Create the multi-arch manifest
-        working-directory: /tmp/digests
-        run: |
-          image="${REGISTRY}/${{ github.repository_owner }}/${{ matrix.image }}"
-          tags=$(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON")
-          digests=$(for f in "${{ matrix.image }}"@*; do printf '%s@%s ' "$image" "${f##*@}"; done)
-          # shellcheck disable=SC2086
-          docker buildx imagetools create $tags $digests
-
-      - name: Inspect the published manifest
-        run: |
-          docker buildx imagetools inspect \
-            "${REGISTRY}/${{ github.repository_owner }}/${{ matrix.image }}:${{ needs.release-please.outputs.tag_name }}"
-
-  # The chart as an OCI artifact, for FluxCD's `HelmRepository` of `type: oci`
-  # (docs/operations/deployment.md). It waits for image-manifest so a chart is
-  # never pullable before the images it names. Its version and appVersion are
-  # the ones release-please wrote into Chart.yaml at the tag, never a second
-  # version source (ADR-0009); the job refuses to publish a chart whose
-  # version is not the release's.
-  chart:
-    name: Publish the Helm chart
-    needs: [release-please, image-manifest]
-    if: needs.release-please.outputs.release_created == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-      - uses: jdx/mise-action@v4
-
-      - name: Package the chart
-        env:
-          VERSION: ${{ needs.release-please.outputs.version }}
-        run: |
-          for field in version appVersion; do
-            got=$(helm show chart charts/beam | awk -v key="$field:" '$1 == key { gsub(/"/, "", $2); print $2 }')
-            if [ "$got" != "$VERSION" ]; then
-              echo "charts/beam/Chart.yaml $field is $got, but the release is $VERSION" >&2
-              exit 1
-            fi
-          done
-          mkdir -p dist
-          helm package charts/beam --destination dist
-          test -f "dist/beam-$VERSION.tgz"
-
-      - name: Push to the registry
-        env:
-          VERSION: ${{ needs.release-please.outputs.version }}
-          OWNER: ${{ github.repository_owner }}
-          GH_ACTOR: ${{ github.actor }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          printf '%s' "$GH_TOKEN" | helm registry login "$REGISTRY" -u "$GH_ACTOR" --password-stdin
-          # OCI repository names must be lowercase; the owner may not be.
-          helm push "dist/beam-$VERSION.tgz" "oci://$REGISTRY/${OWNER,,}/charts"
-
-  # The Android build has its own job rather than living inside release-assets:
-  # it needs the Android SDK, the NDK and a Rust cross-compile toolchain, none of
-  # which the web asset job has any use for.
-  #
-  # Signing and Play delivery are optional, and documented in ADR-0009. Without
-  # the four ANDROID_* signing secrets the APK and bundle are unsigned, exactly
-  # as `ci` builds them. Without PLAY_SERVICE_ACCOUNT_JSON as well, nothing is
-  # sent to Play -- neither the bundle nor the fastlane listing, screenshots
-  # and release notes, which are only listed. The R8 mapping and the native
-  # symbols are attached either way.
-  android-apk:
-    name: Build the Android APK and App Bundle
-    needs: [release-please]
-    if: needs.release-please.outputs.release_created == 'true'
-    runs-on: ubuntu-latest
-    # Whether each secret exists, never the secret itself. The keystore and its
-    # three passwords are handed only to the steps that decode, sign and
-    # upload, and the Play key only to the upload, so the third-party setup
-    # actions above them never see either.
-    env:
-      HAS_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-      HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-      - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          build-warnings: warn
-      - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
-
-      # Gradle takes the keystore as a path, never inline, so the secret is
-      # decoded into the runner's temporary directory, which the runner
-      # discards with the job. Exported only when it exists: an empty
-      # BEAM_ANDROID_KEYSTORE beside the other three would be a partial
-      # configuration, which the build refuses.
-      - name: Decode the upload keystore
-        if: env.HAS_UPLOAD_KEYSTORE == 'true'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          keystore="$RUNNER_TEMP/upload.keystore"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          echo "BEAM_ANDROID_KEYSTORE=$keystore" >> "$GITHUB_ENV"
-
-      # Builds every ABI, unlike a debug build which produces only the
-      # emulator's x86_64. An APK missing arm64-v8a installs on a phone and
-      # then crashes with UnsatisfiedLinkError on the first call into the core.
-      #
-      # The three passwords are set here even without a keystore, so a
-      # repository that has them but lacks ANDROID_KEYSTORE_BASE64 fails as a
-      # partial signing configuration instead of shipping an unsigned bundle.
-      - name: Build the release APK and App Bundle
-        env:
-          BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: mise run android:release
-
-      - name: Check the APK and the bundle carry every ABI and its symbols
-        run: |
-          apk=$(find beam-android/app/build/outputs/apk/release -name '*.apk' | head -n1)
-          aab=beam-android/app/build/outputs/bundle/release/app-release.aab
-          echo "Inspecting $apk and $aab"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            unzip -l "$apk" | grep -q "lib/$abi/libbeam_client_core.so" \
-              || { echo "APK is missing $abi" >&2; exit 1; }
-            unzip -l "$aab" | grep -q "base/lib/$abi/libbeam_client_core.so" \
-              || { echo "Bundle is missing $abi" >&2; exit 1; }
-            unzip -l "$aab" | grep -q "BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi/libbeam_client_core.so.dbg" \
-              || { echo "Bundle carries no $abi debug symbols" >&2; exit 1; }
-          done
-          mkdir -p dist
-          cp "$apk" dist/beam-android.apk
-          cp "$aab" dist/beam-android.aab
-          cp beam-android/app/build/outputs/mapping/release/mapping.txt dist/beam-android-mapping.txt
-          cp beam-android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip \
-            dist/beam-android-native-debug-symbols.zip
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: android-release
-          path: dist/*
-          retention-days: 1
-
-      # The Play upload's dry run, with or without PLAY_SERVICE_ACCOUNT_JSON:
-      # lays out and lists the listing text, the store screenshots and this
-      # version's What's new from the fastlane metadata, writing
-      # changelogs/<versionCode>.txt from CHANGELOG.md where nobody committed
-      # it. After the artifact upload, so a listing that fails here still
-      # leaves the artifacts for the GitHub Release: it fails this job and
-      # skips the Play upload, and release-assets attaches them regardless.
-      - name: Show what Play is sent
-        run: mise run android:play:stage
-
-      # After the upload, so a Play failure still leaves the artifacts for the
-      # GitHub Release. Only a signed bundle is worth sending: Play refuses an
-      # unsigned one. Gradle configures the signing again to run the upload,
-      # so this step needs the same three passwords as the build. It sends the
-      # bundle with the notes the step above listed, then the listing.
-      - name: Upload to the Play internal track
-        if: env.HAS_PLAY_SERVICE_ACCOUNT == 'true' && env.BEAM_ANDROID_KEYSTORE != ''
-        env:
-          BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: mise run android:publish:internal
-
-  # Runs even when android-apk failed, because its Play steps come after the
-  # android-release artifact upload: a listing, release-notes or Play upload
-  # failure turns android-apk red without costing the GitHub Release its APK
-  # and web assets. A failure before that upload leaves no artifact, so the
-  # download below fails this job instead of attaching a partial release.
-  # `!cancelled()` rather than `always()`: a cancelled run attaches nothing.
-  release-assets:
-    name: Attach release assets
-    needs: [release-please, openapi, android-apk]
-    if: >-
-      !cancelled()
-      && needs.release-please.outputs.release_created == 'true'
-      && needs.openapi.result == 'success'
-      && (needs.android-apk.result == 'success' || needs.android-apk.result == 'failure')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-      - uses: jdx/mise-action@v4
-      - uses: ./.github/actions/bun-install
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: openapi-spec
-          path: beam-web
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: android-release
-
-      - run: mise run ts:build:web
-
-      - name: Package the assets
-        env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: |
-          tar -czf beam-web-dist.tar.gz -C beam-web dist
-          cp beam-web/openapi.json openapi.json
-          mv beam-android.apk "beam-$TAG.apk"
-          mv beam-android.aab "beam-$TAG.aab"
-          mv beam-android-mapping.txt "beam-$TAG-android-mapping.txt"
-          mv beam-android-native-debug-symbols.zip "beam-$TAG-android-native-debug-symbols.zip"
-          sha256sum openapi.json beam-web-dist.tar.gz \
-            "beam-$TAG.apk" "beam-$TAG.aab" \
-            "beam-$TAG-android-mapping.txt" \
-            "beam-$TAG-android-native-debug-symbols.zip" > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Upload to the GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: |
-          gh release upload "$TAG" \
-            openapi.json beam-web-dist.tar.gz \
-            "beam-$TAG.apk" "beam-$TAG.aab" \
-            "beam-$TAG-android-mapping.txt" \
-            "beam-$TAG-android-native-debug-symbols.zip" \
-            SHA256SUMS --clobber
-
-  # Cloudflare Pages' Git integration only triggers on branch pushes, never on
-  # tags or releases, so the released docs must be pushed with wrangler. Skips
-  # silently until the two Cloudflare secrets are configured.
-  docs-deploy:
-    name: Deploy docs site
-    needs: [release-please]
-    if: needs.release-please.outputs.release_created == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-          # Starlight's lastUpdated reads git history; a shallow clone renders wrong
-          # "Last updated" dates rather than failing, so the error would ship silently.
-          fetch-depth: 0
-      - uses: jdx/mise-action@v4
-      - uses: ./.github/actions/bun-install
-
-      - run: mise run docs:build
-
-      - name: Deploy to Cloudflare Pages
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
-        working-directory: beam-docs
-        run: bunx wrangler pages deploy dist --project-name=beam-docs --commit-dirty=true
+  # From master alone, so that what publishes is what was reviewed.
+  repair:
+    name: Repair
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    permissions: *publish-permissions
+    uses: ./.github/workflows/release-build.yml
+    with:
+      tag: ${{ inputs.tag }}
+      publish: true
+    secrets: *publish-secrets

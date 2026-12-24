@@ -1,0 +1,55 @@
+name: Release rehearsal
+
+# The release, without publishing it: release-build.yml's jobs with
+# `publish: false`. A mistake on the release path otherwise surfaces only after
+# the tag and the GitHub Release exist (ADR-0009).
+#
+# It builds the version the release pull request proposes there, and elsewhere
+# the release candidate after version.txt's. Run it by hand to rehearse another:
+#   gh workflow run release-rehearsal.yml -f version=0.2.0
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/release*.yml'
+      - '.github/actions/**'
+      - 'mise.toml'
+      - 'version.txt'
+      - 'release-please-config.json'
+      - 'beam-server/Containerfile'
+      - 'beam-web/Containerfile'
+      - 'charts/beam/Chart.yaml'
+      - 'beam-android/settings.gradle.kts'
+      - 'beam-android/app/build.gradle.kts'
+      - 'beam-android/build-logic/**'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to rehearse, X.Y.Z or X.Y.Z-rc.N. Empty for the next release candidate.
+        type: string
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read access and nothing else: this token can neither push an image nor touch
+# a release.
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    name: Rehearse
+    uses: ./.github/workflows/release-build.yml
+    with:
+      tag: ${{ inputs.version && format('v{0}', inputs.version) || '' }}
+      publish: false
+    # Only what signs the APK. `pull_request`, never `pull_request_target`:
+    # GitHub hands a fork's pull request none of these, and it builds unsigned.
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
