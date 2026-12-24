@@ -7,11 +7,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
-import coil3.serviceLoaderEnabled
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -21,6 +18,7 @@ import dev.beam.android.MainActivity
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.testing.refuseArtwork
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -64,15 +62,12 @@ class BeamAppListDetailTest {
 
     private val zone: TimeZone = TimeZone.getDefault()
 
-    @OptIn(DelicateCoilApi::class)
     @Before
     fun setUp() {
         hilt.inject()
         // No fetchers, so every poster fails locally rather than reaching for
         // a server that does not exist.
-        SingletonImageLoader.setUnsafe(
-            ImageLoader.Builder(ApplicationProvider.getApplicationContext()).serviceLoaderEnabled(false).build(),
-        )
+        refuseArtwork()
         // Screens show dates in the device's zone; the reference must not
         // depend on the host's.
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))

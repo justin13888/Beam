@@ -6,11 +6,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
-import coil3.serviceLoaderEnabled
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -18,6 +15,7 @@ import dev.beam.android.MainActivity
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.testing.refuseArtwork
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -54,15 +52,12 @@ class BeamAppLibraryTest {
     @Inject
     lateinit var playback: FakePlaybackRepository
 
-    @OptIn(DelicateCoilApi::class)
     @Before
     fun setUp() {
         hilt.inject()
         // No fetchers, so every poster fails locally rather than reaching for
         // a server that does not exist.
-        SingletonImageLoader.setUnsafe(
-            ImageLoader.Builder(ApplicationProvider.getApplicationContext()).serviceLoaderEnabled(false).build(),
-        )
+        refuseArtwork()
         playback.continueWatchingRows = emptyList()
         catalog.libraryList =
             listOf(

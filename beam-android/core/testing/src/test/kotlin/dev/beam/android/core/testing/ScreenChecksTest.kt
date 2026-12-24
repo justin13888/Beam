@@ -13,9 +13,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.beam.android.core.designsystem.component.Artwork
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Rule
@@ -23,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 
 /**
  * The screen checks fail on the defects they exist to catch.
@@ -110,6 +119,30 @@ class ScreenChecksTest {
         assertEquals(LargestFontScale, dialogFontScale)
     }
 
+    /**
+     * Artwork shows a shimmer until its request fails and an icon after. Were
+     * the failure decided on a background thread, a busy host could draw the
+     * screen before it, and the same screenshot would differ between runs. So
+     * every background thread is kept busy here.
+     */
+    @Test
+    fun `artwork has settled by the time a screen is checked, however busy the host`() {
+        val release = CountDownLatch(1)
+        val busy = CoroutineScope(Dispatchers.IO)
+        repeat(BACKGROUND_THREADS) { busy.launch { release.await() } }
+        try {
+            composeRule.setScreen {
+                Artwork(url = "https://beam.local/poster", contentDescription = "Poster")
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithContentDescription("Poster").assertDoesNotExist()
+        } finally {
+            release.countDown()
+            runBlocking { busy.coroutineContext.job.cancelAndJoin() }
+        }
+    }
+
     @Test
     fun `faded text on an enabled control fails the accessibility checks`() {
         composeRule.setScreen {
@@ -135,5 +168,8 @@ class ScreenChecksTest {
     private companion object {
         /** Material's disabled-content alpha. */
         const val FADED = 0.38f
+
+        /** More than the IO dispatcher runs at once, so nothing else on it starts. */
+        const val BACKGROUND_THREADS = 256
     }
 }
