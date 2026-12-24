@@ -96,6 +96,34 @@ class ClientCertificateSettingsTest {
         }
 
     @Test
+    fun `a choice that could not be saved says so, forgetting one included`() =
+        runTest {
+            val model = settings()
+            val full = BeamException.Storage("no space left")
+            servers.failWith = full
+
+            choose(model, "viewer")
+            assertEquals(full.sentence(), model.state.value.error)
+
+            model.clearError()
+            model.forgetClientCertificate()
+            testScheduler.advanceUntilIdle()
+            assertEquals(full.sentence(), model.state.value.error)
+        }
+
+    @Test
+    fun `a server that cannot be reached says nothing about the choice`() =
+        runTest {
+            val model = settings()
+            servers.failOnce = BeamException.Network("offline", true)
+
+            choose(model, "viewer")
+
+            assertEquals("viewer", model.state.value.clientCertificate)
+            assertNull(model.state.value.error)
+        }
+
+    @Test
     fun `a forgotten certificate is no longer shown`() =
         runTest {
             val model = settings()

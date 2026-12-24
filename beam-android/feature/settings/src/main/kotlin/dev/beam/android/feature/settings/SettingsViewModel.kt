@@ -238,23 +238,31 @@ public class SettingsViewModel
 
         /**
          * Keep the choice, then ask the server whether it will do, so that the
-         * wrong one is said here rather than on the next screen. Any other
-         * trouble reaching the server is not about the choice and not said.
+         * wrong one is said here rather than on the next screen. A choice that
+         * could not be kept is always said: the core may use it until the app
+         * is restarted, and then it is gone. Any other trouble reaching the
+         * server is not about the choice and not said.
          */
         private fun setClientCertificate(alias: String?) {
             val serverId = mutableState.value.server?.id ?: return
             viewModelScope.launch {
-                try {
-                    servers.setClientCertificate(serverId, alias)
-                    if (alias != null) servers.probe(serverId)
-                } catch (failure: BeamException) {
-                    if (failure.isAboutClientCertificate()) {
-                        mutableState.update { it.copy(error = failure.sentence()) }
-                    }
-                }
+                val trouble =
+                    failureOf { servers.setClientCertificate(serverId, alias) }
+                        ?: alias?.let {
+                            failureOf { servers.probe(serverId) }?.takeIf { it.isAboutClientCertificate() }
+                        }
+                if (trouble != null) mutableState.update { it.copy(error = trouble.sentence()) }
                 refresh()
             }
         }
+
+        private inline fun failureOf(call: () -> Unit): BeamException? =
+            try {
+                call()
+                null
+            } catch (failure: BeamException) {
+                failure
+            }
 
         /** Sign out of this device. */
         public fun signOut() {
