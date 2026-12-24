@@ -2,6 +2,7 @@ package dev.beam.android.feature.downloads
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -93,14 +94,16 @@ internal fun DownloadsScreen(
     if (state.isEmpty) {
         // Offered with nothing listed too: a download whose record this build
         // cannot read still holds its files, is not in the list, and has no
-        // other way to be deleted.
-        BeamEmptyState(
-            title = stringResource(R.string.downloads_empty_title),
-            description = stringResource(R.string.downloads_empty_description),
-            modifier = modifier,
-            actionLabel = stringResource(R.string.downloads_delete_all),
-            onAction = { confirmingRemoveAll = true },
-        )
+        // other way to be deleted. Below the empty state rather than as its
+        // action, whose filled button would make deleting the screen's
+        // main invitation.
+        Column(modifier = modifier) {
+            BeamEmptyState(
+                title = stringResource(R.string.downloads_empty_title),
+                description = stringResource(R.string.downloads_empty_description),
+            )
+            RemoveAllButton(onClick = { confirmingRemoveAll = true })
+        }
         return
     }
 
@@ -114,13 +117,14 @@ internal fun DownloadsScreen(
         section("in-progress", inProgressTitle, state.inProgress, onPlay, onPause, onResume, onRemove)
         section("failed", failedTitle, state.failed, onPlay, onPause, onResume, onRemove)
         section("downloaded", downloadedTitle, state.completed, onPlay, onPause, onResume, onRemove)
-        item(key = "remove-all") {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextButton(onClick = { confirmingRemoveAll = true }) {
-                    Text(stringResource(R.string.downloads_delete_all))
-                }
-            }
-        }
+        item(key = "remove-all") { RemoveAllButton(onClick = { confirmingRemoveAll = true }) }
+    }
+}
+
+@Composable
+private fun RemoveAllButton(onClick: () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        TextButton(onClick = onClick) { Text(stringResource(R.string.downloads_delete_all)) }
     }
 }
 
