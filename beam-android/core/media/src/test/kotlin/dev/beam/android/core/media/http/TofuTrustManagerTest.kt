@@ -12,6 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.beam_client_core.ServerHttpConfig
 import java.io.IOException
 import java.net.InetAddress
 import java.security.cert.CertificateException
@@ -94,7 +95,14 @@ class TofuTrustManagerTest {
             server.start(InetAddress.getByName(SERVER_HOST), 0)
             val client =
                 BeamHttpClientFactory(BeamHttpClientFactory.shared(), pins)
-                    .trusting(listOf("pinned"), host = SERVER_HOST)
+                    .forServer(
+                        ServerHttpConfig(
+                            baseUrl = server.url("/", SERVER_HOST).toString(),
+                            headers = emptyMap(),
+                            trustedFingerprints = listOf("pinned"),
+                            host = SERVER_HOST,
+                        ),
+                    )
 
             val pinned = client.newCall(Request.Builder().url(server.url("/", SERVER_HOST)).build()).execute()
             assertEquals(200, pinned.use { it.code })

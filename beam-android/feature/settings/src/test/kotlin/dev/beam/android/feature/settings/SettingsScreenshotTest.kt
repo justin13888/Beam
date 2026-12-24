@@ -79,6 +79,7 @@ internal fun settingsIn(state: ScreenState): SettingsUiState {
                     Fixtures.deviceSession(id = "session-2", ip = "10.0.0.7"),
                 ),
             trustedCertificates = listOf("AB:CD:EF:01:23:45:67:89"),
+            clientCertificate = "viewer@home",
             servers =
                 listOf(
                     Fixtures.server(),

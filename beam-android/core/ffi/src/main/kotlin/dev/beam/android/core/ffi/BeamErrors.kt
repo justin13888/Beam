@@ -36,7 +36,12 @@ public data class BeamFailure(
  */
 public fun BeamException.toFailure(): BeamFailure =
     BeamFailure(
-        message = sentence(),
+        message =
+            if (isAboutClientCertificate()) {
+                UiText.Joined(listOf(sentence(), uiText(R.string.error_client_certificate_choose_in_settings)))
+            } else {
+                sentence()
+            },
         retryable = isRetryable(),
         requiresSignIn = this is BeamException.Unauthenticated || this is BeamException.SessionExpired,
     )
@@ -47,8 +52,11 @@ public fun BeamException.toFailure(): BeamFailure =
  * Deliberately exhaustive over [BeamException] rather than falling back to
  * `toString()`: an error surfaced to a user should read as a sentence about
  * their situation, not as a debug representation of ours.
+ *
+ * The bare sentence, for a screen that offers the way out itself;
+ * [toFailure] adds where to find it.
  */
-private fun BeamException.sentence(): UiText =
+public fun BeamException.sentence(): UiText =
     when (this) {
         is BeamException.NoActiveServer -> {
             uiText(R.string.error_no_active_server)

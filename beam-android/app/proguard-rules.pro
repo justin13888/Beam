@@ -28,6 +28,8 @@
 # The core calls back into Kotlin for storage. A callback the Rust side invokes
 # reflectively is, to R8, an interface nothing calls.
 -keep class dev.beam.android.core.ffi.storage.** { *; }
+# And for the device's certificates.
+-keep class dev.beam.android.core.ffi.tls.** { *; }
 
 # --- Kotlin serialization --------------------------------------------------
 # Serializers are resolved from the companion object at runtime.

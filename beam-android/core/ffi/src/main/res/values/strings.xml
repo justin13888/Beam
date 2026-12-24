@@ -22,6 +22,8 @@
     <!-- The second argument is a date. -->
     <string name="error_client_certificate_expired">The client certificate chosen for %1$s expired on %2$s.</string>
     <string name="error_client_certificate_refused">%1$s refused the client certificate chosen for it.</string>
+    <!-- Follows one of the four above on a screen that cannot offer the choice itself. "Client certificate" is the name of a row in Settings. -->
+    <string name="error_client_certificate_choose_in_settings">Choose one under Client certificate in Settings.</string>
     <string name="error_protocol">The server replied in a way this app did not understand.</string>
     <string name="error_storage">This device could not save that.</string>
 

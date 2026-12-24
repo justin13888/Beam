@@ -179,9 +179,7 @@ class BeamErrorsTest {
     }
 
     /**
-     * The message as the default (English) resources phrase it. Only the
-     * three shapes [toFailure] produces are handled; a [UiText.Joined] here
-     * would be a new shape this test should learn about.
+     * The message as the default (English) resources phrase it.
      */
     private fun UiText.read(): String {
         val resources = RuntimeEnvironment.getApplication().resources
@@ -189,7 +187,7 @@ class BeamErrorsTest {
             is UiText.Verbatim -> value
             is UiText.Resource -> resources.getString(id, *args.toTypedArray())
             is UiText.Plural -> resources.getQuantityString(id, count, *args.toTypedArray())
-            is UiText.Joined -> error("toFailure never joins messages: $this")
+            is UiText.Joined -> parts.joinToString(separator) { it.read() }
         }
     }
 

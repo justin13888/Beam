@@ -12,6 +12,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.ClientCertificateProblem
 import uniffi.beam_client_core.DeviceLoginPrompt
 
 /**
@@ -90,6 +92,15 @@ class AuthScreenshotTest(
                     else -> error("the device code has no $state state")
                 }
         },
+
+        /** The prompt over the address form when the client certificate will not do. */
+        ClientCertificate("auth-client-certificate", setOf(ScreenState.Error)) {
+            override fun stateIn(state: ScreenState): AuthUiState =
+                when (state) {
+                    ScreenState.Error -> clientCertificatePrompt
+                    else -> error("the client certificate prompt has no $state state")
+                }
+        },
         ;
 
         abstract fun stateIn(state: ScreenState): AuthUiState
@@ -116,6 +127,13 @@ internal val knownServersForm =
                 Fixtures.server(id = "https://cabin.local:8000", displayName = "Cabin", isActive = false),
             ),
         address = "beam.local:8000",
+        serverId = "https://beam.local:8000",
+    )
+
+/** A server that turned the chosen client certificate down. */
+internal val clientCertificatePrompt =
+    knownServersForm.withFailure(
+        BeamException.ClientCertificateRejected("beam.local", ClientCertificateProblem.Refused),
     )
 
 /** The browser sign-in, pointed at the identity provider. */

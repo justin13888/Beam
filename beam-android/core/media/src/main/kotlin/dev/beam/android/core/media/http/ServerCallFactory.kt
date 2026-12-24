@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  * (`GET /v1/artwork/...` requires the session), so an image loader on a bare
  * client gets a 401 for every poster. The credential and the trust decision
  * live in the core; this applies them the way Media3's data sources do --
- * [ServerHttpConfig.headers] and [BeamHttpClientFactory.trusting] -- for any
+ * [ServerHttpConfig.headers] and [BeamHttpClientFactory.forServer] -- for any
  * caller that just wants a [Call.Factory].
  *
  * Both are resolved per call rather than captured once, because the viewer
@@ -58,7 +58,7 @@ public class ServerCallFactory internal constructor(
         val config = server(request.url)
         val origin = config?.let { it.baseUrl.toHttpUrlOrNull() }
         if (config == null || origin == null || !request.url.sameOrigin(origin)) {
-            return clients.trusting(emptyList(), host = "").newCall(request)
+            return clients.anonymous().newCall(request)
         }
         return clientFor(config, origin).newCall(request)
     }
@@ -70,10 +70,11 @@ public class ServerCallFactory internal constructor(
         authenticated[config.baseUrl]?.let { (cachedConfig, client) -> if (cachedConfig == config) return client }
         val client =
             clients
-                // The pins hold only on connections to the host the core
-                // recorded them for, so a redirect that leaves the server
-                // meets the platform's verdict alone.
-                .trusting(config.trustedFingerprints, config.host)
+                // The pins and the client certificate hold only on connections
+                // to the server the core recorded them for, so a redirect that
+                // leaves it meets the platform's verdict alone and is shown
+                // nothing.
+                .forServer(config)
                 .newBuilder()
                 .addNetworkInterceptor(CredentialInterceptor(origin, config.headers))
                 .build()

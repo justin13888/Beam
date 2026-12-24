@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.os.Build
+import android.webkit.ClientCertRequest
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
@@ -49,6 +50,9 @@ internal fun SignInWebView(
     trustedFingerprints: List<String>,
     onSessionCookie: (String) -> Unit,
     modifier: Modifier = Modifier,
+    clientCertificate: String? = null,
+    onClientCertificateRequest: (ClientCertRequest) -> Unit = ClientCertRequest::ignore,
+    onStart: (url: String, clientCertificate: String?) -> Unit = { _, _ -> },
 ) {
     DisposableEffect(url) {
         onDispose {
@@ -56,6 +60,15 @@ internal fun SignInWebView(
             // is torn down is not lost with it.
             CookieManager.getInstance().flush()
         }
+    }
+
+    val client = {
+        SignInWebViewClient(
+            url,
+            trustedFingerprints,
+            onSessionCookie,
+            onClientCertificateRequest = onClientCertificateRequest,
+        )
     }
 
     AndroidView(
@@ -69,18 +82,21 @@ internal fun SignInWebView(
                 settings.domStorageEnabled = true
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-                webViewClient = SignInWebViewClient(url, trustedFingerprints, onSessionCookie)
+                webViewClient = client()
                 // An earlier session's cookie is still in the jar, and would
                 // be taken for this sign-in's at the first page.
                 forgetSession(url)
-                loadUrl(url)
+                onStart(url, clientCertificate)
+                // The WebView remembers its answers to requests for a client
+                // certificate for as long as the app runs. Forgotten first, or
+                // a certificate chosen since would never be shown.
+                WebView.clearClientCertPreferences { loadUrl(url) }
             }
         },
         update = { view ->
             // Set again here, so a view that outlives a change of pins decides
             // by the current ones.
-            view.webViewClient = SignInWebViewClient(url, trustedFingerprints, onSessionCookie)
-            if (view.url != url && view.url == null) view.loadUrl(url)
+            view.webViewClient = client()
         },
     )
 }
@@ -131,7 +147,14 @@ internal class SignInWebViewClient(
     private val decision: PinnedCertificateDecision = CorePinnedCertificateDecision,
     private val nowUnix: () -> Long = { System.currentTimeMillis() / MILLIS_PER_SECOND },
     private val cookieFor: (String) -> String? = ::sessionCookie,
+    private val onClientCertificateRequest: (ClientCertRequest) -> Unit = ClientCertRequest::ignore,
 ) : WebViewClient() {
+    /** Never answered by the browser on its own: see [SignInCertificates]. */
+    override fun onReceivedClientCertRequest(
+        view: WebView?,
+        request: ClientCertRequest,
+    ): Unit = onClientCertificateRequest(request)
+
     override fun onPageFinished(
         view: WebView?,
         finishedUrl: String?,

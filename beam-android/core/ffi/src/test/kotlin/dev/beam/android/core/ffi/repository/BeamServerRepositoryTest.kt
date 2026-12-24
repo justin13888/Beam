@@ -5,6 +5,7 @@ import dev.beam.android.core.ffi.di.FfiProvidesModule
 import dev.beam.android.core.ffi.storage.DataStoreFiles
 import dev.beam.android.core.ffi.storage.DataStoreKeyValueStore
 import dev.beam.android.core.ffi.storage.softwareCipher
+import dev.beam.android.core.ffi.tls.InstalledCertificates
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,8 @@ import org.junit.Assert.fail
 import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.KeyValueStore
@@ -36,11 +39,13 @@ import java.util.concurrent.atomic.AtomicInteger
  * over JNA, into the host build of `libbeam_client_core`, storing through the
  * DataStore store a phone uses. Nothing here is a double.
  *
- * Plain JUnit: the flow needs no Android framework class, so there is no
- * Robolectric sandbox to start. It stays clear of secrets, the one
- * part of the store that needs the platform's `Base64`; those are covered by
- * `DataStoreKeyValueStoreTest`.
+ * Under Robolectric, though the flow needs no Android framework class, like
+ * every other test here that loads the core. Its sandbox has a class loader of
+ * its own, so a plain test in the same process loads a second copy of the
+ * bindings, and the library calls back into whichever copy registered last: the
+ * other's calls then never return.
  */
+@RunWith(RobolectricTestRunner::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class BeamServerRepositoryTest {
     @get:Rule
@@ -86,7 +91,11 @@ class BeamServerRepositoryTest {
     @Test
     fun `an http address is refused by the core the app runs on`() =
         runTest {
-            val client = FfiProvidesModule.beamClient(DataStoreKeyValueStore(files.open(), softwareCipher()))
+            val client =
+                FfiProvidesModule.beamClient(
+                    DataStoreKeyValueStore(files.open(), softwareCipher()),
+                    InstalledCertificates(emptyMap()),
+                )
             val repository = BeamServerRepository(client, ServerChanges(client))
 
             val refused = runCatching { repository.addServer("http://beam.example.com", null) }.exceptionOrNull()

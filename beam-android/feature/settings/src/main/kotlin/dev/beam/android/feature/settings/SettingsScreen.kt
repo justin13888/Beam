@@ -40,6 +40,7 @@ import dev.beam.android.core.designsystem.supportsDynamicColor
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
+import dev.beam.android.core.ui.ClientCertificatePicker
 import dev.beam.android.core.ui.asString
 import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.ServerSummary
@@ -64,6 +65,8 @@ public fun SettingsRoute(
         if (state.isSignedOut) onSignedOut()
     }
 
+    ClientCertificatePicker(state.clientCertificateQuestion, viewModel::onClientCertificateChosen)
+
     LaunchedEffect(state.hasSwitchedServer) {
         if (state.hasSwitchedServer) onServerSwitched()
     }
@@ -87,6 +90,8 @@ public fun SettingsRoute(
         onSignOutEverywhere = viewModel::signOutEverywhere,
         onDismissError = viewModel::clearError,
         onLanguagePreferences = viewModel::setLanguagePreferences,
+        onChooseClientCertificate = viewModel::chooseClientCertificate,
+        onForgetClientCertificate = viewModel::forgetClientCertificate,
         modifier = modifier,
     )
 }
@@ -113,6 +118,8 @@ internal fun SettingsScreen(
     onAddServer: () -> Unit = {},
     onDismissError: () -> Unit = {},
     onLanguagePreferences: (LanguagePreferences) -> Unit = {},
+    onChooseClientCertificate: () -> Unit = {},
+    onForgetClientCertificate: () -> Unit = {},
 ) {
     var confirmingSignOutEverywhere by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<ServerSummary?>(null) }
@@ -373,6 +380,14 @@ internal fun SettingsScreen(
                     modifier = Modifier.clickable { confirmingSignOutEverywhere = true },
                 )
             }
+        }
+
+        if (state.server
+                ?.baseUrl
+                .orEmpty()
+                .startsWith("https:")
+        ) {
+            clientCertificateItems(state.clientCertificate, onChooseClientCertificate, onForgetClientCertificate)
         }
 
         if (state.trustedCertificates.isNotEmpty()) {

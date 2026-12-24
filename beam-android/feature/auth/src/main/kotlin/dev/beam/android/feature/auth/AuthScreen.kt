@@ -1,5 +1,6 @@
 package dev.beam.android.feature.auth
 
+import android.webkit.ClientCertRequest
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.designsystem.component.SectionHeader
+import dev.beam.android.core.ui.ClientCertificatePicker
 import dev.beam.android.core.ui.LocalNetworkAccess
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.rememberLocalNetworkAccess
@@ -47,8 +49,15 @@ public fun AuthRoute(
     onSignedIn: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: AuthViewModel = hiltViewModel(),
+    certificates: SignInCertificates = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val elsewhere by certificates.question.collectAsStateWithLifecycle()
+
+    // Two pickers for two questions: the server's own certificate, which is
+    // kept, and one for whoever else the sign-in browser meets, which is not.
+    ClientCertificatePicker(state.clientCertificateNeed?.question, viewModel::onClientCertificateChosen)
+    ClientCertificatePicker(elsewhere, certificates::onChosen)
 
     AuthScreen(
         state = state,
@@ -64,6 +73,10 @@ public fun AuthRoute(
         onSignInWithCode = viewModel::signInWithCode,
         onSignedIn = onSignedIn,
         modifier = modifier,
+        onChooseClientCertificate = viewModel::chooseClientCertificate,
+        onDeclineClientCertificate = viewModel::declineClientCertificate,
+        onClientCertificateRequest = certificates::answer,
+        onBrowserStart = certificates::begin,
     )
 }
 
@@ -84,6 +97,10 @@ internal fun AuthScreen(
     onDeviceLoginCancelled: () -> Unit = {},
     onSignInWithCode: () -> Unit = {},
     localNetwork: LocalNetworkAccess = rememberLocalNetworkAccess(),
+    onChooseClientCertificate: () -> Unit = {},
+    onDeclineClientCertificate: () -> Unit = {},
+    onClientCertificateRequest: (ClientCertRequest) -> Unit = ClientCertRequest::ignore,
+    onBrowserStart: (url: String, clientCertificate: String?) -> Unit = { _, _ -> },
 ) {
     // Both ways of connecting ask for the local network permission first,
     // where Android has one (#552), and connect whatever the answer.
@@ -102,6 +119,15 @@ internal fun AuthScreen(
             trust = trust,
             onAccept = { onAcceptCertificate(trust) },
             onDecline = onDeclineCertificate,
+        )
+    }
+
+    // Not while Android's picker is open: that is another activity in front.
+    state.clientCertificateNeed?.takeIf { it.question == null }?.let { need ->
+        ClientCertificatePrompt(
+            need = need,
+            onChoose = onChooseClientCertificate,
+            onDecline = onDeclineClientCertificate,
         )
     }
 
@@ -152,6 +178,9 @@ internal fun AuthScreen(
                 trustedFingerprints = state.trustedFingerprints,
                 onSessionCookie = onSessionCookie,
                 modifier = Modifier.fillMaxWidth().weight(1f),
+                clientCertificate = state.clientCertificate,
+                onClientCertificateRequest = onClientCertificateRequest,
+                onStart = onBrowserStart,
             )
         }
         return

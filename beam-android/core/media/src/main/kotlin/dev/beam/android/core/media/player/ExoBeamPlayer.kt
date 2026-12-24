@@ -20,6 +20,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.ExoPlayer
+import dev.beam.android.core.ffi.isAboutClientCertificate
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
 import dev.beam.android.core.ffi.toFailure
@@ -321,6 +322,8 @@ internal class ExoBeamPlayer(
                         headers = plan.headers,
                         trustedFingerprints = plan.trustedFingerprints,
                         host = plan.pinnedHost,
+                        clientCertificateAlias = plan.clientCertificateAlias,
+                        clientCertificateNeedsTls12 = plan.clientCertificateNeedsTls12,
                     ),
                     downloadCache,
                 ),
@@ -717,7 +720,32 @@ internal class ExoBeamPlayer(
         forceReport()
         val failure = error.asPlaybackFailure()
         mutableState.update { it.copy(error = failure, isBuffering = false) }
-        if (failure.requiresSignIn) confirmSessionWithCore(failure)
+        if (failure.requiresSignIn) {
+            confirmSessionWithCore(failure)
+        } else if (error.isFromTheConnection()) {
+            askCoreAboutClientCertificate(failure)
+        }
+    }
+
+    /**
+     * Let the core say whether the stream failed over the client certificate.
+     *
+     * Media3 sees a server that would not have the device's certificate as a
+     * lost connection or a bare refusal. The core reads the same refusal for
+     * what it is, so one call to the server through it settles which this
+     * was. Any other answer leaves [failure] as Media3 told it.
+     */
+    private fun askCoreAboutClientCertificate(failure: PlaybackFailure) {
+        scope.launch {
+            try {
+                repository.probeActiveServer()
+            } catch (refusal: BeamException) {
+                if (!refusal.isAboutClientCertificate()) return@launch
+                mutableState.update { state ->
+                    if (state.error === failure) state.copy(error = refusal.toFailure().asPlaybackFailure()) else state
+                }
+            }
+        }
     }
 
     /**

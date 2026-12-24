@@ -29,6 +29,9 @@ import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.SessionRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
 import dev.beam.android.core.ffi.storage.DataStoreKeyValueStore
+import dev.beam.android.core.ffi.tls.AndroidPlatformTls
+import dev.beam.android.core.ffi.tls.DeviceCertificates
+import dev.beam.android.core.ffi.tls.KeyChainCertificates
 import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.KeyValueStore
 import javax.inject.Singleton
@@ -80,10 +83,24 @@ public object FfiProvidesModule {
      * traffic: the platform would block its artwork, its sign-in page and
      * playback, though the core's own requests, which the platform does not
      * see, would go through.
+     *
+     * Given the device's certificate store, so that a server behind a private
+     * CA the viewer installed is trusted, and one that asks for a client
+     * certificate can be shown one.
      */
     @Provides
     @Singleton
-    public fun beamClient(storage: KeyValueStore): BeamClient = BeamClient(storage).apply { refusePlainHttp() }
+    public fun beamClient(
+        storage: KeyValueStore,
+        certificates: DeviceCertificates,
+    ): BeamClient = BeamClient.withPlatformTls(storage, AndroidPlatformTls(certificates)).apply { refusePlainHttp() }
+
+    /** The client certificates installed on this device. */
+    @Provides
+    @Singleton
+    public fun deviceCertificates(
+        @ApplicationContext context: Context,
+    ): DeviceCertificates = KeyChainCertificates(context)
 }
 
 /**

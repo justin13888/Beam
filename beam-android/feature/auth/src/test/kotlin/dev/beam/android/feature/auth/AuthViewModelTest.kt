@@ -109,8 +109,8 @@ class AuthViewModelTest {
             // and a question is something only the viewer can answer. Rendering
             // this as an error would leave them with no way to proceed.
             //
-            // Raised by starting a device login, the first call of a connect
-            // that reaches the server: adding a server and building its
+            // Raised by the probe, the first call of a connect that reaches the
+            // server: adding a server and building its
             // sign-in address are answered by the core without a handshake.
             val servers = FakeServerRepository().apply { failOnce = untrustedCertificate() }
             val viewModel = AuthViewModel(servers, TV, FakeDownloadRepository())
@@ -201,16 +201,14 @@ class AuthViewModelTest {
     @Test
     fun `a cookie the server refuses is reported and closes the browser`() =
         runTest {
-            val servers =
-                FakeServerRepository().apply {
-                    failOnce = BeamException.Unauthenticated()
-                }
+            val servers = FakeServerRepository()
             val viewModel = AuthViewModel(servers, PHONE, FakeDownloadRepository())
             testScheduler.advanceUntilIdle()
 
             viewModel.onAddressChange("beam.example.com")
             viewModel.connect()
             testScheduler.advanceUntilIdle()
+            servers.failOnce = BeamException.Unauthenticated()
             viewModel.onSessionCookie("refused-session-value")
             testScheduler.advanceUntilIdle()
 

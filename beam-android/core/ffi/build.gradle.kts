@@ -198,6 +198,10 @@ dependencies {
     // The DataStore-backed stores and the device profile run under
     // Robolectric: `android.util.Base64` and `MediaCodecList` are platform.
     testImplementation(libs.robolectric)
+    // A server that asks for a client certificate, over certificates made as
+    // the test runs, for the core to meet through `AndroidPlatformTls`.
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
     // The plain jar, beside the AAR above, for the desktop `jnidispatch` it
     // carries: the AAR packages JNA's dispatcher for Android ABIs only, and
     // the JVM tests that load the host core run on this machine.

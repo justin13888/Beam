@@ -5,10 +5,8 @@ import uniffi.beam_client_core.BrowseQuery
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.DeviceProfile
-import uniffi.beam_client_core.DeviceSession
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.HistoryPage
-import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaPage
@@ -110,6 +108,27 @@ public interface ServerRepository {
     /** The certificates the viewer has accepted for a server. */
     public suspend fun trustedCertificates(serverId: String): List<String>
 
+    /**
+     * Whether the server can be reached: returns when it answers, and throws
+     * what stands in the way when it does not -- an untrusted certificate or
+     * a client certificate it asks for among them.
+     */
+    public suspend fun probe(serverId: String)
+
+    /** The device certificate shown to a server that asks who is connecting, by its alias; null when none is chosen. */
+    public suspend fun clientCertificate(serverId: String): String?
+
+    /**
+     * Show the device certificate [alias] to the server from now on, or none.
+     *
+     * Throws when the device cannot sign with it, leaving the choice as it
+     * was. The session is kept.
+     */
+    public suspend fun setClientCertificate(
+        serverId: String,
+        alias: String?,
+    )
+
     /** The active server, or null when none is chosen. */
     public suspend fun activeServer(): ServerSummary?
 }
@@ -173,6 +192,12 @@ public interface PlaybackRepository {
         titleId: String?,
         fileId: String,
     ): PlaybackPlan
+
+    /**
+     * Ask the active server for a sign of life, so that a stream the player
+     * could not open is explained by the core. See [ServerRepository.probe].
+     */
+    public suspend fun probeActiveServer()
 
     /** Mark a movie, an episode, a season or a whole show watched. */
     public suspend fun markWatched(id: String)
@@ -268,25 +293,4 @@ public interface TelemetryRepository {
 
     /** Report everything waiting. */
     public suspend fun flush(): TelemetryFlush
-}
-
-/** The signed-in account: its devices, and its language preferences. */
-public interface SessionRepository {
-    /** Every device signed in as this user. */
-    public suspend fun sessions(): List<DeviceSession>
-
-    /** Revoke one device. */
-    public suspend fun revoke(sessionId: String)
-
-    /** End every session everywhere, including this one. */
-    public suspend fun logoutEverywhere()
-
-    /**
-     * The audio and subtitle languages this user prefers, which the server
-     * reads to name the tracks playback starts on.
-     */
-    public suspend fun languagePreferences(): LanguagePreferences
-
-    /** Replace them, answering them as the server stored them. */
-    public suspend fun setLanguagePreferences(preferences: LanguagePreferences): LanguagePreferences
 }

@@ -13,8 +13,10 @@ import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.SessionRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
+import dev.beam.android.core.ffi.tls.DeviceCertificates
 import dev.beam.android.core.testing.FakeAdminRepository
 import dev.beam.android.core.testing.FakeCatalogRepository
+import dev.beam.android.core.testing.FakeDeviceCertificates
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.FakeServerRepository
@@ -56,6 +58,10 @@ object FakeCoreModule {
      */
     @Provides
     fun beamClient(): BeamClient = throw UnsupportedOperationException("the native core is not loaded under test")
+
+    /** A device with no client certificates. */
+    @Provides
+    fun deviceCertificates(): DeviceCertificates = FakeDeviceCertificates()
 
     @Provides
     @Singleton
