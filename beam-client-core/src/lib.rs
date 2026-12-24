@@ -58,6 +58,7 @@ pub mod progress;
 pub mod resolution;
 pub mod servers;
 pub mod session;
+mod stored;
 pub mod telemetry;
 pub mod timeline;
 pub mod tls;

@@ -9,6 +9,7 @@
 use crate::clock::Clock;
 use crate::error::StorageError;
 use crate::ports::kv::KeyValueStore;
+use crate::stored::StoredList;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -68,9 +69,9 @@ impl LastPositions {
         let Some(raw) = self.storage.get(Self::storage_key(&self.server_id)).await? else {
             return Ok(Vec::new());
         };
-        // A corrupted record is discarded, as the queue's is: it holds nothing
-        // the next report does not rewrite.
-        Ok(serde_json::from_str(&raw).unwrap_or_default())
+        // A position that cannot be read is dropped at the next write, as the
+        // queue's is: it holds nothing the next report does not rewrite.
+        Ok(StoredList::read(&Self::storage_key(&self.server_id), &raw).entries)
     }
 
     /// Record `position_secs` as where the viewer is in `file_id`, now.

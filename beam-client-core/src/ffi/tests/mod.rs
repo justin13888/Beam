@@ -15,6 +15,7 @@ mod playback;
 mod preferences;
 mod progress;
 mod session_observer;
+mod stored_formats;
 mod telemetry;
 
 /// The library the library and scan tests name.
@@ -435,7 +436,7 @@ async fn removing_a_server_forgets_it_and_its_secret() {
         .await
         .expect("queued");
     for key in [
-        format!("servers/{id}"),
+        server_key(&id),
         format!("progress_queue/{id}"),
         ACTIVE_SERVER_KEY.to_owned(),
     ] {
@@ -452,7 +453,7 @@ async fn removing_a_server_forgets_it_and_its_secret() {
         Err(BeamError::UnknownServer { .. })
     ));
     for key in [
-        format!("servers/{id}"),
+        server_key(&id),
         format!("progress_queue/{id}"),
         ACTIVE_SERVER_KEY.to_owned(),
     ] {
@@ -460,14 +461,6 @@ async fn removing_a_server_forgets_it_and_its_secret() {
     }
     assert!(!storage.has_secret(&session_key(&id)), "the cookie leaked");
     assert!(!storage.has_secret(&identity_key(&id)));
-    assert_eq!(
-        storage
-            .get(SERVER_INDEX_KEY.to_owned())
-            .await
-            .expect("readable"),
-        Some("[]".to_owned()),
-        "the index no longer names it"
-    );
 }
 
 #[tokio::test]
@@ -585,7 +578,7 @@ async fn logging_out_clears_the_session_but_keeps_the_server() {
     ));
     assert!(!storage.has_secret(&session_key(&id)));
     assert_eq!(client.list_servers().expect("listable").len(), 1);
-    assert!(storage.has_plain(&format!("servers/{id}")));
+    assert!(storage.has_plain(&server_key(&id)));
 }
 
 /// Signing out with no signal still signs out on this device: the revoke
@@ -1924,25 +1917,11 @@ async fn a_store_that_cannot_be_read_fails_the_restore() {
     assert!(restarted.list_servers().expect("listable").is_empty());
 }
 
+/// A record this build cannot read costs that server its place in the list
+/// and nothing else: the others restore, no later write erases it, and a
+/// build that can read it finds it whole.
 #[tokio::test]
-async fn a_corrupt_index_restores_no_servers_rather_than_failing() {
-    let storage = Arc::new(InMemoryKeyValueStore::new());
-    BeamClient::new(Arc::clone(&storage) as Arc<dyn KeyValueStore>)
-        .add_server("https://beam.test".to_owned(), None)
-        .await
-        .expect("added");
-    storage
-        .put(SERVER_INDEX_KEY.to_owned(), "{not json".to_owned())
-        .await
-        .expect("writable");
-
-    let restarted = BeamClient::new(storage as Arc<dyn KeyValueStore>);
-
-    assert_eq!(restarted.restore().await.expect("not an error"), Vec::new());
-}
-
-#[tokio::test]
-async fn a_corrupt_record_is_skipped_and_the_other_servers_restore() {
+async fn an_unreadable_record_is_skipped_and_never_forgotten() {
     let storage = Arc::new(InMemoryKeyValueStore::new());
     let first = BeamClient::new(Arc::clone(&storage) as Arc<dyn KeyValueStore>);
     let home = first
@@ -1955,17 +1934,52 @@ async fn a_corrupt_record_is_skipped_and_the_other_servers_restore() {
         .await
         .expect("added")
         .id;
+    let readable = storage
+        .get(server_key(&home))
+        .await
+        .expect("readable")
+        .expect("stored");
     storage
-        .put(format!("servers/{home}"), "{not json".to_owned())
+        .put(server_key(&home), r#"{"format":2}"#.to_owned())
         .await
         .expect("writable");
 
-    let restarted = BeamClient::new(storage as Arc<dyn KeyValueStore>);
+    let restarted = BeamClient::new(Arc::clone(&storage) as Arc<dyn KeyValueStore>);
     let restored = restarted.restore().await.expect("not an error");
 
     let ids: Vec<&str> = restored.iter().map(|server| server.id.as_str()).collect();
     assert_eq!(ids, vec![cabin.as_str()]);
     assert!(restored[0].is_active);
+
+    // Every write the registry makes: adding, trusting, selecting, removing.
+    let extra = restarted
+        .add_server("https://extra.beam.test".to_owned(), None)
+        .await
+        .expect("added")
+        .id;
+    restarted
+        .trust_certificate(cabin.clone(), "AA:BB".to_owned())
+        .await
+        .expect("trusted");
+    restarted.remove_server(extra).await.expect("removed");
+    assert_eq!(
+        storage.get(server_key(&home)).await.expect("readable"),
+        Some(r#"{"format":2}"#.to_owned())
+    );
+
+    storage
+        .put(server_key(&home), readable)
+        .await
+        .expect("writable");
+    let newer = BeamClient::new(storage as Arc<dyn KeyValueStore>);
+    let ids: HashSet<String> = newer
+        .restore()
+        .await
+        .expect("restored")
+        .into_iter()
+        .map(|server| server.id)
+        .collect();
+    assert_eq!(ids, HashSet::from([home, cabin]));
 }
 
 // -- fixtures: a clocked client, and what it queued and sent ----------

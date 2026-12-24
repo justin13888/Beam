@@ -1,0 +1,11 @@
+[
+  {
+    "file_id": "c1c1c1c1-0000-4000-8000-000000000001",
+    "position_secs": 61.5,
+    "duration_secs": 3000.5,
+    "captured_at_unix": 1767225600,
+    "attempts": 2,
+    "rejections": 1,
+    "not_before_unix": 1767225604
+  }
+]

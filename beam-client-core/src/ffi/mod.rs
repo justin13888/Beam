@@ -45,11 +45,18 @@ use secrecy::{ExposeSecret, SecretString};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
-/// Storage key holding the list of known server ids.
-const SERVER_INDEX_KEY: &str = "servers/index";
+/// The prefix every server's record is stored under: `servers/{id}`.
+///
+/// The keys are the registry. There is no list of ids beside them, which one
+/// bad write could empty and which an unreadable record would fall out of.
+const SERVERS_KEY_PREFIX: &str = "servers/";
+
+fn server_key(server_id: &str) -> String {
+    format!("{SERVERS_KEY_PREFIX}{server_id}")
+}
 
 /// Storage key holding the currently selected server id.
-const ACTIVE_SERVER_KEY: &str = "servers/active";
+const ACTIVE_SERVER_KEY: &str = "active_server";
 
 /// A server as the UI sees it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -428,18 +435,25 @@ impl BeamClient {
 impl BeamClient {
     /// [`Self::restore`], without the announcement.
     async fn restore_registry(&self) -> Result<Vec<ServerSummary>, BeamError> {
-        let ids: Vec<String> = match self.storage.get(SERVER_INDEX_KEY.to_owned()).await? {
-            Some(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-            None => Vec::new(),
-        };
-
-        for id in ids {
-            let Some(raw) = self.storage.get(format!("servers/{id}")).await? else {
+        for key in self
+            .storage
+            .list_keys(SERVERS_KEY_PREFIX.to_owned())
+            .await?
+        {
+            let Some(raw) = self.storage.get(key.clone()).await? else {
                 continue;
             };
-            let Ok(record) = serde_json::from_str::<ServerRecord>(&raw) else {
-                continue;
+            // Left out, not deleted: the record and its session stay where
+            // they are for a build that can read it, and adding the server
+            // again replaces it.
+            let record = match serde_json::from_str::<ServerRecord>(&raw) {
+                Ok(record) => record,
+                Err(error) => {
+                    tracing::warn!(key, %error, "a stored server could not be read");
+                    continue;
+                }
             };
+            let id = record.id.clone();
             let session = if self.is_abandoned(&id) {
                 // A cookie the device could not delete is not a session: the
                 // server rejected it, and registering it again would put it
@@ -488,11 +502,6 @@ impl BeamClient {
         // the user typing the same address twice means "go there", not "fail".
         if !self.servers.read().expect("servers lock").contains_key(&id) {
             let record = ServerRecord::new(&origin, display_name, self.clock.now_unix());
-            // Installed before persisting, because `persist_record` writes the
-            // index from the in-memory map. Persisting first wrote an index
-            // that did not yet contain this server, so the very first server
-            // added was never in it -- and `restore` found nothing, sending
-            // the viewer back to the address field on every cold start.
             self.install(record.clone(), None, SessionState::LoggedOut)?;
             self.persist_record(&record).await?;
         }
@@ -542,7 +551,7 @@ impl BeamClient {
             .write()
             .expect("servers lock")
             .remove(server_id);
-        self.storage.remove(format!("servers/{server_id}")).await?;
+        self.storage.remove(server_key(server_id)).await?;
         self.storage.remove_secret(session_key(server_id)).await?;
         self.storage.remove_secret(identity_key(server_id)).await?;
         self.forget_abandoned(server_id);
@@ -568,7 +577,7 @@ impl BeamClient {
         if was_active {
             self.storage.remove(ACTIVE_SERVER_KEY.to_owned()).await?;
         }
-        self.persist_index().await
+        Ok(())
     }
 
     /// Tell the observer the server list, if it has changed since it was last
@@ -1500,26 +1509,7 @@ impl BeamClient {
         let encoded = serde_json::to_string(record).map_err(|error| BeamError::Storage {
             detail: error.to_string(),
         })?;
-        self.storage
-            .put(format!("servers/{}", record.id), encoded)
-            .await?;
-        self.persist_index().await
-    }
-
-    async fn persist_index(&self) -> Result<(), BeamError> {
-        let ids: Vec<String> = self
-            .servers
-            .read()
-            .expect("servers lock")
-            .keys()
-            .cloned()
-            .collect();
-        let encoded = serde_json::to_string(&ids).map_err(|error| BeamError::Storage {
-            detail: error.to_string(),
-        })?;
-        self.storage
-            .put(SERVER_INDEX_KEY.to_owned(), encoded)
-            .await?;
+        self.storage.put(server_key(&record.id), encoded).await?;
         Ok(())
     }
 }
