@@ -565,7 +565,10 @@ Rendering is not installing, so `mise run k8s:smoke` also puts the chart on a re
 It builds `beam-server/Containerfile` locally, imports the image into a throwaway
 [k3d](https://k3d.io) cluster (no registry), installs a Postgres and a Dex from
 `charts/beam/k8s-smoke/` -- compose's dependency services as manifests -- and then the chart with
-`charts/beam/ci/smoke-values.yaml`: migrations in the hook Job with `server.autoMigrate: false`, the
+`charts/beam/ci/smoke-values.yaml`. Both serve TLS on certificates from a CA made for the run, which
+nothing trusts but what `extraCA` reaches, so the run also proves a private-CA issuer and
+`sslmode=verify-full` in the server, the migration Job and one backup Job. The values also cover
+`hostAliases`, for the issuer's name; migrations in the hook Job with `server.autoMigrate: false`, the
 API behind k3s's Traefik ingress on `http://localhost:8000`, and a `hostPath` library. It checks the
 migration Job completed, runs the server end-to-end tests that hold against a deployed server through
 the ingress ([testing](../testing.md#the-server-end-to-end-tier)), runs `helm upgrade` with a
@@ -573,7 +576,7 @@ changed pod annotation, checks the Deployment rolled to a new pod and serves sig
 deletes the cluster whatever happened. A failed migration Job fails `helm install`, and the task
 prints its log. It writes its own kubeconfig and never touches `~/.kube/config`.
 
-It needs a container runtime, an FFmpeg CLI with libx264, and the host ports 8000 and 5557 (the
+It needs a container runtime, `openssl`, an FFmpeg CLI with libx264, and the host ports 8000 and 5557 (the
 smoke's Dex, beside a `dev:up` one on 5556), so it is outside `mise run ci` and the pre-push hook;
 `.github/workflows/k8s-smoke.yml` runs it nightly and on demand. Under rootless podman, k3d needs
 podman's API socket running (`systemctl --user start podman.socket`), and k3s needs the user's

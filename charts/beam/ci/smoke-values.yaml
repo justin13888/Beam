@@ -3,7 +3,9 @@
 # migration hook Job instead of migrating at boot, so a broken Job fails the
 # install; the API behind k3s's Traefik ingress at the URL Dex's static
 # client registers its callback for; the in-cluster Postgres and Dex of
-# charts/beam/k8s-smoke; and one hostPath library over the directory the e2e
+# charts/beam/k8s-smoke, both on TLS certificates a CA made for the run signed,
+# so extraCA is what lets the server, the migration Job and the backup reach
+# them; and one hostPath library over the directory the e2e
 # tier writes its fixture trees into. Rendered by helm:lint, helm:template and
 # check:chart-invariants like every other scenario here, so the values the
 # smoke installs are checked on every chart change, not only nightly.
@@ -26,12 +28,20 @@ server:
     BEAM_ENRICH_INTERVAL_SECS: "86400"
     BEAM_ANILIST_ENABLED: "false"
     BEAM_RATE_LIMIT_ENABLED: "false"
+extraCA:
+  existingSecret: beam-smoke-ca
+hostAliases:
+  # The Dex Service's fixed ClusterIP (k8s-smoke/dex.yaml): the cluster's DNS
+  # does not know the issuer's name.
+  - ip: 10.43.255.56
+    hostnames:
+      - dex.beam.localhost
 database:
-  # The migration Job is a pre-install hook, which runs before a Secret the
+  # sslmode=verify-full, in the Secret's URL. The migration Job is a pre-install hook, which runs before a Secret the
   # chart would create exists; the script creates this one first.
   existingSecret: beam-database
 oidc:
-  issuer: http://dex.beam.localhost:5557/dex
+  issuer: https://dex.beam.localhost:5557/dex
   clientId: beam
   # dex/config.yaml's committed development secret.
   clientSecret: beam-dev-secret
@@ -55,3 +65,9 @@ ingress:
 migrations:
   job:
     enabled: true
+# The script runs it once by hand; the schedule itself is out of the way.
+backup:
+  enabled: true
+  schedule: "0 0 1 1 *"
+  persistence:
+    size: 1Gi
