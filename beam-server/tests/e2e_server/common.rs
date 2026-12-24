@@ -99,7 +99,7 @@ impl Admin {
             root_path: self.stack.library_root(root),
         };
         self.api
-            .create_library(&body)
+            .create_library(body)
             .await
             .unwrap_or_else(|e| panic!("create the library {name}: {e:?}"))
             .into_inner()
@@ -197,7 +197,7 @@ impl Admin {
             if !page.page_info.has_next_page {
                 break;
             }
-            after = page.page_info.end_cursor;
+            after = page.page_info.end_cursor.into_option();
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         files
@@ -237,7 +237,7 @@ impl Admin {
 pub struct Title {
     pub id: Uuid,
     pub name: String,
-    pub year: Option<i64>,
+    pub year: Option<u32>,
     pub is_show: bool,
 }
 
@@ -271,7 +271,7 @@ pub async fn browse(client: &api::Client, query: Option<&str>) -> Vec<Title> {
         if !page.page_info.has_next_page {
             break;
         }
-        after = page.page_info.end_cursor;
+        after = page.page_info.end_cursor.into_option();
     }
     titles.sort_by(|a, b| a.name.cmp(&b.name));
     titles
@@ -280,33 +280,34 @@ pub async fn browse(client: &api::Client, query: Option<&str>) -> Vec<Title> {
 /// The summary of one browse or detail item.
 pub fn title_of(item: &api::types::MediaMetadata) -> Title {
     match item {
-        api::types::MediaMetadata::MediaMetadataVariant1(movie) => Title {
+        api::types::MediaMetadata::Movie(movie) => Title {
             id: movie.id,
             name: movie.title.original.clone(),
-            year: movie.year,
+            year: movie.year.as_option().copied(),
             is_show: false,
         },
-        api::types::MediaMetadata::MediaMetadataVariant0(show) => Title {
+        api::types::MediaMetadata::Show(show) => Title {
             id: show.id,
             name: show.title.original.clone(),
-            year: show.year,
+            year: show.year.as_option().copied(),
             is_show: true,
         },
+        api::types::MediaMetadata::Unknown(other) => panic!("a title of no known kind: {other:?}"),
     }
 }
 
 /// The movie a detail response describes.
-pub fn movie_of(item: api::types::MediaMetadata) -> api::types::MediaMetadataVariant1 {
+pub fn movie_of(item: api::types::MediaMetadata) -> api::types::MediaMetadataMovie {
     match item {
-        api::types::MediaMetadata::MediaMetadataVariant1(movie) => *movie,
+        api::types::MediaMetadata::Movie(movie) => *movie,
         other => panic!("expected a movie, got {other:?}"),
     }
 }
 
 /// The show a detail response describes.
-pub fn show_of(item: api::types::MediaMetadata) -> api::types::MediaMetadataVariant0 {
+pub fn show_of(item: api::types::MediaMetadata) -> api::types::MediaMetadataShow {
     match item {
-        api::types::MediaMetadata::MediaMetadataVariant0(show) => *show,
+        api::types::MediaMetadata::Show(show) => *show,
         other => panic!("expected a show, got {other:?}"),
     }
 }
@@ -358,10 +359,10 @@ pub async fn report(
 ) -> api::types::UserTitleState {
     let body = api::types::ReportProgressRequest {
         position_secs,
-        duration_secs,
+        duration_secs: duration_secs.map_or(api::Nullable::Absent, api::Nullable::Value),
     };
     client
-        .report_playback_progress(file, &body)
+        .report_playback_progress(file, body)
         .await
         .unwrap_or_else(|e| panic!("report {position_secs}s into {file}: {e:?}"))
         .into_inner()

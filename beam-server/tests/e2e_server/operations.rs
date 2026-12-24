@@ -202,7 +202,7 @@ async fn the_admin_event_stream_reports_a_scan_as_it_runs() {
                 .await
                 .expect("the stream stays open while the server runs")
                 .expect("each event decodes as the document describes it");
-            let Some(scan) = event.scan.as_ref() else {
+            let Some(scan) = event.scan.as_option() else {
                 continue;
             };
             if scan.job_id != job {
@@ -210,8 +210,8 @@ async fn the_admin_event_stream_reports_a_scan_as_it_runs() {
             }
             assert_eq!(event.category, api::types::AdminEventCategory::ScanProgress);
             assert_eq!(
-                (event.library_id, event.library_name.as_deref()),
-                (Some(library), Some("Films")),
+                (&event.library_id, &event.library_name),
+                (&library.into(), &"Films".to_owned().into()),
                 "{event:?}"
             );
             phases.push(scan.phase.clone());

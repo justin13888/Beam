@@ -437,7 +437,7 @@ async fn device_sign_in(base_url: &str, browser: &Browser, account: Account) -> 
         .into_inner();
     let approve_at = started
         .verification_uri_complete
-        .as_deref()
+        .as_option()
         .expect("Dex offers a complete verification URI");
     browser.approve_device(approve_at, account).await;
 
@@ -448,7 +448,7 @@ async fn device_sign_in(base_url: &str, browser: &Browser, account: Account) -> 
         "the approved device sign-in to complete",
         DEVICE_SIGN_IN_BOUND,
         || {
-            let request = anonymous.poll_device_login(&poll);
+            let request = anonymous.poll_device_login(poll.clone());
             async move {
                 match request.await.map(|response| response.into_inner()) {
                     Ok(api::PollDeviceLoginResponse::Status200(complete)) => {
@@ -456,8 +456,8 @@ async fn device_sign_in(base_url: &str, browser: &Browser, account: Account) -> 
                     }
                     Ok(api::PollDeviceLoginResponse::Status202(pending)) => {
                         // The server's interval, which a client must honour.
-                        let interval = u64::try_from(pending.interval_secs).unwrap_or(5);
-                        tokio::time::sleep(Duration::from_secs(interval)).await;
+                        let interval = Duration::from_secs(pending.interval_secs.into());
+                        tokio::time::sleep(interval).await;
                         Err(format!("{:?}", pending.status))
                     }
                     Err(error) => panic!("polling the device sign-in failed: {error:?}"),

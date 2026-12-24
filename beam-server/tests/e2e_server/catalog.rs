@@ -88,7 +88,7 @@ async fn a_scanned_library_is_browsed_searched_and_streamed() {
 
     // Browse and search.
     let titles = admin.titles().await;
-    let names: Vec<(&str, Option<i64>)> = titles
+    let names: Vec<(&str, Option<u32>)> = titles
         .iter()
         .map(|title| (title.name.as_str(), title.year))
         .collect();
@@ -115,7 +115,7 @@ async fn a_scanned_library_is_browsed_searched_and_streamed() {
             .into_inner(),
     );
     assert_eq!(movie.title.original, "Arrival");
-    assert_eq!(movie.year, Some(2016));
+    assert_eq!(movie.year, 2016.into());
     assert!(!movie.user_state.played);
     let sources = admin
         .api
@@ -237,22 +237,19 @@ async fn a_library_root_outside_the_video_directory_or_overlapping_another_is_re
     assert_refused(
         "a root outside the video directory",
         400,
-        admin.api.create_library(&create("Outside", &outside)).await,
+        admin.api.create_library(create("Outside", &outside)).await,
     );
     assert_refused(
         "a root that does not exist",
         400,
-        admin
-            .api
-            .create_library(&create("Nowhere", "nowhere"))
-            .await,
+        admin.api.create_library(create("Nowhere", "nowhere")).await,
     );
     assert_refused(
         "a root escaping by ..",
         400,
         admin
             .api
-            .create_library(&create("Escape", "films/../../outside"))
+            .create_library(create("Escape", "films/../../outside"))
             .await,
     );
     // A blank name's 422 is the handler's alone and is proven without a
@@ -265,7 +262,7 @@ async fn a_library_root_outside_the_video_directory_or_overlapping_another_is_re
         409,
         admin
             .api
-            .create_library(&create("Arrival", "films/Arrival (2016)"))
+            .create_library(create("Arrival", "films/Arrival (2016)"))
             .await,
     );
     let stored = admin
@@ -372,10 +369,10 @@ async fn a_restricted_viewer_sees_only_their_libraries_over_postgres() {
         .api
         .set_admin_user_access(
             viewer_id,
-            &api::types::UserAccess {
+            api::types::UserAccess {
                 all_libraries: false,
                 library_ids: vec![kids],
-                max_content_rating: None,
+                max_content_rating: api::Nullable::Absent,
             },
         )
         .await

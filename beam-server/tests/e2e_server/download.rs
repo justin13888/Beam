@@ -144,10 +144,10 @@ async fn a_download_is_the_files_bytes_by_range_and_resumes_on_its_validator() {
         .api
         .set_admin_user_access(
             viewer_id,
-            &api::types::UserAccess {
+            api::types::UserAccess {
                 all_libraries: false,
                 library_ids: vec![kids],
-                max_content_rating: None,
+                max_content_rating: api::Nullable::Absent,
             },
         )
         .await

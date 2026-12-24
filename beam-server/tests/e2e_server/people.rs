@@ -80,7 +80,7 @@ async fn credit(admin: &Admin, person: Uuid, movie: Uuid, role: Role) {
 
 /// Every name `client` finds for `query`, one page of `first` at a time,
 /// and the total the first page reported.
-async fn names(client: &api::Client, query: Option<&str>, first: i64) -> (Vec<String>, i64) {
+async fn names(client: &api::Client, query: Option<&str>, first: u32) -> (Vec<String>, u64) {
     let mut names = Vec::new();
     let mut after = None;
     let mut total = None;
@@ -99,7 +99,7 @@ async fn names(client: &api::Client, query: Option<&str>, first: i64) -> (Vec<St
         if !page.page_info.has_next_page {
             break;
         }
-        after = page.page_info.end_cursor;
+        after = page.page_info.end_cursor.into_option();
     }
     (names, total.expect("one page at least"))
 }
@@ -208,20 +208,32 @@ async fn people_are_searched_and_listed_through_the_callers_access_over_postgres
         .expect("read Paul King")
         .into_inner();
     assert_eq!(detail.name, "Paul King");
-    let cast: Vec<(Uuid, Option<&str>, i64)> = detail
+    let cast: Vec<(Uuid, Option<&str>, u32)> = detail
         .cast
         .iter()
-        .map(|c| (c.title.id, c.character.as_deref(), c.billing_order))
+        .map(|c| {
+            (
+                c.title.id,
+                c.character.as_option().map(String::as_str),
+                c.billing_order,
+            )
+        })
         .collect();
     assert_eq!(cast, [(heat, Some("Bystander"), 40)]);
     let crew: Vec<(Uuid, &str, Option<&str>)> = detail
         .crew
         .iter()
-        .map(|c| (c.title.id, c.job.as_str(), c.department.as_deref()))
+        .map(|c| {
+            (
+                c.title.id,
+                c.job.as_str(),
+                c.department.as_option().map(String::as_str),
+            )
+        })
         .collect();
     assert_eq!(crew, [(paddington, "Director", Some("Directing"))]);
     assert_eq!(detail.crew[0].title.title.original, "Paddington");
-    assert_eq!(detail.crew[0].title.year, Some(2014));
+    assert_eq!(detail.crew[0].title.year, 2014.into());
 
     // A viewer who may see only the children's library.
     let viewer = admin.stack.client(&admin.stack.sign_in(VIEWER).await);
@@ -235,10 +247,10 @@ async fn people_are_searched_and_listed_through_the_callers_access_over_postgres
         .api
         .set_admin_user_access(
             viewer_id,
-            &api::types::UserAccess {
+            api::types::UserAccess {
                 all_libraries: false,
                 library_ids: vec![kids],
-                max_content_rating: None,
+                max_content_rating: api::Nullable::Absent,
             },
         )
         .await

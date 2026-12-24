@@ -52,13 +52,14 @@ async fn an_nfo_pins_a_movie_and_container_tags_place_an_episode() {
         .await
         .expect("read the movie's enrichment")
         .into_inner();
-    assert_eq!(enrichment.pinned_ref.as_deref(), Some("tmdb:603"));
+    assert_eq!(enrichment.pinned_ref, "tmdb:603".to_owned().into());
     assert_eq!(
         enrichment.pin_source,
-        Some(api::types::MediaEnrichmentpinSource::Nfo)
+        api::types::MediaEnrichmentPinSource::Nfo.into()
     );
     assert_eq!(
-        enrichment.matched_ref, None,
+        enrichment.matched_ref.into_option(),
+        None,
         "fetched by its pin, never matched"
     );
 
@@ -75,7 +76,7 @@ async fn an_nfo_pins_a_movie_and_container_tags_place_an_episode() {
             .expect("read the show")
             .into_inner(),
     );
-    let placed: Vec<(i64, Vec<(i64, String)>)> = show
+    let placed: Vec<(u32, Vec<(u32, String)>)> = show
         .seasons
         .iter()
         .map(|season| {
@@ -116,7 +117,7 @@ async fn parts_stack_into_one_source_and_disc_folders_into_one_title() {
     admin.scan_ok(library).await;
 
     let titles = admin.titles().await;
-    let names: Vec<(&str, Option<i64>)> = titles
+    let names: Vec<(&str, Option<u32>)> = titles
         .iter()
         .map(|title| (title.name.as_str(), title.year))
         .collect();
@@ -145,7 +146,7 @@ async fn parts_stack_into_one_source_and_disc_folders_into_one_title() {
     let parts: Vec<_> = heat[0]
         .parts
         .iter()
-        .map(|part| (part.file_id, part.part_number))
+        .map(|part| (part.file_id, part.part_number.into_option()))
         .collect();
     assert_eq!(
         parts,
@@ -155,8 +156,11 @@ async fn parts_stack_into_one_source_and_disc_folders_into_one_title() {
         ]
     );
     assert_eq!(heat[0].file_id, parts[0].0, "the source starts with part 1");
-    assert_eq!(heat[0].disc_structure, None);
-    let total = heat[0].duration_secs.expect("both parts were probed");
+    assert_eq!(heat[0].disc_structure.as_option(), None);
+    let total = heat[0]
+        .duration_secs
+        .into_option()
+        .expect("both parts were probed");
     assert!(
         (total - (cd1.duration_secs() + cd2.duration_secs())).abs() < 1.0,
         "the source lasts as long as its parts together ({total}s)"
@@ -169,7 +173,7 @@ async fn parts_stack_into_one_source_and_disc_folders_into_one_title() {
             .expect("read Heat")
             .into_inner(),
     );
-    assert_eq!(movie.source_count, Some(1));
+    assert_eq!(movie.source_count, 1.into());
 
     let alien = admin
         .api
@@ -181,12 +185,12 @@ async fn parts_stack_into_one_source_and_disc_folders_into_one_title() {
     assert_eq!(alien.len(), 1, "two discs, one source");
     assert_eq!(
         alien[0].disc_structure,
-        Some(api::types::MediaSourcediscStructure::Dvd)
+        api::types::MediaSourceDiscStructure::Dvd.into()
     );
     let discs: Vec<_> = alien[0]
         .parts
         .iter()
-        .map(|part| (part.file_id, part.part_number))
+        .map(|part| (part.file_id, part.part_number.into_option()))
         .collect();
     assert_eq!(
         discs,

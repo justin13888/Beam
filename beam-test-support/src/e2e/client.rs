@@ -14,9 +14,6 @@ pub use beam_client_core::api;
 /// The cookie the server issues and reads.
 pub const SESSION_COOKIE: &str = beam_client_core::transport::SESSION_COOKIE;
 
-/// The security scheme `api/openapi.json` declares for that cookie.
-const SESSION_SCHEME: &str = "BeamSession";
-
 /// A client of `base_url` presenting no session.
 pub fn anonymous(base_url: &str) -> api::Client {
     beam_client_core::install_crypto_provider();
@@ -26,10 +23,7 @@ pub fn anonymous(base_url: &str) -> api::Client {
 /// A client of `base_url` presenting `session` as its [`SESSION_COOKIE`]
 /// cookie.
 pub fn signed_in(base_url: &str, session: &str) -> api::Client {
-    anonymous(base_url).with_credential(
-        SESSION_SCHEME,
-        api::Credential::ApiKey(session.to_owned().into()),
-    )
+    anonymous(base_url).with_beam_session(session.to_owned().into())
 }
 
 /// The HTTP status a failed call was answered with, if it was answered.

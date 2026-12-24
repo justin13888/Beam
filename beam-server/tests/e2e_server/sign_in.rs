@@ -37,7 +37,7 @@ async fn the_device_grant_signs_a_native_client_in() {
     };
 
     let pending = anonymous
-        .poll_device_login(&poll)
+        .poll_device_login(poll.clone())
         .await
         .expect("poll before approval")
         .into_inner();
@@ -54,19 +54,16 @@ async fn the_device_grant_signs_a_native_client_in() {
         .approve_device(
             started
                 .verification_uri_complete
-                .as_deref()
+                .as_option()
                 .expect("a complete verification URI"),
             ADMIN_ACCOUNT,
         )
         .await;
 
     // The interval the server asked for, which a client must keep to.
-    tokio::time::sleep(Duration::from_secs(
-        u64::try_from(pending.interval_secs).expect("a positive interval"),
-    ))
-    .await;
+    tokio::time::sleep(Duration::from_secs(pending.interval_secs.into())).await;
     let complete = anonymous
-        .poll_device_login(&poll)
+        .poll_device_login(poll.clone())
         .await
         .expect("poll after approval")
         .into_inner();
@@ -74,7 +71,7 @@ async fn the_device_grant_signs_a_native_client_in() {
         panic!("an approved sign-in completes, not {complete:?}");
     };
     assert!(complete.user.is_admin, "admin@ is in the beam-admin group");
-    assert_eq!(complete.user.email.as_deref(), Some(ADMIN_ACCOUNT.email));
+    assert_eq!(complete.user.email, ADMIN_ACCOUNT.email.to_owned().into());
 
     let signed_in = stack.client(&complete.session_token);
     let me = signed_in
@@ -96,7 +93,7 @@ async fn the_device_grant_signs_a_native_client_in() {
         "the token itself is never stored"
     );
 
-    let reused = anonymous.poll_device_login(&poll).await;
+    let reused = anonymous.poll_device_login(poll.clone()).await;
     let status = common::status_of(&reused.expect_err("a spent handle is refused"));
     assert!(
         matches!(status, Some(400 | 410)),
@@ -144,7 +141,7 @@ async fn the_browser_flow_signs_in_and_only_the_idp_makes_an_administrator() {
         "a viewer creating a library",
         403,
         viewer
-            .create_library(&api::types::CreateLibraryRequest {
+            .create_library(api::types::CreateLibraryRequest {
                 name: "Films".to_owned(),
                 root_path: ".".to_owned(),
             })

@@ -107,7 +107,7 @@ async fn scan_at_scale() {
     } = first.progress;
     assert_eq!(
         (total_count, processed_count),
-        (Some(expected.indexed_files), expected.indexed_files),
+        (expected.indexed_files.into(), expected.indexed_files),
         "the walk found every indexed file and nothing else"
     );
     assert_eq!(
@@ -152,7 +152,7 @@ async fn scan_at_scale() {
     );
     let unreadable = files
         .iter()
-        .filter(|file| file.duration_secs.is_none())
+        .filter(|file| file.duration_secs.as_option().is_none())
         .count();
     assert_eq!(
         n(unreadable),
@@ -300,28 +300,28 @@ async fn scan_to_end(
 }
 
 /// A count of things the test holds, as the wire's counts are typed.
-fn n(count: usize) -> i64 {
-    i64::try_from(count).expect("a count fits in an i64")
+fn n(count: usize) -> u64 {
+    u64::try_from(count).expect("a count fits in a u64")
 }
 
 /// What the generator says the corpus holds.
 #[derive(Debug)]
 struct Expected {
-    entries: i64,
-    indexed_files: i64,
-    movie_files: i64,
-    episode_files: i64,
-    unclassified_files: i64,
-    broken_files: i64,
-    invalid_utf8_files: i64,
-    movie_titles: i64,
-    show_titles: i64,
+    entries: u64,
+    indexed_files: u64,
+    movie_files: u64,
+    episode_files: u64,
+    unclassified_files: u64,
+    broken_files: u64,
+    invalid_utf8_files: u64,
+    movie_titles: u64,
+    show_titles: u64,
 }
 
 impl Expected {
     /// Read the generator's `name=value` lines; every count must be there.
     fn parse(printed: &str) -> Self {
-        let counts: BTreeMap<&str, i64> = printed
+        let counts: BTreeMap<&str, u64> = printed
             .lines()
             .map(|line| {
                 let (name, value) = line

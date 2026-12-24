@@ -37,14 +37,14 @@ async fn rescan(admin: &Admin, library: Uuid) -> Counts {
 /// The reconciliation counts of one scan.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Counts {
-    added: i64,
-    changed: i64,
-    unchanged: i64,
-    marked_missing: i64,
-    restored: i64,
-    relinked: i64,
-    purged: i64,
-    failed: i64,
+    added: u64,
+    changed: u64,
+    unchanged: u64,
+    marked_missing: u64,
+    restored: u64,
+    relinked: u64,
+    purged: u64,
+    failed: u64,
 }
 
 impl Counts {
@@ -385,7 +385,10 @@ async fn an_emptied_or_vanished_root_marks_nothing_missing() {
         api::types::ScanState::Failed,
         "an empty root is refused, not reconciled"
     );
-    let failure = failed.failure.expect("a failed scan says why");
+    let failure = failed
+        .failure
+        .into_option()
+        .expect("a failed scan says why");
     assert!(
         failure.contains("refusing to reconcile"),
         "the failure says what it refused: {failure}"

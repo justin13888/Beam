@@ -26,7 +26,11 @@ async fn the_worker_makes_trickplay_sheets_from_real_media_and_they_are_served()
     admin.scan_ok(library).await;
     let title = admin.title("Arrival").await.id;
     assert!(
-        first_source(&admin.api, title).await.trickplay.is_none(),
+        first_source(&admin.api, title)
+            .await
+            .trickplay
+            .as_option()
+            .is_none(),
         "no sheets before the worker has passed over the file"
     );
 
@@ -41,27 +45,27 @@ async fn the_worker_makes_trickplay_sheets_from_real_media_and_they_are_served()
                 .into_inner()
                 .items;
             let source = sources.remove(0);
-            match source.trickplay {
+            match source.trickplay.as_option() {
                 Some(_) => Ok(source),
                 None => Err("no trickplay yet".to_owned()),
             }
         }
     })
     .await;
-    let trickplay = source.trickplay.clone().expect("waited for");
-    let duration_ms = (arrival.duration_secs() * 1000.0) as i64;
+    let trickplay = source.trickplay.clone().into_option().expect("waited for");
+    let duration_ms = (arrival.duration_secs() * 1000.0) as u32;
     assert_eq!(
         trickplay.tile_count,
-        (duration_ms + trickplay.interval_ms - 1) / trickplay.interval_ms,
+        duration_ms.div_ceil(trickplay.interval_ms),
         "a tile for every interval the file starts: {trickplay:?}"
     );
     assert!(
-        trickplay.sheet_urls.len() as i64 * trickplay.columns * trickplay.rows
+        trickplay.sheet_urls.len() as u32 * trickplay.columns * trickplay.rows
             >= trickplay.tile_count,
         "the sheets hold every tile: {trickplay:?}"
     );
     assert_eq!(
-        source.parts[0].trickplay.as_ref().map(|t| &t.sheet_urls),
+        source.parts[0].trickplay.as_option().map(|t| &t.sheet_urls),
         Some(&trickplay.sheet_urls),
         "a whole file's one part has the file's sheets"
     );

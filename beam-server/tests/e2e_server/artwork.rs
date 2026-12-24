@@ -113,6 +113,7 @@ async fn artwork_is_served_from_the_cache_under_the_data_directory() {
     );
     let poster = movie
         .poster_url
+        .into_option()
         .expect("a title with a poster names where Beam serves it");
     assert!(
         poster.starts_with("/v1/artwork/"),
@@ -204,10 +205,10 @@ async fn artwork_is_served_from_the_cache_under_the_data_directory() {
         .api
         .set_admin_user_access(
             viewer_id,
-            &api::types::UserAccess {
+            api::types::UserAccess {
                 all_libraries: false,
                 library_ids: vec![kids],
-                max_content_rating: None,
+                max_content_rating: api::Nullable::Absent,
             },
         )
         .await
