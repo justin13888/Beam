@@ -21,6 +21,8 @@ import dev.beam.android.core.designsystem.BeamTextStyles
 import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.AdminEvent
 import uniffi.beam_client_core.AdminLogEntry
 import uniffi.beam_client_core.EventCategory
@@ -83,18 +85,23 @@ internal fun EventsScreen(
         if (state.isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         when {
             state.events.isEmpty() && state.error != null -> {
-                BeamErrorState(message = state.error.asString(), onRetry = onRefresh)
+                BeamErrorState(
+                    message = state.error.asString(),
+                    onRetry = onRefresh,
+                    modifier = Modifier.clearOfNavigationBar(),
+                )
             }
 
             state.events.isEmpty() && !state.isLoading -> {
                 BeamEmptyState(
                     title = stringResource(R.string.admin_events_empty_title),
                     description = stringResource(R.string.admin_events_empty_body),
+                    modifier = Modifier.clearOfNavigationBar(),
                 )
             }
 
             else -> {
-                LazyColumn(contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge)) {
+                LazyColumn(contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge))) {
                     state.error?.let { error ->
                         item(key = "error") { ListItem(headlineContent = { Text(error.asString()) }) }
                     }
@@ -139,7 +146,10 @@ internal fun <T> PagedList(
     header: LazyListScope.() -> Unit = {},
     row: @Composable (T) -> Unit,
 ) {
-    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge)) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge)),
+    ) {
         header()
         if (state.isLoading) item(key = "loading") { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
         if (state.items.isEmpty() && !state.isLoading) {

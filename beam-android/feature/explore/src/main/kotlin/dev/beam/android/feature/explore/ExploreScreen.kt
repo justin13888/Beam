@@ -39,6 +39,7 @@ import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.ui.MediaGrid
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
 import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaTypeFilter
 import uniffi.beam_client_core.SortOrder
@@ -132,6 +133,7 @@ internal fun ExploreScreen(
                     BeamErrorState(
                         message = state.error.asString(),
                         onRetry = onRetry,
+                        modifier = Modifier.clearOfNavigationBar(),
                     )
                 }
 
@@ -141,6 +143,7 @@ internal fun ExploreScreen(
                         description = stringResource(R.string.explore_no_matches_description),
                         actionLabel = stringResource(R.string.explore_clear_filters),
                         onAction = onClearFilters,
+                        modifier = Modifier.clearOfNavigationBar(),
                     )
                 }
 
@@ -148,6 +151,7 @@ internal fun ExploreScreen(
                     BeamEmptyState(
                         title = stringResource(R.string.explore_empty_title),
                         description = stringResource(R.string.explore_empty_description),
+                        modifier = Modifier.clearOfNavigationBar(),
                     )
                 }
             }
@@ -157,6 +161,7 @@ internal fun ExploreScreen(
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
+                            .clearOfNavigationBar()
                             .fillMaxWidth(),
                 )
             }

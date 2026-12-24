@@ -33,6 +33,8 @@ import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import uniffi.beam_client_core.HistoryEntry
@@ -88,7 +90,7 @@ internal fun HistoryScreen(
             LazyColumn(
                 state = listState,
                 modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = BeamSpacing.Small),
+                contentPadding = listContentPadding(PaddingValues(vertical = BeamSpacing.Small)),
             ) {
                 items(state.entries, key = { "${it.fileId}-${it.updatedAtUnix}" }) { entry ->
                     HistoryRow(entry = entry, onClick = { onOpenMedia(entry.mediaId) })
@@ -104,7 +106,7 @@ internal fun HistoryScreen(
             BeamErrorState(
                 message = state.error.asString(),
                 onRetry = onRetry,
-                modifier = modifier,
+                modifier = modifier.clearOfNavigationBar(),
             )
         }
 
@@ -112,7 +114,7 @@ internal fun HistoryScreen(
             BeamEmptyState(
                 title = stringResource(R.string.history_empty_title),
                 description = stringResource(R.string.history_empty_description),
-                modifier = modifier,
+                modifier = modifier.clearOfNavigationBar(),
             )
         }
     }

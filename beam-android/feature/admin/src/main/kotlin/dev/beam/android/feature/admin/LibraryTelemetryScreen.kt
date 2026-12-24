@@ -24,6 +24,8 @@ import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.LibraryTelemetryPreview
 import uniffi.beam_client_core.NamedCount
 
@@ -48,7 +50,7 @@ internal fun LibraryTelemetryScreen(
         when {
             preview != null -> {
                 if (state is LoadState.Loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                LazyColumn(contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge)) {
+                LazyColumn(contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge))) {
                     if (state is LoadState.Failure) {
                         item(key = "error") { ListItem(headlineContent = { Text(state.message.asString()) }) }
                     }
@@ -57,7 +59,14 @@ internal fun LibraryTelemetryScreen(
             }
 
             state is LoadState.Failure -> {
-                BeamErrorState(message = state.message.asString(), onRetry = onRefresh.takeIf { state.retryable })
+                BeamErrorState(
+                    message = state.message.asString(),
+                    onRetry =
+                        onRefresh.takeIf {
+                            state.retryable
+                        },
+                    modifier = Modifier.clearOfNavigationBar(),
+                )
             }
 
             else -> {

@@ -37,6 +37,8 @@ import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import dev.beam.android.core.ui.resolve
 import uniffi.beam_client_core.LibrarySummary
 import kotlin.time.Duration.Companion.seconds
@@ -71,7 +73,7 @@ internal fun AdminScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         SnackbarHost(
             hostState = snackbarHost,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier.align(Alignment.BottomCenter).clearOfNavigationBar(),
         )
     }
 
@@ -94,7 +96,7 @@ internal fun AdminScreen(
             BeamErrorState(
                 message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
-                modifier = modifier,
+                modifier = modifier.clearOfNavigationBar(),
             )
         }
 
@@ -146,7 +148,7 @@ private fun AdminContent(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge),
+        contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge)),
     ) {
         item(key = "server-header") { SectionHeader(title = stringResource(R.string.admin_section_server)) }
         item(key = "counts") {

@@ -46,6 +46,8 @@ import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import dev.beam.android.core.ui.resolve
 import uniffi.beam_client_core.MatchCandidate
 import uniffi.beam_client_core.MetadataField
@@ -109,7 +111,11 @@ internal fun TitleMetadataScreen(
                 }
 
                 state.error != null -> {
-                    BeamErrorState(message = state.error.asString(), onRetry = onRetry)
+                    BeamErrorState(
+                        message = state.error.asString(),
+                        onRetry = onRetry,
+                        modifier = Modifier.clearOfNavigationBar(),
+                    )
                 }
 
                 else -> {
@@ -117,7 +123,7 @@ internal fun TitleMetadataScreen(
                 }
             }
         }
-        SnackbarHost(hostState = snackbarHost, modifier = Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(hostState = snackbarHost, modifier = Modifier.align(Alignment.BottomCenter).clearOfNavigationBar())
     }
 }
 
@@ -133,7 +139,7 @@ private fun TitleMetadataContent(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var year by rememberSaveable { mutableStateOf("") }
-    LazyColumn(contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge)) {
+    LazyColumn(contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge))) {
         item(key = "status") {
             ListItem(
                 overlineContent = { Text(enrichmentOverline(enrichment).asString()) },

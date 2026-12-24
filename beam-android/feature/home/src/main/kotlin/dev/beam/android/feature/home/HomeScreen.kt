@@ -27,6 +27,8 @@ import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.ContinueWatchingCard
 import dev.beam.android.core.ui.MediaRow
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.MediaSummary
 
@@ -76,7 +78,7 @@ internal fun HomeScreen(
             BeamErrorState(
                 message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
-                modifier = modifier,
+                modifier = modifier.clearOfNavigationBar(),
             )
         }
 
@@ -88,7 +90,7 @@ internal fun HomeScreen(
             BeamEmptyState(
                 title = stringResource(R.string.home_empty_title),
                 description = stringResource(R.string.home_empty_description),
-                modifier = modifier,
+                modifier = modifier.clearOfNavigationBar(),
             )
         }
     }
@@ -106,7 +108,7 @@ private fun HomeContent(
     val topRatedTitle = stringResource(R.string.home_top_rated)
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = BeamSpacing.Medium),
+        contentPadding = listContentPadding(PaddingValues(vertical = BeamSpacing.Medium)),
         verticalArrangement = Arrangement.spacedBy(BeamSpacing.Large),
     ) {
         if (state.continueWatching.isNotEmpty()) {
