@@ -2,8 +2,10 @@ package dev.beam.android.core.ffi.di
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.preferencesDataStoreFile
 import dagger.Binds
 import dagger.Module
@@ -13,6 +15,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.beam.android.core.ffi.preferences.DataStorePreferencesRepository
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
+import dev.beam.android.core.ffi.preferences.StorageWasResetKey
 import dev.beam.android.core.ffi.repository.AdminRepository
 import dev.beam.android.core.ffi.repository.BeamAdminRepository
 import dev.beam.android.core.ffi.repository.BeamCatalogRepository
@@ -41,12 +44,23 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 public object FfiProvidesModule {
+    /**
+     * Everything this device remembers: the servers, their sessions, the
+     * download records and the settings.
+     *
+     * A file that cannot be read is replaced by an empty one. Without that,
+     * every read throws for good, and the only way back is to clear the app's
+     * data. What the viewer sees is a signed-out app, so the replacement is
+     * marked for [PreferencesRepository.storageWasReset] to say why.
+     */
     @Provides
     @Singleton
     public fun dataStore(
         @ApplicationContext context: Context,
     ): DataStore<Preferences> =
-        PreferenceDataStoreFactory.create {
+        PreferenceDataStoreFactory.create(
+            corruptionHandler = ReplaceFileCorruptionHandler { preferencesOf(StorageWasResetKey to true) },
+        ) {
             context.preferencesDataStoreFile("beam")
         }
 

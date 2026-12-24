@@ -7,6 +7,11 @@
     <!-- A row whose title is not known to the device. -->
     <string name="widget_unknown_title">Unknown title</string>
 
+    <!-- Shown once, at the first start after the app found its saved data damaged and cleared it. -->
+    <string name="storage_reset_title">Beam had to start over</string>
+    <string name="storage_reset_message">What Beam had saved on this device was damaged and could not be read. Add your server and sign in again. Downloads need to be downloaded again. Nothing on your server has changed.</string>
+    <string name="storage_reset_dismiss">OK</string>
+
     <!-- The top-level destinations, in the navigation bar or rail. -->
     <string name="nav_home">Home</string>
     <string name="nav_libraries">Libraries</string>

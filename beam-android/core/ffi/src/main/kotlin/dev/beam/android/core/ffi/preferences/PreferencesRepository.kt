@@ -21,7 +21,20 @@ public interface PreferencesRepository {
 
     /** Apply a change. The lambda receives the current value. */
     public suspend fun update(transform: (UserPreferences) -> UserPreferences)
+
+    /**
+     * Whether what this device had stored was damaged and has been cleared,
+     * and the viewer has not been told yet. Stored with the rest, so a restart
+     * before they have seen it does not lose it.
+     */
+    public val storageWasReset: Flow<Boolean>
+
+    /** The viewer has been told. */
+    public suspend fun acknowledgeStorageReset()
 }
+
+/** Set by the store that replaces a damaged one; see `FfiProvidesModule.dataStore`. */
+internal val StorageWasResetKey: Preferences.Key<Boolean> = booleanPreferencesKey("storage_was_reset")
 
 @Singleton
 internal class DataStorePreferencesRepository
@@ -74,6 +87,13 @@ internal class DataStorePreferencesRepository
                 stored[AudioLanguagesKey] = next.preferredAudioLanguages.joinToString(",")
                 stored[CellularDownloadsKey] = next.downloadOverCellular
             }
+        }
+
+        override val storageWasReset: Flow<Boolean> =
+            dataStore.data.map { it[StorageWasResetKey] ?: false }
+
+        override suspend fun acknowledgeStorageReset() {
+            dataStore.edit { it.remove(StorageWasResetKey) }
         }
 
         private companion object {

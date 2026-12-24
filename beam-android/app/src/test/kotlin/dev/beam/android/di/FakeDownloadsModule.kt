@@ -52,7 +52,7 @@ object FakeDownloadsModule {
 }
 
 /** A device with nothing downloaded, which ignores every request to change that. */
-private class NoDownloads : DownloadRepository {
+internal class NoDownloads : DownloadRepository {
     override val downloads: Flow<List<DownloadRecord>> = MutableStateFlow(emptyList())
 
     override suspend fun enqueue(

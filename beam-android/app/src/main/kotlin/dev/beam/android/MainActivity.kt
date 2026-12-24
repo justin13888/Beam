@@ -15,6 +15,7 @@ import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.ui.LocalNetworkLaunchGate
 import dev.beam.android.ui.BeamApp
+import dev.beam.android.ui.StorageResetNotice
 
 /** The only activity. */
 @AndroidEntryPoint
@@ -59,6 +60,9 @@ public class MainActivity : ComponentActivity() {
                             isAdmin = state.isAdmin,
                             isSessionExpired = state.isSessionExpired,
                         )
+                        if (state.storageWasReset) {
+                            StorageResetNotice(onDismiss = viewModel::acknowledgeStorageReset)
+                        }
                     }
                 }
             }

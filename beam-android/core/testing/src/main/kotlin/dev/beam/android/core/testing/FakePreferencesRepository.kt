@@ -14,8 +14,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 public class FakePreferencesRepository(
     initial: UserPreferences = UserPreferences(),
+    storageWasReset: Boolean = false,
 ) : PreferencesRepository {
     private val state = MutableStateFlow(initial)
+
+    override val storageWasReset: MutableStateFlow<Boolean> = MutableStateFlow(storageWasReset)
+
+    override suspend fun acknowledgeStorageReset() {
+        storageWasReset.value = false
+    }
 
     override val preferences: Flow<UserPreferences> = state
 
