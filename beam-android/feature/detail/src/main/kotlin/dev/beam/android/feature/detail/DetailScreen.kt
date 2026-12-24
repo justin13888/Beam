@@ -122,38 +122,38 @@ internal fun DetailScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
+        when {
+            content != null -> {
+                DetailContent(
+                    state = content,
+                    onPlay = onPlay,
+                    onSelectSeason = onSelectSeason,
+                    onPickSource = onPickSource,
+                    onDismissPicker = onDismissPicker,
+                    onDownload = onDownload,
+                    onSetWatched = onSetWatched,
+                )
+            }
+
+            state is LoadState.Failure -> {
+                BeamErrorState(
+                    message = state.message.asString(),
+                    onRetry = onRetry.takeIf { state.retryable },
+                    modifier = Modifier.clearOfNavigationBar(),
+                )
+            }
+
+            else -> {
+                BeamLoading()
+            }
+        }
+
+        // Last, so it is drawn over the list's rows, which are opaque.
         SnackbarHost(
             hostState = snackbarHost,
             modifier = Modifier.align(Alignment.BottomCenter).clearOfNavigationBar(),
         )
-    }
-
-    when {
-        content != null -> {
-            DetailContent(
-                state = content,
-                onPlay = onPlay,
-                onSelectSeason = onSelectSeason,
-                onPickSource = onPickSource,
-                onDismissPicker = onDismissPicker,
-                onDownload = onDownload,
-                onSetWatched = onSetWatched,
-                modifier = modifier,
-            )
-        }
-
-        state is LoadState.Failure -> {
-            BeamErrorState(
-                message = state.message.asString(),
-                onRetry = onRetry.takeIf { state.retryable },
-                modifier = modifier.clearOfNavigationBar(),
-            )
-        }
-
-        else -> {
-            BeamLoading(modifier)
-        }
     }
 }
 
@@ -166,7 +166,6 @@ private fun DetailContent(
     onDismissPicker: () -> Unit,
     onDownload: (fileId: String, title: String, subtitle: String?) -> Unit,
     onSetWatched: (id: String, watched: Boolean) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val summary = state.summary
 
@@ -185,7 +184,7 @@ private fun DetailContent(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge)),
     ) {
         item(key = "backdrop") {
