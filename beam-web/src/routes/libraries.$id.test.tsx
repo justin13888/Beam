@@ -287,11 +287,21 @@ describe("/libraries/$id", () => {
 		renderPage();
 		await screen.findByText("Alpha.mkv");
 
+		const reads = () => ({
+			library: requests.matching("GET", "/v1/libraries/lib-1").length,
+			files: requests.matching("GET", "/v1/libraries/lib-1/files").length,
+		});
+		const before = reads();
 		await user.click(screen.getByRole("button", { name: "Scan Library" }));
 		expect(
 			await screen.findByText("This library is already being scanned."),
 		).toBeInTheDocument();
 		expect(screen.queryByText(/Scan failed/)).not.toBeInTheDocument();
+		// Both are read again, so the page can show what the running scan finds.
+		await waitFor(() => {
+			expect(reads().library).toBeGreaterThan(before.library);
+			expect(reads().files).toBeGreaterThan(before.files);
+		});
 
 		// The handler above answered once; this scan is accepted.
 		await user.click(
