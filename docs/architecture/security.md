@@ -30,8 +30,15 @@ against the IdP itself, and holds the same opaque credential (see
    and expiry.
    Every server-to-IdP request (discovery, JWKS, token exchange) goes through `OidcHttpClient`
    (`beam-auth/src/utils/oidc/discovered.rs`): redirects are never followed, TLS is verified against the
-   system trust store, and requests are bounded (10 s to connect, 30 s in total) so an IdP that
+   system trust store (plus the chart's `extraCA`), and requests are bounded (10 s to connect, 30 s in total) so an IdP that
    stops answering cannot stall startup discovery or a login.
+   Discovery and the JWKS are not read once and trusted for the life of the process:
+   `RefreshingOidcClient` (`beam-auth/src/utils/oidc/refreshing.rs`) retries a failed discovery in
+   the background with backoff (5 s to 60 s), repeats a successful one hourly, and repeats it once
+   more -- at most once a minute -- when an ID token's signature matches no known key, then verifies
+   that same token again. A refresh that fails keeps the keys already held. A retired key is
+   therefore trusted for at most about an hour after the IdP stops publishing it, while the IdP is
+   reachable.
 4. **JIT provisioning.** A `users` row is looked up (or created) by `(oidc_issuer, oidc_subject)` —
    there is no separate registration step. `is_admin` is recomputed here from the verified ID token's admin claim (below).
 5. **Session creation.** An opaque, high-entropy token is generated; only its SHA-256 hash is stored
