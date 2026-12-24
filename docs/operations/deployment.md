@@ -89,6 +89,19 @@ server exits with the error. The database stays at the schema the previous relea
 rolling back to the previous image is safe after a failed upgrade. Only `up` is batched this way:
 `beam-migration down`, `fresh`, `refresh` and `reset` still commit one migration at a time.
 
+**After an upgrade that succeeded, rolling back means restoring a dump.** The previous image does not
+know the migrations the new one applied: it refuses to start on that database, or with
+`BEAM_AUTO_MIGRATE=false` runs against a schema it was not written for. `down` is a development
+command and not a way back: it drops what the new release stored, and some migrations have already
+dropped what the old one needs. So take a dump before every upgrade, and to go back, restore it into
+an empty database and run the previous image on that
+([`backup-restore.md`](backup-restore.md#restoring)). What was written since the dump is lost.
+
+A migration a release has shipped never changes afterwards; a correction is a new migration. So every
+database upgraded through any series of releases has the schema of a fresh one.
+`check:migrations-immutable` holds the source to the latest release tag, and `rust:test:pg` upgrades a
+stored `v0.2.0-rc.1` database with data in it ([`beam-migration`](../../beam-migration/README.md)).
+
 ## Deploying on a real server
 
 1. Copy `.env.example` to `.env` and edit it (full variable reference:

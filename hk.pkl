@@ -231,6 +231,12 @@ hooks {
                 glob = List("*.rs", "*.kt", "*.kts", "scripts/file-size-baseline.txt")
                 check = "mise run check:file-size"
             }
+            // Milliseconds: a `git diff` of the migrations against the latest
+            // release tag, if the clone has one.
+            ["migrations-immutable"] {
+                glob = List("beam-migration/src/*.rs")
+                check = "mise run check:migrations-immutable"
+            }
             // No TypeScript, docs, Android or Apple step: each installs
             // node_modules, an SDK or a toolchain and builds or tests a project
             // -- minutes per push. pre-commit already ran biome, ktlint and

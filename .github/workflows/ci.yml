@@ -366,6 +366,17 @@ jobs:
           BEAM_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: mise run check:file-size
 
+  migrations-immutable:
+    name: Shipped migrations are unchanged
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The latest release tag says which migrations have shipped.
+          fetch-depth: 0
+      - uses: jdx/mise-action@v4
+      - run: mise run check:migrations-immutable
+
   rust-deny:
     name: Supply-chain audit
     needs: [changes]
@@ -904,6 +915,7 @@ jobs:
       - hook-git-env
       - mutants-skip-fakes
       - file-size
+      - migrations-immutable
       - rust-deny
       - rust-clippy
       - rust-test

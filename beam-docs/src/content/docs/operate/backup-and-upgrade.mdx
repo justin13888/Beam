@@ -108,9 +108,10 @@ Beam applies schema migrations automatically at startup unless you set `BEAM_AUT
 and run them yourself.
 
 <Aside type="danger" title="Pre-alpha upgrades can destroy data">
-Beam is pre-alpha and has no released versions. Migrations at this stage are permitted to be
-destructive — an upgrade may discard indexed data, and in the worst case require you to start the
-catalogue again.
+Beam is pre-alpha. A release's new migrations are permitted to be destructive: an upgrade may discard
+indexed data, and in the worst case require you to start the catalogue again. Migrations a release
+has already shipped never change, so upgrading step by step or skipping releases ends at the same
+database.
 
 **Take a database dump before every upgrade**, as [above](#backing-up-the-database):
 
@@ -135,6 +136,10 @@ database dump as the thing that protects the parts that are not.
 
 ## Rolling back
 
-There is no supported downgrade path. Migrations are not reversible, so rolling back means
-[restoring](#restoring-the-database) the dump you took before upgrading into the version you are
-rolling back to — which is the other reason to take one.
+If an upgrade **fails** in its migrations, nothing was changed: they apply all together or not at all,
+and the previous version runs on the database as it is.
+
+If it **succeeded**, there is no supported downgrade. The previous version refuses to start on the
+upgraded database, and `beam-migration down` is a development command that loses data. Rolling back
+means [restoring](#restoring-the-database) the dump you took before upgrading into the version you
+are rolling back to, without anything written since — which is the other reason to take one.

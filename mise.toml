@@ -2124,6 +2124,14 @@ description = "Assert no Rust or Kotlin file exceeds its line limit unless it is
 # the merge base with origin/master, to refuse a path being added (#362).
 run = "sh scripts/check-file-size.sh"
 
+[tasks."check:migrations-immutable"]
+description = "Assert every migration the latest release shipped is unchanged and still registered first"
+# scripts/check-migrations-immutable.sh says why a shipped migration may not
+# change. It reads the newest `v*` tag HEAD descends from, and passes while there
+# is none. What an upgrade from a release does to a database is proven by
+# `rust:test:pg` (beam-migration/tests/pg_integration/stored_release.rs).
+run = "sh scripts/check-migrations-immutable.sh"
+
 [tasks."check:hook-git-env"]
 description = "Assert git hook steps run without the GIT_DIR/GIT_WORK_TREE a linked worktree's hook carries"
 # Drives the real pre-push `hook-git-env` step through hk, with the environment
@@ -2520,7 +2528,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, an explicit image tag, chart and app versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, image tags that default to the release, one public URL behind every default, a private CA mounted and trusted by every pod that needs it, host aliases and scrub-preview settings that reach the server, chart, app and documented versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -4442,6 +4450,7 @@ depends = [
     "check:build-commit",
     "check:mutants-skip-fakes",
     "check:file-size",
+    "check:migrations-immutable",
     "check:compose-invariants",
     "helm:lint",
     "helm:template",
