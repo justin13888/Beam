@@ -30,6 +30,7 @@ import dev.beam.android.core.media.download.CompletedDownloads
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.http.beamDataSourceFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.ui.joinMetadata
 import dev.beam.android.core.ui.resolve
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -438,7 +439,7 @@ internal class ExoBeamPlayer(
                 listOfNotNull(
                     requested,
                     context.getString(R.string.media_part_of, index + 1, count),
-                ).joinToString(" · ")
+                ).joinMetadata(context.resources)
             } else {
                 requested
             }

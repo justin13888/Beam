@@ -22,6 +22,7 @@ import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.joinMetadata
 import dev.beam.android.core.ui.listContentPadding
 import uniffi.beam_client_core.AdminEvent
 import uniffi.beam_client_core.AdminLogEntry
@@ -59,7 +60,7 @@ internal fun LogsScreen(
                             stringResource(levelLabel(entry.level)),
                             entry.category,
                             loggedAt(entry.createdAt),
-                        ).joinToString(" · "),
+                        ).joinMetadata(),
                     )
                 },
                 headlineContent = { Text(entry.message) },
@@ -123,7 +124,7 @@ private fun EventRow(event: AdminEvent) {
         overlineContent = {
             Text(
                 listOf(stringResource(levelLabel(event.level)), source, formatUnix(event.timestampUnix))
-                    .joinToString(" · "),
+                    .joinMetadata(),
             )
         },
         headlineContent = { Text(event.message) },

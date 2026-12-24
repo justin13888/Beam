@@ -30,6 +30,7 @@ import dev.beam.android.core.designsystem.component.SheetDragHandle
 import dev.beam.android.core.ffi.asUiText
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.joinMetadata
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.RejectedSource
@@ -150,13 +151,14 @@ internal fun SourcePicker(
 }
 
 /** "1080p · HEVC · MKV · 4.2 GB". */
+@Composable
 internal fun MediaSourceView.describe(): String =
     listOfNotNull(
         Format.resolution(width, height).takeIf(String::isNotEmpty),
         videoCodec?.uppercase(),
         container?.uppercase(),
         Format.fileSize(sizeBytes).takeIf(String::isNotEmpty),
-    ).joinToString(" · ")
+    ).joinMetadata()
 
 /** The second line: bitrate, HDR, and how many audio tracks. */
 @Composable
@@ -168,7 +170,7 @@ internal fun MediaSourceView.detailLine(): String? {
         Format.bitrate(bitRate).takeIf(String::isNotEmpty),
         hdrFormat?.uppercase(),
         audioTracksLabel,
-    ).joinToString(" · ").takeIf(String::isNotBlank)
+    ).joinMetadata().takeIf(String::isNotBlank)
 }
 
 @Composable

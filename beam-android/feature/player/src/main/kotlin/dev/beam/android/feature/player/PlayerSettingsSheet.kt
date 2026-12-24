@@ -27,6 +27,7 @@ import dev.beam.android.core.designsystem.component.SheetDragHandle
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.TrackOption
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.joinMetadata
 import uniffi.beam_client_core.MediaSourceView
 
 /** The speeds the sheet offers, slowest first. */
@@ -185,7 +186,7 @@ internal fun sourceLabel(source: MediaSourceView): String {
             .takeIf { it > 1 }
             ?.let { pluralStringResource(R.plurals.player_source_parts, it, it) }
     val fallback = stringResource(R.string.player_version)
-    return listOfNotNull(resolution, codec, source.hdrFormat, parts).joinToString(" · ").ifEmpty { fallback }
+    return listOfNotNull(resolution, codec, source.hdrFormat, parts).joinMetadata().ifEmpty { fallback }
 }
 
 /**

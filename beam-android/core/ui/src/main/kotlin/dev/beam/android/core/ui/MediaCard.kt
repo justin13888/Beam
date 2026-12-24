@@ -45,7 +45,7 @@ public fun MediaCard(
                 listOfNotNull(
                     media.year?.toString(),
                     Format.runtime(media.runtimeMinutes).asString().takeIf { it.isNotEmpty() },
-                ).joinToString(" · ")
+                ).joinMetadata()
             }
 
             MediaKind.SHOW -> {
