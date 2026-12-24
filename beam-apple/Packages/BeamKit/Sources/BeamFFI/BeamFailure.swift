@@ -132,6 +132,13 @@ public struct BeamFailure: Error, Equatable, Sendable {
                 untrustedCertificate: details,
                 untrustedHost: host
             )
+        case .ClientCertificateRequired(let host):
+            return BeamFailure(
+                message: "\(host) asks for a client certificate, which this app cannot send yet."
+            )
+        // Not reachable until this app can choose a certificate to be refused.
+        case .ClientCertificateRejected(let host, _):
+            return BeamFailure(message: "\(host) did not accept the client certificate.")
         case .Protocol(let detail):
             return BeamFailure(message: "Unexpected response from the server: \(detail)")
         // Retryable, matching `error.rs`: a full disk is emptied and a locked

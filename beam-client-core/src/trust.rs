@@ -5,6 +5,28 @@
 //! the end of the story. It is, however, the *default*: a trust decision is
 //! only ever offered to the user, never taken on their behalf.
 
+/// Why a server that asks for a client certificate did not accept the one the
+/// person chose for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ClientCertificateProblem {
+    /// The device no longer has it, or no longer lets this app use it, so the
+    /// server was never shown it.
+    Unavailable,
+    /// The device has it, and its key does not make a signature the
+    /// connection could use: it is of a type Beam does not sign with, the
+    /// device refuses to sign with it, or the server accepts none of the
+    /// signatures it makes. Installing it again changes nothing.
+    Unusable,
+    /// The server refused it, and its validity had ended.
+    Expired {
+        /// When its validity ended, as a Unix timestamp in seconds.
+        not_after_unix: i64,
+    },
+    /// The server refused it for a reason this device cannot see: another
+    /// authority issued it, or it was revoked.
+    Refused,
+}
+
 /// Everything a trust prompt needs in order to be an informed decision.
 ///
 /// Carries two distinct digests, and conflating them is the classic bug in

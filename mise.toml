@@ -3582,14 +3582,15 @@ wait_for = ["android:lint"]
 # Play changelog renderer): it is an included build, so the main build's
 # `testDebugUnitTest` never reaches it.
 #
-# The baseline profile's generators and the macrobenchmarks (#535) are
-# compiled here too, since only the opt-in `android:baselineprofile` and
+# The journey behind a client certificate (`:testing:certificates`, #562), the
+# baseline profile's generators and the macrobenchmarks (#535) are compiled
+# here too, since only the opt-in `android:e2e`, `android:baselineprofile` and
 # `android:benchmark` run them: a change to an API they call fails this task.
 # Unlike the journeys they cannot see the app's `R` -- each is its own test
 # APK -- so they look its strings up by name at run time, and a renamed
-# resource fails them only on the emulator. Those modules have no debug
+# resource fails them only on the emulator. The last two have no debug
 # variant, so their own build types are named.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin :baselineprofile:compileNonMinifiedReleaseKotlin :benchmark:compileBenchmarkReleaseKotlin"
+run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS testDebugUnitTest :lint:test :build-logic:convention:test :app:compileDebugAndroidTestKotlin :testing:certificates:compileDebugKotlin :baselineprofile:compileNonMinifiedReleaseKotlin :benchmark:compileBenchmarkReleaseKotlin"
 
 [tasks."android:screenshot"]
 description = "Check the rendered screens against the recorded references"
@@ -3876,10 +3877,13 @@ depends = ["android:stack:server", "android:sdk"]
 # device-code sign-in with Dex approved through its own form, browse to a
 # title, play-seek-background-resume with the position read back from the
 # server, download and play with the network cut, and a second server added
-# and switched to and from. Each step's screenshot lands in
+# and switched to and from. A sixth, in an APK of its own
+# (beam-android/testing/certificates, #562), reaches a server behind a private
+# authority that demands a client certificate, both installed in the device's
+# own store by that APK as its owner. Each step's screenshot lands in
 # beam-android/app/build/outputs/e2e-screens/ for the UX review.
 #
-# scripts/android-e2e.sh says what the stack is: two host-run beam-server
+# scripts/android-e2e.sh says what the stack is: three host-run beam-server
 # processes over a composed Postgres and Dex (`beam-android-e2e`), FFmpeg-
 # rendered fixture media, and a TLS terminator with a self-signed certificate
 # the emulator reaches on 10.0.2.2. It uses the device adb already has, or

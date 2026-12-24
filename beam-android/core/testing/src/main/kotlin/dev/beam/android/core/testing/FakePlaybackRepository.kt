@@ -148,6 +148,13 @@ public class FakePlaybackRepository : PlaybackRepository {
         return plans[fileId] ?: Fixtures.plan(listOf(Fixtures.part(fileId)))
     }
 
+    /** What stands between the app and the server, thrown by [probeActiveServer]; null while it answers. */
+    public var unreachableBecause: BeamException? = null
+
+    override suspend fun probeActiveServer() {
+        unreachableBecause?.let { throw it }
+    }
+
     /**
      * The ids the viewer has marked watched and not since unmarked.
      *

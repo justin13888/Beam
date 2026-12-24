@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Trust the authorities the owner of the device installed, as well as the
+    ones it came with. A Beam server is somebody's own, often behind a private
+    authority, and installing that authority in Android's settings is how its
+    owner says to trust it.
+
+    Only a base-config. With a domain-config present, the platform's trust
+    manager refuses the checks that name no host, and those are what
+    TofuTrustManager makes.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config tools:ignore="AcceptsUserCertificates">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

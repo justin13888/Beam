@@ -3,7 +3,9 @@ name: Android end-to-end
 # The app on an emulator against the real server stack (#534): `mise run
 # android:e2e` drives the instrumented journeys in
 # beam-android/app/src/androidTest -- device-code sign-in, browse, play and
-# resume, download and play offline, a second server -- against two host-run
+# resume, download and play offline, a second server -- and the one in
+# beam-android/testing/certificates, behind a private authority and a client
+# certificate (#562), against three host-run
 # servers over a composed Postgres and Dex (scripts/android-e2e.sh). Nightly
 # rather than per pull request, like k8s-smoke.yml: it boots an emulator, which
 # needs KVM and the better part of an hour, and the Robolectric and Roborazzi
@@ -98,5 +100,6 @@ jobs:
           name: android-e2e-reports
           path: |
             beam-android/app/build/reports/androidTests/
+            beam-android/testing/certificates/build/reports/androidTests/
             beam-android/app/build/e2e-stack/*.log
           if-no-files-found: ignore

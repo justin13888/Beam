@@ -5,6 +5,9 @@ import dev.beam.android.core.model.pluralText
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
 import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.ClientCertificateProblem
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * A failure, already phrased for a person.
@@ -33,7 +36,12 @@ public data class BeamFailure(
  */
 public fun BeamException.toFailure(): BeamFailure =
     BeamFailure(
-        message = sentence(),
+        message =
+            if (isAboutClientCertificate()) {
+                UiText.Joined(listOf(sentence(), uiText(R.string.error_client_certificate_choose_in_settings)))
+            } else {
+                sentence()
+            },
         retryable = isRetryable(),
         requiresSignIn = this is BeamException.Unauthenticated || this is BeamException.SessionExpired,
     )
@@ -44,8 +52,11 @@ public fun BeamException.toFailure(): BeamFailure =
  * Deliberately exhaustive over [BeamException] rather than falling back to
  * `toString()`: an error surfaced to a user should read as a sentence about
  * their situation, not as a debug representation of ours.
+ *
+ * The bare sentence, for a screen that offers the way out itself;
+ * [toFailure] adds where to find it.
  */
-private fun BeamException.sentence(): UiText =
+public fun BeamException.sentence(): UiText =
     when (this) {
         is BeamException.NoActiveServer -> {
             uiText(R.string.error_no_active_server)
@@ -104,6 +115,14 @@ private fun BeamException.sentence(): UiText =
             uiText(R.string.error_untrusted_certificate)
         }
 
+        is BeamException.ClientCertificateRequired -> {
+            uiText(R.string.error_client_certificate_required, host)
+        }
+
+        is BeamException.ClientCertificateRejected -> {
+            reason.sentence(host)
+        }
+
         is BeamException.Protocol -> {
             uiText(R.string.error_protocol)
         }
@@ -112,3 +131,32 @@ private fun BeamException.sentence(): UiText =
             uiText(R.string.error_storage)
         }
     }
+
+/** Whether choosing another client certificate is what would put this right. */
+public fun BeamException.isAboutClientCertificate(): Boolean =
+    this is BeamException.ClientCertificateRequired || this is BeamException.ClientCertificateRejected
+
+private fun ClientCertificateProblem.sentence(host: String): UiText =
+    when (this) {
+        is ClientCertificateProblem.Unavailable -> {
+            uiText(R.string.error_client_certificate_unavailable, host)
+        }
+
+        is ClientCertificateProblem.Unusable -> {
+            uiText(R.string.error_client_certificate_unusable, host)
+        }
+
+        is ClientCertificateProblem.Expired -> {
+            uiText(
+                R.string.error_client_certificate_expired,
+                host,
+                DateFormat.getDateInstance().format(Date(notAfterUnix * MILLIS_PER_SECOND)),
+            )
+        }
+
+        is ClientCertificateProblem.Refused -> {
+            uiText(R.string.error_client_certificate_refused, host)
+        }
+    }
+
+private const val MILLIS_PER_SECOND = 1_000L

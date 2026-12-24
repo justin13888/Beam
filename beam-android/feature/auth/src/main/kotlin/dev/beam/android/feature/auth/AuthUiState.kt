@@ -1,6 +1,11 @@
 package dev.beam.android.feature.auth
 
+import dev.beam.android.core.ffi.isAboutClientCertificate
+import dev.beam.android.core.ffi.sentence
+import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.model.UiText
+import dev.beam.android.core.ui.ClientCertificateQuestion
+import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.CertificateDetails
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.ServerSummary
@@ -20,6 +25,8 @@ public data class AuthUiState(
      * would not accept.
      */
     val pendingTrust: PendingTrust? = null,
+    /** The client certificate the server asks this device for, until the viewer has chosen one it accepts. */
+    val clientCertificateNeed: ClientCertificateNeed? = null,
     /**
      * The code to show while a device login waits for approval elsewhere.
      * Set instead of [loginUrl] whenever the server offers the device grant.
@@ -32,6 +39,8 @@ public data class AuthUiState(
      * so the sign-in browser can reach it when its certificate is one of them.
      */
     val trustedFingerprints: List<String> = emptyList(),
+    /** The client certificate chosen for that server, for the sign-in browser to show it. */
+    val clientCertificate: String? = null,
     /** The server being signed in to. */
     val serverId: String? = null,
     /** Set once the viewer is signed in. */
@@ -42,6 +51,16 @@ public data class AuthUiState(
         get() = address.isNotBlank() && !isConnecting
 }
 
+/** A server that will not go on without a client certificate it accepts. */
+public data class ClientCertificateNeed(
+    /** The server that asks. */
+    val serverId: String,
+    /** What is the matter: none is chosen, or the chosen one will not do, and why. */
+    val reason: UiText,
+    /** Set while Android's certificate picker is open for it. */
+    val question: ClientCertificateQuestion? = null,
+)
+
 /** A certificate the viewer is being asked to accept. */
 public data class PendingTrust(
     /** The server that presented it. */
@@ -51,3 +70,27 @@ public data class PendingTrust(
     /** Everything needed to make the decision an informed one. */
     val details: CertificateDetails,
 )
+
+/** This state with [failure] shown for what it is: a question where the viewer can answer it, or an error. */
+internal fun AuthUiState.withFailure(failure: BeamException): AuthUiState =
+    // An untrusted certificate is a question, not an error: the viewer is
+    // the only one who can answer it, and the core has already collected
+    // everything they need in order to. So is a client certificate.
+    if (failure is BeamException.UntrustedCertificate) {
+        copy(
+            pendingTrust =
+                PendingTrust(
+                    serverId = serverId.orEmpty(),
+                    host = failure.host,
+                    details = failure.details,
+                ),
+            error = null,
+        )
+    } else if (failure.isAboutClientCertificate() && serverId != null) {
+        copy(
+            clientCertificateNeed = ClientCertificateNeed(serverId = serverId, reason = failure.sentence()),
+            error = null,
+        )
+    } else {
+        copy(error = failure.toFailure().message)
+    }

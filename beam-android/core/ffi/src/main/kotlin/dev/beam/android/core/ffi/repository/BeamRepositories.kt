@@ -137,6 +137,15 @@ internal class BeamServerRepository
 
         override suspend fun trustedCertificates(serverId: String): List<String> = client.trustedCertificates(serverId)
 
+        override suspend fun probe(serverId: String) = client.probeServer(serverId)
+
+        override suspend fun clientCertificate(serverId: String): String? = client.clientCertificateAlias(serverId)
+
+        override suspend fun setClientCertificate(
+            serverId: String,
+            alias: String?,
+        ) = client.setClientCertificate(serverId, alias)
+
         override suspend fun activeServer(): ServerSummary? = client.listServers().firstOrNull { it.isActive }
     }
 

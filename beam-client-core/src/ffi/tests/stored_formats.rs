@@ -40,6 +40,36 @@ fn a_stored_server_reads_back() {
             base_url: "https://beam.local:8000".to_owned(),
             added_at_unix: STORED_AT,
             trusted_fingerprints: vec!["AA:BB:CC".to_owned()],
+            client_certificate_alias: None,
+            client_certificate_schemes: Vec::new(),
+        },
+    );
+}
+
+/// The form a server takes once a client certificate is chosen for it.
+#[test]
+fn a_stored_server_with_a_client_certificate_reads_back() {
+    use crate::ports::platform_tls::ClientKeyScheme;
+
+    assert_stored_as(
+        include_str!("stored/server_record_client_certificate.json"),
+        &ServerRecord {
+            id: "https://beam.local:8000".to_owned(),
+            display_name: "Home".to_owned(),
+            base_url: "https://beam.local:8000".to_owned(),
+            added_at_unix: STORED_AT,
+            trusted_fingerprints: Vec::new(),
+            client_certificate_alias: Some("Ada's phone".to_owned()),
+            client_certificate_schemes: vec![
+                ClientKeyScheme::EcdsaP256Sha256,
+                ClientKeyScheme::EcdsaP384Sha384,
+                ClientKeyScheme::RsaPssSha256,
+                ClientKeyScheme::RsaPssSha384,
+                ClientKeyScheme::RsaPssSha512,
+                ClientKeyScheme::RsaPkcs1Sha256,
+                ClientKeyScheme::RsaPkcs1Sha384,
+                ClientKeyScheme::RsaPkcs1Sha512,
+            ],
         },
     );
 }

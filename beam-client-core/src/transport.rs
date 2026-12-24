@@ -16,6 +16,7 @@
 //! that made it.
 
 use crate::api::{ExecuteFuture, HttpBody, Middleware, Next};
+use crate::client_auth::Broken;
 use crate::error::BeamError;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -358,6 +359,9 @@ pub(crate) struct TransportFailure {
     /// Read out of the call's own scope by [`TransportFailure::capture`], so it
     /// is this failure's document and no other's.
     pub(crate) problem: Option<ProblemDetail>,
+    /// How the connection broke, where no response arrived and that may be the
+    /// server refusing a client certificate.
+    pub(crate) broken: Option<Broken>,
 }
 
 /// The five answers a failed request can give, before its body is read.
@@ -400,7 +404,8 @@ impl TransportFailure {
         outcome.map_err(|error| Self::of(&error, problem))
     }
 
-    fn of<E: std::fmt::Display>(
+    /// Describe `error`, whose call left `problem` in its scope.
+    pub(crate) fn of<E: std::fmt::Display>(
         error: &crate::api::Error<E>,
         problem: Option<ProblemDetail>,
     ) -> Self {
@@ -465,11 +470,17 @@ impl TransportFailure {
             }
         };
 
+        let broken = match error {
+            Error::Transport(cause) | Error::InterruptedBody(cause) => Broken::of(cause),
+            _ => None,
+        };
+
         Self {
             kind,
             retry_after_secs: headers.and_then(retry_after_secs),
             message: error.to_string(),
             problem,
+            broken,
         }
     }
 }

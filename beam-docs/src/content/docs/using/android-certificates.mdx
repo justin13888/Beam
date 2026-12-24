@@ -1,0 +1,71 @@
+---
+title: Certificates on Android
+description: Reach a server that uses a private certificate authority or asks for a client certificate from the Android app.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Some Beam servers are set up so that only certain devices can reach them. The server's own
+certificate may come from a **private authority** that no phone knows, and the server may ask each
+device for a **client certificate** before it says anything at all. The Beam app for Android uses
+the ones installed in Android itself, so there is nothing to copy into Beam.
+
+Whoever runs the server gives you the files: the authority's certificate, usually ending in `.crt`
+or `.pem`, and your client certificate with its key, usually a `.p12` or `.pfx` file and a password
+for it. Your server may need only one of them.
+
+## Install the authority
+
+Menu names differ a little between phones. Searching Android's settings for "certificate" finds
+both of these.
+
+<Steps>
+
+1. Open the file's location in Android's settings: **Security and privacy**, **More security
+   settings**, **Encryption and credentials**, **Install a certificate**, then **CA certificate**.
+2. Android warns that whoever holds this authority could read your traffic. That is true of any
+   authority you install, so install only one you were given by somebody you trust.
+3. Choose the file.
+
+</Steps>
+
+## Install your client certificate
+
+<Steps>
+
+1. In the same place choose **VPN and app user certificate**.
+2. Choose the `.p12` or `.pfx` file and type its password.
+3. Give it a name you will recognise. Beam and Android show it by this name.
+
+</Steps>
+
+Its key must be **RSA**, or elliptic-curve **P-256** or **P-384**. Beam cannot use other kinds, such
+as P-521 or Ed25519.
+
+## Connect
+
+Type the server's address in Beam as usual. If the server asks for a client certificate, Android
+shows the ones you installed. Choose yours, and sign-in carries on. Beam remembers the choice for
+that server and uses it for everything: browsing, playing, posters and downloads.
+
+Your certificate is only ever shown to the server you chose it for. If signing in takes you to
+another site that asks for one too, Android asks you again, naming that site, and Beam forgets that
+answer once you have signed in.
+
+To use a different certificate, or none, open **Settings** in Beam and find **Client certificate**.
+
+## When it does not work
+
+| Beam says | What to do |
+|---|---|
+| The server asks for a client certificate, and none is chosen | Choose one. If Android's list is empty, install it first. |
+| The certificate is no longer available on this device | It was removed from Android, or Beam lost permission to use it. Install it again if it is gone, then choose it again. |
+| The certificate has a key that cannot be used to connect | Installing it again will not help. Ask whoever runs the server for one with a [key Beam can use](#install-your-client-certificate), install it and choose it. |
+| The certificate expired, with the date | Ask whoever runs the server for a new one, install it and choose it. |
+| The server refused the certificate | It is not the one this server expects. Choose another, or ask whoever runs the server. |
+| Check this server's certificate | Android does not know the authority behind the server's certificate. Choose **Don't connect**, install the authority and connect again. |
+
+<Aside type="tip">
+Removing the screen lock on some phones also removes the certificates you installed. If a server
+that worked yesterday says the certificate is no longer available, check that first.
+</Aside>

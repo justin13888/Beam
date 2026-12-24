@@ -72,3 +72,8 @@ include(":benchmark:journeys")
 // Signing in at Dex as the person at a browser would, shared by the
 // end-to-end journeys and `:benchmark:journeys` so the flow has one copy.
 include(":testing:dex")
+
+// The end-to-end journey behind a private authority and a TLS client
+// certificate (#562), in an APK of its own: it owns the device while it runs,
+// to install the certificates, and it kills the app.
+include(":testing:certificates")

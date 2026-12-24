@@ -69,6 +69,17 @@ internal fun streamRefusedWithSessionHonoured(): PlaybackFailure =
     PlaybackFailure(message = uiText(R.string.media_playback_server_refused), isRetryable = true)
 
 /**
+ * Whether what failed is reaching the server or its answer, rather than the
+ * file or the decoder. Every way a server refuses a client certificate looks
+ * like one of these.
+ */
+internal fun PlaybackException.isFromTheConnection(): Boolean = errorCode in IO_ERRORS
+
+/** Media3 numbers its error codes by class; the 2000s are input and output. */
+private val IO_ERRORS =
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+
+/**
  * The HTTP status behind this failure, if a server answered with one.
  *
  * Searched down the cause chain rather than read off the direct cause alone,

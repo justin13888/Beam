@@ -22,6 +22,7 @@ import dagger.hilt.components.SingletonComponent
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
+import dev.beam.android.core.ffi.tls.DeviceCertificates
 import dev.beam.android.core.media.download.BeamDownloadManager
 import dev.beam.android.core.media.download.CompletedDownloads
 import dev.beam.android.core.media.download.DownloadArtwork
@@ -51,7 +52,10 @@ internal object MediaModule {
 
     @Provides
     @Singleton
-    fun httpClientFactory(client: OkHttpClient): BeamHttpClientFactory = BeamHttpClientFactory(client)
+    fun httpClientFactory(
+        client: OkHttpClient,
+        certificates: DeviceCertificates,
+    ): BeamHttpClientFactory = BeamHttpClientFactory(client, certificates = certificates)
 
     /**
      * The image loader's and the download manager's network path. Asks the

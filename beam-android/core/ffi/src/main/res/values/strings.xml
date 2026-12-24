@@ -16,6 +16,16 @@
     <string name="error_server">The server had a problem handling that.</string>
     <string name="error_network">Could not reach the server. Check your connection.</string>
     <string name="error_untrusted_certificate">This server\'s security certificate is not trusted.</string>
+    <!-- In these five, the first argument is the server's host, such as beam.example.com. A client certificate is one installed on this device that proves to the server who is connecting. -->
+    <string name="error_client_certificate_required">%1$s asks for a client certificate, and none is chosen for it on this device.</string>
+    <string name="error_client_certificate_unavailable">The client certificate chosen for %1$s is no longer available on this device.</string>
+    <!-- The certificate is installed; its private key is of a kind, or behaves in a way, that connecting cannot use. -->
+    <string name="error_client_certificate_unusable">The client certificate chosen for %1$s has a key that cannot be used to connect.</string>
+    <!-- The second argument is a date. -->
+    <string name="error_client_certificate_expired">The client certificate chosen for %1$s expired on %2$s.</string>
+    <string name="error_client_certificate_refused">%1$s refused the client certificate chosen for it.</string>
+    <!-- Follows one of the five above on a screen that cannot offer the choice itself. "Client certificate" is the name of a row in Settings. -->
+    <string name="error_client_certificate_choose_in_settings">Choose one under Client certificate in Settings.</string>
     <string name="error_protocol">The server replied in a way this app did not understand.</string>
     <string name="error_storage">This device could not save that.</string>
 

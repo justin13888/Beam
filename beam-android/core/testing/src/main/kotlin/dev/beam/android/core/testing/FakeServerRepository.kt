@@ -11,7 +11,6 @@ import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionState
 import uniffi.beam_client_core.UserSummary
-import java.net.URI
 
 // Stateful fakes rather than mocks, per the repository's testing rules: a
 // screen that adds a server and then lists servers should see it, and only a
@@ -141,11 +140,7 @@ public class FakeServerRepository(
     public var deviceLoginsCancelled: Int = 0
 
     override suspend fun startDeviceLogin(serverId: String): DeviceLoginPrompt {
-        failOnce?.let {
-            failOnce = null
-            throw it
-        }
-        failWith?.let { throw it }
+        reach()
         if (deviceLogin == null) {
             throw BeamException.Server(
                 501u,
@@ -203,10 +198,9 @@ public class FakeServerRepository(
         sessionCookie: String,
     ): UserSummary {
         capturedCookie = sessionCookie
-        val failure =
-            failOnce?.also { failOnce = null }
-                ?: failWith
-        if (failure != null) {
+        try {
+            reach()
+        } catch (failure: BeamException) {
             // Whatever the failure, an untrusted certificate included: the
             // core's `adopt_session` applies `IdentityRejected` on any error
             // from `/v1/me`.
@@ -244,7 +238,7 @@ public class FakeServerRepository(
     public val trusted: MutableMap<String, MutableList<String>> = mutableMapOf()
 
     /**
-     * Set to make the next call that reaches the server -- starting a device
+     * Set to make the next call that reaches the server -- a probe, starting a device
      * login or confirming a cookie -- throw once, then clear itself.
      *
      * Distinct from [failWith], which fails everything: a trust prompt is
@@ -253,6 +247,11 @@ public class FakeServerRepository(
      * the calls the core answers locally, which cannot see a certificate.
      */
     public var failOnce: BeamException? = null
+
+    /** A call to the server, which either failure set on this fake can stop. */
+    private fun reach() {
+        (failOnce?.also { failOnce = null } ?: failWith)?.let { throw it }
+    }
 
     override suspend fun trustCertificate(
         serverId: String,
@@ -273,6 +272,26 @@ public class FakeServerRepository(
         return trusted[serverId].orEmpty()
     }
 
+    private val clientCertificates = ClientCertificateChoices()
+
+    /** The one client certificate the servers accept; null while they ask for none. */
+    public var demandedCertificate: String? by clientCertificates::demanded
+
+    override suspend fun probe(serverId: String) {
+        reach()
+        clientCertificates.check(serverId)
+    }
+
+    override suspend fun clientCertificate(serverId: String): String? = clientCertificates[serverId]
+
+    override suspend fun setClientCertificate(
+        serverId: String,
+        alias: String?,
+    ) {
+        failWith?.let { throw it }
+        clientCertificates[serverId] = alias
+    }
+
     override suspend fun activeServer(): ServerSummary? = registry.firstOrNull { it.isActive }
 
     private fun republish() {
@@ -288,23 +307,5 @@ public class FakeServerRepository(
         state: SessionState,
     ) {
         registry = registry.map { if (it.id == serverId) it.copy(state = state) else it }
-    }
-
-    private companion object {
-        /** The core lists servers by display name. */
-        fun sorted(servers: List<ServerSummary>): List<ServerSummary> = servers.sortedBy { it.displayName }
-
-        /** `beam.local`, `https://beam.local/` and `HTTPS://Beam.Local` are one origin, defaulting to HTTPS. */
-        fun originOf(address: String): URI {
-            val trimmed = address.trim()
-            val parsed = URI(if ("://" in trimmed) trimmed else "https://$trimmed")
-            val scheme = parsed.scheme.lowercase()
-            val defaultPort = if (scheme == "http") 80 else 443
-            val port = parsed.port.takeUnless { it == defaultPort } ?: -1
-            return URI(scheme, null, parsed.host.lowercase(), port, null, null, null)
-        }
-
-        /** The core's `server_id_for`: the origin itself, so no two servers share an id. */
-        fun idFor(origin: URI): String = origin.toString()
     }
 }

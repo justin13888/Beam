@@ -4,9 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.repository.ServerRepository
-import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.uiText
+import dev.beam.android.core.ui.ClientCertificateQuestion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,7 +60,9 @@ public class AuthViewModel
             val current = mutableState.value
             if (existingServerId == null && !current.canConnect) return
 
-            mutableState.update { it.copy(isConnecting = true, error = null, pendingTrust = null) }
+            mutableState.update {
+                it.copy(isConnecting = true, error = null, pendingTrust = null, clientCertificateNeed = null)
+            }
             viewModelScope.launch {
                 try {
                     val serverId =
@@ -70,7 +72,7 @@ public class AuthViewModel
                     servers.selectServer(serverId)
                     beginSignIn(serverId)
                 } catch (failure: BeamException) {
-                    mutableState.update { it.copy(isConnecting = false).withFailure(failure) }
+                    fail(failure) { it.copy(isConnecting = false) }
                 }
             }
         }
@@ -89,18 +91,62 @@ public class AuthViewModel
                     servers.trustCertificate(trust.serverId, trust.details.sha256Fingerprint)
                     beginSignIn(trust.serverId)
                 } catch (failure: BeamException) {
-                    mutableState.update { it.copy(isConnecting = false).withFailure(failure) }
+                    fail(failure) { it.copy(isConnecting = false) }
                 }
             }
         }
 
+        /** Open Android's certificate picker, for the viewer to choose another. */
+        public fun chooseClientCertificate() {
+            val need = mutableState.value.clientCertificateNeed ?: return
+            viewModelScope.launch { ask(need) }
+        }
+
         /**
-         * The in-app browser where there is one. Otherwise device login
-         * first, and the in-app browser when the server says it has no device
-         * grant. Any other failure is the caller's to report.
+         * The viewer chose the client certificate [alias] for the server that
+         * asked, or none. With one, the connection that failed is retried, as
+         * it is after [acceptCertificate].
+         */
+        public fun onClientCertificateChosen(alias: String?) {
+            val need = mutableState.value.clientCertificateNeed ?: return
+            if (alias == null) {
+                mutableState.update { it.copy(clientCertificateNeed = need.copy(question = null)) }
+                return
+            }
+            mutableState.update { it.copy(clientCertificateNeed = null, isConnecting = true, error = null) }
+            viewModelScope.launch {
+                try {
+                    servers.setClientCertificate(need.serverId, alias)
+                    beginSignIn(need.serverId)
+                } catch (failure: BeamException) {
+                    fail(failure) { it.copy(isConnecting = false) }
+                }
+            }
+        }
+
+        /** The viewer will not choose a client certificate. */
+        public fun declineClientCertificate() {
+            mutableState.update { it.copy(clientCertificateNeed = null, error = it.clientCertificateNeed?.reason) }
+        }
+
+        private suspend fun ask(need: ClientCertificateNeed) {
+            val current = runCatching { servers.clientCertificate(need.serverId) }.getOrNull()
+            val question = ClientCertificateQuestion.forServer(need.serverId, current)
+            mutableState.update { it.copy(clientCertificateNeed = need.copy(question = question)) }
+        }
+
+        /**
+         * Once the server answers at all, the in-app browser where there is
+         * one. Otherwise device login first, and the in-app browser when the
+         * server says it has no device grant. Any other failure is the
+         * caller's to report.
+         *
+         * The server is asked first because the browser cannot ask the viewer
+         * to trust a certificate or to choose one: it would show a blank page.
          */
         private suspend fun beginSignIn(serverId: String) {
             mutableState.update { it.copy(serverId = serverId) }
+            servers.probe(serverId)
             if (browser.hasUsableBrowser()) {
                 openBrowser(serverId)
                 return
@@ -126,8 +172,14 @@ public class AuthViewModel
         private suspend fun openBrowser(serverId: String) {
             val url = servers.loginUrl(serverId)
             val fingerprints = servers.trustedCertificates(serverId)
+            val clientCertificate = servers.clientCertificate(serverId)
             mutableState.update {
-                it.copy(isConnecting = false, loginUrl = url, trustedFingerprints = fingerprints)
+                it.copy(
+                    isConnecting = false,
+                    loginUrl = url,
+                    trustedFingerprints = fingerprints,
+                    clientCertificate = clientCertificate,
+                )
             }
         }
 
@@ -144,7 +196,7 @@ public class AuthViewModel
                     try {
                         servers.startDeviceLogin(serverId)
                     } catch (failure: BeamException) {
-                        mutableState.update { it.withFailure(failure) }
+                        fail(failure) { it }
                         return@launch
                     }
                 mutableState.update { it.copy(loginUrl = null, devicePrompt = prompt) }
@@ -179,7 +231,7 @@ public class AuthViewModel
                 servers.awaitDeviceLogin(serverId, prompt)
                 mutableState.update { it.copy(devicePrompt = null, isSignedIn = true) }
             } catch (failure: BeamException) {
-                mutableState.update { it.copy(devicePrompt = null).withFailure(failure) }
+                fail(failure) { it.copy(devicePrompt = null) }
             }
         }
 
@@ -208,7 +260,7 @@ public class AuthViewModel
                     servers.completeLogin(serverId, cookie)
                     mutableState.update { it.copy(isSignedIn = true, loginUrl = null) }
                 } catch (failure: BeamException) {
-                    mutableState.update { it.copy(loginUrl = null).withFailure(failure) }
+                    fail(failure) { it.copy(loginUrl = null) }
                 }
             }
         }
@@ -236,23 +288,18 @@ public class AuthViewModel
             }
         }
 
-        private fun AuthUiState.withFailure(failure: BeamException): AuthUiState =
-            // An untrusted certificate is a question, not an error: the viewer is
-            // the only one who can answer it, and the core has already collected
-            // everything they need in order to.
-            if (failure is BeamException.UntrustedCertificate) {
-                copy(
-                    pendingTrust =
-                        PendingTrust(
-                            serverId = serverId ?: mutableState.value.serverId.orEmpty(),
-                            host = failure.host,
-                            details = failure.details,
-                        ),
-                    error = null,
-                )
-            } else {
-                copy(error = failure.toFailure().message)
+        /** Leave the step [settle] ends, and show [failure] for what it is. */
+        private suspend fun fail(
+            failure: BeamException,
+            settle: (AuthUiState) -> AuthUiState,
+        ) {
+            mutableState.update { settle(it).withFailure(failure) }
+            // The first time a server asks there is nothing to explain that
+            // the picker does not, so it opens at once.
+            if (failure is BeamException.ClientCertificateRequired) {
+                mutableState.value.clientCertificateNeed?.let { ask(it) }
             }
+        }
 
         private companion object {
             /** The status a server without the device grant answers. */

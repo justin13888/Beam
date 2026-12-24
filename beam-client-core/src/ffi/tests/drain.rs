@@ -20,6 +20,7 @@ async fn two_servers() -> TwoServers {
     let client = BeamClient::over(
         Arc::clone(&storage) as Arc<dyn KeyValueStore>,
         Arc::clone(&clock) as Arc<dyn Clock>,
+        None,
     );
     let home = sign_in_to(&client, "https://home.beam.test", "home-cookie").await;
     let cabin = sign_in_to(&client, "https://cabin.beam.test", "cabin-cookie").await;

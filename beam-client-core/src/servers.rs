@@ -10,6 +10,7 @@
 //! clears all of them together.
 
 use crate::error::BeamError;
+use crate::ports::platform_tls::ClientKeyScheme;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -92,6 +93,15 @@ pub struct ServerRecord {
     /// Certificate fingerprints the user has explicitly trusted for this
     /// server, as whole-certificate SHA-256 digests.
     pub trusted_fingerprints: Vec<String>,
+    /// The client certificate the user chose for this server, by the name the
+    /// platform's certificate store knows it by. Never the certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_certificate_alias: Option<String>,
+    /// The signatures that certificate's key was found to make when it was
+    /// chosen, preferred first. Kept so a cold start need not ask the
+    /// keystore for one of each again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_certificate_schemes: Vec<ClientKeyScheme>,
 }
 
 impl ServerRecord {
@@ -108,7 +118,26 @@ impl ServerRecord {
             base_url: base_url.as_str().trim_end_matches('/').to_owned(),
             added_at_unix,
             trusted_fingerprints: Vec::new(),
+            client_certificate_alias: None,
+            client_certificate_schemes: Vec::new(),
         }
+    }
+
+    /// The host, as the platform's HTTP stacks and the certificate prompts
+    /// name it; empty for a stored origin that no longer parses.
+    #[must_use]
+    pub fn host(&self) -> String {
+        Url::parse(&self.base_url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// Whether the chosen client certificate can only be used over TLS 1.2.
+    #[must_use]
+    pub fn client_certificate_needs_tls12(&self) -> bool {
+        self.client_certificate_alias.is_some()
+            && crate::client_auth::needs_tls12(&self.client_certificate_schemes)
     }
 
     /// Resolve a server-relative path against this server's origin.

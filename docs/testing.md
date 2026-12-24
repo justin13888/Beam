@@ -575,6 +575,17 @@ restores the network.
 5. **Two servers** -- add a second server from Settings and sign in there as the viewer, see only its
    catalog, switch back to the first and then to the second again, and see only each one's catalog.
 
+A sixth journey lives in an APK of its own, `beam-android/testing/certificates`, because it kills the
+app and has to outlive it (#562). Its server's certificate, and its Dex's, come from a private authority
+the script generates for the run, and its terminator's *default* TLS options refuse a client without a
+certificate from that authority -- default, since a client that connects by address sends no server
+name to choose options by. The APK makes itself the device's owner to put the authority and two client
+keys, RSA and elliptic-curve, in Android's own store, and gives the device up afterwards. UiAutomator
+then connects, picks the RSA certificate in Android's real picker, signs in at Dex in the app's
+browser, sees the poster, plays, downloads, kills the app and starts it again, takes the certificate
+away, reads the message about it, and picks the other one in Settings. What it cannot show is a key
+held in a phone's secure hardware, or a person installing the files through Android's settings.
+
 Each step's screenshot is written to `beam-android/app/build/outputs/e2e-screens/`, named for its
 journey and step (`3-resume-05-sought.png`), for the UX review. They are taken by the device's shell
 user, so they show the system UI too.
@@ -591,10 +602,11 @@ The tests' own HTTP client trusts that one certificate by its fingerprint and no
 `mise run android:e2e` is the entry point. It uses the device adb already has, or boots the
 `medium_phone` AVD that `android:avd` creates, headless, and shuts it down afterwards. `mise run
 android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume` runs one journey, signing
-in first if it has to. The tier needs KVM, a container runtime, an FFmpeg CLI with libx264 and Dex's
+in first if it has to, and `mise run android:e2e
+dev.beam.android.testing.certificates.PrivateServerJourneyTest` runs the sixth alone. The tier needs KVM, a container runtime, an FFmpeg CLI with libx264 and Dex's
 port 5556. Like `e2e:server` it is therefore outside `mise run ci` and the pre-push hook (NFR-201).
 Compiling the journeys needs none of that, so `android:test`, which `ci` runs, compiles them
-(`:app:compileDebugAndroidTestKotlin`): a product change that renames a string or content
+(`:app:compileDebugAndroidTestKotlin`, `:testing:certificates:compileDebugKotlin`): a product change that renames a string or content
 description the journeys name through `R` fails `ci` rather than the next nightly run.
 `.github/workflows/android-e2e.yml` runs it nightly on a KVM-enabled runner, booting the device with
 an emulator runner action. It is not a merge gate.

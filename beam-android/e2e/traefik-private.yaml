@@ -1,0 +1,42 @@
+# Routes of the end-to-end tier's terminator that demands a client certificate
+# (compose.e2e.yaml says why it is one of its own).
+http:
+  routers:
+    private:
+      entryPoints: [private]
+      rule: PathPrefix(`/`)
+      service: private
+      tls: {}
+    # The identity provider asks for none: the server reaches it too, and has
+    # none to show. By name, which is how both reach it.
+    private-dex:
+      entryPoints: [private-dex]
+      rule: Host(`dex.beam.localhost`)
+      service: private-dex
+      tls:
+        options: open
+  services:
+    private:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8002
+        responseForwarding:
+          flushInterval: -1
+    private-dex:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:5559
+
+tls:
+  options:
+    default:
+      clientAuth:
+        clientAuthType: RequireAndVerifyClientCert
+        caFiles:
+          - /certs/ca.pem
+    open: {}
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/server.pem
+        keyFile: /certs/server.key

@@ -25,12 +25,15 @@
 //! `spki_sha256_base64` is carried alongside for OkHttp's `CertificatePinner`,
 //! which speaks only SPKI.
 
+use crate::client_auth::{ClientAuth, ClientCertResolver};
 use crate::error::BeamError;
+use crate::ports::platform_tls::PlatformTls;
 use crate::trust::CertificateDetails;
 use base64::Engine as _;
-use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::{WebPkiServerVerifier, verify_server_name};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::server::ParsedCertificate;
 use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex, RwLock};
@@ -178,11 +181,50 @@ pub fn pinned_certificate_accepted(
     pin_admits(&details, &host, pinned, now_secs)
 }
 
-/// The platform verifier, with a user-approved exception.
+/// The public roots, then the authorities installed on the device, then a
+/// user-approved exception.
 #[derive(Debug)]
 struct TofuVerifier {
     inner: Arc<WebPkiServerVerifier>,
+    platform: Option<Arc<dyn PlatformTls>>,
     decision: Arc<TrustDecision>,
+}
+
+impl TofuVerifier {
+    /// Whether the device's own store vouches for the chain -- a private CA
+    /// the person installed -- and the certificate is for this host.
+    ///
+    /// The name is checked here and not left to the platform, whose check is
+    /// over the chain alone: without it any certificate that CA issued would
+    /// pass for this server's.
+    fn platform_admits(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        host: &str,
+    ) -> bool {
+        let Some(platform) = &self.platform else {
+            return false;
+        };
+        let covers = ParsedCertificate::try_from(end_entity)
+            .and_then(|certificate| verify_server_name(&certificate, server_name))
+            .is_ok();
+        if !covers {
+            return false;
+        }
+        let chain = std::iter::once(end_entity)
+            .chain(intermediates)
+            .map(|certificate| certificate.to_vec())
+            .collect();
+        match platform.verify_server(chain, host.to_owned()) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::info!(host, %error, "the device does not vouch for this certificate");
+                false
+            }
+        }
+    }
 }
 
 impl ServerCertVerifier for TofuVerifier {
@@ -217,6 +259,10 @@ impl ServerCertVerifier for TofuVerifier {
             ServerName::IpAddress(address) => std::net::IpAddr::from(*address).to_string(),
             _ => String::new(),
         };
+
+        if self.platform_admits(end_entity, intermediates, server_name, &host) {
+            return Ok(ServerCertVerified::assertion());
+        }
 
         let Some(details) = describe(end_entity, now.as_secs().cast_signed()) else {
             // Unparseable certificates are rejected outright rather than
@@ -256,13 +302,19 @@ impl ServerCertVerifier for TofuVerifier {
     }
 }
 
-/// A rustls configuration that honours public roots plus this server's pins.
+/// A rustls configuration that honours public roots, the device's own store
+/// and this server's pins, and answers a server that asks who the device is
+/// with the client certificate `auth` holds.
 ///
 /// # Errors
 ///
 /// Returns [`BeamError::Network`] when the verifier cannot be constructed,
 /// which in practice means the bundled root store is empty.
-pub fn client_config(decision: Arc<TrustDecision>) -> Result<rustls::ClientConfig, BeamError> {
+pub fn client_config(
+    decision: Arc<TrustDecision>,
+    platform: Option<Arc<dyn PlatformTls>>,
+    auth: Arc<ClientAuth>,
+) -> Result<rustls::ClientConfig, BeamError> {
     install_crypto_provider();
 
     let roots = RootCertStore {
@@ -276,10 +328,21 @@ pub fn client_config(decision: Arc<TrustDecision>) -> Result<rustls::ClientConfi
             retryable: false,
         })?;
 
-    Ok(rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(TofuVerifier { inner, decision }))
-        .with_no_client_auth())
+    let versions = if auth.needs_tls12() {
+        &[&rustls::version::TLS12][..]
+    } else {
+        rustls::DEFAULT_VERSIONS
+    };
+    Ok(
+        rustls::ClientConfig::builder_with_protocol_versions(versions)
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(TofuVerifier {
+                inner,
+                platform,
+                decision,
+            }))
+            .with_client_cert_resolver(Arc::new(ClientCertResolver(auth))),
+    )
 }
 
 /// Everything a trust prompt needs, read out of a DER certificate.
@@ -645,7 +708,11 @@ mod tests {
             WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(provider))
                 .build()
                 .expect("verifier builds");
-        TofuVerifier { inner, decision }
+        TofuVerifier {
+            inner,
+            platform: None,
+            decision,
+        }
     }
 
     #[test]
@@ -702,7 +769,11 @@ mod tests {
     fn a_client_config_can_be_built() {
         // Guards the panic this module exists to prevent: without an installed
         // provider, building a client aborts the process.
-        let config = client_config(Arc::new(TrustDecision::new(Vec::new())));
+        let config = client_config(
+            Arc::new(TrustDecision::new(Vec::new())),
+            None,
+            ClientAuth::new(None, None, Vec::new()),
+        );
         assert!(config.is_ok());
         assert!(
             reqwest::Client::builder()

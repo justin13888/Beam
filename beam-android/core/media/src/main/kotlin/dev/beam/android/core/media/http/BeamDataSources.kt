@@ -15,19 +15,25 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import dev.beam.android.core.ffi.tls.DeviceCertificates
 import okhttp3.Call
+import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.TlsVersion
 import uniffi.beam_client_core.ServerHttpConfig
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.X509TrustManager
 
 /**
  * Builds the HTTP stack Media3 uses to fetch media bytes.
  *
- * Playback must agree with the API client about two things or it fails in ways
- * that look like corrupt media rather than an auth or trust problem: who the
- * user is (the session cookie) and which certificate is acceptable. The
- * core resolves both and hands them over as a [PlaybackHttpConfig]; this turns
- * that into an OkHttp client.
+ * Playback must agree with the API client about three things or it fails in
+ * ways that look like corrupt media rather than an auth or trust problem: who
+ * the user is (the session cookie), which certificate is acceptable, and which
+ * client certificate the server is shown. The core resolves all three and
+ * hands them over as a [ServerHttpConfig]; this turns that into an OkHttp
+ * client.
  *
  * A per-request factory rather than one shared client, because the trust set
  * and the cookie are per-server and a viewer can switch servers mid-session.
@@ -38,26 +44,66 @@ import java.util.concurrent.TimeUnit
 internal class BeamHttpClientFactory(
     private val shared: OkHttpClient,
     private val pins: PinnedCertificatePolicy = CorePinnedCertificatePolicy,
+    private val certificates: DeviceCertificates = NoDeviceCertificates,
+    private val platform: () -> X509TrustManager = TofuTrustManager::platformTrustManager,
 ) {
     /**
-     * A client that also accepts the certificates the user pinned for [host],
-     * on connections to [host] alone.
+     * The last server's client, by everything it was built from. Kept because
+     * OkHttp reuses a connection only between equal socket factories, so a
+     * client built per request would make a handshake -- and have the device
+     * sign one -- for every poster.
      */
-    fun trusting(
-        fingerprints: List<String>,
-        host: String,
-    ): OkHttpClient {
-        if (fingerprints.isEmpty()) return shared
+    @Volatile
+    private var last: Pair<ServerHttpConfig, OkHttpClient>? = null
 
-        val platform = TofuTrustManager.platformTrustManager()
-        val manager = TofuTrustManager(platform, fingerprints, host, pins)
+    /** A client that trusts what the platform trusts and says nothing of who is asking. */
+    fun anonymous(): OkHttpClient = shared
+
+    /**
+     * A client for one server. On connections to its host it also accepts the
+     * certificates the user pinned, and on connections to its host and port it
+     * shows the client certificate the user chose. Anywhere a redirect leads
+     * it is [anonymous].
+     */
+    fun forServer(config: ServerHttpConfig): OkHttpClient {
+        val alias = config.clientCertificateAlias
+        if (config.trustedFingerprints.isEmpty() && alias == null) return shared
+
+        // The session is a header on each request, and no part of the client.
+        val server = config.copy(headers = emptyMap())
+        last?.let { (of, client) -> if (of == server) return client }
+
+        val trust = TofuTrustManager(platform(), config.trustedFingerprints, config.host, pins)
+        val sockets =
+            if (alias == null) {
+                TofuTrustManager.socketFactory(trust)
+            } else {
+                OriginBoundSocketFactory(
+                    trust,
+                    ClientCertificateKeyManager(certificates, alias),
+                    config.host,
+                    config.baseUrl.toHttpUrl().port,
+                )
+            }
         return shared
             .newBuilder()
-            .sslSocketFactory(TofuTrustManager.socketFactory(manager), manager)
+            .sslSocketFactory(sockets, trust)
+            .apply { if (config.clientCertificateNeedsTls12) connectionSpecs(TLS_1_2_ONLY) }
             .build()
+            .also { last = server to it }
     }
 
     internal companion object {
+        /** For a key that cannot sign for TLS 1.3, which the server would otherwise be met on without it. */
+        private val TLS_1_2_ONLY =
+            listOf(
+                ConnectionSpec
+                    .Builder(ConnectionSpec.MODERN_TLS)
+                    .tlsVersions(TlsVersion.TLS_1_2)
+                    .build(),
+                ConnectionSpec.CLEARTEXT,
+            )
+
         /**
          * Timeouts sized for streaming, not for API calls.
          *

@@ -3,9 +3,11 @@ package dev.beam.android.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.beam.android.core.ffi.isAboutClientCertificate
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.SessionRepository
+import dev.beam.android.core.ffi.sentence
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.PaletteSource
@@ -14,6 +16,7 @@ import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.UserPreferences
 import dev.beam.android.core.model.uiText
+import dev.beam.android.core.ui.ClientCertificateQuestion
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +42,10 @@ public data class SettingsUiState(
     val sessions: List<DeviceSession> = emptyList(),
     /** Certificates accepted for the active server. */
     val trustedCertificates: List<String> = emptyList(),
+    /** The name of the client certificate chosen for the active server. */
+    val clientCertificate: String? = null,
+    /** Set while Android's certificate picker is open for that server. */
+    val clientCertificateQuestion: ClientCertificateQuestion? = null,
     /** Set once the viewer has signed out, so the shell can navigate. */
     val isSignedOut: Boolean = false,
     /** Every server this device knows, the active one among them. */
@@ -133,6 +140,8 @@ public class SettingsViewModel
                     server
                         ?.let { runCatching { servers.trustedCertificates(it.id) }.getOrNull() }
                         .orEmpty()
+                val clientCertificate =
+                    server?.let { runCatching { servers.clientCertificate(it.id) }.getOrNull() }
                 val languages = user?.let { runCatching { sessions.languagePreferences() }.getOrNull() }
 
                 mutableState.update {
@@ -141,6 +150,7 @@ public class SettingsViewModel
                         user = user,
                         sessions = devices,
                         trustedCertificates = certificates,
+                        clientCertificate = clientCertificate,
                         languages = languages,
                     )
                 }
@@ -205,6 +215,54 @@ public class SettingsViewModel
                 refresh()
             }
         }
+
+        /** Open Android's certificate picker for the active server. */
+        public fun chooseClientCertificate() {
+            mutableState.update { state ->
+                val server = state.server ?: return
+                state.copy(
+                    clientCertificateQuestion =
+                        ClientCertificateQuestion.forServer(server.baseUrl, state.clientCertificate),
+                )
+            }
+        }
+
+        /** The viewer chose the client certificate [alias], or closed the picker without one. */
+        public fun onClientCertificateChosen(alias: String?) {
+            mutableState.update { it.copy(clientCertificateQuestion = null) }
+            if (alias != null) setClientCertificate(alias)
+        }
+
+        /** Stop showing the active server a client certificate. */
+        public fun forgetClientCertificate(): Unit = setClientCertificate(null)
+
+        /**
+         * Keep the choice, then ask the server whether it will do, so that the
+         * wrong one is said here rather than on the next screen. A choice that
+         * could not be kept is always said: the core may use it until the app
+         * is restarted, and then it is gone. Any other trouble reaching the
+         * server is not about the choice and not said.
+         */
+        private fun setClientCertificate(alias: String?) {
+            val serverId = mutableState.value.server?.id ?: return
+            viewModelScope.launch {
+                val trouble =
+                    failureOf { servers.setClientCertificate(serverId, alias) }
+                        ?: alias?.let {
+                            failureOf { servers.probe(serverId) }?.takeIf { it.isAboutClientCertificate() }
+                        }
+                if (trouble != null) mutableState.update { it.copy(error = trouble.sentence()) }
+                refresh()
+            }
+        }
+
+        private inline fun failureOf(call: () -> Unit): BeamException? =
+            try {
+                call()
+                null
+            } catch (failure: BeamException) {
+                failure
+            }
 
         /** Sign out of this device. */
         public fun signOut() {

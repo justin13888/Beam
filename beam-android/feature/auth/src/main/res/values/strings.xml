@@ -30,4 +30,9 @@
     <string name="auth_trust_valid_for">Valid for</string>
     <string name="auth_trust_decline">Don\'t connect</string>
     <string name="auth_trust_accept">Trust this certificate</string>
+
+    <!-- The prompt about the certificate this device shows the server, below a sentence saying what is wrong with it. -->
+    <string name="auth_client_certificate_title">This server asks for a certificate</string>
+    <string name="auth_client_certificate_where">If the certificate you were given is not on this device yet, install it in Android\'s settings first, as a VPN and app user certificate.</string>
+    <string name="auth_client_certificate_choose">Choose certificate</string>
 </resources>

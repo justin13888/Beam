@@ -70,6 +70,12 @@
     <string name="settings_trusted_certificates">Trusted certificates</string>
     <string name="settings_forget_certificates">Forget these certificates</string>
     <string name="settings_forget_certificates_description">You will be asked again the next time this server connects.</string>
+    <!-- The certificate this device shows the server, chosen from the ones installed in Android. Messages about it name this heading. -->
+    <string name="settings_client_certificate">Client certificate</string>
+    <string name="settings_client_certificate_none">None chosen</string>
+    <string name="settings_client_certificate_description">Shown to this server when it asks for one. Tap to choose from the certificates installed on this device.</string>
+    <string name="settings_forget_client_certificate">Forget this choice</string>
+    <string name="settings_forget_client_certificate_description">The certificate stays installed. Beam stops showing it to this server.</string>
 
     <!-- Failures, followed by the reason. -->
     <string name="settings_save_languages_failed">Could not save your languages. %1$s</string>

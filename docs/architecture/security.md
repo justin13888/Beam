@@ -150,6 +150,26 @@ Two deliberate layers protect cookie-authenticated state changes:
   `GET /v1/me`, `/v1/sessions`, or the library (issue #348). Both layers read one list,
   `bootstrap::AllowedOrigins`, so an origin is never trusted to read but not write, or the reverse.
 
+## Transport trust on the native clients
+
+A native client trusts a server certificate the public roots accept, then one the device's own store
+accepts, then one its user pinned, and nothing else (ADR-0012). On Android the device's store includes
+the authorities its owner installed (`network_security_config.xml`), which an app otherwise ignores:
+whoever can install an authority on the phone can read its Beam traffic, as they can a browser's.
+
+A TLS client certificate chosen for a server (#562) is identified by its alias in Android's KeyChain.
+Beam stores the alias and never the key, and asks KeyChain to sign. The certificate names its holder,
+so it is shown only to the server it was chosen for:
+
+- the core follows only redirects that stay on the server's own origin;
+- the media, image and download clients put the key only in sockets opened to the server's host and
+  port, so a redirect that leaves it meets a socket with no key to offer;
+- the sign-in browser answers the server itself, and for anybody else asks the user, naming them, and
+  forgets the answer when the next sign-in starts.
+
+The server never sees any of this: a certificate is demanded, checked and terminated by the ingress in
+front of it, and is a condition of reaching Beam rather than an identity within it.
+
 ## Admin gating
 
 `is_admin` is derived **solely** from a claim the IdP asserts in the verified ID token — the IdP is

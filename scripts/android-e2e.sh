@@ -18,6 +18,15 @@
 #      `--benchmark` (below), the baseline profile's generators or the
 #      macrobenchmarks
 #
+# The journeys run twice over, in two APKs. Most drive servers A and B from
+# inside the app. The last (`:testing:certificates`, #562) drives the app from
+# outside, against a third server on 127.0.0.1:8002 that only its own people
+# can reach: a terminator of its own refuses the handshake of anyone without a
+# client certificate from a private authority, and the authority, the server's
+# certificate and two client keys are generated here, for this run. That APK
+# makes itself the device's owner to install them, which Android allows only on
+# a device with no accounts, and gives the device up again afterwards.
+#
 # Why TLS at all: Android refuses cleartext HTTP to anything but loopback, and
 # the emulator reaches its host through 10.0.2.2, so a plain-HTTP server is one
 # the app's player and the tests' own client cannot reach. A self-signed
@@ -27,6 +36,9 @@
 #
 #   https://10.0.2.2:8443 -> server A    https://10.0.2.2:8444 -> server B
 #   https://10.0.2.2:5558 -> Dex, for the tests approving a device sign-in
+#   https://10.0.2.2:8445 -> server C, to those with a client certificate
+#   https://dex.beam.localhost:8446 -> server C's Dex, for the app's browser;
+#     `adb reverse` carries the emulator's own loopback here
 #
 # The servers run on the host rather than as an image, as `e2e:server` runs
 # them: building beam-server/Containerfile compiles FFmpeg and a release
@@ -34,8 +46,8 @@
 # runs anyway.
 #
 # Needs a container runtime, the FFmpeg CLI with libx264 and openssl on PATH,
-# KVM for the emulator, and the host ports 8000, 8001, 8443, 8444, 5556 and
-# 5558 free -- Dex's 5556 is fixed by its issuer, so a running `dev:up` Dex has
+# KVM for the emulator, and the host ports 8000-8002, 8443-8446, 5556, 5558 and
+# 5559 free -- Dex's 5556 is fixed by its issuer, so a running `dev:up` Dex has
 # to be stopped first. BEAM_ANDROID_E2E_POSTGRES_PORT moves Postgres (default
 # 55433). BEAM_ANDROID_E2E_AVD picks the AVD (default `medium_phone`), and
 # BEAM_ANDROID_E2E_GPU its renderer: `guest` by default, the mode that boots
@@ -50,6 +62,8 @@
 # The optional argument narrows the run to a test class or method, as the
 # instrumentation runner's `class` argument takes it:
 # `mise run android:e2e dev.beam.android.e2e.JourneysTest#j3_playSeekBackgroundResume`.
+# A class under dev.beam.android.testing.certificates runs only that journey,
+# and any other only the first APK's.
 #
 # The same stack serves the release build's baseline profile and its
 # macrobenchmarks (#535), whose browse journey signs in to server A and flings
@@ -89,11 +103,12 @@ pg_port=${BEAM_ANDROID_E2E_POSTGRES_PORT:-55433}
 # Dex's issuer and static client, from dex/config.yaml; the OIDC settings are
 # the ones `dev:up` runs Dex with, and beam-test-support's e2e stack too.
 issuer=http://dex.beam.localhost:5556/dex
+private_issuer=https://dex.beam.localhost:8446/dex
 
 stack() {
     compose -p beam-android-e2e --env-file /dev/null \
         -f compose.dependencies.yaml -f beam-android/e2e/compose.e2e.yaml \
-        --profile dev-idp --profile android-e2e "$@"
+        --profile dev-idp --profile android-e2e --profile android-e2e-private "$@"
 }
 
 server_pids=""
@@ -111,6 +126,10 @@ teardown() {
     for pid in $server_pids; do
         kill "$pid" 2>/dev/null || true
     done
+    if [ -n "${certificates_device:-}" ]; then
+        "$adb" shell rm -rf "$certificates_device" >/dev/null 2>&1 || true
+        "$adb" reverse --remove tcp:8446 >/dev/null 2>&1 || true
+    fi
     if [ -n "$booted_emulator" ]; then
         "$adb" -s "$booted_emulator" emu kill >/dev/null 2>&1 || true
     fi
@@ -119,7 +138,11 @@ teardown() {
 }
 
 rm -rf "$work"
-mkdir -p "$work/tls"
+mkdir -p "$work/tls" "$work/private"
+# Read by every compose command below, the first `down` among them.
+export POSTGRES_HOST_PORT="$pg_port"
+export BEAM_ANDROID_E2E_TLS_DIR="$work/tls"
+export BEAM_ANDROID_E2E_PRIVATE_DIR="$work/private"
 stack down -v --remove-orphans >/dev/null 2>&1 || true
 trap teardown EXIT
 trap 'exit 130' INT TERM
@@ -148,6 +171,7 @@ render() {
 # (beam-android/app/src/androidTest/.../E2eStack.kt).
 render "$work/videos-a/Films" "Beam Android Journey (2026)" 180
 render "$work/videos-b/Films" "Beam Second Server (2025)" 30
+[ "$mode" != journeys ] || render "$work/videos-c/Films" "Beam Private Server (2024)" 30
 # The catalogue's titles are what `:benchmark:journeys` looks for
 # (`Stack.CATALOGUE_TITLE_PREFIX`); one second each, since only their posters
 # are ever on screen.
@@ -168,13 +192,55 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
 chmod a+r "$work/tls/key.pem" "$work/tls/cert.pem"
 fingerprint=$(openssl x509 -in "$work/tls/cert.pem" -noout -fingerprint -sha256 | sed 's/^.*=//; s/://g')
 
-# --- 2. Postgres, Dex and the terminator ------------------------------------
+# The private authority, and what it signed: server C's certificate, which is
+# also its Dex's, and a client certificate for each kind of key Android's store
+# holds. DER beside PEM, because that is what Android's own API reads.
+private="$work/private"
+# sign NAME EXTENSIONS NEWKEY...: a certificate for a new key, from the authority.
+sign() {
+    name=$1
+    extensions=$2
+    shift 2
+    openssl req -newkey "$@" -nodes -subj "/CN=Beam journey $name" \
+        -keyout "$private/$name.key" -out "$private/$name.csr" 2>/dev/null
+    printf '%s\n' "$extensions" >"$private/$name.ext"
+    openssl x509 -req -in "$private/$name.csr" -days 2 -CA "$private/ca.pem" -CAkey "$private/ca.key" \
+        -extfile "$private/$name.ext" -out "$private/$name.pem" 2>/dev/null
+    openssl x509 -in "$private/$name.pem" -outform DER -out "$private/$name.crt.der"
+    openssl pkcs8 -topk8 -nocrypt -in "$private/$name.key" -outform DER -out "$private/$name.key.der"
+}
+if [ "$mode" = journeys ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Beam journey authority" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -keyout "$private/ca.key" -out "$private/ca.pem" 2>/dev/null
+    openssl x509 -in "$private/ca.pem" -outform DER -out "$private/ca.crt.der"
+    sign server "subjectAltName=IP:10.0.2.2,IP:127.0.0.1,DNS:dex.beam.localhost
+extendedKeyUsage=serverAuth" rsa:2048
+    sign client-rsa "extendedKeyUsage=clientAuth" rsa:2048
+    sign client-ec "extendedKeyUsage=clientAuth" ec -pkeyopt ec_paramgen_curve:P-256
+    # The same accounts and client as the other journeys' Dex, at the address
+    # server C and the app's browser both reach it by.
+    sed -e "s|^issuer: .*|issuer: $private_issuer|" \
+        -e "s|http://localhost:8000/v1/auth/callback|https://10.0.2.2:8445/v1/auth/callback|" \
+        -e "s|/var/dex/dex.db|/tmp/dex.db|" \
+        dex/config.yaml >"$private/dex.yaml"
+    # Server C's title has a poster, which needs a provider to come from: its
+    # Dex's own logo, replaced with a frame of the test pattern
+    # (compose.e2e.yaml), is one address over TLS that is already there.
+    ffmpeg -nostdin -hide_banner -loglevel error -y \
+        -f lavfi -i "testsrc2=size=500x750" -frames:v 1 "$private/poster.png"
+    # Read from the image's directory rather than from inside the binary.
+    printf '\nfrontend:\n  dir: /srv/dex/web\n' >>"$private/dex.yaml"
+    chmod -R a+rX "$private"
+fi
 
-export POSTGRES_HOST_PORT="$pg_port"
-export BEAM_ANDROID_E2E_TLS_DIR="$work/tls"
+# --- 2. Postgres, Dex and the terminators -----------------------------------
+
 stack up -d --wait postgres dex
 stack up -d e2e-tls
+[ "$mode" != journeys ] || stack up -d e2e-private-dex e2e-private-tls
 stack exec -T postgres createdb -U beam beam_b
+[ "$mode" != journeys ] || stack exec -T postgres createdb -U beam beam_c
 
 # --- 3. The servers ---------------------------------------------------------
 
@@ -184,7 +250,8 @@ server_binary="$root/target/debug/beam-server"
     exit 1
 }
 
-# serve NAME PORT PUBLIC_URL DATABASE VIDEOS: start one server on a cleared
+# serve NAME PORT PUBLIC_URL DATABASE VIDEOS ISSUER [AUTHORITY]: start one
+# server, trusting only the certificates in AUTHORITY when given, on a cleared
 # environment, as beam-test-support's e2e stack does, so a developer's own
 # BEAM_* variables cannot change what the journeys test. LD_LIBRARY_PATH is
 # passed on when set: a server linked against a system FFmpeg outside the
@@ -193,6 +260,7 @@ serve() {
     mkdir -p "$work/data-$1"
     env -i PATH="$PATH" HOME="$HOME" RUST_LOG="${RUST_LOG:-info}" \
         ${LD_LIBRARY_PATH:+"LD_LIBRARY_PATH=$LD_LIBRARY_PATH"} \
+        ${7:+"SSL_CERT_FILE=$7"} \
         BEAM_BIND_ADDRESS="127.0.0.1:$2" \
         BEAM_SERVER_URL="$3" \
         BEAM_WEB_URL="$3" \
@@ -202,7 +270,7 @@ serve() {
         BEAM_VIDEO_DIR="$5" \
         BEAM_DATA_DIR="$work/data-$1" \
         BEAM_LIBRARIES='[{"name":"Films","path":"Films"}]' \
-        BEAM_OIDC_ISSUER="$issuer" \
+        BEAM_OIDC_ISSUER="$6" \
         BEAM_OIDC_CLIENT_ID=beam \
         BEAM_OIDC_CLIENT_SECRET=beam-dev-secret \
         BEAM_OIDC_CLIENT_AUTH_METHOD=client_secret_post \
@@ -215,8 +283,8 @@ serve() {
         "$server_binary" >"$work/server-$1.log" 2>&1 &
     server_pids="$server_pids $!"
 }
-serve a 8000 https://10.0.2.2:8443 beam "$work/videos-a"
-serve b 8001 https://10.0.2.2:8444 beam_b "$work/videos-b"
+serve a 8000 https://10.0.2.2:8443 beam "$work/videos-a" "$issuer"
+serve b 8001 https://10.0.2.2:8444 beam_b "$work/videos-b" "$issuer"
 
 # until SECONDS WHAT COMMAND...: run COMMAND once a second until it succeeds,
 # failing with WHAT after SECONDS.
@@ -232,6 +300,13 @@ until_ok() {
         sleep 1
     done
 }
+# Started once its Dex answers, because it reads the provider's keys as it
+# starts and finds none from a Dex still coming up.
+if [ "$mode" = journeys ]; then
+    until_ok 60 "server C's Dex to answer through TLS" \
+        curl -fs --cacert "$private/ca.pem" "$private_issuer/healthz"
+    serve c 8002 https://10.0.2.2:8445 beam_c "$work/videos-c" "$private_issuer" "$private/ca.pem"
+fi
 # indexed DATABASE FILES: whether that server has indexed at least FILES files.
 indexed() {
     count=$(stack exec -T postgres psql -U beam -d "$1" --no-psqlrc --tuples-only --no-align \
@@ -243,6 +318,14 @@ until_ok 180 "server B to answer through TLS" curl -fsk https://127.0.0.1:8444/v
 until_ok 30 "Dex to answer through TLS" curl -fsk https://127.0.0.1:5558/dex/healthz
 until_ok 180 "server A to index its library" indexed beam $((1 + catalogue))
 until_ok 180 "server B to index its library" indexed beam_b 1
+if [ "$mode" = journeys ]; then
+    until_ok 180 "server C to answer a client with a certificate" \
+        curl -fs --cacert "$private/ca.pem" --cert "$private/client-ec.pem" --key "$private/client-ec.key" \
+        https://127.0.0.1:8445/v1/health
+    until_ok 180 "server C to index its library" indexed beam_c 1
+    stack exec -T postgres psql -U beam -d beam_c --quiet \
+        -c "update movies set poster_url = '$private_issuer/theme/logo.png'"
+fi
 
 # --- 4. The device ----------------------------------------------------------
 
@@ -280,6 +363,15 @@ for setting in window_animation_scale transition_animation_scale animator_durati
 done
 "$adb" shell rm -rf "$screens_device"
 "$adb" shell mkdir -p "$screens_device"
+certificates_device=/data/local/tmp/beam-e2e-certificates
+if [ "$mode" = journeys ]; then
+    "$adb" shell rm -rf "$certificates_device"
+    "$adb" shell mkdir -p "$certificates_device"
+    for file in ca.crt client-rsa.crt client-rsa.key client-ec.crt client-ec.key; do
+        "$adb" push "$private/$file.der" "$certificates_device/$file.der" >/dev/null
+    done
+    "$adb" reverse tcp:8446 tcp:8446 >/dev/null
+fi
 
 # --- 5. The journeys --------------------------------------------------------
 
@@ -289,14 +381,22 @@ set -- \
     "-Pandroid.testInstrumentationRunnerArguments.beamDex=https://10.0.2.2:5558" \
     "-Pandroid.testInstrumentationRunnerArguments.beamIssuer=$issuer" \
     "-Pandroid.testInstrumentationRunnerArguments.beamCertificateSha256=$fingerprint" \
-    "-Pandroid.testInstrumentationRunnerArguments.beamScreensDir=$screens_device"
+    "-Pandroid.testInstrumentationRunnerArguments.beamScreensDir=$screens_device" \
+    "-Pandroid.testInstrumentationRunnerArguments.beamPrivateServer=https://10.0.2.2:8445" \
+    "-Pandroid.testInstrumentationRunnerArguments.beamCertificatesDir=$certificates_device"
 if [ -n "$filter" ]; then
     set -- "$@" "-Pandroid.testInstrumentationRunnerArguments.class=$filter"
 fi
 
 case "$mode" in
     journeys)
-        task=:app:connectedDebugAndroidTest
+        # `--continue`, so a failing journey in one APK does not hide the
+        # other's.
+        task=":app:connectedDebugAndroidTest :testing:certificates:connectedDebugAndroidTest --continue"
+        case "$filter" in
+            dev.beam.android.testing.certificates.*) task=:testing:certificates:connectedDebugAndroidTest ;;
+            ?*) task=:app:connectedDebugAndroidTest ;;
+        esac
         ;;
     profile)
         # Runs `:baselineprofile`'s generators on this device and copies the
@@ -312,7 +412,8 @@ case "$mode" in
 esac
 
 tests=0
-(cd beam-android && ./gradlew --max-workers="$BEAM_GRADLE_WORKERS" "$task" "$@") || tests=$?
+# shellcheck disable=SC2086 # $task is one or more words
+(cd beam-android && ./gradlew --max-workers="$BEAM_GRADLE_WORKERS" $task "$@") || tests=$?
 [ "$mode" = journeys ] || exit "$tests"
 
 # Pulled whether the journeys passed or not: a failing step's screen is the
