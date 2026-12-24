@@ -51,6 +51,10 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       # Derived from server.shutdownTimeoutSeconds, so in-flight streams drain
       # before the kubelet's SIGKILL. `check:chart-invariants` fails if it is
       # not longer than BEAM_SHUTDOWN_TIMEOUT_SECS.
@@ -83,11 +87,9 @@ spec:
               value: {{ include "beam.libraryDeclarations" . | quote }}
             {{- end }}
             - name: BEAM_SERVER_URL
-              value: {{ .Values.server.publicUrl | quote }}
-            {{- with include "beam.webUrl" . }}
+              value: {{ include "beam.publicUrl" . | quote }}
             - name: BEAM_WEB_URL
-              value: {{ . | quote }}
-            {{- end }}
+              value: {{ include "beam.webUrl" . | quote }}
             {{- with .Values.server.extraAllowedOrigins }}
             - name: BEAM_EXTRA_ALLOWED_ORIGINS
               value: {{ join "," . | quote }}
@@ -114,6 +116,10 @@ spec:
               value: {{ .Values.watch.debounceMs | int64 | quote }}
             - name: BEAM_SCAN_SETTLE_SECS
               value: {{ .Values.scan.settleSeconds | int64 | quote }}
+            - name: BEAM_TRICKPLAY_ENABLED
+              value: {{ .Values.trickplay.enabled | quote }}
+            - name: BEAM_TRICKPLAY_MIN_FREE_BYTES
+              value: {{ .Values.trickplay.minFreeBytes | int64 | quote }}
             - name: RUST_LOG
               value: {{ .Values.server.logLevel | quote }}
             - name: BEAM_DATABASE_URL
@@ -205,6 +211,9 @@ spec:
                   key: telemetry-url
                   {{- end }}
             {{- end }}
+            {{- if include "beam.extraCaEnabled" . }}
+            {{- include "beam.extraCaEnv" . | nindent 12 }}
+            {{- end }}
             {{- range $name, $value := .Values.server.env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
@@ -241,6 +250,9 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
+            {{- if include "beam.extraCaEnabled" . }}
+            {{- include "beam.extraCaMount" . | nindent 12 }}
+            {{- end }}
             {{- range .Values.libraries }}
             # Read-only whatever the volume source says (FR-202).
             # `check:chart-invariants` fails if any /videos mount is writable.
@@ -266,6 +278,9 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
+        {{- if include "beam.extraCaEnabled" . }}
+        {{- include "beam.extraCaVolume" . | nindent 8 }}
+        {{- end }}
         {{- $readOnlyWithoutFlag := include "beam.readOnlyWithoutFlag" . | fromJsonArray }}
         {{- range .Values.libraries }}
         {{- $source := deepCopy .volume }}

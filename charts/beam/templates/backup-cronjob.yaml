@@ -75,6 +75,10 @@ spec:
           imagePullSecrets:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- with .Values.hostAliases }}
+          hostAliases:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           # The postgres image's own user. fsGroup makes the claim writable
           # by it.
           securityContext:
@@ -107,6 +111,21 @@ spec:
                   find /backups -maxdepth 1 -name 'beam-*.dump.partial' \
                     -mmin "+$(( (BEAM_BACKUP_DEADLINE_SECONDS + 59) / 60 ))" \
                     -print -exec rm -f -- {} +
+                  {{- if include "beam.extraCaEnabled" . }}
+                  # libpq trusts the one file PGSSLROOTCERT names and nothing
+                  # else, and with one set it checks the certificate even under
+                  # sslmode=require. So the extra CA is added to the image's
+                  # own bundle, if it has one, and named only when the URL asks
+                  # for a check, as beam-server treats it.
+                  case "$DATABASE_URL" in
+                    *sslmode=verify-ca*|*sslmode=verify-full*)
+                      export PGSSLROOTCERT=/tmp/ca.crt
+                      for ca in /etc/ssl/certs/ca-certificates.crt "$BEAM_EXTRA_CA_FILE"; do
+                        if [ -f "$ca" ]; then cat "$ca"; echo; fi
+                      done > "$PGSSLROOTCERT"
+                      ;;
+                  esac
+                  {{- end }}
                   pg_dump --format=custom --dbname="$DATABASE_URL" --file="$dump.partial"
                   mv "$dump.partial" "$dump"
                   echo "wrote $dump ($(wc -c < "$dump") bytes)"
@@ -128,15 +147,29 @@ spec:
                   value: {{ $backup.keep | int | quote }}
                 - name: BEAM_BACKUP_DEADLINE_SECONDS
                   value: {{ $backup.activeDeadlineSeconds | int | quote }}
+                {{- if include "beam.extraCaEnabled" . }}
+                - name: BEAM_EXTRA_CA_FILE
+                  value: {{ include "beam.extraCaFile" . }}
+                {{- end }}
               volumeMounts:
                 - name: backups
                   mountPath: /backups
+                {{- if include "beam.extraCaEnabled" . }}
+                - name: tmp
+                  mountPath: /tmp
+                {{- include "beam.extraCaMount" . | nindent 16 }}
+                {{- end }}
               resources:
                 {{- toYaml $backup.resources | nindent 16 }}
           volumes:
             - name: backups
               persistentVolumeClaim:
                 claimName: {{ default $name $backup.persistence.existingClaim }}
+            {{- if include "beam.extraCaEnabled" . }}
+            - name: tmp
+              emptyDir: {}
+            {{- include "beam.extraCaVolume" . | nindent 12 }}
+            {{- end }}
           {{- with .Values.nodeSelector }}
           nodeSelector:
             {{- toYaml . | nindent 12 }}

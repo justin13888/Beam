@@ -36,6 +36,10 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- include "beam.podSecurityContext" . | nindent 8 }}
       containers:
@@ -50,8 +54,19 @@ spec:
               valueFrom:
                 secretKeyRef:
                   {{- include "beam.databaseUrlSecretKeyRef" . | trim | nindent 18 }}
+            {{- if include "beam.extraCaEnabled" . }}
+            {{- include "beam.extraCaEnv" . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.migrations.job.resources | nindent 12 }}
+          {{- if include "beam.extraCaEnabled" . }}
+          volumeMounts:
+            {{- include "beam.extraCaMount" . | nindent 12 }}
+          {{- end }}
+      {{- if include "beam.extraCaEnabled" . }}
+      volumes:
+        {{- include "beam.extraCaVolume" . | nindent 8 }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

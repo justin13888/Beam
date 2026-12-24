@@ -4,7 +4,7 @@
 # Secrets created beside the release, never inline in a Git repository, and
 # the server migrates at boot.
 image:
-  tag: v0.1.0
+  tag: v0.1.0 # x-release-please-version
 server:
   publicUrl: https://beam.example.com
 database:
