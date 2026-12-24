@@ -252,6 +252,16 @@ internal fun SettingsScreen(
             )
         }
 
+        // Beside the servers, and above everything that waits on one: a viewer
+        // is sent here when the server will not have this device.
+        if (state.server
+                ?.baseUrl
+                .orEmpty()
+                .startsWith("https:")
+        ) {
+            clientCertificateItems(state.clientCertificate, onChooseClientCertificate, onForgetClientCertificate)
+        }
+
         // History and the admin area live here rather than as their own tabs.
         // Neither is a browsing surface, and a five-tab bar that spent two of
         // its slots on screens most viewers open rarely would crowd out the
@@ -380,14 +390,6 @@ internal fun SettingsScreen(
                     modifier = Modifier.clickable { confirmingSignOutEverywhere = true },
                 )
             }
-        }
-
-        if (state.server
-                ?.baseUrl
-                .orEmpty()
-                .startsWith("https:")
-        ) {
-            clientCertificateItems(state.clientCertificate, onChooseClientCertificate, onForgetClientCertificate)
         }
 
         if (state.trustedCertificates.isNotEmpty()) {
