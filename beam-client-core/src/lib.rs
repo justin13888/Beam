@@ -35,10 +35,9 @@
 /// which kynos emits as bare names rather than as fully-qualified Rust paths --
 /// hence `browse_media` and `MediaMetadata` rather than
 /// `beam_server_routes_media_browse_media` and
-/// `BeamServerModelsMediaMediaMetadata`. Stripping the module path can make two
-/// formerly distinct names collide, and spargen disambiguates those with a hash
-/// suffix: the `sort_order` *query parameter* is `types::SortOrderFe86ad6c`,
-/// because `types::SortOrder` is already the schema enum of the same shape.
+/// `BeamServerModelsMediaMediaMetadata`. Two names that would collide are told
+/// apart by a hash suffix: the catch-all of an enum that already lists the
+/// value `unknown` is `FileIndexStatus::Unknown85da5782`.
 /// Callers outside this crate should use the hand-written wrappers rather than
 /// these names directly.
 pub mod api {

@@ -83,7 +83,7 @@ class AuthLocalNetworkTest {
         composeRule.onNode(hasText("Cabin") and hasClickAction()).performClick()
 
         assertEquals(listOf(ACCESS_LOCAL_NETWORK), prompts.asked)
-        assertEquals(listOf<String?>("https-cabin-8000"), connected)
+        assertEquals(listOf<String?>("https://cabin.local:8000"), connected)
     }
 
     @Test

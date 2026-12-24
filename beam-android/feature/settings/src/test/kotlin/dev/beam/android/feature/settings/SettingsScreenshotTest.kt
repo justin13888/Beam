@@ -83,7 +83,7 @@ internal fun settingsIn(state: ScreenState): SettingsUiState {
                 listOf(
                     Fixtures.server(),
                     Fixtures.server(
-                        id = "https-cabin-8000",
+                        id = "https://cabin.local:8000",
                         displayName = "Cabin",
                         isActive = false,
                         state = SessionState.LoggedOut,

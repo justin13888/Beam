@@ -247,7 +247,7 @@ public object Fixtures {
      * server confirmed when the session was stored.
      */
     public fun server(
-        id: String = "https-beam-local-8000",
+        id: String = "https://beam.local:8000",
         displayName: String = "Home",
         isActive: Boolean = true,
         state: SessionState = SessionState.Authenticated(user()),
