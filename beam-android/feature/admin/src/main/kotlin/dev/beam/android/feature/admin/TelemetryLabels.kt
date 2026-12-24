@@ -22,6 +22,23 @@ internal fun failureRate(
 /** A rate from 0 to 1 as a whole percentage. */
 internal fun percent(rate: Double): UiText = uiText(R.string.admin_percent, (rate * PERCENT).roundToInt())
 
+/**
+ * How many playbacks failed and at what rate, "4 · 12%". Joined as metadata
+ * rather than written as one string: in Arabic digits, a lone separator between
+ * two numbers would let them swap places and leave the percent sign behind.
+ */
+internal fun failedValue(
+    started: ULong,
+    failed: ULong,
+): UiText =
+    UiText.Joined(
+        listOf(
+            uiText(R.string.admin_telemetry_failed_count, failed.toLong()),
+            percent(failureRate(started, failed)),
+        ),
+        separator = " · ",
+    )
+
 /** The server's client-kind names, for a person. */
 @StringRes
 internal fun clientLabel(kind: String): Int =

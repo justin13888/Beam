@@ -42,6 +42,15 @@ class UiTextsTest {
     }
 
     @Test
+    fun `numbers in Arabic digits stay whole in a right-to-left line`() {
+        val parts = listOf("\u0663", "\u0661\u0662%")
+        val expected = "\u0661\u0662% · \u0663"
+
+        assertEquals(expected, drawn(parts.joinMetadata(arabic)))
+        assertEquals(expected, drawn(joined(parts).resolve(arabic)))
+    }
+
+    @Test
     fun `an empty part leaves no separator behind`() {
         val parts = listOf("", "HEVC", "", "MKV", "")
 

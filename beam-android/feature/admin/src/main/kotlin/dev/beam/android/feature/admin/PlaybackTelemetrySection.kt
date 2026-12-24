@@ -26,7 +26,6 @@ import androidx.compose.ui.text.style.TextAlign
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.model.UiText
-import dev.beam.android.core.model.uiText
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.joinMetadata
 import uniffi.beam_client_core.FailureRateRow
@@ -116,11 +115,7 @@ private fun LazyListScope.telemetryContent(telemetry: PlaybackTelemetrySummary) 
             )
             TelemetryStat(
                 stringResource(R.string.admin_telemetry_failed),
-                uiText(
-                    R.string.admin_telemetry_failed_value,
-                    telemetry.failed.toLong(),
-                    percent(failureRate(telemetry.started, telemetry.failed)),
-                ).asString(),
+                failedValue(telemetry.started, telemetry.failed).asString(),
                 Modifier.weight(1f),
             )
             TelemetryStat(
