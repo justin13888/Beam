@@ -117,6 +117,35 @@ async fn an_unusable_address_is_rejected_before_anything_is_stored() {
     assert!(client.list_servers().expect("listable").is_empty());
 }
 
+/// On a platform that carries no plain HTTP, an `http://` address is refused
+/// for what it is and nothing is stored; every way of writing an HTTPS one is
+/// still accepted.
+#[tokio::test]
+async fn plain_http_is_refused_where_the_platform_blocks_it() {
+    let client = client();
+    client.refuse_plain_http();
+
+    let refused = client
+        .add_server("HTTP://beam.test:8000/libraries".to_owned(), None)
+        .await
+        .expect_err("plain HTTP");
+    assert_eq!(
+        refused,
+        BeamError::PlainHttpRefused {
+            base_url: "http://beam.test:8000".to_owned()
+        }
+    );
+    assert!(!refused.is_retryable());
+    assert!(client.list_servers().expect("listable").is_empty());
+
+    for address in ["beam.test", "https://cabin.test"] {
+        client
+            .add_server(address.to_owned(), None)
+            .await
+            .expect("HTTPS is accepted");
+    }
+}
+
 #[tokio::test]
 async fn a_registry_survives_a_restart() {
     // The whole point of persisting it: a cold start must not send the

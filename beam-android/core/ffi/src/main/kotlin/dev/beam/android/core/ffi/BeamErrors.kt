@@ -59,6 +59,10 @@ private fun BeamException.sentence(): UiText =
             uiText(R.string.error_invalid_server_url)
         }
 
+        is BeamException.PlainHttpRefused -> {
+            uiText(R.string.error_plain_http_refused)
+        }
+
         is BeamException.Unauthenticated -> {
             uiText(R.string.error_unauthenticated)
         }

@@ -61,10 +61,15 @@ public object FfiProvidesModule {
      * cookies, and the queued progress and telemetry. Building a second one
      * would split the queues between two copies and give them different ideas
      * about which server is active.
+     *
+     * Told to refuse an `http://` server because this app carries no cleartext
+     * traffic: the platform would block its artwork, its sign-in page and
+     * playback, though the core's own requests, which the platform does not
+     * see, would go through.
      */
     @Provides
     @Singleton
-    public fun beamClient(storage: KeyValueStore): BeamClient = BeamClient(storage)
+    public fun beamClient(storage: KeyValueStore): BeamClient = BeamClient(storage).apply { refusePlainHttp() }
 }
 
 /**

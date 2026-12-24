@@ -43,6 +43,7 @@ use crate::telemetry::{TelemetryClientKind, TelemetryQueue};
 use crate::transport::{ABOUT_BLANK, FailureKind, SessionMiddleware, TransportFailure, classify};
 use secrecy::{ExposeSecret, SecretString};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 /// The prefix every server's record is stored under: `servers/{id}`.
@@ -302,6 +303,8 @@ pub struct BeamClient {
     device_profile: RwLock<Option<DeviceProfile>>,
     /// Which kind of client playback telemetry reports as.
     client_kind: RwLock<TelemetryClientKind>,
+    /// Whether an `http://` server is refused. See [`Self::refuse_plain_http`].
+    plain_http_refused: AtomicBool,
     /// Servers whose rejected cookie is still in the platform keystore.
     ///
     /// `ClearCookie` on the 401 path is swallowed rather than returned -- the
@@ -367,11 +370,23 @@ impl BeamClient {
         self.announcer.register(observer);
     }
 
+    /// Refuse to add a server whose address is `http://`, from now on.
+    ///
+    /// For a platform that blocks plain HTTP. This core's own requests would
+    /// go through, so such a server could be added and signed in to, and then
+    /// its artwork, its sign-in page and every film would fail with an error
+    /// that names none of that.
+    pub fn refuse_plain_http(&self) {
+        self.plain_http_refused.store(true, Ordering::Relaxed);
+    }
+
     /// Add a server, or return the existing one if it is already known.
     ///
     /// # Errors
     ///
     /// Returns [`BeamError::InvalidServerUrl`] for an unusable address,
+    /// [`BeamError::PlainHttpRefused`] for an `http://` one where
+    /// [`Self::refuse_plain_http`] was called,
     /// [`BeamError::Storage`] when the registry cannot be written, and
     /// [`BeamError::Network`], not retryable, when the server's HTTP client
     /// cannot be built.
@@ -497,6 +512,9 @@ impl BeamClient {
     ) -> Result<ServerSummary, BeamError> {
         let origin = normalize_base_url(base_url)?;
         let id = server_id_for(&origin);
+        if origin.scheme() == "http" && self.plain_http_refused.load(Ordering::Relaxed) {
+            return Err(BeamError::PlainHttpRefused { base_url: id });
+        }
 
         // Adding a server already present is idempotent rather than an error:
         // the user typing the same address twice means "go there", not "fail".
@@ -1006,6 +1024,7 @@ impl BeamClient {
             active: RwLock::new(None),
             device_profile: RwLock::new(None),
             client_kind: RwLock::new(TelemetryClientKind::default()),
+            plain_http_refused: AtomicBool::new(false),
             abandoned_sessions: RwLock::new(HashSet::new()),
             announcer: SessionAnnouncer::default(),
         })
