@@ -90,6 +90,29 @@ class SettingsTest {
         }
 
     @Test
+    fun `the server's version is shown once it answers`() =
+        runTest {
+            val servers = signedIn().apply { version = "0.2.0-rc.1" }
+            val model = viewModel(servers = servers)
+            assertNull(model.state.value.serverVersion)
+
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("0.2.0-rc.1", model.state.value.serverVersion)
+        }
+
+    @Test
+    fun `a server that does not answer leaves its version unknown and the account shown`() =
+        runTest {
+            val servers = signedIn().apply { failOnce = BeamException.Network("unreachable") }
+            val model = viewModel(servers = servers)
+            testScheduler.advanceUntilIdle()
+
+            assertNull(model.state.value.serverVersion)
+            assertNotNull(model.state.value.user)
+        }
+
+    @Test
     fun `trusted certificates are listed for the active server`() =
         runTest {
             val servers = signedIn()

@@ -189,21 +189,63 @@ private fun Project.productVersion(): String =
         .trim()
 
 /**
- * A monotonically increasing integer derived from the semantic version.
+ * A monotonically increasing integer derived from the semantic version:
+ * `major * 1000000 + minor * 10000 + patch * 100 + n`, where `n` is the number
+ * of an `-rc.N` pre-release, or 99 for a final release.
  *
- * Android orders installs by `versionCode` alone and refuses a downgrade, so a
- * constant would make every build after the first unupgradable on a device --
- * and Play rejects an upload whose code has not increased. Encoding the
- * version as `major * 10000 + minor * 100 + patch` keeps the ordering the
- * semantic version already implies, and allows 100 patches and 100 minors per
- * step, which is far beyond anything this project will reach.
+ * Android orders installs by `versionCode` alone and refuses a downgrade, and
+ * Play refuses an upload whose code it has seen. So every release candidate
+ * needs a code of its own, below the final release it leads to: 0.2.0-rc.1 is
+ * 20001, 0.2.0-rc.2 is 20002 and 0.2.0 is 20099.
  *
- * A pre-release suffix is ignored deliberately: `1.2.0-rc.1` and `1.2.0` share
- * a code, so a release candidate can be replaced in place by the release.
+ * Anything that would break that order fails the build: a suffix other than
+ * `-rc.1` to `-rc.98`, and a minor or patch above 99.
  */
-private fun versionCodeFor(version: String): Int {
-    val parts = version.substringBefore('-').split('.')
-    require(parts.size == 3) { "version.txt should hold a semantic version, found: $version" }
-    val (major, minor, patch) = parts.map { it.toInt() }
-    return major * 10_000 + minor * 100 + patch
+internal fun versionCodeFor(version: String): Int {
+    val match =
+        requireNotNull(PRODUCT_VERSION.matchEntire(version)) {
+            "version.txt should hold X.Y.Z or X.Y.Z-rc.N, found: $version"
+        }
+    val (major, minor, patch) =
+        match.destructured
+            .toList()
+            .take(3)
+            .map { it.toInt() }
+    val candidate = match.groups[4]?.value?.toInt()
+    require(minor <= 99 && patch <= 99) { "minor and patch must be at most 99, found: $version" }
+    require(candidate == null || candidate in 1..98) { "a release candidate is rc.1 to rc.98, found: $version" }
+    val code = major * 1_000_000L + minor * 10_000 + patch * 100 + (candidate ?: FINAL_RELEASE)
+    require(
+        code <= PLAY_MAX_VERSION_CODE,
+    ) { "Play takes no version code above $PLAY_MAX_VERSION_CODE, found: $version" }
+    return code.toInt()
+}
+
+private val PRODUCT_VERSION = Regex("""(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:-rc\.(\d{1,4}))?""")
+
+/** Sorts a final release above its 98 possible release candidates. */
+private const val FINAL_RELEASE = 99
+
+private const val PLAY_MAX_VERSION_CODE = 2_100_000_000L
+
+/**
+ * The status Play gives the uploaded release, as Gradle Play Publisher's
+ * `ReleaseStatus` names it, from the `PLAY_RELEASE_STATUS` repository variable.
+ *
+ * `COMPLETED` when unset or empty -- GitHub Actions expands a variable that
+ * does not exist to the empty string -- and `DRAFT` while the app itself is
+ * still a draft in Play Console, since Play then refuses a completed release.
+ * The other two statuses need a rollout fraction, which nothing here sets.
+ */
+fun playReleaseStatus(value: String?): String {
+    val status =
+        value
+            .orEmpty()
+            .trim()
+            .uppercase()
+            .ifEmpty { "COMPLETED" }
+    require(status == "COMPLETED" || status == "DRAFT") {
+        "PLAY_RELEASE_STATUS must be COMPLETED or DRAFT, found: $value"
+    }
+    return status
 }

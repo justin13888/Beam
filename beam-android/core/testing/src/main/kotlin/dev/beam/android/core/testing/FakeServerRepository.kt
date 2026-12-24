@@ -294,6 +294,14 @@ public class FakeServerRepository(
 
     override suspend fun activeServer(): ServerSummary? = registry.firstOrNull { it.isActive }
 
+    /** The version of Beam the servers run. */
+    public var version: String = "1.2.3"
+
+    override suspend fun activeServerVersion(): String {
+        reach()
+        return version
+    }
+
     private fun republish() {
         published.tryEmit(registry)
     }

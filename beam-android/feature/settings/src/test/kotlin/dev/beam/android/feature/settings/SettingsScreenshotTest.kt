@@ -39,6 +39,7 @@ class SettingsScreenshotTest(
         composeRule.captureScreen("settings", case) { state ->
             SettingsScreen(
                 state = settingsIn(state),
+                appVersion = "1.2.3",
                 onOpenHistory = {},
                 onOpenAdmin = {},
                 onThemeMode = {},
@@ -72,6 +73,7 @@ internal fun settingsIn(state: ScreenState): SettingsUiState {
     val populated =
         SettingsUiState(
             server = Fixtures.server(),
+            serverVersion = "1.2.3",
             user = Fixtures.user(),
             sessions =
                 listOf(

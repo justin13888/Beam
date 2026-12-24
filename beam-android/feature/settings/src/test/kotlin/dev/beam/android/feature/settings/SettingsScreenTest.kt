@@ -70,6 +70,7 @@ class SettingsScreenTest {
     private fun Settings(state: SettingsUiState = populated) {
         SettingsScreen(
             state = state,
+            appVersion = "1.2.3",
             onOpenHistory = {},
             onOpenAdmin = {},
             onThemeMode = {},

@@ -36,6 +36,8 @@ public data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     /** The active server. */
     val server: ServerSummary? = null,
+    /** The version of Beam [server] runs; null until it has answered. */
+    val serverVersion: String? = null,
     /** Who is signed in. */
     val user: UserSummary? = null,
     /** Other devices signed in as this user. */
@@ -132,6 +134,11 @@ public class SettingsViewModel
 
         /** Reload the account and server sections. */
         public fun refresh() {
+            // On its own, so a server slow to answer holds up nothing else.
+            viewModelScope.launch {
+                val version = runCatching { servers.activeServerVersion() }.getOrNull()
+                mutableState.update { it.copy(serverVersion = version) }
+            }
             viewModelScope.launch {
                 val server = runCatching { servers.activeServer() }.getOrNull()
                 val user = (server?.state as? SessionState.Authenticated)?.user
