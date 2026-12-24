@@ -126,6 +126,7 @@ class BeamErrorsTest {
                     ClientCertificateProblem.Unavailable,
                     ClientCertificateProblem.Expired(expiredUnix),
                     ClientCertificateProblem.Refused,
+                    ClientCertificateProblem.Unusable,
                 ).map { BeamException.ClientCertificateRejected("beam.local", it) }
 
         val messages = failures.map { it.toFailure().message.read() }

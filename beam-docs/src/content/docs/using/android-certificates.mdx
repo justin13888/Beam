@@ -39,6 +39,9 @@ both of these.
 
 </Steps>
 
+Its key must be **RSA**, or elliptic-curve **P-256** or **P-384**. Beam cannot use other kinds, such
+as P-521 or Ed25519.
+
 ## Connect
 
 Type the server's address in Beam as usual. If the server asks for a client certificate, Android
@@ -57,6 +60,7 @@ To use a different certificate, or none, open **Settings** in Beam and find **Cl
 |---|---|
 | The server asks for a client certificate, and none is chosen | Choose one. If Android's list is empty, install it first. |
 | The certificate is no longer available on this device | It was removed from Android, or Beam lost permission to use it. Install it again if it is gone, then choose it again. |
+| The certificate has a key that cannot be used to connect | Installing it again will not help. Ask whoever runs the server for one with a [key Beam can use](#install-your-client-certificate), install it and choose it. |
 | The certificate expired, with the date | Ask whoever runs the server for a new one, install it and choose it. |
 | The server refused the certificate | It is not the one this server expects. Choose another, or ask whoever runs the server. |
 | Check this server's certificate | Android does not know the authority behind the server's certificate. Choose **Don't connect**, install the authority and connect again. |

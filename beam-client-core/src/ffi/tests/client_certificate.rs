@@ -386,9 +386,10 @@ fn failure_broken_by(broken: crate::client_auth::Broken) -> TransportFailure {
     }
 }
 
-/// Removed in the device's settings, or its key gone bad, after it was chosen.
+/// Removed in the device's settings, or its key gone bad, after it was chosen:
+/// only the first is a reason to install it again.
 #[tokio::test]
-async fn a_certificate_the_device_lost_is_named_as_unavailable() {
+async fn a_certificate_the_device_lost_is_told_from_one_that_stopped_signing() {
     let setup = Setup::new();
     let leaf = setup.authority.client(&rcgen::PKCS_ECDSA_P256_SHA256, None);
     for version in [&TLS12, &TLS13] {
@@ -406,13 +407,24 @@ async fn a_certificate_the_device_lost_is_named_as_unavailable() {
         );
     }
 
+    // Replaced under the same name by one no server here takes.
+    let terminator = setup.start(&[&TLS13], Policy::Require, healthy);
+    let id = setup.add(&terminator).await;
+    setup.choose(&id, &leaf).await.expect("usable");
+    let ed25519 = setup.authority.client(&rcgen::PKCS_ED25519, None);
+    setup.device.install(ALIAS, &ed25519);
+    assert_eq!(
+        setup.client.probe_server(id).await.expect_err("refused"),
+        rejected(ClientCertificateProblem::Unusable)
+    );
+
     let terminator = setup.start(&[&TLS13], Policy::Require, healthy);
     let id = setup.add(&terminator).await;
     setup.choose(&id, &leaf).await.expect("usable");
     setup.device.break_with(Fault::NoSigning);
     assert_eq!(
         setup.client.probe_server(id).await.expect_err("refused"),
-        rejected(ClientCertificateProblem::Unavailable)
+        rejected(ClientCertificateProblem::Unusable)
     );
 }
 
@@ -455,15 +467,32 @@ async fn a_certificate_that_cannot_sign_is_never_kept() {
     let leaf = setup.authority.client(&rcgen::PKCS_ECDSA_P256_SHA256, None);
     setup.choose(&id, &leaf).await.expect("usable");
     setup.device.install("other", &leaf);
-
-    for fault in [Fault::NoSigning, Fault::Lies] {
-        setup.device.break_with(fault);
-        let error = setup
+    let ed25519 = setup.authority.client(&rcgen::PKCS_ED25519, None);
+    setup.device.install("ed25519", &ed25519);
+    let refusal = async |alias: &str| {
+        setup
             .client
-            .set_client_certificate(id.clone(), Some("other".to_owned()))
+            .set_client_certificate(id.clone(), Some(alias.to_owned()))
             .await
-            .expect_err("unusable");
-        assert_eq!(error, rejected(ClientCertificateProblem::Unavailable));
+            .expect_err("unusable")
+    };
+
+    assert_eq!(
+        refusal("removed").await,
+        rejected(ClientCertificateProblem::Unavailable)
+    );
+    assert_eq!(
+        refusal("ed25519").await,
+        rejected(ClientCertificateProblem::Unusable),
+        "a key of a type nothing here signs with"
+    );
+    for (fault, problem) in [
+        (Fault::NoSigning, ClientCertificateProblem::Unusable),
+        (Fault::Lies, ClientCertificateProblem::Unusable),
+        (Fault::NoKey, ClientCertificateProblem::Unavailable),
+    ] {
+        setup.device.break_with(fault);
+        assert_eq!(refusal("other").await, rejected(problem), "{fault:?}");
     }
 
     assert_eq!(

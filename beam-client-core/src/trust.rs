@@ -12,6 +12,11 @@ pub enum ClientCertificateProblem {
     /// The device no longer has it, or no longer lets this app use it, so the
     /// server was never shown it.
     Unavailable,
+    /// The device has it, and its key does not make a signature the
+    /// connection could use: it is of a type Beam does not sign with, the
+    /// device refuses to sign with it, or the server accepts none of the
+    /// signatures it makes. Installing it again changes nothing.
+    Unusable,
     /// The server refused it, and its validity had ended.
     Expired {
         /// When its validity ended, as a Unix timestamp in seconds.

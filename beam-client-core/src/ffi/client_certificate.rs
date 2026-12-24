@@ -6,7 +6,7 @@ use crate::client_auth::prove;
 use crate::clock::SystemClock;
 use crate::error::BeamError;
 use crate::ports::kv::KeyValueStore;
-use crate::ports::platform_tls::{ClientKeyScheme, PlatformTls};
+use crate::ports::platform_tls::{ClientKeyScheme, PlatformTls, PlatformTlsError};
 use crate::servers::ServerRecord;
 use crate::transport::{FailureKind, TransportFailure, with_problem};
 use crate::trust::ClientCertificateProblem;
@@ -148,17 +148,21 @@ impl BeamClient {
     ) -> Result<Vec<ClientKeyScheme>, BeamError> {
         let platform = self.platform_tls.clone();
         let proven = tokio::task::spawn_blocking(move || {
-            let platform = platform.ok_or_else(|| "this platform has none".to_owned())?;
-            prove(platform.as_ref(), &alias).map_err(|error| error.to_string())
+            let platform = platform.ok_or_else(|| PlatformTlsError::IdentityUnavailable {
+                detail: "this platform has none".to_owned(),
+            })?;
+            prove(platform.as_ref(), &alias)
         })
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| PlatformTlsError::Unexpected {
+            detail: error.to_string(),
+        })
         .flatten();
         proven.map_err(|error| {
-            tracing::warn!(error, "a chosen client certificate cannot be used");
+            tracing::warn!(%error, "a chosen client certificate cannot be used");
             BeamError::ClientCertificateRejected {
                 host,
-                reason: ClientCertificateProblem::Unavailable,
+                reason: ClientCertificateProblem::from(&error),
             }
         })
     }

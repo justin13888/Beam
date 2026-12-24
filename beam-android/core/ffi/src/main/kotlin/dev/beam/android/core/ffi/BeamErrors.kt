@@ -142,6 +142,10 @@ private fun ClientCertificateProblem.sentence(host: String): UiText =
             uiText(R.string.error_client_certificate_unavailable, host)
         }
 
+        is ClientCertificateProblem.Unusable -> {
+            uiText(R.string.error_client_certificate_unusable, host)
+        }
+
         is ClientCertificateProblem.Expired -> {
             uiText(
                 R.string.error_client_certificate_expired,

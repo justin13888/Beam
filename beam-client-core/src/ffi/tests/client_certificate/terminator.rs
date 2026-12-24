@@ -330,6 +330,8 @@ pub(super) enum Fault {
     Lies,
     /// It will not sign at all.
     NoSigning,
+    /// It has the certificate and no longer its key.
+    NoKey,
 }
 
 /// A device: the authorities it trusts, and its client certificates.
@@ -429,6 +431,8 @@ impl PlatformTls for Device {
                 ClientKeyScheme::RsaPkcs1Sha384,
                 ClientKeyScheme::RsaPkcs1Sha512,
             ],
+            // A type with no scheme of its own, as P-521 is on a phone.
+            rustls::SignatureAlgorithm::ED25519 => Vec::new(),
             _ if signs(&leaf, ClientKeyScheme::EcdsaP256Sha256) => {
                 vec![ClientKeyScheme::EcdsaP256Sha256]
             }
@@ -457,6 +461,11 @@ impl PlatformTls for Device {
         );
         match fault {
             Some(Fault::Lies) => return Ok(vec![0; 64]),
+            Some(Fault::NoKey) => {
+                return Err(PlatformTlsError::IdentityUnavailable {
+                    detail: "no key".to_owned(),
+                });
+            }
             Some(Fault::NoPss) if !is_pss => {}
             None => {}
             Some(Fault::NoPss | Fault::NoSigning) => {

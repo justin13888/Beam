@@ -78,8 +78,8 @@ pub fn needs_tls12(schemes: &[ClientKeyScheme]) -> bool {
 /// # Errors
 ///
 /// Returns the platform's own error when the certificate cannot be read or
-/// is no certificate, and [`PlatformTlsError::SigningFailed`] when no
-/// signature checks out.
+/// is no certificate or its key is gone, and
+/// [`PlatformTlsError::SigningFailed`] when no signature checks out.
 pub fn prove(
     platform: &dyn PlatformTls,
     alias: &str,
@@ -96,14 +96,15 @@ pub fn prove(
     let public_key: &[u8] = &certificate.public_key().subject_public_key.data;
     let algorithms = rustls::crypto::ring::default_provider().signature_verification_algorithms;
 
-    let mut last = "the key's type is not one TLS uses".to_owned();
+    let failed = |detail: String| PlatformTlsError::SigningFailed { detail };
+    let mut last = failed("the key's type is not one Beam signs with".to_owned());
     let mut proven = Vec::new();
     for scheme in identity.schemes {
         let signature = match platform.sign(alias.to_owned(), scheme, MESSAGE.to_vec()) {
             Ok(signature) => signature,
             Err(error) => {
                 tracing::info!(?scheme, %error, "the client certificate's key does not sign this way");
-                last = error.to_string();
+                last = error;
                 continue;
             }
         };
@@ -120,13 +121,28 @@ pub fn prove(
         if verified {
             proven.push(scheme);
         } else {
-            last = format!("a {scheme:?} signature did not match the certificate");
+            last = failed(format!(
+                "a {scheme:?} signature did not match the certificate"
+            ));
         }
     }
     if proven.is_empty() {
-        return Err(PlatformTlsError::SigningFailed { detail: last });
+        return Err(last);
     }
     Ok(proven)
+}
+
+impl From<&PlatformTlsError> for ClientCertificateProblem {
+    /// A key that is there and does not sign is told apart from one that is
+    /// gone: installing the certificate again helps only with the second.
+    fn from(error: &PlatformTlsError) -> Self {
+        match error {
+            PlatformTlsError::SigningFailed { .. } => Self::Unusable,
+            PlatformTlsError::Untrusted { .. }
+            | PlatformTlsError::IdentityUnavailable { .. }
+            | PlatformTlsError::Unexpected { .. } => Self::Unavailable,
+        }
+    }
 }
 
 /// What the last handshake that asked for a client certificate was given.
@@ -136,8 +152,8 @@ enum Offer {
     NotAsked,
     /// It asked, and nobody has chosen a certificate for this server.
     NothingChosen,
-    /// It asked, and the chosen certificate could not be used.
-    Unavailable,
+    /// It asked, and this device could not present the chosen certificate.
+    Withheld(ClientCertificateProblem),
     /// It was given the chosen certificate, which is valid until then.
     Presented { not_after_unix: Option<i64> },
 }
@@ -215,10 +231,10 @@ impl ClientAuth {
         // the certificate while the app runs, and handshakes are few.
         let identity = platform.identity(alias.clone()).map_err(|error| {
             tracing::warn!(%error, "the chosen client certificate could not be read");
-            Offer::Unavailable
+            Offer::Withheld((&error).into())
         })?;
         let Some(leaf) = identity.chain.first() else {
-            return Err(Offer::Unavailable);
+            return Err(Offer::Withheld(ClientCertificateProblem::Unavailable));
         };
         // A certificate replaced under the same alias may have another type
         // of key, about which what was proven says nothing.
@@ -239,7 +255,7 @@ impl ClientAuth {
                 ?schemes,
                 "the server accepts no signature this certificate makes"
             );
-            return Err(Offer::Unavailable);
+            return Err(Offer::Withheld(ClientCertificateProblem::Unusable));
         };
         let algorithm = first.algorithm();
         let not_after_unix = x509_parser::parse_x509_certificate(leaf)
@@ -275,7 +291,7 @@ impl ClientAuth {
             Broken::Alert(alert) => CERTIFICATE_ALERTS.contains(alert),
             // This side gave up: with a certificate that would not sign, that
             // is why. Anything else is not about the client certificate.
-            Broken::Handshake => seen.offer == Offer::Unavailable,
+            Broken::Handshake => matches!(seen.offer, Offer::Withheld(_)),
             Broken::Dropped => !seen.answered,
         };
         is_refusal
@@ -310,7 +326,7 @@ impl ClientAuth {
                     host: host.to_owned(),
                 });
             }
-            Offer::Unavailable => ClientCertificateProblem::Unavailable,
+            Offer::Withheld(problem) => problem,
             Offer::Presented {
                 not_after_unix: Some(not_after_unix),
             } if now_unix > not_after_unix => ClientCertificateProblem::Expired { not_after_unix },
@@ -419,7 +435,7 @@ impl Signer for PlatformSigner {
             .sign(alias.clone(), self.scheme, message.to_vec())
             .map_err(|error| {
                 tracing::warn!(%error, "the chosen client certificate did not sign");
-                auth.offered(Offer::Unavailable);
+                auth.offered(Offer::Withheld((&error).into()));
                 rustls::Error::General(error.to_string())
             })
     }
