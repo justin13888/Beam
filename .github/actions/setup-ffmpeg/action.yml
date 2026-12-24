@@ -1,6 +1,6 @@
 name: Setup FFmpeg
 description: >
-  Builds FFmpeg 9.0 from source if not cached, restores from cache if available,
+  Builds FFmpeg 9.1 from source if not cached, restores from cache if available,
   and configures PKG_CONFIG_PATH / LD_LIBRARY_PATH / PATH for the job. Kept in
   lockstep with the `ffmpeg-next` version pinned in the workspace Cargo.toml.
 
@@ -42,12 +42,12 @@ runs:
         fi
         echo "id=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
 
-    - name: Cache FFmpeg 9.0 build
+    - name: Cache FFmpeg 9.1 build
       id: cache-ffmpeg
       uses: actions/cache@v6
       with:
         path: /opt/ffmpeg
-        key: ffmpeg-9.0-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.id }}-${{ hashFiles('.github/actions/setup-ffmpeg/action.yml') }}-v2
+        key: ffmpeg-9.1-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.id }}-${{ hashFiles('.github/actions/setup-ffmpeg/action.yml') }}-v2
 
     # Plain apt-get, not awalsh128/cache-apt-pkgs-action: at v1.6.3 (its latest
     # tag) that action refreshes the package index only under nektos/act
@@ -68,14 +68,14 @@ runs:
           libopus-dev libass-dev libfreetype-dev libfontconfig-dev \
           libfribidi-dev libogg-dev libssl-dev
 
-    - name: Build FFmpeg 9.0 from source
+    - name: Build FFmpeg 9.1 from source
       if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
       shell: bash
       run: |
         mkdir -p /tmp/ffmpeg && cd /tmp/ffmpeg
-        wget -q https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz
-        tar xf ffmpeg-9.0.tar.xz
-        cd ffmpeg-9.0
+        wget -q https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+        tar xf ffmpeg-9.1.tar.xz
+        cd ffmpeg-9.1
         ./configure \
           --prefix=/opt/ffmpeg \
           --disable-debug \

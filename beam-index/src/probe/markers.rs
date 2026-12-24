@@ -240,7 +240,7 @@ fn pts_us(pts: i64, time_base: ffmpeg::Rational) -> i64 {
 type ReadSample = fn(&[u8]) -> f32;
 
 /// `frame`'s channels averaged into one, each sample in [-1, 1]; `None` for
-/// a sample format with no samples to read.
+/// a sample format with no levels to read.
 fn mono(frame: &ffmpeg::frame::Audio) -> Option<Vec<f32>> {
     use ffmpeg::format::Sample;
     use ffmpeg::format::sample::Type;
@@ -266,7 +266,10 @@ fn mono(frame: &ffmpeg::frame::Audio) -> Option<Vec<f32>> {
         Sample::F64(kind) => (8, kind == Type::Planar, |b| {
             f64::from_ne_bytes(b[..8].try_into().expect("eight bytes")) as f32
         }),
-        Sample::None => return None,
+        // FFmpeg's DSD decoders convert to float unless a caller requests the
+        // bitstream itself, which nothing here does, and one-bit samples have
+        // no level to read.
+        Sample::DSD | Sample::None => return None,
     };
     let mut out = vec![0.0_f32; samples];
     for channel in 0..channels {

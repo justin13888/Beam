@@ -41,6 +41,7 @@ pub struct Migration;
 pub const RENAMED_FFMPEG_CODECS: &[(&str, &str)] = &[
     ("_4GV", "4gv"),
     ("ACELP_KELVIN", "acelp.kelvin"),
+    ("ADPCM_IMA_CITRIX", "adpcm_citrix"),
     ("BPS8", "8bps"),
     ("COMFORT_NOISE", "comfortnoise"),
     ("DVD_NAV", "dvd_nav_packet"),

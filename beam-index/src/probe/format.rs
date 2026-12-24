@@ -12,6 +12,8 @@ pub enum SampleFormat {
     I64(SampleType),
     F32(SampleType),
     F64(SampleType),
+    /// A DSD bitstream: one-bit samples, eight to a byte, always packed.
+    Dsd,
     None,
 }
 
@@ -31,6 +33,7 @@ impl SampleFormat {
             SampleFormat::I64(_) => Some(64),
             SampleFormat::F32(_) => Some(32),
             SampleFormat::F64(_) => Some(64),
+            SampleFormat::Dsd => Some(1),
             SampleFormat::None => None,
         }
     }
@@ -63,6 +66,7 @@ impl SampleFormat {
             SampleFormat::F32(SampleType::Planar) => "32-bit float planar",
             SampleFormat::F64(SampleType::Packed) => "64-bit float",
             SampleFormat::F64(SampleType::Planar) => "64-bit float planar",
+            SampleFormat::Dsd => "1-bit DSD",
             SampleFormat::None => "None",
         }
     }
@@ -77,6 +81,7 @@ impl From<ffmpeg::format::Sample> for SampleFormat {
             ffmpeg::format::Sample::I64(t) => SampleFormat::I64(t.into()),
             ffmpeg::format::Sample::F32(t) => SampleFormat::F32(t.into()),
             ffmpeg::format::Sample::F64(t) => SampleFormat::F64(t.into()),
+            ffmpeg::format::Sample::DSD => SampleFormat::Dsd,
             ffmpeg::format::Sample::None => SampleFormat::None,
         }
     }
@@ -244,6 +249,7 @@ mod tests {
             SampleFormat::F32(SampleType::Planar),
             SampleFormat::F64(SampleType::Packed),
             SampleFormat::F64(SampleType::Planar),
+            SampleFormat::Dsd,
             SampleFormat::None,
         ];
 
@@ -255,6 +261,7 @@ mod tests {
                     SampleFormat::I16(_) => Some(16),
                     SampleFormat::I32(_) | SampleFormat::F32(_) => Some(32),
                     SampleFormat::I64(_) | SampleFormat::F64(_) => Some(64),
+                    SampleFormat::Dsd => Some(1),
                     SampleFormat::None => None,
                 };
                 assert_eq!(format.bit_depth(), expected, "for {format:?}");
