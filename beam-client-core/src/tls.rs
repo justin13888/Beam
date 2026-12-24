@@ -4,10 +4,12 @@
 //! Two things are settled here that nothing else can settle:
 //!
 //! 1. **A crypto provider is installed.** `reqwest` is built with
-//!    `rustls-tls-manual-roots-no-provider`, which supplies neither roots nor
-//!    a provider. `ClientBuilder::build()` *panics* with "No provider set"
-//!    when neither has been arranged -- it does not return `Err` -- so this
-//!    is not a fallback path, it is the only path.
+//!    `rustls-no-provider`, which links no provider. `ClientBuilder::build()`
+//!    *panics* with "No provider set" when none has been arranged -- it does
+//!    not return `Err` -- so this is not a fallback path, it is the only path.
+//!    That feature also compiles in `rustls-platform-verifier`, which reqwest
+//!    uses only when given no TLS configuration. Every client here is given
+//!    the one this module builds, so the roots and the verdict are its own.
 //! 2. **A rejected certificate is remembered.** rustls reports a verification
 //!    failure as an opaque `Error`, and by the time it surfaces at the call
 //!    site the certificate is gone. Without capturing it here the trust
