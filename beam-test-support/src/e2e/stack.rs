@@ -528,10 +528,11 @@ fn deployment_ready_once(base_url: &str, declared: &str) {
 /// a connection and Dex serves its discovery document.
 ///
 /// Not every compose provider waits for a service's health check (podman
-/// compose's `up --wait` returns at once), and `beam-server` reads the
-/// issuer's discovery document only at startup, so the suite asks both
-/// services itself rather than trusting whoever started them. On a thread and
-/// runtime of its own, for the reason `database::sweep_once` gives.
+/// compose's `up --wait` returns at once), and on a `beam-server` that starts
+/// before Dex answers, sign-in is off until a discovery retry succeeds, so the
+/// suite asks both services itself rather than trusting whoever started them.
+/// On a thread and runtime of its own, for the reason `database::sweep_once`
+/// gives.
 fn dependencies_ready_once() {
     static READY: OnceLock<bool> = OnceLock::new();
     let ready = READY.get_or_init(|| {

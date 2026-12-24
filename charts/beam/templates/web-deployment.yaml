@@ -1,7 +1,4 @@
 {{- if .Values.web.enabled }}
-{{- if not (and .Values.web.image.repository .Values.web.image.tag) }}
-{{- fail "web.enabled requires web.image.repository and web.image.tag: the published beam-web image is built for http://localhost:8000, so build one for your origin (docs/operations/deployment.md)" }}
-{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,7 +29,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: web
-          image: {{ printf "%s:%s" .Values.web.image.repository .Values.web.image.tag | quote }}
+          image: {{ include "beam.webImage" . | quote }}
           imagePullPolicy: {{ .Values.web.image.pullPolicy }}
           # The beam-web image runs Caddy as uid/gid 1000 on :8080, with the
           # binary's file capability removed, so the pod meets the restricted

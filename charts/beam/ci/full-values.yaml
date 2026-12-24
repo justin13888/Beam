@@ -4,11 +4,14 @@
 # the chart forces read-only (a claim, NFS and a CSI driver) plus two
 # hostPaths, which have no readOnly field and whose type the chart pins to
 # Directory -- one opting in to HostToContainer mount propagation, one not --
-# and every watcher and settle value moved off its default.
+# and every watcher, settle and scrub-preview value moved off its default. The
+# identity provider and the database sit behind a private CA, on a name only
+# hostAliases resolves, with a proxy for the rest; and the public URL carries
+# the trailing slash the chart drops.
 image:
   tag: v0.0.0-ci
 server:
-  publicUrl: https://beam.example.test
+  publicUrl: https://beam.example.test/
   podSecurityContext:
     supplementalGroups:
       - 1500
@@ -22,6 +25,14 @@ server:
   logLevel: beam_server=debug
   env:
     BEAM_SCAN_INTERVAL_SECS: "600"
+    HTTPS_PROXY: http://proxy.example.test:3128
+    no_proxy: .svc,.cluster.local
+hostAliases:
+  - ip: 192.0.2.10
+    hostnames:
+      - idp.example.test
+extraCA:
+  existingSecret: private-ca
 database:
   existingSecret: beam-database
 oidc:
@@ -71,6 +82,10 @@ watch:
   debounceMs: 500
 scan:
   settleSeconds: 10
+trickplay:
+  enabled: false
+  # A million or more, as above.
+  minFreeBytes: 5368709120
 persistence:
   data:
     existingClaim: beam-data

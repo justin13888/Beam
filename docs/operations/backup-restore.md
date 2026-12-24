@@ -35,6 +35,39 @@ now:
 kubectl -n <namespace> create job --from=cronjob/<release>-backup <release>-backup-manual
 ```
 
+**Installs that wait.** Create the claim yourself where both of these hold:
+
+- its StorageClass has `volumeBindingMode: WaitForFirstConsumer`, as k3s's default `local-path` and
+  most zonal cloud disks do (`kubectl get storageclass` shows it);
+- the release is installed or upgraded with `helm --wait` or anything that implies it, such as
+  `--rollback-on-failure`, or by Flux, which waits unless `disableWait` is set.
+
+Helm then waits for every claim in the chart to be bound, and the backup's is not until the first
+backup runs, so the install that turns `backup.enabled` on times out. Helm does not wait for a claim
+it did not create, and this one binds when the first backup mounts it:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: beam-dumps
+  namespace: beam
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+```
+
+```yaml
+backup:
+  enabled: true
+  persistence:
+    existingClaim: beam-dumps
+```
+
+Leaving out `--wait` also works, as does a StorageClass that binds immediately.
+
 A dump on a claim in the same cluster is not off-site. Copy it somewhere else -- `kubectl cp` from a
 pod that mounts the claim, or a backup tool that snapshots it. If Postgres runs under an operator
 with its own backups (CloudNativePG's barman object store, a managed database's snapshots), use

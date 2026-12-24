@@ -50,6 +50,46 @@ pub const PASS_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// an old sheet is told `304` and keeps it.
 pub const GENERATOR_VERSION: u32 = 1;
 
+/// Whether scrub previews are made, and what they must leave of the disk
+/// they share with the rest of `BEAM_DATA_DIR`.
+///
+/// Nested in [`crate::config::ServerConfig`] as `trickplay`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, confique::Config)]
+pub struct TrickplayConfig {
+    /// Whether to make sheets. Off, the ones already made are still served,
+    /// and still removed with their file; no new file gets any.
+    #[config(env = "BEAM_TRICKPLAY_ENABLED", default = true)]
+    pub enabled: bool,
+
+    /// How many bytes must stay free on the filesystem holding
+    /// `BEAM_DATA_DIR`. Below it no more sheets are made until space returns,
+    /// so they cannot fill the volume the artwork cache is on. `0` sets no
+    /// floor.
+    #[config(env = "BEAM_TRICKPLAY_MIN_FREE_BYTES", default = 2_147_483_648u64)]
+    pub min_free_bytes: u64,
+}
+
+/// How much of a filesystem is left.
+///
+/// The seam behind [`TrickplayConfig::min_free_bytes`]: a nearly full disk
+/// cannot be produced with a temporary directory.
+pub trait FreeSpace: Send + Sync + std::fmt::Debug {
+    /// The bytes an unprivileged process may still write to the filesystem
+    /// holding `path`, which must exist.
+    fn available_bytes(&self, path: &Path) -> std::io::Result<u64>;
+}
+
+/// `statvfs(3)`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OsFreeSpace;
+
+impl FreeSpace for OsFreeSpace {
+    fn available_bytes(&self, path: &Path) -> std::io::Result<u64> {
+        let stat = rustix::fs::statvfs(path)?;
+        Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
+    }
+}
+
 /// What the service is built from.
 #[derive(Debug, Clone)]
 pub struct TrickplayDependencies {
@@ -70,6 +110,9 @@ pub struct PassReport {
     /// Files left for the next pass: they could not be opened or read, or
     /// their sheets could not be written.
     pub deferred: u32,
+    /// Files left for a later pass because the disk had less free than
+    /// [`TrickplayConfig::min_free_bytes`].
+    pub out_of_space: u32,
 }
 
 /// One sheet of a file, located on disk.
@@ -98,6 +141,8 @@ pub enum SheetLookupError {
 pub struct TrickplayService {
     root: PathBuf,
     spec: TrickplaySpec,
+    config: TrickplayConfig,
+    free_space: Arc<dyn FreeSpace>,
     libraries: Arc<dyn LibraryRepository>,
     files: Arc<dyn FileRepository>,
     records: Arc<dyn TrickplayRepository>,
@@ -129,7 +174,8 @@ pub fn current_layout(
 
 impl TrickplayService {
     /// A service keeping its sheets under `root` (`{BEAM_DATA_DIR}/trickplay`),
-    /// made as [`TrickplaySpec::default`] says.
+    /// made as [`TrickplaySpec::default`] says, with no floor on free space
+    /// until [`Self::with_config`] sets one.
     pub fn new(root: PathBuf, dependencies: TrickplayDependencies) -> Self {
         let TrickplayDependencies {
             libraries,
@@ -141,6 +187,11 @@ impl TrickplayService {
         Self {
             root,
             spec: TrickplaySpec::default(),
+            config: TrickplayConfig {
+                enabled: true,
+                min_free_bytes: 0,
+            },
+            free_space: Arc::new(OsFreeSpace),
             libraries,
             files,
             records,
@@ -152,6 +203,14 @@ impl TrickplayService {
     /// Make sheets as `spec` says rather than the default.
     pub fn with_spec(mut self, spec: TrickplaySpec) -> Self {
         self.spec = spec;
+        self
+    }
+
+    /// Make sheets only as `config` allows, reading the disk's free space
+    /// from `free_space`.
+    pub fn with_config(mut self, config: TrickplayConfig, free_space: Arc<dyn FreeSpace>) -> Self {
+        self.config = config;
+        self.free_space = free_space;
         self
     }
 
@@ -201,7 +260,21 @@ impl TrickplayService {
     /// Every file needing sheets is found before any is made, so
     /// `beam_trickplay_pending` (issue #457) counts the pass's whole backlog
     /// and falls as each file is done.
+    ///
+    /// Turned off, a pass is the sweep alone. Below the free-space floor it
+    /// stops making sheets and sweeps, which is what may bring space back.
     pub async fn run_pass(&self) -> Result<PassReport, DbErr> {
+        let report = if self.config.enabled {
+            self.make_missing().await?
+        } else {
+            PassReport::default()
+        };
+        self.sweep().await?;
+        Ok(report)
+    }
+
+    /// Make the sheets of every file that needs them, while there is room.
+    async fn make_missing(&self) -> Result<PassReport, DbErr> {
         let libraries = self.libraries.find_all().await?;
         let mut work: Vec<(&Library, MediaFile)> = Vec::new();
         for library in &libraries {
@@ -229,7 +302,14 @@ impl TrickplayService {
 
         let mut report = PassReport::default();
         let mut pending = PendingGauge::start(work.len());
-        for (library, file) in work {
+        let mut work = work.into_iter();
+        while let Some((library, file)) = work.next() {
+            // Before every file, not once a pass: a pass over a new library
+            // runs for hours, and others write to this disk meanwhile.
+            if !self.has_room() {
+                report.out_of_space = u32::try_from(work.len() + 1).unwrap_or(u32::MAX);
+                break;
+            }
             let made = self.make(library, &file).await;
             pending.one_done();
             match made? {
@@ -243,8 +323,39 @@ impl TrickplayService {
                 }
             }
         }
-        self.sweep().await?;
         Ok(report)
+    }
+
+    /// Whether the disk has the configured space free. One that cannot be
+    /// read counts as full: sheets are a nicety, and the floor is there for
+    /// what is not.
+    fn has_room(&self) -> bool {
+        let floor = self.config.min_free_bytes;
+        if floor == 0 {
+            return true;
+        }
+        // The root is made with its first sheets, so measure the nearest
+        // folder above it that exists.
+        let existing = self.root.ancestors().find(|dir| dir.exists());
+        let available = existing
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+            .and_then(|dir| self.free_space.available_bytes(dir));
+        match available {
+            Ok(available) if available >= floor => true,
+            Ok(available) => {
+                warn!(
+                    available,
+                    floor,
+                    "making no more trickplay sheets: less is free under BEAM_DATA_DIR than \
+                     BEAM_TRICKPLAY_MIN_FREE_BYTES"
+                );
+                false
+            }
+            Err(error) => {
+                warn!(root = %self.root.display(), %error, "could not read the free space for trickplay sheets");
+                false
+            }
+        }
     }
 
     /// Whether `record` is of `file`'s current content, and its sheets --

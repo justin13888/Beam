@@ -14,10 +14,10 @@ use openidconnect::{
     ProviderMetadata,
 };
 use openidconnect::{
-    AuthorizationCode, ClientId, ClientSecret, CsrfToken, DeviceAuthorizationUrl,
-    DeviceCodeErrorResponse, DeviceCodeErrorResponseType, EndpointMaybeSet, EndpointNotSet,
-    EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
-    TokenResponse,
+    AuthorizationCode, ClaimsVerificationError, ClientId, ClientSecret, CsrfToken,
+    DeviceAuthorizationUrl, DeviceCodeErrorResponse, DeviceCodeErrorResponseType, EndpointMaybeSet,
+    EndpointNotSet, EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
+    RedirectUrl, Scope, SignatureVerificationError, TokenResponse,
 };
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -35,8 +35,8 @@ pub(crate) struct OidcHttpClient(reqwest::Client);
 
 /// How long establishing a connection to the IdP may take.
 ///
-/// Fixed rather than configurable: discovery runs once at startup and the
-/// exchange runs inside a user's login request, and neither has a caller
+/// Fixed rather than configurable: discovery runs at startup and in the
+/// background, and the exchange runs inside a user's login request, and neither has a caller
 /// that would pick a different bound. Without one, an IdP that accepts a
 /// connection and never answers stalls startup, or the login, forever.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -165,9 +165,10 @@ pub(crate) fn device_endpoint(
 /// RFC 8628 section 3.4's grant type for polling the token endpoint.
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-/// Real OIDC client, backed by discovery against a configured issuer.
-/// Construct once at process startup (discovery is an async network
-/// call); the resulting client is reused for every login.
+/// Real OIDC client, backed by one discovery against a configured issuer: the
+/// endpoints and signing keys are the ones the IdP published then.
+/// [`super::RefreshingOidcClient`] is what a process holds, and replaces this
+/// as the IdP changes.
 #[derive(Debug)]
 pub struct DiscoveredOidcClient {
     client: DiscoveredCoreClient,
@@ -231,6 +232,103 @@ impl DiscoveredOidcClient {
         })
     }
 
+    /// Redeems an authorization code for the ID token it buys, unverified.
+    pub(super) async fn redeem_code(
+        &self,
+        code: &str,
+        pkce_verifier: &str,
+    ) -> Result<CoreIdToken, OidcError> {
+        let token_response = self
+            .client
+            .exchange_code(AuthorizationCode::new(code.to_string()))
+            .map_err(|e| OidcError::Exchange(e.to_string()))?
+            .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier.to_string()))
+            .request_async(&self.http_client)
+            .await
+            .map_err(|e| OidcError::Exchange(e.to_string()))?;
+        token_response
+            .id_token()
+            .cloned()
+            .ok_or(OidcError::MissingIdToken)
+    }
+
+    /// Verifies `id_token` against the keys this discovery found: signature,
+    /// issuer, audience and expiry, and that it carries `nonce`.
+    ///
+    /// A device grant passes no nonce: it has no authorization request to
+    /// bind one into (RFC 8628 section 3.1 takes only `client_id` and
+    /// `scope`).
+    pub(super) fn verify(
+        &self,
+        id_token: &CoreIdToken,
+        nonce: Option<&Nonce>,
+    ) -> Result<OidcIdentity, VerifyError> {
+        let verifier = self.client.id_token_verifier();
+        let claims = match nonce {
+            Some(nonce) => id_token.claims(&verifier, nonce),
+            None => id_token.claims(&verifier, |_: Option<&Nonce>| -> Result<(), String> {
+                Ok(())
+            }),
+        }
+        .map_err(|e| {
+            let error = OidcError::ClaimsVerification(e.to_string());
+            if is_unknown_key(&e) {
+                VerifyError::UnknownKey(error)
+            } else {
+                VerifyError::Refused(error)
+            }
+        })?;
+        Ok(identity_from(id_token, claims))
+    }
+
+    /// One poll of the token endpoint with `device_code`, its ID token -- if
+    /// the user has approved -- unverified.
+    ///
+    /// One request, sent by Beam rather than by `oauth2`: oauth2 5.0.0's
+    /// `DeviceAccessTokenRequest` polls in a loop until the user decides,
+    /// and the single-request step inside it is private. Beam's client
+    /// does the pacing (ADR-0017), so a handler makes exactly one request
+    /// and returns.
+    pub(super) async fn redeem_device_code(
+        &self,
+        device_code: &str,
+    ) -> Result<DeviceRedemption, OidcError> {
+        // An IdP that stopped offering the grant since the flow began is
+        // not polled with a code it may no longer honour.
+        if self.device_url.is_none() {
+            return Err(OidcError::DeviceFlowUnsupported);
+        }
+        let token_url = self
+            .client
+            .token_uri()
+            .ok_or_else(|| {
+                OidcError::Exchange("the identity provider has no token endpoint".to_owned())
+            })?
+            .to_string();
+
+        let request = self.device_token_request(&token_url, device_code)?;
+        let response = self
+            .http_client
+            .call(request)
+            .await
+            .map_err(|e| OidcError::Exchange(e.to_string()))?;
+
+        let waiting = match classify_device_token_response(response.status(), response.body())? {
+            DeviceTokenOutcome::Pending => DevicePoll::Pending,
+            DeviceTokenOutcome::SlowDown => DevicePoll::SlowDown,
+            DeviceTokenOutcome::Denied => DevicePoll::Denied,
+            DeviceTokenOutcome::Expired => DevicePoll::Expired,
+            DeviceTokenOutcome::Issued(token) => {
+                return token
+                    .id_token()
+                    .cloned()
+                    .map(|id_token| DeviceRedemption::Issued(Box::new(id_token)))
+                    .ok_or(OidcError::MissingIdToken);
+            }
+        };
+        Ok(DeviceRedemption::NotIssued(waiting))
+    }
+
     /// The one form POST RFC 8628 section 3.4 describes, authenticated
     /// with the configured method.
     fn device_token_request(
@@ -246,6 +344,45 @@ impl DiscoveredOidcClient {
             self.auth_method,
         )
     }
+}
+
+/// Why [`DiscoveredOidcClient::verify`] refused an ID token.
+#[derive(Debug)]
+pub(super) enum VerifyError {
+    /// No key this discovery found signed the token: a forgery, or a token
+    /// signed with a key the IdP has rotated in since.
+    UnknownKey(OidcError),
+    /// Anything else, which newer keys would not change.
+    Refused(OidcError),
+}
+
+impl From<VerifyError> for OidcError {
+    fn from(error: VerifyError) -> Self {
+        match error {
+            VerifyError::UnknownKey(error) | VerifyError::Refused(error) => error,
+        }
+    }
+}
+
+/// Whether `error` may only mean the keys are out of date: no key has the
+/// token's `kid`, or -- for an IdP that names no `kid`, or reuses one -- the
+/// key that was tried did not sign it.
+fn is_unknown_key(error: &ClaimsVerificationError) -> bool {
+    matches!(
+        error,
+        ClaimsVerificationError::SignatureVerification(
+            SignatureVerificationError::NoMatchingKey | SignatureVerificationError::CryptoError(_)
+        )
+    )
+}
+
+/// What one device-code poll brought back.
+#[derive(Debug)]
+pub(super) enum DeviceRedemption {
+    /// The user approved: the ID token, still to be verified.
+    Issued(Box<CoreIdToken>),
+    /// Anything else, which is the poll's outcome as it stands.
+    NotIssued(DevicePoll),
 }
 
 /// Builds the device-code poll. Free-standing so a test can read exactly
@@ -399,23 +536,9 @@ impl OidcClient for DiscoveredOidcClient {
         pkce_verifier: &str,
         nonce: &str,
     ) -> Result<OidcIdentity, OidcError> {
-        let token_response = self
-            .client
-            .exchange_code(AuthorizationCode::new(code.to_string()))
-            .map_err(|e| OidcError::Exchange(e.to_string()))?
-            .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier.to_string()))
-            .request_async(&self.http_client)
-            .await
-            .map_err(|e| OidcError::Exchange(e.to_string()))?;
-
-        let id_token = token_response.id_token().ok_or(OidcError::MissingIdToken)?;
-
-        let expected_nonce = Nonce::new(nonce.to_string());
-        let claims = id_token
-            .claims(&self.client.id_token_verifier(), &expected_nonce)
-            .map_err(|e| OidcError::ClaimsVerification(e.to_string()))?;
-
-        Ok(identity_from(id_token, claims))
+        let id_token = self.redeem_code(code, pkce_verifier).await?;
+        let nonce = Nonce::new(nonce.to_owned());
+        Ok(self.verify(&id_token, Some(&nonce))?)
     }
 
     /// Authenticates with the configured method, exactly as the code
@@ -463,51 +586,13 @@ impl OidcClient for DiscoveredOidcClient {
         })
     }
 
-    /// One request, sent by Beam rather than by `oauth2`: oauth2 5.0.0's
-    /// `DeviceAccessTokenRequest` polls in a loop until the user decides,
-    /// and the single-request step inside it is private. Beam's client
-    /// does the pacing (ADR-0017), so a handler makes exactly one request
-    /// and returns.
     async fn poll_device_token(&self, device_code: &str) -> Result<DevicePoll, OidcError> {
-        // An IdP that stopped offering the grant since the flow began is
-        // not polled with a code it may no longer honour.
-        if self.device_url.is_none() {
-            return Err(OidcError::DeviceFlowUnsupported);
+        match self.redeem_device_code(device_code).await? {
+            DeviceRedemption::NotIssued(outcome) => Ok(outcome),
+            DeviceRedemption::Issued(id_token) => {
+                Ok(DevicePoll::Complete(self.verify(&id_token, None)?))
+            }
         }
-        let token_url = self
-            .client
-            .token_uri()
-            .ok_or_else(|| {
-                OidcError::Exchange("the identity provider has no token endpoint".to_owned())
-            })?
-            .to_string();
-
-        let request = self.device_token_request(&token_url, device_code)?;
-        let response = self
-            .http_client
-            .call(request)
-            .await
-            .map_err(|e| OidcError::Exchange(e.to_string()))?;
-
-        let token = match classify_device_token_response(response.status(), response.body())? {
-            DeviceTokenOutcome::Pending => return Ok(DevicePoll::Pending),
-            DeviceTokenOutcome::SlowDown => return Ok(DevicePoll::SlowDown),
-            DeviceTokenOutcome::Denied => return Ok(DevicePoll::Denied),
-            DeviceTokenOutcome::Expired => return Ok(DevicePoll::Expired),
-            DeviceTokenOutcome::Issued(token) => token,
-        };
-
-        let id_token = token.id_token().ok_or(OidcError::MissingIdToken)?;
-        // No nonce: the device grant has no authorization request to bind
-        // one into (RFC 8628 section 3.1 takes only `client_id` and
-        // `scope`). Signature, issuer, audience and expiry are all still
-        // verified.
-        let no_nonce = |_: Option<&Nonce>| -> Result<(), String> { Ok(()) };
-        let claims = id_token
-            .claims(&self.client.id_token_verifier(), no_nonce)
-            .map_err(|e| OidcError::ClaimsVerification(e.to_string()))?;
-
-        Ok(DevicePoll::Complete(identity_from(id_token, claims)))
     }
 }
 
@@ -957,7 +1042,7 @@ mod device_grant_tests {
 /// the other with `invalid_client`, as Authelia does. It signs ID tokens
 /// with a test-only RSA key whose public half it serves as its JWKS.
 #[cfg(test)]
-mod wire_tests {
+pub(super) mod wire_tests {
     use super::DiscoveredOidcClient;
     use super::http_client_tests::read_request;
     use crate::utils::oidc::{
@@ -975,6 +1060,7 @@ mod wire_tests {
     };
     use serde_json::json;
     use std::collections::{HashMap, VecDeque};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
@@ -982,18 +1068,21 @@ mod wire_tests {
     /// A key used for nothing but signing these tests' ID tokens.
     const SIGNING_KEY_PEM: &str = include_str!("../testdata/fake-idp-rs256.pem");
     const KEY_ID: &str = "fake-idp-key";
-    const CLIENT_ID: &str = "beam";
-    const CLIENT_SECRET: &str = "s3cret:with&odd=chars";
+    pub(in crate::utils::oidc) const CLIENT_ID: &str = "beam";
+    pub(in crate::utils::oidc) const CLIENT_SECRET: &str = "s3cret:with&odd=chars";
     const PKCE_VERIFIER: &str = "a-pkce-verifier-of-the-forty-three-char-min";
     const BOTH: [ClientAuthMethod; 2] = [
         ClientAuthMethod::ClientSecretBasic,
         ClientAuthMethod::ClientSecretPost,
     ];
 
-    fn signing_key() -> CoreRsaPrivateSigningKey {
+    /// The signing key under the id `key_id`. One key serves for every id:
+    /// a verifier looks a key up by its id, so to it another id is another
+    /// key.
+    fn signing_key(key_id: &str) -> CoreRsaPrivateSigningKey {
         CoreRsaPrivateSigningKey::from_pem(
             SIGNING_KEY_PEM,
-            Some(JsonWebKeyId::new(KEY_ID.to_owned())),
+            Some(JsonWebKeyId::new(key_id.to_owned())),
         )
         .expect("the test key parses")
     }
@@ -1085,7 +1174,14 @@ mod wire_tests {
     struct IdpState {
         setup: IdpSetup,
         issuer: String,
-        jwks: serde_json::Value,
+        /// The id of the key `/keys` serves.
+        published_key: Mutex<String>,
+        /// The id of the key ID tokens are signed with.
+        signing_key: Mutex<String>,
+        /// Answers everything with a 503.
+        down: AtomicBool,
+        /// How often the discovery document was asked for.
+        discoveries: AtomicU64,
         received: Mutex<Vec<Received>>,
         /// Bodies the token endpoint answers with, front first, once the
         /// request authenticated (and, for a code, its verifier matched).
@@ -1097,14 +1193,14 @@ mod wire_tests {
         codes_issued: Mutex<u64>,
     }
 
-    struct FakeIdp {
-        issuer: String,
+    pub(in crate::utils::oidc) struct FakeIdp {
+        pub(in crate::utils::oidc) issuer: String,
         state: Arc<IdpState>,
     }
 
     impl FakeIdp {
         /// An IdP whose registration for Beam names `registered`.
-        async fn start(registered: ClientAuthMethod) -> Self {
+        pub(in crate::utils::oidc) async fn start(registered: ClientAuthMethod) -> Self {
             Self::start_with(IdpSetup::registered_for(registered)).await
         }
 
@@ -1114,7 +1210,10 @@ mod wire_tests {
             let state = Arc::new(IdpState {
                 setup,
                 issuer: issuer.clone(),
-                jwks: json!({ "keys": [signing_key().as_verification_key()] }),
+                published_key: Mutex::new(KEY_ID.to_owned()),
+                signing_key: Mutex::new(KEY_ID.to_owned()),
+                down: AtomicBool::new(false),
+                discoveries: AtomicU64::new(0),
                 received: Mutex::new(Vec::new()),
                 tokens: Mutex::new(VecDeque::new()),
                 challenges: Mutex::new(HashMap::new()),
@@ -1150,7 +1249,7 @@ mod wire_tests {
         /// What the browser does with `begin_auth`'s URL: visits the
         /// authorization endpoint, which records the PKCE challenge and
         /// hands back a code. The user approving is implied.
-        async fn authorize(&self, auth_url: &str) -> String {
+        pub(in crate::utils::oidc) async fn authorize(&self, auth_url: &str) -> String {
             let response = reqwest::Client::builder()
                 .no_proxy()
                 .build()
@@ -1183,19 +1282,45 @@ mod wire_tests {
             .expect("discovery against the fake IdP")
         }
 
+        /// Stop answering, or answer again.
+        pub(in crate::utils::oidc) fn set_down(&self, down: bool) {
+            self.state.down.store(down, Ordering::SeqCst);
+        }
+
+        /// Publish the key `key_id` in place of the last, and sign with it.
+        pub(in crate::utils::oidc) fn rotate_key(&self, key_id: &str) {
+            *self.state.published_key.lock().unwrap() = key_id.to_owned();
+            self.sign_with(key_id);
+        }
+
+        /// Sign with the key `key_id`, whichever one is published.
+        pub(in crate::utils::oidc) fn sign_with(&self, key_id: &str) {
+            *self.state.signing_key.lock().unwrap() = key_id.to_owned();
+        }
+
+        /// How often its discovery document was asked for.
+        pub(in crate::utils::oidc) fn discoveries(&self) -> u64 {
+            self.state.discoveries.load(Ordering::SeqCst)
+        }
+
         /// Every request it received other than discovery and the JWKS,
         /// in order.
         fn received(&self) -> Vec<Received> {
             self.state.received.lock().unwrap().clone()
         }
 
-        fn will_issue(&self, body: String) {
+        pub(in crate::utils::oidc) fn will_issue(&self, body: String) {
             self.state.tokens.lock().unwrap().push_back(body);
         }
 
         /// A token response carrying an ID token with these claims,
-        /// signed with the key the JWKS serves.
-        fn id_token(&self, issuer: &str, audience: &str, nonce: Option<&str>) -> String {
+        /// signed with the key it signs with now.
+        pub(in crate::utils::oidc) fn id_token(
+            &self,
+            issuer: &str,
+            audience: &str,
+            nonce: Option<&str>,
+        ) -> String {
             self.id_token_with(
                 issuer,
                 audience,
@@ -1232,7 +1357,7 @@ mod wire_tests {
                 CoreJwsSigningAlgorithm,
             >::new(
                 claims,
-                &signing_key(),
+                &signing_key(&self.state.signing_key.lock().unwrap()),
                 CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
                 None,
                 None,
@@ -1304,6 +1429,12 @@ mod wire_tests {
     fn answer(idp: &IdpState, request: &Received) -> (&'static str, String) {
         let issuer = idp.issuer.as_str();
         let registered = idp.setup.registered;
+        if request.path == "/.well-known/openid-configuration" {
+            idp.discoveries.fetch_add(1, Ordering::SeqCst);
+        }
+        if idp.down.load(Ordering::SeqCst) {
+            return ("503 Service Unavailable", String::new());
+        }
         match request.path.as_str() {
             "/.well-known/openid-configuration" => {
                 let mut document = json!({
@@ -1326,7 +1457,13 @@ mod wire_tests {
                 }
                 ("200 OK", document.to_string())
             }
-            "/keys" => ("200 OK", idp.jwks.to_string()),
+            "/keys" => {
+                let key = signing_key(&idp.published_key.lock().unwrap());
+                (
+                    "200 OK",
+                    json!({ "keys": [key.as_verification_key()] }).to_string(),
+                )
+            }
             // The authorization endpoint, as the browser reaches it. Like
             // any IdP that enforces PKCE for a confidential client, it
             // refuses a request without an S256 challenge.
@@ -1864,6 +2001,25 @@ mod wire_tests {
             .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
             .await
             .expect("the code flow still works");
+    }
+
+    #[test]
+    fn only_a_signature_no_known_key_made_calls_for_newer_keys() {
+        use openidconnect::{ClaimsVerificationError as Claims, SignatureVerificationError as Sig};
+        // An IdP that names no key id, or reuses one, fails the signature
+        // itself rather than the lookup.
+        for stale in [Sig::NoMatchingKey, Sig::CryptoError("bad".to_owned())] {
+            assert!(super::is_unknown_key(&Claims::SignatureVerification(stale)));
+        }
+        for other in [
+            Claims::SignatureVerification(Sig::NoSignature),
+            Claims::SignatureVerification(Sig::DisallowedAlg("none".to_owned())),
+            Claims::Expired("now".to_owned()),
+            Claims::InvalidAudience("aud".to_owned()),
+            Claims::InvalidNonce("nonce".to_owned()),
+        ] {
+            assert!(!super::is_unknown_key(&other), "{other:?}");
+        }
     }
 
     async fn discover_at(issuer: &str, redirect_url: &str) -> Result<(), OidcError> {

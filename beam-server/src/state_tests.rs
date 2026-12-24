@@ -433,3 +433,37 @@ async fn a_scan_that_queues_a_title_wakes_the_enrichment_worker_build_wires() {
         "the scan queued Alien, so it woke the worker build serves"
     );
 }
+
+#[tokio::test]
+async fn an_unreachable_idp_is_retried_in_the_background_and_a_missing_one_is_not() {
+    let clock = Arc::new(beam_domain::services::TestClock::new());
+    let missing = connect_oidc(&ServerConfig::default(), clock.clone()).await;
+    assert!(
+        missing
+            .begin_auth()
+            .unwrap_err()
+            .to_string()
+            .contains("BEAM_OIDC_ISSUER")
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(clock.waiter_count(), 0, "nothing to retry");
+
+    // A loopback port nothing listens on, so discovery is refused at once.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap()
+        .port();
+    let unreachable = connect_oidc(
+        &ServerConfig {
+            oidc_issuer: Some(format!("http://127.0.0.1:{port}")),
+            oidc_client_id: Some("beam".to_string()),
+            oidc_client_secret: Some("secret".to_string()),
+            ..Default::default()
+        },
+        clock.clone(),
+    )
+    .await;
+    assert!(unreachable.begin_auth().is_err());
+    tokio::task::yield_now().await;
+    assert_eq!(clock.waiter_count(), 1, "the retry is scheduled");
+}

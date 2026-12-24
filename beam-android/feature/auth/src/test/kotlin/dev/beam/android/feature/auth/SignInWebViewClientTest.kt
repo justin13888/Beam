@@ -8,12 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.net.HttpCookie
+import java.net.URI
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 
 /**
- * The sign-in browser's certificate decision, with the core's rule faked: what
+ * The sign-in browser's client: where it looks for the session cookie, and its
+ * certificate decision, with the core's rule faked: what
  * is asserted is that the client asks the rule about the right certificate for
  * the right host, and does what it answers. The rule itself is the core's, and
  * is tested there.
@@ -76,6 +79,47 @@ class SignInWebViewClientTest {
     @Test
     fun `an error with nothing to judge is cancelled`() {
         assertEquals(Outcome.CANCEL, outcomeOf(client(RecordingDecision(accepts = true)), null))
+    }
+
+    @Test
+    fun `the session is the server's, whichever host the finished page is on`() {
+        // The API on one host and the web app sign-in returns to on another:
+        // the server's cookie is never in the jar for the page that finished.
+        val jar = mapOf(SIGN_IN_URL to "token")
+        val found = mutableListOf<String>()
+        val client =
+            SignInWebViewClient(
+                SIGN_IN_URL,
+                emptyList(),
+                { found += it },
+                RecordingDecision(accepts = false),
+                { NOW },
+                jar::get,
+            )
+
+        client.onPageFinished(null, "https://app.example.com/")
+
+        assertEquals(listOf("token"), found)
+    }
+
+    @Test
+    fun `a sign-in starts without the session an earlier one left`() {
+        // The JDK's cookie jar, since Robolectric's never deletes a cookie.
+        val jar = java.net.CookieManager()
+        val server = URI(SIGN_IN_URL)
+        val set = { cookie: String -> jar.put(server, mapOf("Set-Cookie" to listOf(cookie))) }
+        set("__Host-beam_session=stale; Path=/; Secure")
+        set("beam_session=stale; Path=/")
+        set("other=kept; Path=/")
+
+        val expired = expiredSessionCookies(SIGN_IN_URL, listOf("__Host-beam_session", "beam_session"))
+        expired.forEach(set)
+
+        assertEquals(listOf("other"), jar.cookieStore.cookies.map { it.name })
+        // A browser's jar ignores a `__Host-` cookie without these.
+        val hostOnly = HttpCookie.parse(expired.first()).single()
+        assertTrue(hostOnly.secure)
+        assertEquals("/", hostOnly.path)
     }
 
     private fun client(decision: PinnedCertificateDecision) =

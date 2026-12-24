@@ -2,8 +2,9 @@
 //! grant, behind a trait so beam-server's login flows never touch the
 //! `openidconnect` crate directly (see ADR-0003 and ADR-0017).
 //!
-//! [`DiscoveredOidcClient`] wraps a real IdP via discovery; [`FakeOidcClient`]
-//! (test-utils only) is a programmable double for subcutaneous tests that
+//! [`DiscoveredOidcClient`] wraps a real IdP via one discovery, and
+//! [`RefreshingOidcClient`] keeps one current for a whole process;
+//! [`FakeOidcClient`] (test-utils only) is a programmable double for subcutaneous tests that
 //! never touch the network.
 
 use async_trait::async_trait;
@@ -165,8 +166,14 @@ mod discovered;
 #[cfg(feature = "oidc")]
 pub use discovered::DiscoveredOidcClient;
 
+#[cfg(feature = "oidc")]
+mod refreshing;
+
+#[cfg(feature = "oidc")]
+pub use refreshing::{OidcSettings, RefreshingOidcClient};
+
 /// A production-usable stand-in for when OIDC isn't configured (missing
-/// issuer/client id/secret) or discovery failed at startup. Every call
+/// issuer/client id/secret). Every call
 /// returns a clear, descriptive error instead of panicking -- login is
 /// simply unavailable until the deployment is configured correctly.
 #[derive(Debug)]

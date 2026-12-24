@@ -12,7 +12,7 @@ use serde::Deserialize;
 use thiserror::Error;
 use tracing::{error, info, warn};
 
-use crate::config::{CookieSecurityVerdict, ServerConfig};
+use crate::config::{ConfigError, CookieSecurityVerdict, ServerConfig};
 use crate::services::library::{LibraryDeclared, LibraryError, LibraryService};
 
 /// What the startup cookie-security gate decided.
@@ -52,6 +52,45 @@ pub fn check_cookie_security(config: &ServerConfig) -> Result<StartupGate, Strin
             config.server_url
         )),
     }
+}
+
+/// `scheme://host[:port]` of an `http`/`https` URL with a host, or `None`
+/// for anything else. The one parse both validation and redaction use, so a
+/// URL the server accepts is always one it can print safely.
+pub(crate) fn url_origin(raw: &str) -> Option<String> {
+    let uri: http::Uri = raw.parse().ok()?;
+    let scheme = uri.scheme_str()?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = uri.host().filter(|host| !host.is_empty())?;
+    Some(match uri.port_u16() {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
+}
+
+/// The origin the setting `name` holds, without a trailing `/`.
+///
+/// The OIDC redirect URI, the post-login redirect and the allowed-origin list
+/// are each this value with a path appended or compared to an `Origin` header.
+/// A trailing slash would register `https://host//v1/auth/callback`, which an
+/// IdP refuses, so it is dropped. A path is refused rather than dropped: the
+/// server and the web client are served at the root of their origin, and
+/// ignoring the path would only move the failure to the first sign-in.
+pub(crate) fn origin_setting(name: &str, raw: &str) -> Result<String, ConfigError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    url_origin(trimmed)
+        // Anything beyond the origin -- a path, query, fragment or user --
+        // is what makes the two differ.
+        .filter(|origin| origin.eq_ignore_ascii_case(trimmed))
+        .ok_or_else(|| {
+            ConfigError::InvalidValue(
+                name.to_owned(),
+                "must be an http or https origin with no path, such as https://beam.example.com"
+                    .to_owned(),
+            )
+        })
 }
 
 /// Environment variables Beam no longer reads, and what replaced each.
@@ -96,18 +135,15 @@ impl AllowedOrigins {
     /// The origins `config` names, each with any trailing `/` removed, since
     /// an `Origin` header never carries one.
     pub fn from_config(config: &ServerConfig) -> Self {
-        let mut origins = vec![
-            config.web_url.trim_end_matches('/').to_owned(),
-            config.server_url.trim_end_matches('/').to_owned(),
-        ];
-        if let Some(extra) = &config.extra_allowed_origins {
-            origins.extend(
-                extra
-                    .split(',')
-                    .map(|s| s.trim().trim_end_matches('/').to_owned())
-                    .filter(|s| !s.is_empty()),
-            );
-        }
+        let extra = config.extra_allowed_origins.as_deref().unwrap_or_default();
+        let origins = [config.web_url.as_str(), config.server_url.as_str()]
+            .into_iter()
+            .chain(extra.split(','))
+            .map(|origin| origin.trim().trim_end_matches('/').to_owned())
+            // An unset `web_url` is empty until the configuration is
+            // normalised, as is a stray comma's entry.
+            .filter(|origin| !origin.is_empty())
+            .collect();
         Self(origins)
     }
 
@@ -195,9 +231,9 @@ pub struct ResponseHeaderConfig {
 impl ResponseHeaderConfig {
     /// Refuses `BEAM_HSTS_INCLUDE_SUBDOMAINS` without a `max-age` to apply it
     /// to: an operator who set it meant to send a policy, and none is sent.
-    pub fn validate(&self) -> Result<(), crate::config::ConfigError> {
+    pub fn validate(&self) -> Result<(), ConfigError> {
         if self.hsts_include_subdomains && self.hsts_max_age_secs.is_none() {
-            return Err(crate::config::ConfigError::InvalidValue(
+            return Err(ConfigError::InvalidValue(
                 "BEAM_HSTS_INCLUDE_SUBDOMAINS".to_owned(),
                 "requires BEAM_HSTS_MAX_AGE_SECS to also be set".to_owned(),
             ));

@@ -39,6 +39,18 @@
         {
           "type": "generic",
           "path": "charts/beam/Chart.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "charts/beam/ci/flux-values.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "docs/operations/deployment.md"
+        },
+        {
+          "type": "generic",
+          "path": "beam-docs/src/content/docs/operate/kubernetes.mdx"
         }
       ]
     }

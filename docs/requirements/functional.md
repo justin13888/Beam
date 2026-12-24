@@ -641,7 +641,8 @@ strength. Each requirement is independently testable. See `product.md` for narra
   MUST describe its sheets' layout and URLs once they are made, and the server MUST serve each sheet
   at `GET`/`HEAD /v1/files/{file_id}/trickplay/{sheet}` to a signed-in user, Range-capable and with
   validators as a stream is; a file the caller's access policy hides MUST answer as one that does
-  not exist.
+  not exist. An operator MUST be able to turn the making of sheets off, and the server MUST NOT
+  make any while less than a configured amount of space is free on the data directory's filesystem.
 - **FR-518**: Each source part MUST carry its file's chapters, in order, and its skippable spans
   (recap, intro, credits, preview), at most one of each kind: the one an administrator set, else
   the one Beam detected from the audio a season's episodes share, else the one read from the

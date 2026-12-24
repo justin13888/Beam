@@ -49,7 +49,7 @@ pub fn issuer() -> String {
 }
 
 /// Whether the issuer serves its discovery document now -- what
-/// `beam-server` reads once at startup; the error is why not.
+/// `beam-server` reads before anyone can sign in; the error is why not.
 pub async fn probe() -> Result<(), String> {
     let discovery = format!(
         "{}/.well-known/openid-configuration",

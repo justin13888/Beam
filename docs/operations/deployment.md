@@ -8,13 +8,14 @@ are not leader-elected. The modular-monolith design
 ([ADR-0001](../architecture/decisions/ADR-0001-modular-monolith.md)) keeps a future split possible
 without a rewrite.
 
-**No release has been cut yet** — the repository has no tags and no published releases, so no
-images exist to pull today and `compose.beam.yaml` builds both from the in-repo Containerfiles.
-`beam-server/Containerfile` compiles FFmpeg from source, so expect the first `compose build` to be
-slow. Once a release is published, it publishes multi-arch (`linux/amd64`, `linux/arm64`) images to
+Each release publishes multi-arch (`linux/amd64`, `linux/arm64`) images to
 `ghcr.io/justin13888/beam-server` and `ghcr.io/justin13888/beam-web`, tagged `vX.Y.Z`, `X.Y`, and
-`latest`, which should be preferred over building locally, and the Helm chart as an OCI artifact to
-`oci://ghcr.io/justin13888/charts/beam`, versioned `X.Y.Z` (see [FluxCD](#fluxcd)). See
+`latest`, and the Helm chart as an OCI artifact at `oci://ghcr.io/justin13888/charts/beam`,
+versioned `X.Y.Z` (see [FluxCD](#fluxcd)). The
+[releases page](https://github.com/justin13888/beam/releases) lists them; until it lists one there
+is no image to pull. `compose.beam.yaml` builds both images from the in-repo Containerfiles, and
+`beam-server/Containerfile` compiles FFmpeg from source, so expect the first `compose build` to be
+slow. See
 [ADR-0009](../architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
 Building the `web` image locally requires `mise run codegen:openapi` first: it takes
@@ -88,6 +89,19 @@ server exits with the error. The database stays at the schema the previous relea
 rolling back to the previous image is safe after a failed upgrade. Only `up` is batched this way:
 `beam-migration down`, `fresh`, `refresh` and `reset` still commit one migration at a time.
 
+**After an upgrade that succeeded, rolling back means restoring a dump.** The previous image does not
+know the migrations the new one applied: it refuses to start on that database, or with
+`BEAM_AUTO_MIGRATE=false` runs against a schema it was not written for. `down` is a development
+command and not a way back: it drops what the new release stored, and some migrations have already
+dropped what the old one needs. So take a dump before every upgrade, and to go back, restore it into
+an empty database and run the previous image on that
+([`backup-restore.md`](backup-restore.md#restoring)). What was written since the dump is lost.
+
+A migration a release has shipped never changes afterwards; a correction is a new migration. So every
+database upgraded through any series of releases has the schema of a fresh one.
+`check:migrations-immutable` holds the source to the latest release tag, and `rust:test:pg` upgrades a
+stored `v0.2.0-rc.1` database with data in it ([`beam-migration`](../../beam-migration/README.md)).
+
 ## Deploying on a real server
 
 1. Copy `.env.example` to `.env` and edit it (full variable reference:
@@ -96,8 +110,9 @@ rolling back to the previous image is safe after a failed upgrade. Only `up` is 
 2. **Security**
    - Change `POSTGRES_PASSWORD` from its default and reflect it in `BEAM_DATABASE_URL`.
    - Set `BEAM_SERVER_URL` and `BEAM_WEB_URL` to your public HTTPS domains — not `localhost`.
-     `C_STREAM_SERVER_URL` is what the *browser* uses to reach the API and should match
-     `BEAM_SERVER_URL` from that perspective.
+     `C_STREAM_SERVER_URL`, a build argument of the web image, is what the *browser* uses to reach
+     the API: leave it empty where the API is served on the web app's own host (a proxy routing
+     `/v1` to the server), else set it to `BEAM_SERVER_URL`.
    - Terminate TLS in Traefik (or your own reverse proxy); never expose `beam-server` directly.
      The bundled compose files already keep to this: the server's, the web app's and Postgres's
      host ports are bound to `127.0.0.1`, and Traefik forwards only `/v1` to the server. A proxy of your own should route only `/v1` too.
@@ -109,7 +124,9 @@ rolling back to the previous image is safe after a failed upgrade. Only `up` is 
      own address rather than the proxy's. Left empty, every request is attributed to its socket
      peer -- the proxy -- and no `X-Forwarded-For` a client sends is ever believed.
    - Configure `BEAM_OIDC_ISSUER`/`BEAM_OIDC_CLIENT_ID`/`BEAM_OIDC_CLIENT_SECRET` against a real
-     OIDC provider; register `<BEAM_SERVER_URL>/v1/auth/callback` as the redirect URI. Dex's
+     OIDC provider; register `<BEAM_SERVER_URL>/v1/auth/callback` as the redirect URI. Settle the
+     issuer URL first: accounts are keyed by it, so changing it later gives every user a new, empty
+     account. The server itself must reach the issuer, without a client certificate. Dex's
      static users are for local development only — never enable the `dev-idp` profile in
      production.
    - Grant admin via your IdP, not the server: configure the IdP to release a claim (e.g. a
@@ -119,7 +136,10 @@ rolling back to the previous image is safe after a failed upgrade. Only `up` is 
 3. **Storage**
    - `HOST_VIDEO_DIR` → your media library (mounted read-only).
    - `HOST_DATA_DIR` (backing `BEAM_DATA_DIR`) → server-owned state worth backing up, not a
-     disposable cache.
+     disposable cache. Scrub previews are most of it: 1-3 MB per hour of video, so roughly 2-6 GB
+     for 1,000 two-hour films, beside an artwork cache of up to 1 GiB. None are made while less
+     than `BEAM_TRICKPLAY_MIN_FREE_BYTES` (2 GiB) is free, and `BEAM_TRICKPLAY_ENABLED=false`
+     turns them off.
    - Postgres data lives in the `postgres` named volume; point it at dependable storage and back
      it up with `pg_dump` on a schedule. [`backup-restore.md`](backup-restore.md) has the command
      and the restore runbook, which `mise run ops:backup-drill` proves.
@@ -153,11 +173,26 @@ a path under `BEAM_VIDEO_DIR` and trigger a scan.
 [ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md); `charts/beam/values.yaml`
 documents every value, and `values.schema.json` rejects unknown ones.
 
+Install it from the registry:
+
+<!-- x-release-please-start-version -->
+
+```sh
+helm install beam oci://ghcr.io/justin13888/charts/beam --version 0.1.0 \
+  --namespace beam --create-namespace --values beam-values.yaml
+```
+
+<!-- x-release-please-end -->
+
+**Name the version.** Without `--version`, Helm takes the newest *stable* chart and skips every
+pre-release (`X.Y.Z-rc.N`), so it finds nothing while only release candidates are published.
+`helm upgrade` needs it for the same reason, and Flux needs an exact `spec.chart.spec.version`.
+
 | Object | Role |
 |---|---|
 | `Deployment` (server) | One `beam-server` pod, strategy `Recreate`. `replicaCount` is 1, or 0 to stop the server; the chart refuses anything above 1, because the indexer, enrichment worker and filesystem watcher run in-process without leader election, rate limits and the admin event stream are in memory, and the media-grant key is per process ([ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md)). Non-root (the image's uid and gid 1000, fixed; extra gids through `server.podSecurityContext.supplementalGroups`), read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, no service-account token. `terminationGracePeriodSeconds` is `server.shutdownTimeoutSeconds` (`BEAM_SHUTDOWN_TIMEOUT_SECS`, default 30) plus 15, so a stopping server always finishes its drain before the kubelet's SIGKILL. |
 | `Service` | `ClusterIP` on port 8000 by default. A `NodePort` or `LoadBalancer` type exposes the whole API port -- `/metrics` (with `metrics.enabled`) and `/openapi` included -- and lets clients bypass the ingress; `NOTES.txt` warns when it is set. |
-| `PersistentVolumeClaim` | `/data` (`BEAM_DATA_DIR`), 10Gi `ReadWriteOnce` by default, or `persistence.data.existingClaim`. Kept on uninstall (`helm.sh/resource-policy: keep`). `persistence.data.enabled: false` uses an `emptyDir`, lost whenever the pod is replaced. |
+| `PersistentVolumeClaim` | `/data` (`BEAM_DATA_DIR`), 10Gi `ReadWriteOnce` by default (see **Scrub previews** below for sizing), or `persistence.data.existingClaim`. Kept on uninstall (`helm.sh/resource-policy: keep`). `persistence.data.enabled: false` uses an `emptyDir`, lost whenever the pod is replaced. |
 | `Secret` | Only for secrets given inline (`database.url`, `oidc.clientSecret`, `tmdb.apiToken`, `tvdb.apiKey` and `tvdb.pin`, `telemetry.url`); each also accepts an `existingSecret`. |
 | `Ingress` | Optional. Routes `/v1` to the server and, with the web client enabled, `/` to it. `/metrics` and `/openapi` are never routed. |
 | `Deployment` + `Service` (web) | Optional; see below. |
@@ -178,12 +213,70 @@ port 8080. The modes are compared in
 Compose and CI run (18); the database user needs `CREATE` in the database, because a migration
 creates the `pg_trgm` extension (a trusted extension, so the owner does not need superuser).
 [CloudNativePG](https://cloudnative-pg.io/) is the recommended way to run Postgres on the same
-cluster.
+cluster. To have the server check the database's certificate, add `?sslmode=verify-full` to the URL,
+and name the CA in `extraCA` if it is a private one.
+
+**Identity provider.** Three things to settle before the first sign-in:
+
+- **The server pod must reach the issuer**, not only the browser: it fetches
+  `<oidc.issuer>/.well-known/openid-configuration` and the signing keys, and exchanges each
+  sign-in's code there. It presents **no client certificate**, so an issuer behind an ingress that
+  demands one must be exempt from that, or be reached by another route
+  (see [mTLS](#requiring-client-certificates-mtls)). Check from the cluster:
+
+  ```sh
+  kubectl -n beam run issuer-check --rm -it --restart=Never --image=docker.io/curlimages/curl -- \
+    -fsS https://idp.example.com/realms/beam/.well-known/openid-configuration
+  ```
+
+- **The issuer URL is final.** Accounts are keyed by issuer and subject, so a later change of
+  `oidc.issuer` -- even to another name for the same provider -- gives every user a new, empty
+  account. It must equal the `issuer` in the discovery document exactly.
+- **The redirect URI** `<server.publicUrl>/v1/auth/callback` is registered there.
+
+A provider that is down when the pod starts does not need a restart: discovery is retried in the
+background, within a minute at most, and the provider's keys are read again hourly and whenever a
+token names an unknown one. Where the cluster's DNS does not resolve the issuer's name, or resolves
+it to an address pods cannot reach, `hostAliases` adds it to the pods' `/etc/hosts`.
+
+**Private CA.** `extraCA.existingSecret` or `extraCA.existingConfigMap` names an existing object
+holding PEM certificates under `extraCA.key` (default `ca.crt`):
+
+```sh
+kubectl -n beam create configmap private-ca --from-file=ca.crt=./my-ca.pem
+```
+
+```yaml
+extraCA:
+  existingConfigMap: private-ca
+```
+
+The server, the migration Job and the backup mount that one key, and trust it **beside** the public
+CAs, for the identity provider and every other HTTPS request, and for PostgreSQL under
+`sslmode=verify-ca` or `verify-full`. The backup's `pg_dump` trusts what its own image holds beside
+it, and the default `postgres` image holds no public CAs. A certificate rotated in the Secret or
+ConfigMap reaches the running pod; the identity provider's is read again at the next hourly
+discovery.
+
+**Outbound proxy.** `server.env` takes `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` (or
+their lower-case forms) for the server's own HTTPS requests -- the identity provider, the metadata
+providers and artwork. List what must be reached directly in `NO_PROXY`, an in-cluster identity
+provider for one. PostgreSQL connections never use a proxy.
+
+**Scrub previews.** Beam makes sheets of thumbnails from every video, in the background, under
+`/data`. They take 1-3 MB per hour of video -- roughly 2-6 GB for 1,000 two-hour films, or 10-30 GB
+for 10,000 hours of series -- and the artwork cache up to 1 GiB more, so size `persistence.data.size`
+from your library; the default 10Gi suits up to about 2,000 hours. No more are made while the volume
+has less than `trickplay.minFreeBytes` (2 GiB) free, and making them resumes once it has.
+`trickplay.enabled: false` makes none.
 
 **Backups.** `backup.enabled` adds a `CronJob` that dumps the database with `pg_dump` from the
 `postgres` image (`backup.image`, default `18.6`; its major version must be at least the server's)
 to a claim mounted at `/backups`, and keeps the newest `backup.keep` dumps. Leave it off where
-Postgres is already backed up where it runs (CloudNativePG, a managed database). Copying dumps
+Postgres is already backed up where it runs (CloudNativePG, a managed database). Under `helm --wait`
+or Flux, on a StorageClass that binds on first use (k3s's default does), create the claim yourself
+and name it in `backup.persistence.existingClaim`, or the install times out:
+[installs that wait](backup-restore.md#taking-a-backup). Copying dumps
 off the cluster, and restoring one, are in [`backup-restore.md`](backup-restore.md).
 
 **TheTVDB.** `tvdb.apiKey` and `tvdb.pin`, or `tvdb.existingSecret` holding the key under
@@ -303,26 +396,129 @@ outage does not restart the server.
 of a `ClusterIP` Service the rate limiter keys on `X-Forwarded-For`; with a `NodePort` or
 `LoadBalancer` Service, which clients can reach directly and forge the header through, it keys on
 the peer address (`rateLimit.trustForwardedFor` overrides either default). Set
-`server.publicUrl` to the origin clients use -- the OIDC redirect URI is derived from it.
+`server.publicUrl` to the origin clients use -- the OIDC redirect URI is derived from it. It has no
+path: Beam is served at the root of its host.
 
-**Web client.** `web.enabled` is off by default. The published `beam-web` image bakes its API origin
-in at build time as `http://localhost:8000`, so enabling it requires an image built for your origin
-and pushed to a registry the cluster can pull from:
+The chart only knows about an ingress it created. **With a Traefik `IngressRoute`, a Gateway API
+`HTTPRoute`, or any other route of your own** in front of the Service, leave `ingress.enabled` off
+and set `rateLimit.trustForwardedFor: true`; otherwise every client shares the proxy's address, and
+so one rate-limit budget -- a few sign-ins a minute for everyone -- and every session records it.
+`NOTES.txt` warns when it finds neither. Set it only when nothing but that proxy can reach the
+Service, which a NetworkPolicy can enforce (`networkPolicy.ingress.from`). Such a route must send
+only `/v1` to the server, and stream response bodies rather than buffer them:
 
-```sh
-mise run codegen:openapi
-podman build -f beam-web/Containerfile \
-  --build-arg C_STREAM_SERVER_URL=https://beam.example.com \
-  -t registry.example.com/beam-web:beam.example.com-v0.1.0 .
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: beam
+  namespace: beam
+spec:
+  parentRefs:
+    - name: public
+      namespace: gateway
+  hostnames: [beam.example.com]
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: /v1 }
+      backendRefs:
+        - name: beam
+          port: 8000
 ```
 
-then set `web.image.repository` and `web.image.tag`. With `web.enabled` and no `server.webUrl`, the
-chart sets `BEAM_WEB_URL` to `server.publicUrl`, since both are served from the same origin. With
-the web client disabled and no `server.webUrl`, the chart leaves `BEAM_WEB_URL` unset, so the server
-uses its development default (`http://localhost:5173`) for the post-login redirect and the CSRF
-allow-list. That suits a native-only (device-grant) deployment, which is why the schema does not
-require it; a browser client served elsewhere needs `server.webUrl` set to its origin, and
-`NOTES.txt` says so on install.
+### Requiring client certificates (mTLS)
+
+Beam does not terminate TLS, so an ingress that demands a client certificate needs nothing of the
+server: the controller checks the certificate and forwards the request. With ingress-nginx, where
+`beam/client-ca` is a Secret holding the CA that signs your devices' certificates under `ca.crt`:
+
+```yaml
+ingress:
+  enabled: true
+  className: nginx
+  host: beam.example.com
+  tls:
+    secretName: beam-tls
+  annotations:
+    nginx.ingress.kubernetes.io/auth-tls-verify-client: "on"
+    nginx.ingress.kubernetes.io/auth-tls-secret: beam/client-ca
+```
+
+With Traefik, a `TLSOption` carries the demand and an annotation applies it
+(`<namespace>-<name>@kubernetescrd`):
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: TLSOption
+metadata:
+  name: client-certs
+  namespace: beam
+spec:
+  clientAuth:
+    secretNames: [client-ca]
+    clientAuthType: RequireAndVerifyClientCert
+```
+
+```yaml
+ingress:
+  enabled: true
+  className: traefik
+  host: beam.example.com
+  tls:
+    secretName: beam-tls
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls.options: beam-client-certs@kubernetescrd
+```
+
+Two consequences:
+
+- **The issuer must answer the server pod without a client certificate.** The demand is per host,
+  so an identity provider on a host of its own is unaffected. If it sits behind the same demand,
+  exempt it, or give the pods a way around the ingress that keeps the issuer's name: `hostAliases`
+  pointing the name at a second listener, for example. The kubelet's probes and an in-cluster
+  Prometheus reach the pod directly, so they need no certificate either.
+- **Every device needs a certificate installed**, for the browser and the apps alike. Signing in
+  opens the identity provider's page and returns to `/v1/auth/callback` on Beam's own host, so that
+  request presents the certificate as well.
+
+### Network policy
+
+`networkPolicy.enabled` lets the server out to DNS, PostgreSQL and TCP 443 anywhere, and nothing
+else. An identity provider **in the same cluster** usually listens on another port, and a policy is
+applied to the pod's address and port after the Service's are resolved -- so the port to allow is
+the container's, not the Service's 443:
+
+```yaml
+networkPolicy:
+  enabled: true
+  egress:
+    extra:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: keycloak
+        ports:
+          - port: 8443
+            protocol: TCP
+```
+
+If the server reaches it by its public name through the cluster's own ingress, allow the ingress
+controller's pods, on their container port, instead. A blocked issuer shows in the server's log as
+a failing OIDC discovery, retried until it succeeds. An outbound proxy on a port other than 443
+needs a rule there too.
+
+### Web client, metrics and images
+
+**Web client.** `web.enabled: true` serves the published `beam-web` image at `/`, beside the API's
+`/v1`. It is off by default. The client calls the API on the origin its page was loaded from, so
+the one image serves any host, and its Content-Security-Policy admits that origin alone. Only a
+client served from another origin than the API needs an image of its own, built with
+`--build-arg C_STREAM_SERVER_URL=<the API's origin>`; that origin is then baked into both the
+bundle and the policy, and the server needs the client's as `server.webUrl`.
+
+`BEAM_WEB_URL` -- where sign-in returns a browser to, and an origin the server accepts requests from
+-- is `server.webUrl`, or `server.publicUrl` when that is empty, whether or not `web.enabled`.
 
 **Metrics.** `metrics.enabled` sets `BEAM_ENABLE_METRICS` and adds `prometheus.io/*` annotations to
 the pod for an in-cluster scraper. The Prometheus Operator (kube-prometheus-stack) ignores those
@@ -337,14 +533,11 @@ without `metrics.enabled`:
 
 The metric families these rely on are [NFR-408](../requirements/non-functional.md#nfr-4xx--operability).
 
-**Images.** `image.tag` is required. No release has been cut yet, so the `v<appVersion>` tag a
-release would publish for the chart names an image that does not exist, and defaulting to it would
-leave the pod in `ImagePullBackOff`; the chart refuses to render with `image.tag` empty instead,
-pointing here. Build and push `beam-server/Containerfile` yourself and set `image.repository` and
-`image.tag` to that image. The refusal in `beam.image` (`charts/beam/templates/_helpers.tpl`) is
-unconditional -- release-please bumps `appVersion` but not the template -- so the first release
-pull request must remove it and restore `v<appVersion>` as the default tag, or the chart keeps
-requiring an explicit tag after the images exist.
+**Images.** `image.tag` and `web.image.tag` default to `v<appVersion>`, the images the chart's own
+release published, so a chart installed from a release needs neither. A chart taken from a checkout
+of `master` between releases carries the last version, or before the first release one that was never
+published, and its default leaves the pod in `ImagePullBackOff`: build and push
+`beam-server/Containerfile` and set `image.repository` and `image.tag` to that image.
 
 The chart is gated by `mise run helm:lint`, `helm:template` (kubeconform against Kubernetes 1.29 and
 1.37), and `check:chart-invariants`, which asserts over the rendered manifests for every scenario in
@@ -360,10 +553,12 @@ they name, only a `hostPath` library that opts in carries `mountPropagation`, an
 renders only when enabled and shares the server's image, database Secret and security settings --
 and that the chart refuses to render a library on a source it cannot make read-only, or with mount
 propagation off a `hostPath` or in any mode but `HostToContainer`, the migration Job with an
-inline `database.url`, or an empty `image.tag` (pointing here), while a tag that is set reaches the
-server's image verbatim. It also asserts the `ServiceMonitor`, `PrometheusRule` and dashboard each
+inline `database.url`, two sources for `extraCA`, or a `server.publicUrl` with a path. An empty image
+tag is `v<appVersion>`, and one that is set reaches the pod verbatim; `extraCA` and `hostAliases`
+reach the server, migration and backup pods alike. It also asserts the `ServiceMonitor`, `PrometheusRule` and dashboard each
 render only when enabled, that the chart's `version` and `appVersion` are `version.txt` (the one
-version release-please writes), and that the [FluxCD](#fluxcd) example below installs exactly the
+version release-please writes), as is every version the documentation pins, and that the
+[FluxCD](#fluxcd) example below installs exactly the
 values in `charts/beam/ci/flux-values.yaml`; and it first runs `check:chart-rules`, which checks the
 rendered rule with `promtool check rules` and runs the alert unit tests in
 `charts/beam/ci/prometheusrule-test.yaml` with `promtool test rules`. All three run in
@@ -373,7 +568,10 @@ Rendering is not installing, so `mise run k8s:smoke` also puts the chart on a re
 It builds `beam-server/Containerfile` locally, imports the image into a throwaway
 [k3d](https://k3d.io) cluster (no registry), installs a Postgres and a Dex from
 `charts/beam/k8s-smoke/` -- compose's dependency services as manifests -- and then the chart with
-`charts/beam/ci/smoke-values.yaml`: migrations in the hook Job with `server.autoMigrate: false`, the
+`charts/beam/ci/smoke-values.yaml`. Both serve TLS on certificates from a CA made for the run, which
+nothing trusts but what `extraCA` reaches, so the run also proves a private-CA issuer and
+`sslmode=verify-full` in the server, the migration Job and one backup Job. The values also cover
+`hostAliases`, for the issuer's name; migrations in the hook Job with `server.autoMigrate: false`, the
 API behind k3s's Traefik ingress on `http://localhost:8000`, and a `hostPath` library. It checks the
 migration Job completed, runs the server end-to-end tests that hold against a deployed server through
 the ingress ([testing](../testing.md#the-server-end-to-end-tier)), runs `helm upgrade` with a
@@ -381,7 +579,7 @@ changed pod annotation, checks the Deployment rolled to a new pod and serves sig
 deletes the cluster whatever happened. A failed migration Job fails `helm install`, and the task
 prints its log. It writes its own kubeconfig and never touches `~/.kube/config`.
 
-It needs a container runtime, an FFmpeg CLI with libx264, and the host ports 8000 and 5557 (the
+It needs a container runtime, `openssl`, an FFmpeg CLI with libx264, and the host ports 8000 and 5557 (the
 smoke's Dex, beside a `dev:up` one on 5556), so it is outside `mise run ci` and the pre-push hook;
 `.github/workflows/k8s-smoke.yml` runs it nightly and on demand. Under rootless podman, k3d needs
 podman's API socket running (`systemctl --user start podman.socket`), and k3s needs the user's
@@ -391,7 +589,7 @@ exits with `failed to find cpuset cgroup (v2)`; run it under Docker there, or re
 ## FluxCD
 
 Each release publishes the chart as an OCI artifact, `oci://ghcr.io/justin13888/charts/beam`, at
-the release's version without the `v` (`0.1.0` for `v0.1.0`); its `version` and `appVersion` are
+the release's version without the `v` (`X.Y.Z` for `vX.Y.Z`); its `version` and `appVersion` are
 the release version, and its images are pushed before it. FluxCD installs it from two objects: a
 `HelmRepository` of `type: oci` and a `HelmRelease`. They need Flux 2.3 or later
 (`helm.toolkit.fluxcd.io/v2`).
@@ -402,6 +600,8 @@ release that publishes the chart, a maintainer sets its visibility to public onc
 package's **Package settings**, **Danger Zone**, **Change visibility**; later releases keep it.
 Until then, or to pull a private fork's chart, give the `HelmRepository` a `spec.secretRef` naming a
 `kubernetes.io/dockerconfigjson` Secret holding a token with `read:packages`.
+
+<!-- x-release-please-start-version -->
 
 ```yaml
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -455,6 +655,8 @@ spec:
         secretName: beam-tls
 ```
 
+<!-- x-release-please-end -->
+
 `spec.values` is `charts/beam/ci/flux-values.yaml`, which `helm:lint` and `helm:template` render
 and `check:chart-invariants` holds equal to the block above, so the example cannot drift from what
 the chart accepts. Before the release reconciles, create in the same namespace:
@@ -465,8 +667,9 @@ the chart accepts. Before the release reconciles, create in the same namespace:
 - `beam-tls`, the ingress certificate, or let cert-manager issue it.
 
 Keep the Secrets out of the Git repository Flux reads, or encrypt them there (SOPS, Sealed Secrets).
-Keep `spec.chart.spec.version` and `image.tag` on the same release: the chart refuses an empty
-`image.tag` (see **Images** above), so a chart upgrade does not move the server image by itself.
+Keep `spec.chart.spec.version` and `image.tag` on the same release, or leave `image.tag` out, and
+the chart's version decides both (see **Images** above). Name the version exactly: a range such as
+`0.x` never matches a pre-release.
 
 **Migrations under Flux.** With the defaults the server migrates at boot, and nothing about Flux
 changes that. With `migrations.job.enabled` the migration is a `pre-install,pre-upgrade` Helm hook,

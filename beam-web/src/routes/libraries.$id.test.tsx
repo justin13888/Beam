@@ -191,6 +191,73 @@ describe("/libraries/$id", () => {
 		);
 	});
 
+	it("browses this library's titles alone, with the filters in the URL", async () => {
+		const requests = recordRequests();
+		serveLibrary();
+		server.use(
+			http.get(`${BASE_URL}/v1/media`, () =>
+				HttpResponse.json(
+					factory.connection([
+						{
+							media_type: "movie",
+							...factory.movie({
+								id: "m1",
+								title: { original: "Alpha", localized: null, alternatives: [] },
+							}),
+						},
+					]),
+				),
+			),
+		);
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/libraries/lib-1?minRating=8");
+
+		expect(
+			await screen.findByRole("heading", { name: "Alpha" }),
+		).toBeInTheDocument();
+		// The management view is still there beside it.
+		expect(await screen.findByText("Alpha.mkv")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Scan Library" }),
+		).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Movies" }));
+		await waitFor(() =>
+			expect(getLocation()).toBe(
+				"/libraries/lib-1?minRating=8&mediaType=movie",
+			),
+		);
+		await waitFor(() =>
+			expect(
+				requests
+					.matching("GET", "/v1/media")
+					.map((r) => [
+						r.query.get("library_id"),
+						r.query.get("min_rating"),
+						r.query.get("media_type"),
+					]),
+			).toEqual([
+				["lib-1", "8", null],
+				["lib-1", "8", "movie"],
+			]),
+		);
+	});
+
+	it("still browses the titles when the file list fails to load", async () => {
+		const requests = recordRequests();
+		serveLibrary({ filesStatus: 500 });
+		renderPage();
+
+		expect(
+			await screen.findByText(/No titles in this library yet/),
+		).toBeInTheDocument();
+		expect(
+			requests
+				.matching("GET", "/v1/media")
+				.every((r) => r.query.get("library_id") === "lib-1"),
+		).toBe(true);
+	});
+
 	it("shows an error state with a retry affordance when files fail to load", async () => {
 		serveLibrary({ filesStatus: 500 });
 		renderPage();

@@ -72,6 +72,10 @@ first build to take a long time.** Later builds reuse the layer cache.
    origin for the server, which forwards the API's `/v1` routes and nothing else. The bundled
    Traefik serves that as `https://server.beam.localhost`, a name only this host resolves; give
    its router your own domain to serve other machines.
+
+   If your proxy serves the web app and routes `/v1` to the server on **one** host, set it empty
+   (`C_STREAM_SERVER_URL=`): the app then calls whatever address it was loaded from, and
+   `BEAM_WEB_URL` equals `BEAM_SERVER_URL`. The published web image is built that way.
    </Aside>
 
    The three `BEAM_OIDC_*` credentials are required together — see

@@ -9,9 +9,9 @@ Beam ships a Helm chart in [`charts/beam`](https://github.com/justin13888/beam/t
 It runs the same single server as Compose, on Kubernetes 1.29 or later.
 
 <Aside type="caution">
-Beam is pre-alpha with no released version, so the chart has no default image tag: it requires
-`image.tag` and refuses to install without one. Build and push `beam-server/Containerfile` yourself
-and set `image.repository` and `image.tag` to that image, and read [Backups and upgrades](/operate/backup-and-upgrade/) before you depend on an instance.
+Beam is pre-1.0, and its first releases are release candidates. Read
+[Backups and upgrades](/operate/backup-and-upgrade/) before you depend on an instance: going back to
+an older version after an upgrade means restoring a backup.
 </Aside>
 
 ## What you get
@@ -21,8 +21,9 @@ and set `image.repository` and `image.tag` to that image, and read [Backups and 
   setting. An upgrade is a short outage while the old pod stops and the new one starts.
 - **Your libraries, read-only.** Each library is mounted read-only at `/videos/<name>`, and its
   volume is read-only at the source too, so Kubernetes never changes the ownership of your media.
-- **State on a volume.** `/data` (the artwork cache and the like) is a 10Gi PersistentVolumeClaim by
-  default. It is kept when you uninstall the release.
+- **State on a volume.** `/data` (the artwork cache and the scrub previews) is a 10Gi
+  PersistentVolumeClaim by default. It is kept when you uninstall the release. See
+  [how to size it](#storage-for-scrub-previews).
 - **Migrations on boot.** They run when the server starts, and two servers starting at once wait for
   each other rather than colliding.
 - **A locked-down server pod.** Non-root, read-only root filesystem, every capability dropped, no
@@ -36,7 +37,11 @@ You need:
    database (Beam enables the `pg_trgm` extension). On the same cluster,
    [CloudNativePG](https://cloudnative-pg.io/) is the recommended way to run one.
 2. **An identity provider.** See [Identity and access](/operate/identity-and-access/). Register the
-   redirect URI `https://<your host>/v1/auth/callback`.
+   redirect URI `https://<your host>/v1/auth/callback`. Settle two things before anyone signs in:
+   - **Its issuer URL is final.** Beam keys accounts by it, so changing it later gives everyone a
+     new, empty account.
+   - **The Beam pod can reach it, without a client certificate.** The server fetches the provider's
+     configuration and keys itself; a browser reaching it is not enough.
 3. **Your media** on volumes the cluster can mount: a PersistentVolumeClaim, an NFS export, a CSI
    volume (SMB, for example), another network volume such as iSCSI or CephFS, or a host path. The
    chart mounts each read-only and refuses volume kinds it cannot make read-only, such as
@@ -59,11 +64,8 @@ You need:
 Write a values file. Keep secrets in Kubernetes Secrets rather than in it:
 
 ```yaml title="beam-values.yaml"
-image: # the server image you built and pushed; required until a release is published
-  repository: registry.example.com/beam-server
-  tag: v0.1.0
 server:
-  publicUrl: https://beam.example.com
+  publicUrl: https://beam.example.com # no path: Beam is served at the root of its host
 database:
   existingSecret: beam-database # key: url
 oidc:
@@ -88,9 +90,13 @@ ingress:
   host: beam.example.com
   tls:
     secretName: beam-tls
+web:
+  enabled: true # the web app at /; leave out if you only use the native apps
 ```
 
-Create the secrets, then install from a checkout of the repository:
+Create the secrets, then install the chart from the registry:
+
+{/* x-release-please-start-version */}
 
 ```sh
 kubectl create namespace beam
@@ -98,9 +104,18 @@ kubectl -n beam create secret generic beam-database \
   --from-literal=url='postgres://beam:<password>@beam-db-rw:5432/beam'
 kubectl -n beam create secret generic beam-oidc \
   --from-literal=client-secret='<client secret>'
-helm install beam ./charts/beam -n beam -f beam-values.yaml
+helm install beam oci://ghcr.io/justin13888/charts/beam --version 0.1.0 \
+  -n beam -f beam-values.yaml
 kubectl -n beam rollout status deployment/beam
 ```
+
+{/* x-release-please-end */}
+
+**Always pass `--version`,** to `helm upgrade` too. Without it Helm considers stable versions only and
+never a release candidate (`X.Y.Z-rc.N`), so it reports that the chart was not found. The
+[releases page](https://github.com/justin13888/beam/releases) lists the versions. The chart runs the
+server and web images of its own version; set `image.repository` and `image.tag` only for an image
+you built yourself, as you must when you install from a checkout between releases.
 
 Beam creates each library under `libraries` when it starts, named as listed and rooted at its
 mount (`/videos/movies`, `/videos/shows`), unless a library is already stored at that path. It
@@ -148,32 +163,13 @@ checkout with `DATABASE_URL` pointing at the same database:
 
 ## The web client
 
-The web client is off by default. The published web image is built to call the API at
-`http://localhost:8000`, so it cannot serve a cluster. To serve it, build one for your address and
-push it somewhere your cluster can pull from:
+`web.enabled: true` serves the web app at `/` and the API at `/v1`, on the same host. It calls the API
+on whatever address the page was loaded from, so the published image works for any host. It is off by
+default.
 
-```sh
-mise run codegen:openapi
-podman build -f beam-web/Containerfile \
-  --build-arg C_STREAM_SERVER_URL=https://beam.example.com \
-  -t registry.example.com/beam-web:v0.1.0 .
-```
-
-then enable it. The ingress serves it at `/` and the API at `/v1`, on the same host:
-
-```yaml
-web:
-  enabled: true
-  image:
-    repository: registry.example.com/beam-web
-    tag: v0.1.0
-```
-
-With the web client enabled, the server sends the browser back to `server.publicUrl` after sign-in.
-If you leave it disabled and serve a browser client somewhere else, set `server.webUrl` to that
-client's origin: it is where sign-in returns to, and one of the browser origins the server
-accepts requests from. Left empty with the web client disabled, it falls back to a
-development default (`http://localhost:5173`), which is fine when only the native apps sign in.
+After sign-in the server sends the browser back to `server.publicUrl`. Set `server.webUrl` only if
+you serve a browser client from another origin; that client also needs a web image built with
+`--build-arg C_STREAM_SERVER_URL=https://<the API's host>`.
 
 ## Behind the ingress
 
@@ -186,16 +182,106 @@ development default (`http://localhost:5173`), which is fine when only the nativ
   controller appends. With a `NodePort` or
   `LoadBalancer` Service it uses the connecting address instead, since a client reaching the server
   directly could forge that header. `rateLimit.trustForwardedFor` overrides either default.
+- **Bringing your own route** -- a Traefik `IngressRoute`, a Gateway API `HTTPRoute`? Leave
+  `ingress.enabled` off and set `rateLimit.trustForwardedFor: true`. The chart cannot see your route,
+  so without it everyone shares the proxy's address and one rate limit, and sign-ins soon answer 429.
+  Set it only when nothing but that proxy can reach the Service. Route only `/v1` to the server.
 - `metrics.enabled: true` turns on `/metrics` and annotates the pod for a Prometheus scraper inside
   the cluster. See [Monitoring and logs](/operate/monitoring/).
 
+## Requiring client certificates (mTLS)
+
+Beam does not terminate TLS, so it needs no setting for an ingress that demands a client certificate:
+the controller checks it and forwards the request. With ingress-nginx, put the CA that signs your
+devices' certificates in a Secret under `ca.crt` and name it:
+
+```sh
+kubectl -n beam create secret generic client-ca --from-file=ca.crt=./device-ca.pem
+```
+
+```yaml
+ingress:
+  enabled: true
+  className: nginx
+  host: beam.example.com
+  tls:
+    secretName: beam-tls
+  annotations:
+    nginx.ingress.kubernetes.io/auth-tls-verify-client: "on"
+    nginx.ingress.kubernetes.io/auth-tls-secret: beam/client-ca
+```
+
+With Traefik, create a `TLSOption` with `clientAuth` and name it in the
+`traefik.ingress.kubernetes.io/router.tls.options` annotation; the
+[deployment guide](https://github.com/justin13888/beam/blob/master/docs/operations/deployment.md#requiring-client-certificates-mtls)
+shows both objects.
+
+- **The identity provider must answer the Beam pod without a certificate.** If it sits behind the same
+  demand, exempt it, or point its name at a listener that asks for none with `hostAliases`.
+- **Install a certificate on every device**, for the browser and the apps alike. Sign-in returns to
+  Beam's own host, so it presents the certificate too.
+
+## A private certificate authority
+
+If your identity provider's certificate, or PostgreSQL's, is signed by your own CA, give the chart that
+CA. It is trusted beside the public ones, by the server, the migration job and the backup:
+
+```sh
+kubectl -n beam create configmap private-ca --from-file=ca.crt=./my-ca.pem
+```
+
+```yaml
+extraCA:
+  existingConfigMap: private-ca # or existingSecret, and key if it is not ca.crt
+```
+
+For PostgreSQL, also ask for the check in the database URL: `...:5432/beam?sslmode=verify-full`.
+
+## Names, proxies and network policy
+
+- **A name the cluster cannot resolve**, such as a provider on your LAN: add it with `hostAliases`.
+
+  ```yaml
+  hostAliases:
+    - ip: 192.168.1.10
+      hostnames: [auth.example.com]
+  ```
+
+- **An outbound proxy**: set `HTTPS_PROXY` and `NO_PROXY` under `server.env`. List an in-cluster
+  provider in `NO_PROXY`.
+- **`networkPolicy.enabled` with a provider in the same cluster**: the server may reach only TCP 443
+  outside DNS and PostgreSQL, and the port that counts is the provider's *container* port. Allow it:
+
+  ```yaml
+  networkPolicy:
+    enabled: true
+    egress:
+      extra:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: keycloak
+          ports:
+            - port: 8443
+              protocol: TCP
+  ```
+
+If sign-in is off, the server's log says why: `kubectl -n beam logs deploy/beam | grep -i oidc`. Beam
+retries at least once a minute, so a fix outside Beam needs no restart.
+
+## Storage for scrub previews
+
+Beam makes thumbnails for the scrub bar from every video, in the background, under `/data`. They take
+1-3 MB per hour of video: roughly 2-6 GB for 1,000 two-hour films. Add 1 GB for the artwork cache, and
+set `persistence.data.size` to match; the default 10Gi suits about 2,000 hours. Beam stops making them
+while less than `trickplay.minFreeBytes` (2 GiB) is free, and `trickplay.enabled: false` turns them off.
+
 ## Argo CD
 
-The chart installs from the repository, so an Argo CD `Application` can point at it directly. Pin
-`targetRevision` to a release tag, never `master`: the chart at a tag defaults to the server image
-published for that same release, while `master` moves both under you. No release exists yet, so
-until one does, pin `targetRevision` to a commit and set `image.repository` and `image.tag` to an
-image you built from that commit.
+An Argo CD `Application` can install the chart from the registry. Pin `targetRevision` to an exact
+version; a range never matches a release candidate.
+
+{/* x-release-please-start-version */}
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -206,14 +292,11 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/justin13888/beam.git
-    targetRevision: v0.2.0 # a release tag -- none is published yet
-    path: charts/beam
+    repoURL: ghcr.io/justin13888/charts
+    chart: beam
+    targetRevision: 0.1.0
     helm:
       valuesObject:
-        image: # required until a release is published
-          repository: registry.example.com/beam-server
-          tag: v0.1.0
         server:
           publicUrl: https://beam.example.com
         database:
@@ -225,6 +308,8 @@ spec:
     syncOptions:
       - CreateNamespace=true
 ```
+
+{/* x-release-please-end */}
 
 ## Uninstalling
 

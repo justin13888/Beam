@@ -2,17 +2,19 @@
 # compose.dependencies.yaml, as manifests. Same image, and the same
 # dex/config.yaml -- its static client and users are the accounts the e2e tier
 # signs in as -- loaded by scripts/k8s-smoke.sh into the `dex-config`
-# ConfigMap with only the issuer changed, to http://dex.beam.localhost:5557/dex.
+# ConfigMap with only the issuer changed, to https://dex.beam.localhost:5557/dex,
+# and its listener switched to TLS, on a certificate the script's own CA signed
+# (the `dex-tls` Secret).
 #
 # One issuer string has to work from the suite on the host and from the
 # beam-server pod (openidconnect checks the discovery document's issuer
 # against BEAM_OIDC_ISSUER byte for byte), so this keeps compose's trick: on
 # the host `dex.beam.localhost` is loopback (RFC 6761) and k3d publishes this
-# Service's port there; inside the cluster the script's `k3d cluster create
-# --host-alias` maps the name to this Service's fixed ClusterIP, through
-# CoreDNS's NodeHosts. Port 5557 rather than compose's 5556, so the smoke can
+# Service's port there; in the Beam pods smoke-values.yaml's `hostAliases` maps
+# the name to this Service's fixed ClusterIP. Port 5557 rather than compose's 5556, so the smoke can
 # run beside a `mise run dev:up` Dex. The ClusterIP, the port and the issuer
-# are one fact in three places: the script names the same three values.
+# are one fact in three places: smoke-values.yaml names the ClusterIP and the
+# issuer, and the script the port and the issuer.
 #
 # Never part of the packaged chart (.helmignore).
 apiVersion: apps/v1
@@ -36,17 +38,21 @@ spec:
           image: ghcr.io/dexidp/dex:v2.45.1
           command: ["dex", "serve", "/etc/dex/config.yaml"]
           ports:
-            - name: http
+            - name: https
               containerPort: 5556
           readinessProbe:
             # Under the issuer's path prefix, as compose's health check.
             httpGet:
               path: /dex/healthz
-              port: http
+              port: https
+              scheme: HTTPS
             periodSeconds: 5
           volumeMounts:
             - name: config
               mountPath: /etc/dex
+              readOnly: true
+            - name: tls
+              mountPath: /etc/dex-tls
               readOnly: true
             - name: data
               mountPath: /var/dex
@@ -54,6 +60,9 @@ spec:
         - name: config
           configMap:
             name: dex-config
+        - name: tls
+          secret:
+            secretName: dex-tls
         - name: data
           emptyDir: {}
 ---
@@ -68,11 +77,11 @@ spec:
   # the cluster's `-p 5557:5557@loadbalancer` reaches it from the host.
   type: LoadBalancer
   # Fixed, inside k3s's default service range (10.43.0.0/16), for the
-  # --host-alias the cluster is created with before this Service exists.
+  # hostAliases of smoke-values.yaml.
   clusterIP: 10.43.255.56
   selector:
     app.kubernetes.io/name: dex
   ports:
-    - name: http
+    - name: https
       port: 5557
-      targetPort: http
+      targetPort: https
