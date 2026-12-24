@@ -1,5 +1,7 @@
 package dev.beam.android.feature.admin
 
+import android.content.res.Configuration
+import android.icu.text.Bidi
 import dev.beam.android.core.model.UiText
 import dev.beam.android.core.testing.AdminFixtures
 import dev.beam.android.core.testing.Fixtures
@@ -14,6 +16,7 @@ import uniffi.beam_client_core.MetadataField
 import uniffi.beam_client_core.PinSource
 import uniffi.beam_client_core.ScanJobState
 import java.time.LocalDate
+import java.util.Locale
 
 /**
  * The admin screen's pure formatting: ranges, rates and scan lines, read in
@@ -34,6 +37,16 @@ class AdminFormatTest {
     fun `a failure rate with nothing attempted is zero, not a division by zero`() {
         assertEquals("0%", percent(failureRate(started = 0uL, failed = 0uL)).read())
         assertEquals("25%", percent(failureRate(started = 3uL, failed = 1uL)).read())
+    }
+
+    @Test
+    fun `a failure count and its rate each stay whole, whichever way the locale reads`() {
+        val value = failedValue(started = 22uL, failed = 3uL)
+
+        assertEquals("3 · 12%", value.readIn("en-US"))
+        // Right to left: the count comes first, so it is drawn rightmost.
+        assertEquals("12% · 3", drawnRightToLeft(value.readIn("he")))
+        assertEquals("\u0661\u0662% · \u0663", drawnRightToLeft(value.readIn("ar-EG")))
     }
 
     @Test
@@ -98,4 +111,15 @@ class AdminFormatTest {
             Fixtures.scanJob(processed = 0uL, total = 0uL).scanFraction(),
         )
     }
+
+    private fun UiText.readIn(languageTag: String): String {
+        val application = RuntimeEnvironment.getApplication()
+        val configuration =
+            Configuration(application.resources.configuration).apply { setLocale(Locale.forLanguageTag(languageTag)) }
+        return resolve(application.createConfigurationContext(configuration).resources)
+    }
+
+    /** [text] as a right-to-left paragraph draws it, read from the left edge. */
+    private fun drawnRightToLeft(text: String): String =
+        Bidi(text, Bidi.RTL.toInt()).writeReordered(Bidi.REMOVE_BIDI_CONTROLS.toInt() or Bidi.DO_MIRRORING.toInt())
 }

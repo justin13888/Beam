@@ -120,8 +120,8 @@
     <string name="admin_telemetry_failed">Failed</string>
     <string name="admin_telemetry_stalls">Stalls</string>
     <string name="admin_telemetry_switches">Switches</string>
-    <!-- A count of failures beside their rate, e.g. "4 · 12%". -->
-    <string name="admin_telemetry_failed_value">%1$d · %2$s</string>
+    <!-- How many playbacks failed; their rate is shown beside it, e.g. "4 · 12%". -->
+    <string name="admin_telemetry_failed_count">%d</string>
     <!-- The days telemetry covers and how long the server keeps it. -->
     <plurals name="admin_telemetry_window">
         <item quantity="one">%1$s to %2$s, UTC · kept %3$d day</item>
