@@ -91,6 +91,10 @@ export default defineConfig({
 					label: "Using Beam",
 					items: [
 						{ slug: "using/signing-in" },
+						{
+							slug: "using/android-certificates",
+							label: "Certificates on Android",
+						},
 						{ slug: "using/browsing-and-search", label: "Browsing and search" },
 						{ slug: "using/watching" },
 						{

@@ -85,6 +85,23 @@ never generalises. The digest shown is the one `openssl x509 -fingerprint -sha25
 comparing the app against their server is comparing like with like -- a trust decision the user
 cannot independently verify is theatre.
 
+**The device's own authorities and client certificates are used through a port, not a crate** (added
+for [#562](https://github.com/justin13888/Beam/issues/562)). A server behind a private authority, or
+behind an ingress that demands a client certificate, is reached with what its owner installed in the
+device's own store, so `PlatformTls` (`src/ports/platform_tls.rs`) lets the core ask the client three
+things: whether the platform trusts a chain, which certificate a chosen alias names, and a signature
+by its key. The key never enters the core, which is the only way a key held by Android's KeyChain can
+be used at all. The order of trust is public roots, then the platform, then an existing pin, and the
+core checks the host name itself whatever the platform says. `rustls-platform-verifier` was not used:
+it needs a JNI context and a Kotlin component of its own beside the UniFFI seam, answers only the
+first of the three questions, and would *replace* the order above rather than sit inside it. A client
+that implements no port behaves as before, which is Swift's position today: a server that insists on a
+certificate is reported as that rather than as a lost connection.
+
+The certificate is shown to the server it was chosen for and to nobody else. The core follows only
+same-origin redirects, the media and image clients hold the key only on connections to the server's
+own host and port, and the sign-in browser asks the viewer by name before anybody else is shown one.
+
 **Android CI is JVM-only.** Unit tests, Robolectric behaviour tests, and Roborazzi screenshot tests
 run on the JVM and are required checks. No emulator runs in CI: it needs nested virtualisation that
 hosted runners do not reliably provide, and a flaky required check is worse than a missing one.
