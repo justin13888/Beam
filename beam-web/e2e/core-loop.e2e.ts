@@ -23,6 +23,18 @@ const ADMIN = { email: "admin@beam.localhost", password: "password" };
 
 test.describe.configure({ mode: "serial" });
 
+/**
+ * On Linux, Chromium publishes whatever it plays on the user's D-Bus session
+ * bus as an MPRIS player, so anything else in that desktop session -- a media
+ * key, a headset, the audio session manager -- can pause the video under test
+ * (#581). Without a session bus the browser answers only to this suite.
+ */
+test.use({
+	launchOptions: {
+		env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
+	},
+});
+
 let page: Page;
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
@@ -133,11 +145,20 @@ test("the title direct-plays from the original file", async () => {
 
 	// Time advancing is the browser having decoded real frames, which neither
 	// a 200 nor a mounted <video> element proves on its own.
+	// `paused` is asserted beside it so that a failure says whether playback was
+	// stopped or stalled: the control is labelled "Play" in either state.
 	const video = page.locator("video");
-	await expect
-		.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime), {
-			timeout: 20_000,
-		})
-		.toBeGreaterThan(1);
-	expect(await video.evaluate((el: HTMLVideoElement) => el.error)).toBeNull();
+	await expect(async () => {
+		const state = await video.evaluate((el: HTMLVideoElement) => ({
+			paused: el.paused,
+			currentTime: el.currentTime,
+			error: el.error?.message ?? null,
+		}));
+		expect(state).toEqual({
+			paused: false,
+			currentTime: expect.any(Number),
+			error: null,
+		});
+		expect(state.currentTime).toBeGreaterThan(1);
+	}).toPass({ timeout: 20_000 });
 });
