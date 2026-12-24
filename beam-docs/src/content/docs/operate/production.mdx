@@ -22,7 +22,8 @@ before you depend on an instance.
 - Terminate TLS at a reverse proxy — nginx, Caddy or Traefik. Do not expose `beam-server`
   directly.
 - Set `BEAM_SERVER_URL` and `BEAM_WEB_URL` to the real public HTTPS origins. They drive the OIDC
-  redirect URI and the same-origin checks, so a wrong value breaks sign-in.
+  redirect URI and the same-origin checks, so a wrong value breaks sign-in. Each is an origin with
+  no path. With both on one hostname, leave `BEAM_WEB_URL` equal to `BEAM_SERVER_URL`.
 - Make sure `BEAM_COOKIE_SECURE` matches your scheme. A mismatch means the browser silently
   discards the session cookie and sign-in appears to do nothing.
 - Serving Beam on another hostname as well? Add it to `BEAM_EXTRA_ALLOWED_ORIGINS`, or
@@ -33,6 +34,11 @@ before you depend on an instance.
 - Use a real identity provider. **Dex is for local testing only** — its users are static and
   defined in this repository. It does not start unless you enable the `dev-idp` Compose profile;
   never enable it in production.
+- Settle the issuer URL before anyone signs in. Beam keys accounts by it, so changing
+  `BEAM_OIDC_ISSUER` later gives every user a new, empty account.
+- The Beam server fetches the issuer's discovery document and keys itself, so the issuer must be
+  reachable from the server **without a client certificate**, even if your proxy asks browsers for
+  one.
 - Set `BEAM_OIDC_ADMIN_CLAIM`, or nobody will be an admin.
 
 **Exposure**

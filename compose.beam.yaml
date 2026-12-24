@@ -106,9 +106,8 @@ services:
       - BEAM_OIDC_CLIENT_AUTH_METHOD=${BEAM_OIDC_CLIENT_AUTH_METHOD:-client_secret_basic}
       - BEAM_OIDC_SCOPES=${BEAM_OIDC_SCOPES:-openid profile email}
       # The containerized web client is served on :8080 (see the `web` service
-      # below); beam-server's own default is Vite's :5173, which is right for a
-      # host-run server but would send the post-login redirect to a dead port
-      # here.
+      # below); beam-server's own default is BEAM_SERVER_URL, which would send
+      # the post-login redirect to the API's port here.
       #
       # This is also the allowed browser-origin set, not just the redirect
       # target: the CSRF check on writes and the CORS grant on credentialed
