@@ -1264,7 +1264,7 @@ trap teardown EXIT INT TERM
 
 e2e run --rm e2e-fixtures
 # Dex first, and healthy, before the server, for the reason dev:up gives:
-# beam-server resolves OIDC discovery once at startup.
+# the first sign-in then never meets a server still retrying discovery.
 e2e up -d --wait postgres dex
 e2e up -d --wait server
 
@@ -4322,9 +4322,9 @@ env = { BEAM_OIDC_ISSUER = "http://dex.beam.localhost:5556/dex", BEAM_OIDC_CLIEN
 run = '''
 set -eu
 . scripts/compose.sh
-# Dex first, and healthy, before the server: beam-server resolves OIDC
-# discovery once at startup and installs a login-disabled client if the issuer
-# is unreachable, so losing this race costs a restart rather than a retry.
+# Dex first, and healthy, before the server: beam-server retries OIDC
+# discovery until the issuer answers, but sign-in is off until then, so losing
+# this race would leave the stack up and not yet usable.
 compose --profile dev-idp up -d --wait postgres dex
 compose --profile dev-idp up -d --wait
 echo
