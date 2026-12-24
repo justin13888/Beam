@@ -9,6 +9,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 /**
  * The app's theme.
@@ -19,6 +21,9 @@ import androidx.compose.ui.platform.LocalContext
  * expressive shapes and type below. Nothing is lost: the motion scheme the
  * expressive theme would install is the one those components already default
  * to. Swap the entry point when it is made public.
+ *
+ * In a right-to-left layout each paragraph reads in the direction of its own
+ * words, so English copy with no translation there keeps its order.
  *
  * @param darkTheme whether to render the dark scheme.
  * @param dynamicColor whether to derive the palette from the wallpaper. Only
@@ -42,7 +47,11 @@ public fun BeamTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         shapes = BeamShapes,
-        typography = BeamTypography,
+        typography =
+            when (LocalLayoutDirection.current) {
+                LayoutDirection.Ltr -> BeamTypography
+                LayoutDirection.Rtl -> BeamRtlTypography
+            },
         content = content,
     )
 }
