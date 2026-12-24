@@ -563,6 +563,38 @@ async fn any_answer_of_beams_own_is_reachable() {
     assert!(!error.is_retryable(), "{error:?}");
 }
 
+/// Connected to and then silent: nothing below the probe gives up on it, and
+/// the person is looking at "Connecting" meanwhile.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_never_answers_is_given_up_on() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = silent.local_addr().expect("an address");
+    let client = BeamClient::new(Arc::new(InMemoryKeyValueStore::new()));
+    let id = client
+        .add_server(format!("https://{address}"), None)
+        .await
+        .expect("adding a server is offline")
+        .id;
+
+    let started = tokio::time::Instant::now();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(60), client.probe_server(id))
+        .await
+        .expect("given up on within a minute");
+
+    assert!(
+        matches!(
+            outcome,
+            Err(BeamError::Network {
+                retryable: true,
+                ..
+            })
+        ),
+        "{outcome:?}"
+    );
+    // Not at once, either: a server waking its disks is slow to answer.
+    assert!(started.elapsed() >= std::time::Duration::from_secs(10));
+}
+
 /// The certificate is for one host. One that redirects elsewhere does not take
 /// it along: the other host is never even dialled.
 #[tokio::test]
