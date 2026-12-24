@@ -1,6 +1,7 @@
 package dev.beam.android.core.testing
 
 import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.UserSummary
 
 /** Where an awaited device login ends, for [FakeServerRepository.deviceLogin]. */
@@ -18,3 +19,14 @@ public sealed interface DeviceLoginEnding {
     /** Nobody answers: the wait lasts until it is cancelled. */
     public data object Unanswered : DeviceLoginEnding
 }
+
+/** What the fake server's device login asks the viewer to do. */
+internal fun deviceLoginPrompt(): DeviceLoginPrompt =
+    DeviceLoginPrompt(
+        deviceHandle = "handle-1",
+        userCode = "BCDF-GHJK",
+        verificationUri = "https://idp.test/device",
+        verificationUriComplete = null,
+        expiresInSecs = 600uL,
+        intervalSecs = 5u,
+    )

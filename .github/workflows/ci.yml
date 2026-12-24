@@ -84,7 +84,7 @@ jobs:
               - 'beam-docs/**'
               # beam-docs resolves its dependencies through the root lockfile, so a change
               # there can alter what the site builds against even when beam-docs/ is
-              # untouched. Without this, the first sign of a break would be release.yml's
+              # untouched. Without this, the first sign of a break would be release-build.yml's
               # docs-deploy -- after the tag.
               - 'bun.lock'
             android:
@@ -139,7 +139,9 @@ jobs:
               - *tooling
               - 'beam-server/Containerfile'
               - 'beam-server/src/metrics.rs'
-              - '.github/workflows/release.yml'
+              - '.github/workflows/release-build.yml'
+              # check:release-plan, in the same job, bumps every file this lists.
+              - 'release-please-config.json'
             compose:
               - *tooling
               - 'compose*.yaml'
@@ -241,7 +243,7 @@ jobs:
   # build that would prove it end to end needs a container runtime and the
   # FFmpeg stage, and no job that builds the image scrapes /metrics.
   build-commit:
-    name: Image builds pass the git commit
+    name: Release wiring
     needs: [changes]
     if: needs.changes.outputs.build_commit == 'true'
     runs-on: ubuntu-latest
@@ -249,13 +251,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
       - run: mise run check:build-commit
+      # Which tags a release publishes, and that a rehearsed version reaches
+      # every file release-please would write it to.
+      - run: mise run check:release-plan
 
   # ffmpeg-version above only compares the pinned strings; it never compiles.
   # A green run of this job asserts exactly one thing: that *the change to
   # beam-server/Containerfile in this pull request* still builds the FFmpeg
   # stage on `debian:trixie-slim`, a different distro and apt set from the
   # ubuntu-latest build in setup-ffmpeg. Before it, the only job that built
-  # that file was release.yml's `images` -- gated on
+  # that file was the release workflow's `images` -- gated on
   # `release_created == 'true'`, so a broken FFmpeg pin surfaced after the tag
   # and the GitHub Release already existed.
   #
@@ -282,7 +287,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
       # The default `docker` driver cannot export a cache; the container driver
-      # this installs can. Same builder release.yml's images job uses.
+      # this installs can. Same builder release-build.yml's images job uses.
       - uses: docker/setup-buildx-action@v4
 
       # Keyed on the Containerfile, matching the job's trigger: the commit that
@@ -744,7 +749,7 @@ jobs:
 
   # The only job that exercises R8. Every other Android job is debug-only, and
   # minification and resource shrinking are configured on the release build type
-  # alone, so without this the release path is first built by release.yml --
+  # alone, so without this the release path is first built by a release --
   # after the tag is cut. See the android:minify task for what it does and does
   # not cover.
   android-minify:

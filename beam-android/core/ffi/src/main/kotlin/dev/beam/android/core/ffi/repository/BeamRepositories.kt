@@ -147,6 +147,8 @@ internal class BeamServerRepository
         ) = client.setClientCertificate(serverId, alias)
 
         override suspend fun activeServer(): ServerSummary? = client.listServers().firstOrNull { it.isActive }
+
+        override suspend fun activeServerVersion(): String = client.health().version
     }
 
 @Singleton

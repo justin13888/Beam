@@ -1,0 +1,545 @@
+name: Release build
+
+# Everything a release builds and publishes, in one place. Two workflows call it:
+#   - release.yml, with `publish: true`, for a release release-please just cut
+#     and to repair one that already exists;
+#   - release-rehearsal.yml, with `publish: false`, which runs the same jobs and
+#     stops each short of the step that would publish.
+#
+# No `permissions` here on purpose: every job gets what its caller grants. The
+# rehearsal grants read access alone, so its token could not publish even if a
+# condition below were wrong.
+#
+# A release keeps the artifacts its jobs hand to each other for 7 days, which is
+# how long re-running its failed jobs works; after that, repair it (release.yml).
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, vX.Y.Z or vX.Y.Z-rc.N. Empty in a rehearsal means the next release candidate.
+        type: string
+        default: ""
+      publish:
+        description: Publish what is built, to the existing GitHub Release named by `tag`.
+        type: boolean
+        required: true
+    # All optional, and each documented in ADR-0009. The rehearsal passes the
+    # four signing secrets and never the other three.
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      PLAY_SERVICE_ACCOUNT_JSON:
+        required: false
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # What is being released, decided once. A rehearsal has no tag to check out,
+  # so it builds the caller's commit with the version applied to it: the patch
+  # below is the edit release-please's pull request makes, and every job that
+  # builds anything applies it.
+  plan:
+    name: Plan the release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      image_tags: ${{ steps.plan.outputs.image_tags }}
+      newest: ${{ steps.plan.outputs.newest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+      - uses: jdx/mise-action@v4
+
+      # Repairing a superseded release must not move `latest`, the X.Y tag, the
+      # docs site or Play's internal track back to it, so what the repository
+      # has released since decides those. A rehearsal answers as if its release
+      # were the newest, which is what it stands in for.
+      - name: Decide the version and the tags
+        id: plan
+        env:
+          TAG: ${{ inputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+          HEAD_REF: ${{ github.head_ref }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            gh release view "$TAG" --json tagName,isPrerelease,url
+            NEWEST_RELEASE=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+            NEWEST_FINAL=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          else
+            if [ -z "$TAG" ]; then
+              case "$HEAD_REF" in
+                # The release pull request itself: the version it proposes.
+                release-please--*) TAG="v$(cat version.txt)" ;;
+                *) TAG="v$(mise run --quiet release:next-candidate)" ;;
+              esac
+            fi
+            NEWEST_RELEASE=$TAG
+            NEWEST_FINAL=$TAG
+          fi
+          export TAG NEWEST_RELEASE NEWEST_FINAL
+          plan=$(mise run --quiet release:plan)
+          echo "$plan"
+          echo "$plan" >> "$GITHUB_OUTPUT"
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        if: ${{ !inputs.publish }}
+        with:
+          build-warnings: warn
+
+      - name: Apply the rehearsed version
+        if: ${{ !inputs.publish }}
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          mise run release:apply-version
+          mise run release:sync-lockfile
+          git diff --stat
+          git diff --binary > "$RUNNER_TEMP/release-version.patch"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.publish }}
+        with:
+          name: release-version
+          path: ${{ runner.temp }}/release-version.patch
+          retention-days: 1
+
+  # Generated once and shared: beam-web's image and the release assets both need
+  # the spec, and producing it means compiling FFmpeg and the Rust workspace.
+  openapi:
+    name: Export OpenAPI spec
+    needs: [plan]
+    runs-on: ubuntu-latest
+    env:
+      BEAM_CARGO_FEATURES: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+      - &fetch-version
+        uses: actions/download-artifact@v8
+        if: ${{ !inputs.publish }}
+        with:
+          name: release-version
+          path: ${{ runner.temp }}
+      # Empty on the release pull request, which carries the version already.
+      - &apply-version
+        name: Apply the rehearsed version
+        if: ${{ !inputs.publish }}
+        run: git apply --allow-empty "$RUNNER_TEMP/release-version.patch"
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          # The toolchain floats on the latest stable, so a warning a new Rust
+          # adds must not stop a release: ci.yml is where warnings are denied.
+          build-warnings: warn
+      - uses: ./.github/actions/install-rust-build-deps
+      - uses: ./.github/actions/setup-ffmpeg
+      - uses: ./.github/actions/bun-install
+
+      - run: mise run codegen:openapi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openapi-spec
+          path: beam-web/openapi.json
+          retention-days: ${{ inputs.publish && 7 || 1 }}
+
+  # Built on native runners rather than under QEMU: beam-server compiles FFmpeg
+  # from source, and emulated arm64 would take hours. Each build pushes by
+  # digest; image-manifest then joins the digests under the human-facing tags.
+  # A rehearsal builds the same images and pushes nothing.
+  images:
+    name: Build ${{ matrix.image }} (${{ matrix.platform.arch }})
+    needs: [plan, openapi]
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [beam-server, beam-web]
+        platform:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+      - *fetch-version
+      - *apply-version
+
+      # beam-web/Containerfile expects the spec in the build context.
+      - uses: actions/download-artifact@v8
+        with:
+          name: openapi-spec
+          path: beam-web
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        if: inputs.publish
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # The commit the release tag checked out, not github.sha: the image's
+      # beam_build_info{commit} must name the source it was built from.
+      - name: Resolve the built commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.image }}/Containerfile
+          platforms: linux/${{ matrix.platform.arch }}
+          provenance: false
+          # Only beam-server's Containerfile declares BEAM_GIT_COMMIT.
+          build-args: ${{ matrix.image == 'beam-server' && format('BEAM_GIT_COMMIT={0}', steps.commit.outputs.sha) || '' }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }},push-by-digest=${{ inputs.publish }},name-canonical=true,push=${{ inputs.publish }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+
+      # The file is named for the digest's hex alone: an artifact may hold no
+      # file with a `:` in its name.
+      - name: Export the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          case "$DIGEST" in
+            sha256:*) ;;
+            *) echo "the build reported no digest: '$DIGEST'" >&2; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.publish && 7 || 1 }}
+
+  image-manifest:
+    name: ${{ inputs.publish && 'Publish' || 'Check' }} the ${{ matrix.image }} manifest
+    needs: [plan, images]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: [beam-server, beam-web]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-${{ matrix.image }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+        if: inputs.publish
+
+      - uses: docker/login-action@v4
+        if: inputs.publish
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # A rehearsal prints the command: there is nothing in the registry for it
+      # to join.
+      - name: Create the multi-arch manifest
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
+          IMAGE_TAGS: ${{ needs.plan.outputs.image_tags }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          cd "$RUNNER_TEMP/digests"
+          args=()
+          for tag in $IMAGE_TAGS; do args+=(-t "$IMAGE:$tag"); done
+          count=0
+          for digest in *; do
+            [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "not a digest: $digest" >&2; exit 1; }
+            args+=("$IMAGE@sha256:$digest")
+            count=$((count + 1))
+          done
+          [ "$count" -eq 2 ] || { echo "expected amd64 and arm64, got $count digests" >&2; exit 1; }
+
+          echo "docker buildx imagetools create ${args[*]}"
+          if [ "$PUBLISH" = true ]; then
+            docker buildx imagetools create "${args[@]}"
+            for tag in $IMAGE_TAGS; do docker buildx imagetools inspect "$IMAGE:$tag"; done
+          fi
+
+  # The chart as an OCI artifact, for FluxCD's `HelmRepository` of `type: oci`
+  # (docs/operations/deployment.md). It waits for image-manifest so a chart is
+  # never pullable before the images it names. Its version and appVersion are
+  # the ones release-please wrote into Chart.yaml at the tag, never a second
+  # version source (ADR-0009); the job refuses to publish a chart whose
+  # version is not the release's.
+  chart:
+    name: ${{ inputs.publish && 'Publish' || 'Package' }} the Helm chart
+    needs: [plan, image-manifest]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+      - *fetch-version
+      - *apply-version
+      - uses: jdx/mise-action@v4
+
+      - name: Package the chart
+        run: |
+          for field in version appVersion; do
+            got=$(helm show chart charts/beam | awk -v key="$field:" '$1 == key { gsub(/"/, "", $2); print $2 }')
+            if [ "$got" != "$VERSION" ]; then
+              echo "charts/beam/Chart.yaml $field is $got, but the release is $VERSION" >&2
+              exit 1
+            fi
+          done
+          mkdir -p dist
+          helm package charts/beam --destination dist
+          test -f "dist/beam-$VERSION.tgz"
+
+      - name: Push to the registry
+        if: inputs.publish
+        env:
+          OWNER: ${{ github.repository_owner }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login "$REGISTRY" -u "$GH_ACTOR" --password-stdin
+          # OCI repository names must be lowercase; the owner may not be.
+          helm push "dist/beam-$VERSION.tgz" "oci://$REGISTRY/${OWNER,,}/charts"
+
+  # The Android build has its own job rather than living inside release-assets:
+  # it needs the Android SDK, the NDK and a Rust cross-compile toolchain, none of
+  # which the web asset job has any use for.
+  #
+  # Signing and Play delivery are optional, and documented in ADR-0009. Without
+  # the four ANDROID_* signing secrets the APK and bundle are unsigned, exactly
+  # as `ci` builds them. Without PLAY_SERVICE_ACCOUNT_JSON as well, nothing is
+  # sent to Play -- neither the bundle nor the fastlane listing, screenshots
+  # and release notes, which are only listed. The R8 mapping and the native
+  # symbols are attached either way.
+  android-apk:
+    name: Build the Android APK and App Bundle
+    needs: [plan]
+    runs-on: ubuntu-latest
+    # Whether each secret exists, never the secret itself. The keystore and its
+    # three passwords are handed only to the steps that decode, sign and
+    # upload, and the Play key only to the upload, so the third-party setup
+    # actions above them never see either.
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+      - *fetch-version
+      - *apply-version
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: warn
+      - uses: ./.github/actions/setup-android
+      - uses: gradle/actions/setup-gradle@v6
+
+      # Gradle takes the keystore as a path, never inline, so the secret is
+      # decoded into the runner's temporary directory, which the runner
+      # discards with the job. The path is an output, handed to the steps that
+      # sign: exported to the whole job, it would reach a Gradle step without
+      # the three passwords beside it, and the build refuses a partial
+      # configuration.
+      - name: Decode the signing keystore
+        id: keystore
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          keystore="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          echo "path=$keystore" >> "$GITHUB_OUTPUT"
+
+      # Builds every ABI, unlike a debug build which produces only the
+      # emulator's x86_64. An APK missing arm64-v8a installs on a phone and
+      # then crashes with UnsatisfiedLinkError on the first call into the core.
+      #
+      # The three passwords are set here even without a keystore, so a
+      # repository that has them but lacks ANDROID_KEYSTORE_BASE64 fails as a
+      # partial signing configuration instead of shipping an unsigned bundle.
+      - name: Build the release APK and App Bundle
+        env:
+          BEAM_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
+          BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: mise run android:release
+
+      # Every ABI and its symbols, the version, and -- where there is a
+      # keystore -- the certificate the APK is signed with.
+      - name: Check the APK and the bundle
+        env:
+          BEAM_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
+        run: mise run android:release:verify
+
+      # Anyone can download an artifact of a public repository, and a rehearsal
+      # may build unmerged code, so what it signs with the release key never
+      # leaves the runner. Placeholders stand in for the two files, so that
+      # release-assets still rehearses its packaging.
+      - name: Collect the artifacts
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          mkdir -p dist
+          if [ "$PUBLISH" = true ]; then
+            cp beam-android/app/build/outputs/apk/release/*.apk dist/beam-android.apk
+            cp beam-android/app/build/outputs/bundle/release/app-release.aab dist/beam-android.aab
+          else
+            echo "withheld: a rehearsal does not upload the APK" > dist/beam-android.apk
+            echo "withheld: a rehearsal does not upload the App Bundle" > dist/beam-android.aab
+          fi
+          cp beam-android/app/build/outputs/mapping/release/mapping.txt dist/beam-android-mapping.txt
+          cp beam-android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip \
+            dist/beam-android-native-debug-symbols.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-release
+          path: dist/*
+          retention-days: ${{ inputs.publish && 7 || 1 }}
+
+      # The Play upload's dry run, with or without PLAY_SERVICE_ACCOUNT_JSON:
+      # lays out and lists the listing text, the store screenshots and this
+      # version's What's new from the fastlane metadata, writing
+      # changelogs/<versionCode>.txt from CHANGELOG.md where nobody committed
+      # it. After the artifact upload, so a listing that fails here still
+      # leaves the artifacts for the GitHub Release: it fails this job and
+      # skips the Play upload, and release-assets attaches them regardless.
+      - name: Show what Play is sent
+        run: mise run android:play:stage
+
+      # After the upload, so a Play failure still leaves the artifacts for the
+      # GitHub Release. Only a signed bundle is worth sending: Play refuses an
+      # unsigned one. Gradle configures the signing again to run the upload,
+      # so this step needs the same three passwords as the build. It sends the
+      # bundle with the notes the step above listed, then the listing.
+      - name: Upload to the Play internal track
+        if: >-
+          inputs.publish && needs.plan.outputs.newest == 'true'
+          && env.HAS_PLAY_SERVICE_ACCOUNT == 'true' && env.HAS_KEYSTORE == 'true'
+        env:
+          BEAM_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
+          BEAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BEAM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BEAM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS }}
+        run: mise run android:publish:internal
+
+  # Runs even when android-apk failed, because its Play steps come after the
+  # android-release artifact upload: a listing, release-notes or Play upload
+  # failure turns android-apk red without costing the GitHub Release its APK
+  # and web assets. A failure before that upload leaves no artifact, so the
+  # download below fails this job instead of attaching a partial release.
+  # `!cancelled()` rather than `always()`: a cancelled run attaches nothing.
+  release-assets:
+    name: ${{ inputs.publish && 'Attach' || 'Package' }} the release assets
+    needs: [plan, openapi, android-apk]
+    if: >-
+      !cancelled()
+      && needs.openapi.result == 'success'
+      && (needs.android-apk.result == 'success' || needs.android-apk.result == 'failure')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+      - *fetch-version
+      - *apply-version
+      - uses: jdx/mise-action@v4
+      - uses: ./.github/actions/bun-install
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openapi-spec
+          path: beam-web
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-release
+
+      - run: mise run ts:build:web
+
+      - name: Package the assets
+        run: |
+          mkdir -p assets
+          tar -czf assets/beam-web-dist.tar.gz -C beam-web dist
+          cp beam-web/openapi.json assets/openapi.json
+          mv beam-android.apk "assets/beam-$TAG.apk"
+          mv beam-android.aab "assets/beam-$TAG.aab"
+          mv beam-android-mapping.txt "assets/beam-$TAG-android-mapping.txt"
+          mv beam-android-native-debug-symbols.zip "assets/beam-$TAG-android-native-debug-symbols.zip"
+          cd assets
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          cat SHA256SUMS
+
+      - name: Upload to the GitHub Release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" assets/* --clobber
+
+  # Cloudflare Pages' Git integration only triggers on branch pushes, never on
+  # tags or releases, so the released docs must be pushed with wrangler. Skips
+  # silently until the two Cloudflare secrets are configured.
+  docs-deploy:
+    name: ${{ inputs.publish && 'Deploy' || 'Build' }} the docs site
+    needs: [plan]
+    if: needs.plan.outputs.newest == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+          # Starlight's lastUpdated reads git history; a shallow clone renders wrong
+          # "Last updated" dates rather than failing, so the error would ship silently.
+          fetch-depth: 0
+      - *fetch-version
+      - *apply-version
+      - uses: jdx/mise-action@v4
+      - uses: ./.github/actions/bun-install
+
+      - run: mise run docs:build
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        if: inputs.publish && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        working-directory: beam-docs
+        run: bunx wrangler pages deploy dist --project-name=beam-docs --commit-dirty=true

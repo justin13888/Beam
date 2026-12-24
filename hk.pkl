@@ -190,7 +190,7 @@ hooks {
             // The server's reader of the variable and every image build that
             // must pass it; see the task in mise.toml.
             ["build-commit"] {
-                glob = List("mise.toml", "beam-server/Containerfile", ".github/workflows/release.yml", "beam-server/src/metrics.rs")
+                glob = List("mise.toml", "beam-server/Containerfile", ".github/workflows/release-build.yml", "beam-server/src/metrics.rs")
                 check = "mise run check:build-commit"
             }
             // Pure YAML/TOML parsing -- milliseconds. Narrower than ci.yml's

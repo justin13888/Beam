@@ -73,6 +73,7 @@ public fun SettingsRoute(
 
     SettingsScreen(
         state = state,
+        appVersion = installedVersion(),
         onOpenHistory = onOpenHistory,
         onOpenAdmin = onOpenAdmin,
         onSwitchServer = viewModel::switchServer,
@@ -100,6 +101,7 @@ public fun SettingsRoute(
 @Composable
 internal fun SettingsScreen(
     state: SettingsUiState,
+    appVersion: String,
     onOpenHistory: () -> Unit,
     onOpenAdmin: () -> Unit,
     onThemeMode: (ThemeMode) -> Unit,
@@ -416,6 +418,8 @@ internal fun SettingsScreen(
                 )
             }
         }
+
+        aboutItems(appVersion = appVersion, serverVersion = state.serverVersion)
     }
 }
 

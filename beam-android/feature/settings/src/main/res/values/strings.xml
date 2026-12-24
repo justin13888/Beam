@@ -77,6 +77,12 @@
     <string name="settings_forget_client_certificate">Forget this choice</string>
     <string name="settings_forget_client_certificate_description">The certificate stays installed. Beam stops showing it to this server.</string>
 
+    <!-- About. -->
+    <string name="settings_about">About</string>
+    <string name="settings_app_version">App version</string>
+    <string name="settings_server_version">Server version</string>
+    <string name="settings_server_version_unknown">Unknown until the server answers</string>
+
     <!-- Failures, followed by the reason. -->
     <string name="settings_save_languages_failed">Could not save your languages. %1$s</string>
     <string name="settings_sign_out_everywhere_failed">Could not sign out everywhere. %1$s</string>

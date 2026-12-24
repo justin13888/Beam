@@ -11,12 +11,21 @@ without a rewrite.
 Each release publishes multi-arch (`linux/amd64`, `linux/arm64`) images to
 `ghcr.io/justin13888/beam-server` and `ghcr.io/justin13888/beam-web`, tagged `vX.Y.Z`, `X.Y`, and
 `latest`, and the Helm chart as an OCI artifact at `oci://ghcr.io/justin13888/charts/beam`,
-versioned `X.Y.Z` (see [FluxCD](#fluxcd)). The
-[releases page](https://github.com/justin13888/beam/releases) lists them; until it lists one there
-is no image to pull. `compose.beam.yaml` builds both images from the in-repo Containerfiles, and
-`beam-server/Containerfile` compiles FFmpeg from source, so expect the first `compose build` to be
-slow. See
+versioned `X.Y.Z` (see [FluxCD](#fluxcd)). A release candidate is tagged `vX.Y.Z-rc.N` alone and
+never moves `X.Y` or `latest`, so until the first final release neither of those exists: name the
+candidate's tag. The [releases page](https://github.com/justin13888/beam/releases) lists them; until
+it lists one there is no image to pull. `compose.beam.yaml` builds both images from the in-repo
+Containerfiles, and `beam-server/Containerfile` compiles FFmpeg from source, so expect the first
+`compose build` to be slow. See
 [ADR-0009](../architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
+
+Merging the `chore: release` pull request publishes a release. While the project is in a candidate
+series, each later one publishes `rc.2`, `rc.3` and so on; a `build(release)` commit that sets
+`"prerelease": false` in `release-please-config.json` makes the next one the final `X.Y.Z`. If a
+release is listed but its images, chart or app are missing, its build failed. A maintainer repairs
+that same version, on `master`, with `gh workflow run release.yml -f tag=vX.Y.Z-rc.N`, which builds
+the tag again and replaces what was published. Images it replaces keep their tag and get a new
+digest.
 
 Building the `web` image locally requires `mise run codegen:openapi` first: it takes
 `beam-web/openapi.json` from the build context rather than compiling the Rust workspace to generate

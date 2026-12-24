@@ -131,6 +131,9 @@ public interface ServerRepository {
 
     /** The active server, or null when none is chosen. */
     public suspend fun activeServer(): ServerSummary?
+
+    /** The version of Beam the active server runs, asked of the server. */
+    public suspend fun activeServerVersion(): String
 }
 
 /** Browsing the catalog. */

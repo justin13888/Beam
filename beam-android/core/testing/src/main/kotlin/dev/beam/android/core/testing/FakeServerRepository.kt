@@ -149,14 +149,7 @@ public class FakeServerRepository(
                 "https://beam.justinchung.net/reference/errors/#device-login-unsupported",
             )
         }
-        return DeviceLoginPrompt(
-            deviceHandle = "handle-1",
-            userCode = "BCDF-GHJK",
-            verificationUri = "https://idp.test/device",
-            verificationUriComplete = null,
-            expiresInSecs = 600uL,
-            intervalSecs = 5u,
-        )
+        return deviceLoginPrompt()
     }
 
     override suspend fun awaitDeviceLogin(
@@ -293,6 +286,14 @@ public class FakeServerRepository(
     }
 
     override suspend fun activeServer(): ServerSummary? = registry.firstOrNull { it.isActive }
+
+    /** The version of Beam the servers run. */
+    public var version: String = "1.2.3"
+
+    override suspend fun activeServerVersion(): String {
+        reach()
+        return version
+    }
 
     private fun republish() {
         published.tryEmit(registry)

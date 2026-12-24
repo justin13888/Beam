@@ -1,3 +1,6 @@
+import com.github.triplet.gradle.androidpublisher.ReleaseStatus
+import com.github.triplet.gradle.androidpublisher.ResolutionStrategy
+
 plugins {
     id("beam.android.application")
     id("beam.android.compose")
@@ -23,9 +26,21 @@ plugins {
 // built and signed -- the one attached to the GitHub Release -- rather than
 // building a second. Play reads the R8 mapping and the native symbols from that
 // bundle's metadata, so nothing else is uploaded.
+//
+// A version code Play already has is skipped rather than refused, so a release
+// whose listing upload failed after its bundle can be run again. A code belongs
+// to one version (`versionCodeFor`), so what Play has is that same release.
 play {
     track.set("internal")
     defaultToAppBundles.set(true)
+    resolutionStrategy.set(ResolutionStrategy.IGNORE)
+    releaseStatus.set(
+        providers
+            .environmentVariable(
+                "PLAY_RELEASE_STATUS",
+            ).orElse("")
+            .map { ReleaseStatus.valueOf(playReleaseStatus(it)) },
+    )
 }
 
 android {
