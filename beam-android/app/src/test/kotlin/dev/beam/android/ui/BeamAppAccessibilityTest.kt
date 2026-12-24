@@ -65,6 +65,7 @@ class BeamAppAccessibilityTest(
     @Before
     fun setUp() {
         hilt.inject()
+        allowLocalNetwork()
         prepareDevice(fontScale)
         // Beam's own palette: a wallpaper's depends on the host.
         runBlocking { preferences.update { it.copy(paletteSource = PaletteSource.Brand) } }

@@ -76,14 +76,17 @@ playPublisher = "4.1.2"
 
 # Test
 junit = "4.13.2"
-robolectric = "4.18.1"
+# A pre-release until 4.19 is out. On API 37, 4.18.1 loses frames: with this
+# Compose, a capture after the first in a JVM is an empty window at random
+# (takahirom/roborazzi#912), which 4.19-beta-1 fixes (robolectric/robolectric#11807).
+robolectric = "4.19-beta-1"
 # The preinstrumented Android jar Robolectric runs the tests against. It moves
 # with `robolectric` and with the `sdk` pinned in
-# gradle/robolectric/robolectric.properties: this is the jar Robolectric 4.18.1
-# names for API 36. Gradle resolves it and the tests run with
+# gradle/robolectric/robolectric.properties: this is the jar Robolectric
+# 4.19-beta-1 names for API 37. Gradle resolves it and the tests run with
 # `robolectric.offline=true`, so a mismatch fails every Robolectric test with
 # "Unable to locate dependency" rather than quietly downloading another one.
-robolectricAndroidAll = "16-robolectric-13921718-2-i7"
+robolectricAndroidAll = "17-robolectric-16653203-i7"
 roborazzi = "1.83.0"
 turbine = "1.2.1"
 androidxTestExt = "1.3.0"
