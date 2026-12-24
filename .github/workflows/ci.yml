@@ -115,10 +115,10 @@ jobs:
             ffmpeg:
               - *tooling
               - 'Cargo.toml'
-              # `ffmpeg-next = "9.0"` is a caret requirement, so the manifest
+              # `ffmpeg-next = "9.1"` is a caret requirement, so the manifest
               # string alone does not pin the FFmpeg that gets vendored:
               # ffmpeg-sys-next's minor IS the FFmpeg minor its build.rs clones,
-              # and that minor is decided here. A lockfile-only bump to 9.1 has
+              # and that minor is decided here. A lockfile-only bump to 9.2 has
               # to run check:ffmpeg-version, which reads the resolved version.
               - 'Cargo.lock'
               - 'beam-server/Containerfile'
