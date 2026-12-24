@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.icu.text.Bidi
 import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -13,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import java.util.Locale
 
 /**
- * How a line joined from several texts reads on screen. The right-to-left
+ * How a text, or a line joined from several, reads on screen. The right-to-left
  * cases compare what is drawn, left to right, because the order the characters
  * are stored in says nothing about the order they are seen in.
  */
@@ -55,6 +56,44 @@ class UiTextsTest {
         val parts = listOf("1080p", "4.2 GB", "1/1/2026, 12:30:00 PM")
 
         assertEquals("1080p · 4.2 GB · 1/1/2026, 12:30:00 PM", parts.joinMetadata(english))
+    }
+
+    @Test
+    fun `a value shown on its own keeps its order in a right-to-left locale`() {
+        for (text in listOf("4.0 GB", "The server stopped responding.")) {
+            assertEquals(text, drawn(text.verbatim().resolve(arabic)))
+        }
+        assertEquals("", "".verbatim().resolve(arabic))
+    }
+
+    @Test
+    fun `a text argument keeps its order in a right-to-left message`() {
+        val asString = uiText(R.string.continue_watching_resume, "The end.", "4.0 GB")
+        val asText = uiText(R.string.continue_watching_resume, "The end.".verbatim(), "4.0 GB".verbatim())
+
+        assertEquals("4.0 GB ,The end. Resume", drawn(asString.resolve(arabic)))
+        assertEquals(asString.resolve(arabic), asText.resolve(arabic))
+    }
+
+    @Test
+    fun `a value or an argument gains nothing in a left-to-right locale`() {
+        val arabicTitle = "\u063A\u064A\u0631"
+
+        for (text in listOf("4.0 GB", "The end.", arabicTitle)) {
+            assertEquals(text, text.verbatim().resolve(english))
+            assertEquals(
+                "Resume $text, $text",
+                uiText(R.string.continue_watching_resume, text, text.verbatim()).resolve(english),
+            )
+        }
+    }
+
+    @Test
+    fun `text already in its own direction is not wrapped again`() {
+        val once = "4.0 GB".verbatim().resolve(arabic)
+
+        assertEquals(once, once.verbatim().resolve(arabic))
+        assertEquals(once, listOf(once).joinMetadata(arabic))
     }
 
     private fun joined(parts: List<String>): UiText = UiText.Joined(parts.map { it.verbatim() }, separator = " · ")

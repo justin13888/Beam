@@ -12,11 +12,15 @@ import dev.beam.android.core.model.UiText
  *
  * The one place a [UiText] becomes a string, so a screen, a notification and
  * a widget all phrase the same message the same way.
+ *
+ * In a right-to-left locale, verbatim text and every text argument keep their
+ * own reading order, so a size reads "4.0 GB" and an English sentence ends
+ * with its full stop. In a left-to-right locale nothing is added.
  */
 public fun UiText.resolve(resources: Resources): String =
     when (this) {
         is UiText.Verbatim -> {
-            value
+            value.inOwnDirection(resources)
         }
 
         is UiText.Resource -> {
@@ -60,7 +64,7 @@ public fun UiText.asString(): String = resolve(LocalResources.current)
  * direction, nothing is added to it.
  */
 public fun List<String>.joinMetadata(resources: Resources): String {
-    val bidi = BidiFormatter.getInstance(resources.configuration.locales[0])
+    val bidi = resources.bidiFormatter()
     // Filtered first: an empty part would come back wrapped, and so not empty.
     return filter { it.isNotEmpty() }.joinToString(METADATA_SEPARATOR) { bidi.unicodeWrap(it) }
 }
@@ -78,5 +82,24 @@ private fun resolveArgs(
     resources: Resources,
 ): Array<Any> =
     args
-        .map { argument -> if (argument is UiText) argument.resolve(resources) else argument }
-        .toTypedArray()
+        .map { argument ->
+            when (argument) {
+                is UiText -> argument.resolve(resources).inOwnDirection(resources)
+                is String -> argument.inOwnDirection(resources)
+                else -> argument
+            }
+        }.toTypedArray()
+
+/**
+ * This text, ordered by its own direction within a right-to-left locale's.
+ *
+ * Wrapping puts a right-to-left mark on each side of left-to-right text, so
+ * text already wrapped reads as the locale's own and is not wrapped again.
+ */
+private fun String.inOwnDirection(resources: Resources): String {
+    val bidi = resources.bidiFormatter()
+    // An empty text would come back wrapped, and so not empty.
+    return if (isEmpty() || !bidi.isRtlContext) this else bidi.unicodeWrap(this)
+}
+
+private fun Resources.bidiFormatter(): BidiFormatter = BidiFormatter.getInstance(configuration.locales[0])
