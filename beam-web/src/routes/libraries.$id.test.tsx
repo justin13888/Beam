@@ -267,4 +267,66 @@ describe("/libraries/$id", () => {
 		).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 	});
+
+	it("says a scan is already running, and clears that when the next one starts", async () => {
+		serveLibrary();
+		server.use(
+			http.post(
+				`${BASE_URL}/v1/admin/libraries/:id/scan`,
+				() =>
+					problem(
+						409,
+						"A scan of this library is already queued or running",
+						"#library-scan-in-progress",
+					),
+				{ once: true },
+			),
+		);
+		const requests = recordRequests();
+		const user = userEvent.setup();
+		renderPage();
+		await screen.findByText("Alpha.mkv");
+
+		await user.click(screen.getByRole("button", { name: "Scan Library" }));
+		expect(
+			await screen.findByText("This library is already being scanned."),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/Scan failed/)).not.toBeInTheDocument();
+
+		// The handler above answered once; this scan is accepted.
+		await user.click(
+			await screen.findByRole("button", { name: "Scan Library" }),
+		);
+		await waitFor(() =>
+			expect(
+				requests.matching("POST", "/v1/admin/libraries/lib-1/scan"),
+			).toHaveLength(2),
+		);
+		await waitFor(() =>
+			expect(
+				screen.queryByText("This library is already being scanned."),
+			).not.toBeInTheDocument(),
+		);
+	});
+
+	it("shows any other refused scan as a failure", async () => {
+		serveLibrary();
+		server.use(
+			http.post(`${BASE_URL}/v1/admin/libraries/:id/scan`, () =>
+				problem(404, "No such library", "#library-not-found"),
+			),
+		);
+		const user = userEvent.setup();
+		renderPage();
+		await screen.findByText("Alpha.mkv");
+
+		await user.click(screen.getByRole("button", { name: "Scan Library" }));
+
+		expect(
+			await screen.findByText("Scan failed: No such library"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText("This library is already being scanned."),
+		).not.toBeInTheDocument();
+	});
 });

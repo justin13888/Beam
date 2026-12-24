@@ -54,6 +54,50 @@ describe("/libraries", () => {
 		).toBeInTheDocument();
 	});
 
+	it("reports a scan already running as information, not a failure", async () => {
+		const requests = recordRequests();
+		serveLibraries(
+			http.post(`${BASE_URL}/v1/admin/libraries/:id/scan`, () =>
+				problem(
+					409,
+					"A scan of this library is already queued or running",
+					"#library-scan-in-progress",
+				),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/libraries");
+
+		await user.click(await screen.findByTitle("Scan library"));
+
+		expect(
+			await screen.findByText('"Movies" is already being scanned'),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/Failed to scan/)).not.toBeInTheDocument();
+		// The list is read again, so the card can show the running scan.
+		await waitFor(() =>
+			expect(requests.matching("GET", "/v1/libraries").length).toBeGreaterThan(
+				1,
+			),
+		);
+	});
+
+	it("surfaces any other refused scan as an error toast", async () => {
+		serveLibraries(
+			http.post(`${BASE_URL}/v1/admin/libraries/:id/scan`, () =>
+				problem(404, "No such library", "#library-not-found"),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/libraries");
+
+		await user.click(await screen.findByTitle("Scan library"));
+
+		expect(
+			await screen.findByText('Failed to scan "Movies": No such library'),
+		).toBeInTheDocument();
+	});
+
 	it("surfaces a failed delete as an error toast rather than silently", async () => {
 		serveLibraries(
 			http.delete(`${BASE_URL}/v1/admin/libraries/:id`, () =>
