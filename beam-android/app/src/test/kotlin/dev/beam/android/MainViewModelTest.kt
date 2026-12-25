@@ -228,4 +228,19 @@ class MainViewModelTest {
         viewModel(demo = restartedAgain, savedState = savedState)
         assertFalse(restartedAgain.isActive.value)
     }
+
+    @Test
+    fun `a demo still on when the app is opened again survives the process ending later`() {
+        val demo = DemoMode()
+        viewModel(demo = demo).enterDemo()
+
+        // The activity finished; the next one has saved nothing yet.
+        val savedState = SavedStateHandle()
+        viewModel(demo = demo, savedState = savedState)
+        assertTrue("the demo is still what is shown", demo.isActive.value)
+
+        val restarted = DemoMode()
+        viewModel(demo = restarted, savedState = savedState)
+        assertTrue("its screens are not restored over the viewer's servers", restarted.isActive.value)
+    }
 }

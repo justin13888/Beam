@@ -75,6 +75,10 @@ public class MainViewModel
             // ended the process, so the demo they were in is opened again,
             // afresh, before any of them asks for anything.
             if (savedState.get<Boolean>(DEMO_KEY) == true) demo.enter()
+            // The demo outlives an activity that finished with it on. One
+            // started since then shows it too, so it has to be saved here as
+            // well, or its screens would be restored over the viewer's servers.
+            if (demo.isActive.value) savedState[DEMO_KEY] = true
             viewModelScope.launch {
                 preferences.preferences.collect { value ->
                     mutableState.update { it.copy(preferences = value) }
