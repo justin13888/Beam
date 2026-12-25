@@ -1,3 +1,4 @@
+import AuthenticationServices
 import BeamCore
 import BeamDesignSystem
 import BeamFFI
@@ -8,6 +9,8 @@ import SwiftUI
 /// Connect to a server and sign in.
 public struct AuthScreen: View {
     @State private var model: AuthModel
+    @State private var browserTask: Task<Void, Never>?
+    @Environment(\.webAuthenticationSession) private var systemBrowser
     private let onSignedIn: () -> Void
 
     /// Build the screen over a model.
@@ -18,8 +21,14 @@ public struct AuthScreen: View {
 
     public var body: some View {
         Group {
-            if case .signingIn(let url, let serverId) = model.phase {
-                SignInWebView(url: url, host: url.host() ?? "") { cookie in
+            if case .inSystemBrowser = model.phase {
+                browserWaiting
+            } else if case .signingIn(let url, let serverId, let fingerprints) = model.phase {
+                SignInWebView(
+                    url: url,
+                    host: url.host() ?? "",
+                    trustedFingerprints: fingerprints
+                ) { cookie in
                     Task { await model.completeSignIn(serverId: serverId, cookie: cookie) }
                 }
                 .ignoresSafeArea()
@@ -34,7 +43,11 @@ public struct AuthScreen: View {
         }
         .task { await model.load() }
         .onChange(of: model.phase) { _, phase in
-            if case .signedIn = phase { onSignedIn() }
+            switch phase {
+            case .signedIn: onSignedIn()
+            case .inSystemBrowser(let url): openSystemBrowser(at: url)
+            default: break
+            }
         }
         .sheet(isPresented: .constant(model.pendingTrust != nil)) {
             if let pending = model.pendingTrust {
@@ -46,6 +59,38 @@ public struct AuthScreen: View {
                 )
             }
         }
+    }
+
+    /// Out of the view's `task`, which would be cancelled if the browser
+    /// covering this screen made it disappear.
+    private func openSystemBrowser(at url: URL) {
+        browserTask = Task {
+            await model.signInInSystemBrowser(at: url) { url in
+                try await systemBrowser.authenticate(
+                    using: url,
+                    // The scheme of the one address the server returns a
+                    // sign-in to (ADR-0024). The session claims it for as long
+                    // as it runs, so Info.plist does not name it.
+                    callbackURLScheme: "net.justinchung.beam"
+                )
+            }
+        }
+    }
+
+    /// Seen beside the browser on a Mac, and behind it on a phone.
+    private var browserWaiting: some View {
+        VStack(spacing: BeamTheme.Spacing.regular) {
+            Text("Sign in with your browser")
+                .font(BeamTheme.Typography.sectionTitle)
+            Text("Sign in there, then choose Continue to come back to Beam.")
+                .multilineTextAlignment(.center)
+            Button("Cancel") {
+                model.cancelSignIn()
+                browserTask?.cancel()
+            }
+            .buttonStyle(.glass)
+        }
+        .padding(BeamTheme.Spacing.loose)
     }
 
     private var connectForm: some View {
@@ -74,14 +119,17 @@ public struct AuthScreen: View {
                 Button {
                     Task { await model.connect() }
                 } label: {
-                    if case .connecting = model.phase {
+                    if model.isConnecting {
                         ProgressView().frame(maxWidth: .infinity)
                     } else {
                         Text("Connect").frame(maxWidth: .infinity)
                     }
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(model.address.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(
+                    model.isConnecting
+                        || model.address.trimmingCharacters(in: .whitespaces).isEmpty
+                )
             }
             .frame(maxWidth: 420)
 
@@ -123,6 +171,7 @@ public struct AuthScreen: View {
                     .beamGlassPanel(interactive: true)
                 }
                 .buttonStyle(.plain)
+                .disabled(model.isConnecting)
             }
         }
         .frame(maxWidth: 420)

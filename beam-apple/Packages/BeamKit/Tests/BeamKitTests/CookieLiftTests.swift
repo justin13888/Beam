@@ -91,4 +91,39 @@ struct CookieLiftTests {
 
         #expect(value == nil)
     }
+
+    // MARK: - A certificate the viewer accepted
+
+    /// Inside the fixture certificate's validity window, which ends in 2036.
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func admits(
+        from presenter: String,
+        trusting fingerprints: [String],
+        at now: Date = now
+    ) throws -> Bool {
+        let certificate = try #require(Data(base64Encoded: CertificateTrustTests.certificateDER))
+        return SignInCoordinator(
+            host: "beam.invalid",
+            trustedFingerprints: fingerprints,
+            onCookie: { _ in }
+        )
+        .admits(certificate: certificate, from: presenter, at: now)
+    }
+
+    @Test("the certificate the viewer accepted for this server is admitted")
+    func pinnedCertificateIsAdmitted() throws {
+        let pin = [CertificateTrustTests.opensslFingerprint]
+
+        #expect(try admits(from: "beam.invalid", trusting: pin))
+    }
+
+    @Test("a certificate is refused without its pin, from another host, or once expired")
+    func otherCertificatesAreRefused() throws {
+        let pin = [CertificateTrustTests.opensslFingerprint]
+
+        #expect(try !admits(from: "beam.invalid", trusting: []))
+        #expect(try !admits(from: "login.invalid", trusting: pin))
+        #expect(try !admits(from: "beam.invalid", trusting: pin, at: .distantFuture))
+    }
 }

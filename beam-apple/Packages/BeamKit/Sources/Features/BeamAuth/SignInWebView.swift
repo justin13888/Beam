@@ -1,14 +1,12 @@
+import BeamFFI
+import Security
 import SwiftUI
 import WebKit
 
-/// The in-app browser the sign-in flow runs in, and the cookie lift.
+/// The in-app browser some sign-ins run in, and the cookie lift.
 ///
-/// A `WKWebView` rather than `ASWebAuthenticationSession`, which would be the
-/// right tool: its cookie jar is deliberately not readable by the app, and the
-/// session cookie is the only credential `beam-server` accepts. See
-/// NFR-605 -- this is a recorded limitation of the server's auth model, not a
-/// preference, and the interface exists so a native token mint can replace it
-/// without this screen's callers changing.
+/// Used only where the system browser cannot be: see ``AuthModel``. Passkeys do
+/// not work here, and the app has to read the session out of the cookie jar.
 ///
 /// The cookie is read from `WKHTTPCookieStore` after every navigation rather
 /// than by matching a redirect URL, because the server chooses where to send
@@ -20,6 +18,8 @@ struct SignInWebView {
     /// The origin whose cookie is wanted, so another host's cookie is never
     /// lifted from a redirect through an identity provider.
     let host: String
+    /// The certificates the viewer accepted for that host, by fingerprint.
+    let trustedFingerprints: [String]
     /// Called once, with the session cookie's value. The value alone: the
     /// core presents it under the name every server reads.
     let onCookie: (String) -> Void
@@ -39,7 +39,11 @@ extension SignInWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {}
 
     func makeCoordinator() -> SignInCoordinator {
-        SignInCoordinator(host: host, onCookie: onCookie)
+        SignInCoordinator(
+            host: host,
+            trustedFingerprints: trustedFingerprints,
+            onCookie: onCookie
+        )
     }
 }
 #else
@@ -51,7 +55,11 @@ extension SignInWebView: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {}
 
     func makeCoordinator() -> SignInCoordinator {
-        SignInCoordinator(host: host, onCookie: onCookie)
+        SignInCoordinator(
+            host: host,
+            trustedFingerprints: trustedFingerprints,
+            onCookie: onCookie
+        )
     }
 }
 #endif
@@ -59,11 +67,17 @@ extension SignInWebView: NSViewRepresentable {
 /// Drives the web view and watches its cookie store.
 final class SignInCoordinator: NSObject, WKNavigationDelegate {
     private let host: String
+    private let trustedFingerprints: [String]
     private let onCookie: (String) -> Void
     private var delivered = false
 
-    init(host: String, onCookie: @escaping (String) -> Void) {
+    init(
+        host: String,
+        trustedFingerprints: [String] = [],
+        onCookie: @escaping (String) -> Void
+    ) {
         self.host = host
+        self.trustedFingerprints = trustedFingerprints
         self.onCookie = onCookie
     }
 
@@ -93,6 +107,39 @@ final class SignInCoordinator: NSObject, WKNavigationDelegate {
         // redirects through hosts that may refuse the app's user agent -- and
         // the cookie may already have been set before it happened.
         checkForCookie(in: webView)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler:
+            @escaping @MainActor @Sendable (
+                URLSession.AuthChallengeDisposition, URLCredential?
+            ) -> Void
+    ) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+            let trust = space.serverTrust,
+            let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+            let leaf = chain.first,
+            admits(certificate: SecCertificateCopyData(leaf) as Data, from: space.host)
+        else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
+    /// Whether the viewer accepted `certificate`, in DER, for the server being
+    /// signed in to. Anything else is the platform's to judge.
+    func admits(certificate: Data, from presenter: String, at now: Date = .now) -> Bool {
+        presenter.lowercased() == host.lowercased()
+            && pinnedCertificateAccepted(
+                der: certificate,
+                host: presenter,
+                trustedFingerprints: trustedFingerprints,
+                nowUnix: Int64(now.timeIntervalSince1970)
+            )
     }
 
     private func checkForCookie(in webView: WKWebView) {

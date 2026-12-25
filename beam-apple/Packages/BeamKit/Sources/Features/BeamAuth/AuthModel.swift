@@ -1,3 +1,4 @@
+import AuthenticationServices
 import BeamCore
 import BeamFFI
 import BeamModel
@@ -5,17 +6,13 @@ import Foundation
 
 /// Connecting to a server and signing in.
 ///
-/// The flow is a web view whose cookie jar is read, which is a liability
-/// recorded as such (NFR-605, ADR-0012) rather than a design. `beam-server`
-/// reads exactly one credential -- the session cookie -- and its
-/// redirect sanitizer accepts only same-origin relative paths, so the OIDC
-/// provider cannot redirect to a custom scheme a native app could intercept.
-/// `ASWebAuthenticationSession` would be the right tool and cannot be used: its
-/// cookie jar is not readable by the app, which would leave the credential
-/// somewhere the app can never see it.
+/// Sign-in opens the system browser, where passkeys work, and the browser comes
+/// back with a link holding a code only the core can exchange (ADR-0024).
 ///
-/// The seam is here rather than in the screens, so a native token mint can
-/// replace this without any screen changing.
+/// A web view whose cookie jar is read is kept for two kinds of server: one too
+/// old to hand out such a code, and one the viewer trusted by its certificate's
+/// fingerprint. Only this app knows of that fingerprint, so the system browser
+/// would refuse the server.
 @MainActor
 @Observable
 public final class AuthModel {
@@ -25,8 +22,10 @@ public final class AuthModel {
         case idle
         /// Reaching the server.
         case connecting
-        /// Showing the web view at this URL.
-        case signingIn(url: URL, serverId: String)
+        /// Waiting for the system browser to come back from this URL.
+        case inSystemBrowser(url: URL)
+        /// Showing the web view at this URL, which accepts these certificates.
+        case signingIn(url: URL, serverId: String, trustedFingerprints: [String])
         /// Signed in.
         case signedIn
         /// Stopped, with a reason.
@@ -44,12 +43,16 @@ public final class AuthModel {
     public var address = ""
 
     @ObservationIgnored private let registry: any ServerRepository
-    @ObservationIgnored private var pendingAddress: String?
+    /// The server being signed in to, which is the one a certificate is for.
+    @ObservationIgnored private var pendingServerId: String?
 
     /// Build a model over the server seam.
     public init(servers: any ServerRepository) {
         self.registry = servers
     }
+
+    /// Whether a server is being reached, so another must not be chosen yet.
+    public var isConnecting: Bool { phase == .connecting }
 
     /// Load the registry.
     public func load() async {
@@ -60,13 +63,11 @@ public final class AuthModel {
     public func connect() async {
         let trimmed = address.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        pendingAddress = trimmed
         await connect(to: trimmed)
     }
 
     /// Sign in to a server already in the registry.
     public func signIn(to server: ServerSummary) async {
-        pendingAddress = server.baseUrl
         await beginSignIn(serverId: server.id)
     }
 
@@ -76,24 +77,56 @@ public final class AuthModel {
     /// `openssl x509 -fingerprint -sha256` prints -- a trust decision the user
     /// cannot independently verify is theatre.
     public func acceptPendingCertificate() async {
-        guard let pending = pendingTrust, let address = pendingAddress else { return }
+        guard let pending = pendingTrust, let serverId = pendingServerId else { return }
         pendingTrust = nil
-        // The server has to exist before a certificate can be pinned against
-        // it, and it does: the failure came from a call made after it was
-        // added.
-        if let server = servers.first(where: { $0.baseUrl == address }) {
-            try? await registry.trustCertificate(
-                serverId: server.id,
+        phase = .connecting
+        do {
+            try await registry.trustCertificate(
+                serverId: serverId,
                 fingerprint: pending.details.sha256Fingerprint
             )
+        } catch {
+            handle(error)
+            return
         }
-        await connect(to: address)
+        await beginSignIn(serverId: serverId)
     }
 
     /// Dismiss the trust prompt without accepting.
     public func rejectPendingCertificate() {
         pendingTrust = nil
         phase = .failed("The certificate was not trusted, so Beam did not connect.")
+    }
+
+    /// Sign in at `url`, the one `Phase.inSystemBrowser` holds.
+    ///
+    /// - Parameter open: opens the system browser and answers the link it comes
+    ///   back with.
+    public func signInInSystemBrowser(
+        at url: URL,
+        opening open: @MainActor (URL) async throws -> URL
+    ) async {
+        let link: URL
+        do {
+            link = try await open(url)
+        } catch {
+            guard phase == .inSystemBrowser(url: url) else { return }
+            phase = .failed(Self.message(forBrowserFailure: error))
+            return
+        }
+        // Given up on, or replaced by another, while the browser was in front.
+        guard phase == .inSystemBrowser(url: url) else { return }
+        phase = .connecting
+        do {
+            guard try await registry.completeBrowserLogin(link: link.absoluteString) != nil else {
+                phase = .failed("The browser came back without signing you in. Try again.")
+                return
+            }
+            servers = (try? registry.listServers()) ?? servers
+            phase = .signedIn
+        } catch {
+            handle(error)
+        }
     }
 
     /// Hand a cookie lifted from the web view to the core.
@@ -125,17 +158,40 @@ public final class AuthModel {
     }
 
     private func beginSignIn(serverId: String) async {
+        phase = .connecting
+        pendingServerId = serverId
         do {
             try await registry.selectServer(id: serverId)
-            let urlString = try registry.loginURL(serverId: serverId)
-            guard let url = URL(string: urlString) else {
-                phase = .failed("The server returned an unusable sign-in address.")
-                return
+            let fingerprints = try registry.trustedCertificates(serverId: serverId)
+            if fingerprints.isEmpty {
+                if let address = try await registry.startBrowserLogin(serverId: serverId) {
+                    show(address) { .inSystemBrowser(url: $0) }
+                    return
+                }
+            } else {
+                try await registry.probe(serverId: serverId)
             }
-            phase = .signingIn(url: url, serverId: serverId)
+            show(try registry.loginURL(serverId: serverId)) {
+                .signingIn(url: $0, serverId: serverId, trustedFingerprints: fingerprints)
+            }
         } catch {
             handle(error)
         }
+    }
+
+    private func show(_ address: String, as phaseAt: (URL) -> Phase) {
+        guard let url = URL(string: address) else {
+            phase = .failed("The server returned an unusable sign-in address.")
+            return
+        }
+        phase = phaseAt(url)
+    }
+
+    private static func message(forBrowserFailure error: Error) -> String {
+        if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
+            return "Sign-in was cancelled. Choose your server to try again."
+        }
+        return "Beam could not open the browser. Try again."
     }
 
     private func handle(_ error: Error) {

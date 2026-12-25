@@ -1,0 +1,165 @@
+import AuthenticationServices
+import BeamFFI
+import BeamTesting
+import Foundation
+import Testing
+
+@testable import BeamAuth
+
+/// Which browser signs a viewer in, and how the system's one ends (ADR-0024).
+@MainActor
+@Suite("Auth model")
+struct AuthModelTests {
+    private let servers = FakeServerRepository()
+    private let browserURL = URL(string: FakeServerRepository.browserURL)!
+    private let browserLink = URL(string: FakeServerRepository.browserLink)!
+
+    private static let certificate = CertificateDetails(
+        sha256Fingerprint: "AA:BB",
+        spkiSha256Base64: "",
+        subject: "CN=beam.example.com",
+        issuer: "CN=beam.example.com",
+        notBeforeUnix: 0,
+        notAfterUnix: 4_000_000_000,
+        subjectAltNames: ["beam.example.com"],
+        serialHex: "01",
+        isSelfSigned: true
+    )
+
+    /// A model that has been told to connect to a server typed without a scheme.
+    private func connected(signsInThroughBrowser: Bool = true) async -> AuthModel {
+        servers.setSignsInThroughBrowser(signsInThroughBrowser)
+        let model = AuthModel(servers: servers)
+        model.address = "beam.example.com"
+        await model.connect()
+        return model
+    }
+
+    private func isInWebView(_ model: AuthModel, trusting fingerprints: [String]) -> Bool {
+        guard case .signingIn(_, _, let trusted) = model.phase else { return false }
+        return trusted == fingerprints
+    }
+
+    private func failure(of model: AuthModel) -> String? {
+        guard case .failed(let message) = model.phase else { return nil }
+        return message
+    }
+
+    // MARK: - Which browser
+
+    @Test("the system browser is used where the server allows it")
+    func systemBrowserIsPreferred() async {
+        let model = await connected()
+
+        #expect(model.phase == .inSystemBrowser(url: browserURL))
+    }
+
+    @Test("the web view is kept for a server that is too old")
+    func olderServerKeepsTheWebView() async {
+        let model = await connected(signsInThroughBrowser: false)
+
+        #expect(isInWebView(model, trusting: []))
+    }
+
+    @Test("accepting a certificate pins it, and signs in through the web view")
+    func pinnedServerKeepsTheWebView() async throws {
+        // The system browser knows nothing of the pin and would refuse it.
+        servers.present(Self.certificate)
+        let model = await connected()
+        #expect(model.pendingTrust?.details == Self.certificate)
+
+        await model.acceptPendingCertificate()
+
+        #expect(model.pendingTrust == nil)
+        #expect(isInWebView(model, trusting: ["AA:BB"]))
+    }
+
+    @Test("a pinned server that changed its certificate asks again")
+    func changedCertificateAsksAgain() async throws {
+        let server = try await servers.addServer(baseURL: "beam.example.com", displayName: nil)
+        try await servers.trustCertificate(serverId: server.id, fingerprint: "CC:DD")
+        servers.present(Self.certificate)
+
+        let model = await connected()
+
+        #expect(model.pendingTrust?.details == Self.certificate)
+    }
+
+    // MARK: - Coming back
+
+    @Test("the link it comes back with signs in")
+    func linkSignsIn() async throws {
+        let model = await connected()
+
+        await model.signInInSystemBrowser(at: browserURL) { url in
+            #expect(url == browserURL)
+            return browserLink
+        }
+
+        #expect(model.phase == .signedIn)
+        let server = try #require(model.servers.first)
+        guard case .authenticated = server.state else {
+            Issue.record("the server is \(server.state)")
+            return
+        }
+    }
+
+    @Test("closing the browser says so, and the server can be chosen again")
+    func cancelledSignInCanBeRetried() async throws {
+        let model = await connected()
+
+        await model.signInInSystemBrowser(at: browserURL) { _ in
+            throw ASWebAuthenticationSessionError(.canceledLogin)
+        }
+
+        #expect(failure(of: model)?.contains("cancelled") == true)
+        await model.signIn(to: try #require(model.servers.first))
+        #expect(model.phase == .inSystemBrowser(url: browserURL))
+    }
+
+    @Test("a browser that will not open is not called a cancellation")
+    func unopenedBrowserIsReported() async {
+        let model = await connected()
+
+        await model.signInInSystemBrowser(at: browserURL) { _ in
+            throw ASWebAuthenticationSessionError(.presentationContextInvalid)
+        }
+
+        #expect(failure(of: model)?.contains("could not open") == true)
+    }
+
+    @Test(
+        "a link that signs nobody in leaves a message",
+        arguments: [
+            "net.justinchung.beam://sign-in?code=forged",
+            "net.justinchung.beam://sign-in",
+        ])
+    func refusedLinkIsReported(link: String) async throws {
+        let model = await connected()
+        let refused = try #require(URL(string: link))
+
+        await model.signInInSystemBrowser(at: browserURL) { _ in refused }
+
+        #expect(failure(of: model) != nil)
+        guard case .loggedOut = model.servers.first?.state else {
+            Issue.record("a refused link signed somebody in")
+            return
+        }
+    }
+
+    @Test("a browser that answers after the viewer gave up is ignored")
+    func abandonedSignInIsIgnored() async throws {
+        let model = await connected()
+
+        await model.signInInSystemBrowser(at: browserURL) { _ in
+            model.cancelSignIn()
+            return browserLink
+        }
+
+        #expect(model.phase == .idle)
+        guard case .loggedOut = try servers.listServers().first?.state else {
+            Issue.record("an abandoned sign-in was finished")
+            return
+        }
+    }
+}
