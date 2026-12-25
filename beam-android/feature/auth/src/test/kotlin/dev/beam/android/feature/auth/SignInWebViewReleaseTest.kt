@@ -2,12 +2,16 @@ package dev.beam.android.feature.auth
 
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ClientCertRequest
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import dev.beam.android.core.testing.FakeDeviceCertificates
+import dev.beam.android.core.testing.FakeServerRepository
+import dev.beam.android.core.testing.Fixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,6 +25,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowWebView
+import java.security.Principal
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
 
 /** The sign-in browser goes when its screen does (#606). */
 @RunWith(RobolectricTestRunner::class)
@@ -67,6 +74,24 @@ class SignInWebViewReleaseTest {
         assertNull(shadowOf(browser).lastLoadedUrl)
     }
 
+    @Test
+    fun `cancelling the sign-in withdraws the question its browser left open`() {
+        val servers = FakeServerRepository(stored = listOf(Fixtures.server(id = "home")))
+        val signIn = AuthViewModel(servers, { true }, FakeDownloadRepository())
+        val certificates = SignInCertificates(FakeDeviceCertificates())
+        composeRule.setContent { AuthRoute(onSignedIn = {}, viewModel = signIn, certificates = certificates) }
+        signIn.connect("home")
+        composeRule.waitForIdle()
+        browser()
+        certificates.answer(CertificateRequest())
+        assertEquals("login.test", certificates.question.value?.host)
+
+        signIn.onSignInCancelled()
+        composeRule.waitForIdle()
+
+        assertNull(certificates.question.value)
+    }
+
     private fun show(onEnd: () -> Unit = {}) {
         composeRule.setContent {
             if (shown) SignInWebView(LOGIN, emptyList(), onSessionCookie = {}, onEnd = onEnd)
@@ -88,6 +113,26 @@ class SignInWebViewReleaseTest {
             is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
             else -> null
         }
+
+    /** An identity provider asking the page for a certificate. */
+    private class CertificateRequest : ClientCertRequest() {
+        override fun getKeyTypes(): Array<String>? = null
+
+        override fun getPrincipals(): Array<Principal>? = null
+
+        override fun getHost(): String = "login.test"
+
+        override fun getPort(): Int = 443
+
+        override fun proceed(
+            privateKey: PrivateKey?,
+            chain: Array<out X509Certificate>?,
+        ) = Unit
+
+        override fun ignore() = Unit
+
+        override fun cancel() = Unit
+    }
 
     private companion object {
         const val LOGIN = "https://beam.test/v1/auth/login"
