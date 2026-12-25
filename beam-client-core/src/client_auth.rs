@@ -94,7 +94,7 @@ pub fn prove(
     let leaf = identity.chain.first().ok_or_else(unusable)?;
     let (_, certificate) = x509_parser::parse_x509_certificate(leaf).map_err(|_| unusable())?;
     let public_key: &[u8] = &certificate.public_key().subject_public_key.data;
-    let algorithms = rustls::crypto::ring::default_provider().signature_verification_algorithms;
+    let algorithms = crate::tls::crypto_provider().signature_verification_algorithms;
 
     let failed = |detail: String| PlatformTlsError::SigningFailed { detail };
     let mut last = failed("the key's type is not one Beam signs with".to_owned());

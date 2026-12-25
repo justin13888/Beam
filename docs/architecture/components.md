@@ -313,7 +313,10 @@ which does not cross-compile to Android.
   their reason rather than hidden, because under direct play
   ([ADR-0004](decisions/ADR-0004-never-transcode.md)) that is a permanent property the viewer may
   need to act on.
-- **`tls.rs`** — installs the rustls `ring` provider and implements trust-on-first-use. The public
+- **`tls.rs`** — builds every connection on rustls's `aws-lc-rs` provider, which offers the
+  post-quantum hybrid `X25519MLKEM768` first and `X25519` beside it
+  ([what it covers](security.md#transport-trust-on-the-native-clients)), and implements
+  trust-on-first-use. The public
   trust store is consulted first and its acceptance is final; only on failure is a user-accepted
   certificate considered, and only when the whole-certificate SHA-256 matches, the SANs cover the
   host, and it has not expired.

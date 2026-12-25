@@ -6,11 +6,13 @@
 //! of a connection closed under it, and that is the subject.
 
 use crate::ports::platform_tls::{ClientIdentity, ClientKeyScheme, PlatformTls, PlatformTlsError};
+use crate::tls::crypto_provider;
 use rcgen::{CertificateParams, DnType, Issuer, KeyPair, SignatureAlgorithm};
 use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::server::WebPkiClientVerifier;
-use rustls::{ProtocolVersion, RootCertStore, SupportedProtocolVersion};
+use rustls::{HandshakeKind, NamedGroup, ProtocolVersion, RootCertStore, SupportedProtocolVersion};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -109,6 +111,8 @@ pub(super) enum Policy {
 #[derive(Debug, Clone)]
 pub(super) struct Arrival {
     pub(super) version: ProtocolVersion,
+    pub(super) group: NamedGroup,
+    pub(super) handshake: HandshakeKind,
     pub(super) client: Option<Vec<u8>>,
 }
 
@@ -131,7 +135,23 @@ impl Terminator {
         policy: Policy,
         answer: Answer,
     ) -> Self {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let groups = crypto_provider().kx_groups;
+        Self::start_exchanging(groups, server, clients, versions, policy, answer)
+    }
+
+    /// As [`Self::start`], accepting only `groups` for the key exchange.
+    pub(super) fn start_exchanging(
+        groups: Vec<&'static dyn SupportedKxGroup>,
+        server: &Leaf,
+        clients: &Authority,
+        versions: &[&'static SupportedProtocolVersion],
+        policy: Policy,
+        answer: Answer,
+    ) -> Self {
+        let provider = Arc::new(CryptoProvider {
+            kx_groups: groups,
+            ..crypto_provider()
+        });
         let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
             .with_protocol_versions(versions)
             .expect("versions");
@@ -251,6 +271,11 @@ fn serve(
         let (status, headers, body) = answer(client.is_some());
         arrivals.lock().expect("arrivals").push(Arrival {
             version: tls.protocol_version().expect("negotiated"),
+            group: tls
+                .negotiated_key_exchange_group()
+                .expect("negotiated")
+                .name(),
+            handshake: tls.handshake_kind().expect("negotiated"),
             client,
         });
         write!(
@@ -290,7 +315,7 @@ impl rustls::server::danger::ClientCertVerifier for AnyClient {
         cert: &CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        let provider = rustls::crypto::ring::default_provider();
+        let provider = crypto_provider();
         rustls::crypto::verify_tls12_signature(
             message,
             cert,
@@ -305,7 +330,7 @@ impl rustls::server::danger::ClientCertVerifier for AnyClient {
         cert: &CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        let provider = rustls::crypto::ring::default_provider();
+        let provider = crypto_provider();
         rustls::crypto::verify_tls13_signature(
             message,
             cert,
@@ -315,7 +340,7 @@ impl rustls::server::danger::ClientCertVerifier for AnyClient {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        crypto_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -410,7 +435,7 @@ impl PlatformTls for Device {
         let own_name = own_name(&leaf);
         rustls::client::WebPkiServerVerifier::builder_with_provider(
             roots,
-            Arc::new(rustls::crypto::ring::default_provider()),
+            Arc::new(crypto_provider()),
         )
         .build()
         .expect("a verifier")
@@ -482,7 +507,7 @@ impl PlatformTls for Device {
 }
 
 fn signing_key(leaf: &Leaf) -> Arc<dyn rustls::sign::SigningKey> {
-    rustls::crypto::ring::sign::any_supported_type(&leaf.private_key()).expect("a key")
+    rustls::crypto::aws_lc_rs::sign::any_supported_type(&leaf.private_key()).expect("a key")
 }
 
 fn signs(leaf: &Leaf, scheme: ClientKeyScheme) -> bool {
