@@ -68,6 +68,7 @@ kynos = { version = "0.6.2", features = [
     "http1",
     "http2",
     "json",
+    "form",
     "trace",
     "cookie",
     "compression",

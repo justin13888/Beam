@@ -16,6 +16,9 @@ pub struct Model {
     /// before storage (see the OIDC login handler) so this is always
     /// same-origin-relative, never an absolute or protocol-relative URL.
     pub redirect_path: Option<String>,
+    /// The challenge of an app signing in through the system browser
+    /// (ADR-0024); `None` for a browser signing itself in.
+    pub app_challenge: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
 }

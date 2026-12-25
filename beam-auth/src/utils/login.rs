@@ -1,10 +1,11 @@
 //! What happens once an IdP has vouched for somebody, however it was asked.
 //!
 //! Beam has two ways to reach a verified [`OidcIdentity`]: the browser's
-//! Authorization Code + PKCE round-trip and a native client's device
-//! authorization grant (ADR-0017). Everything after that point -- admin
+//! Authorization Code + PKCE round-trip -- an app's sign-in through the system
+//! browser included (ADR-0024, [`crate::utils::app_login`]) -- and a native
+//! client's device authorization grant (ADR-0017). Everything after that point -- admin
 //! from the configured claim, JIT provisioning, the disabled-account gate,
-//! the profile refresh, and the session row -- is one function, so the two
+//! the profile refresh, and the session row -- is one function, so the
 //! logins cannot drift apart on who may sign in or for how long.
 
 use sha2::{Digest, Sha256};
@@ -40,8 +41,9 @@ pub struct MintedSession {
     pub absolute_ttl_secs: u64,
 }
 
-/// What a disabled account is told, by either sign-in path.
-const ACCOUNT_DISABLED_MESSAGE: &str = "This account has been disabled. Contact an administrator.";
+/// What a disabled account is told, by every sign-in path.
+pub(crate) const ACCOUNT_DISABLED_MESSAGE: &str =
+    "This account has been disabled. Contact an administrator.";
 
 #[derive(Debug, Error)]
 pub enum LoginError {
@@ -55,8 +57,7 @@ pub enum LoginError {
     Internal(String),
 }
 
-/// Signs `identity` in: evaluates admin, provisions or refreshes the user,
-/// refuses a disabled account, and mints a session.
+/// Signs `identity` in: [`admit`]s it, then mints a session.
 ///
 /// # Errors
 ///
@@ -70,6 +71,23 @@ pub async fn complete_login(
     session_store: &dyn SessionStore,
     config: &OidcRuntimeConfig,
 ) -> Result<MintedSession, LoginError> {
+    let user = admit(identity, user_repo, config).await?;
+    mint_session(user, client, session_store, config).await
+}
+
+/// Whom `identity` is here: evaluates admin, provisions or refreshes the user,
+/// and refuses a disabled account. Mints nothing -- an app's sign-in collects
+/// its session later, from the app (ADR-0024).
+///
+/// # Errors
+///
+/// [`LoginError::AccountDisabled`] for a disabled account, with no field of it
+/// touched. [`LoginError::Internal`] when the user repository fails.
+pub async fn admit(
+    identity: &OidcIdentity,
+    user_repo: &dyn UserRepository,
+    config: &OidcRuntimeConfig,
+) -> Result<User, LoginError> {
     // Admin is derived solely from a configured ID-token claim asserted by the
     // IdP (issue #85): the IdP is the single authority. Recomputed on every
     // login below, so it both grants and revokes -- and with no admin claim
@@ -88,70 +106,85 @@ pub async fn complete_login(
 
     let internal = |e: sea_orm::DbErr| LoginError::Internal(e.to_string());
 
-    let user = match user_repo
-        .find_by_oidc_identity(&identity.issuer, &identity.subject)
-        .await
-        .map_err(internal)?
-    {
-        Some(existing) => {
-            // A disabled account is blocked at the door: no session is minted
-            // and no profile/admin fields are touched (issue #85). Only an
-            // already-provisioned account can be disabled -- JIT-provisioned
-            // new users below are always created enabled.
-            if existing.disabled {
-                return Err(LoginError::AccountDisabled {
-                    user_id: existing.id,
-                });
-            }
-            if existing.is_admin != is_admin {
-                user_repo
-                    .set_admin(existing.id, is_admin)
-                    .await
-                    .map_err(internal)?;
-                tracing::info!(
-                    user_id = %existing.id,
+    Ok(
+        match user_repo
+            .find_by_oidc_identity(&identity.issuer, &identity.subject)
+            .await
+            .map_err(internal)?
+        {
+            Some(existing) => {
+                // A disabled account is blocked at the door: no session is minted
+                // and no profile/admin fields are touched (issue #85). Only an
+                // already-provisioned account can be disabled -- JIT-provisioned
+                // new users below are always created enabled.
+                if existing.disabled {
+                    return Err(LoginError::AccountDisabled {
+                        user_id: existing.id,
+                    });
+                }
+                if existing.is_admin != is_admin {
+                    user_repo
+                        .set_admin(existing.id, is_admin)
+                        .await
+                        .map_err(internal)?;
+                    tracing::info!(
+                        user_id = %existing.id,
+                        is_admin,
+                        "the identity provider's admin claim changed this account's admin status"
+                    );
+                }
+                if existing.display_name != display_name || existing.avatar_url != identity.picture
+                {
+                    user_repo
+                        .update_oidc_profile(
+                            existing.id,
+                            display_name.clone(),
+                            identity.picture.clone(),
+                        )
+                        .await
+                        .map_err(internal)?;
+                }
+                User {
                     is_admin,
-                    "the identity provider's admin claim changed this account's admin status"
-                );
-            }
-            if existing.display_name != display_name || existing.avatar_url != identity.picture {
-                user_repo
-                    .update_oidc_profile(
-                        existing.id,
-                        display_name.clone(),
-                        identity.picture.clone(),
-                    )
-                    .await
-                    .map_err(internal)?;
-            }
-            User {
-                is_admin,
-                display_name,
-                avatar_url: identity.picture.clone(),
-                ..existing
-            }
-        }
-        None => {
-            let created = user_repo
-                .create(CreateUser {
-                    oidc_issuer: identity.issuer.clone(),
-                    oidc_subject: identity.subject.clone(),
-                    email: identity.email.clone(),
                     display_name,
                     avatar_url: identity.picture.clone(),
-                    is_admin,
-                })
-                .await
-                .map_err(|e| LoginError::Internal(format!("Failed to provision user: {e}")))?;
-            tracing::info!(
-                user_id = %created.id,
-                is_admin = created.is_admin,
-                "provisioned an account on its first sign-in"
-            );
-            created
-        }
-    };
+                    ..existing
+                }
+            }
+            None => {
+                let created = user_repo
+                    .create(CreateUser {
+                        oidc_issuer: identity.issuer.clone(),
+                        oidc_subject: identity.subject.clone(),
+                        email: identity.email.clone(),
+                        display_name,
+                        avatar_url: identity.picture.clone(),
+                        is_admin,
+                    })
+                    .await
+                    .map_err(|e| LoginError::Internal(format!("Failed to provision user: {e}")))?;
+                tracing::info!(
+                    user_id = %created.id,
+                    is_admin = created.is_admin,
+                    "provisioned an account on its first sign-in"
+                );
+                created
+            }
+        },
+    )
+}
 
+/// Mints a session for `user`, recorded as `client`'s.
+///
+/// # Errors
+///
+/// [`LoginError::Internal`] when the session store fails.
+pub(crate) async fn mint_session(
+    user: User,
+    client: &ClientContext,
+    session_store: &dyn SessionStore,
+    config: &OidcRuntimeConfig,
+) -> Result<MintedSession, LoginError> {
     let idle_ttl_secs = config.idle_ttl_secs();
     let absolute_ttl_secs = config.absolute_ttl_secs();
     // The store's clock, not the wall clock: every expiry the store enforces

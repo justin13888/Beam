@@ -1,7 +1,8 @@
 //! OIDC BFF endpoints (see ADR-0003): `login`/`callback` drive the
 //! Authorization Code + PKCE round-trip, `device`/`device/token` drive the
 //! RFC 8628 device authorization grant for a native client with no browser
-//! (ADR-0017), and `me`/`logout`/`logout-all`/`sessions`/`sessions/{id}`
+//! (ADR-0017), an app's sign-in through the system browser branches off the
+//! callback into [`crate::routes::app_login`] (ADR-0024), and `me`/`logout`/`logout-all`/`sessions`/`sessions/{id}`
 //! operate on the resulting session cookie -- the sole credential
 //! beam-server issues. `login`/`callback`/`device*` are mounted under
 //! `/v1/auth/*` and the rest at the top level (`/v1/me`, `/v1/logout`, ...).
@@ -27,12 +28,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use beam_auth::utils::app_login::await_confirmation;
+use beam_auth::utils::app_login_store::{AppChallenge, AppLoginStore};
 use beam_auth::utils::device_auth_store::{
     DeviceAuthStore, NewDeviceAuth, generate_handle, hash_handle,
 };
 use beam_auth::utils::login::{
-    ClientContext, DevicePollError, DevicePollOutcome, LoginError, MintedSession, complete_login,
-    poll_device_login as poll_device_login_once,
+    ClientContext, DevicePollError, DevicePollOutcome, LoginError, MintedSession, admit,
+    complete_login, poll_device_login as poll_device_login_once,
 };
 use beam_auth::utils::models::User;
 use beam_auth::utils::oidc::{OidcClient, OidcError};
@@ -60,6 +63,7 @@ use crate::models::auth::{
 use crate::routes::api_error::{
     ERROR_BASE, INTERNAL_DETAIL, InternalError, OIDC_UNAVAILABLE_DETAIL, ServerFault,
 };
+use crate::routes::app_login::{ConfirmationPage, confirmation_page};
 use crate::routes::session_auth::{SessionAuth, SessionCaller, session_cookie_name};
 use crate::routes::tags::Auth;
 
@@ -106,8 +110,30 @@ pub(crate) const DEVICE_LOGIN_MAX_SECS: u64 = 1800;
 /// Where the browser is sent back to after a successful login.
 #[derive(Debug, Serialize, Deserialize, Schema, QueryParams)]
 pub struct LoginQuery {
-    /// Path to return to after login.
+    /// Path to return to after login. Ignored with an `app_challenge`.
     pub redirect: Option<String>,
+    /// Signs an app in instead of this browser: the challenge
+    /// `POST /v1/auth/app` was asked with. The sign-in then ends at the app's
+    /// one fixed address, whatever else the request says.
+    pub app_challenge: Option<String>,
+}
+
+/// How the callback ends a sign-in.
+#[derive(Reply)]
+pub enum CallbackReply {
+    #[reply(
+        status = 302,
+        response,
+        description = "This browser is signed in, and returns to the web app"
+    )]
+    SignedIn(WithHeaders<Redirect<302>, SetCookieHeaders>),
+
+    #[reply(
+        status = 200,
+        response,
+        description = "An app began this sign-in: the page that asks the user to confirm it"
+    )]
+    Confirm(ConfirmationPage),
 }
 
 /// What the IdP sends back to `/v1/auth/callback`.
@@ -223,7 +249,7 @@ pub struct NoStore {
 }
 
 impl NoStore {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             cache_control: "no-store".to_owned(),
             pragma: "no-cache".to_owned(),
@@ -239,11 +265,17 @@ impl NoStore {
 
 /// `GET /v1/auth/login`.
 ///
-/// No 400 and no 403: the only input is a redirect path, which is sanitised
-/// rather than rejected, and nothing here is authorised.
+/// A redirect path is sanitised rather than rejected, and nothing here is
+/// authorised; an app's challenge is refused when malformed, because falling
+/// back would sign in the browser instead of the app.
 #[derive(Debug, thiserror::Error, kynos::ApiError)]
 #[problem(base = ERROR_BASE)]
 pub enum LoginStartError {
+    /// `app_challenge` is not an `S256` challenge.
+    #[error("{}", crate::routes::app_login::APP_CHALLENGE_DETAIL)]
+    #[problem(status = 400, title = "App challenge is not valid")]
+    AppChallengeInvalid,
+
     /// OIDC is not configured, or discovery failed. Distinct from a 500: the
     /// server is working, the identity provider is not reachable.
     #[error("{}", OIDC_UNAVAILABLE_DETAIL)]
@@ -430,16 +462,18 @@ impl From<InvalidLocation> for LoginCallbackError {
 /// Which flow a sign-in came through: the `flow` label of
 /// `beam_auth_logins_total` ([#458](https://github.com/justin13888/beam/issues/458)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoginFlow {
+pub(super) enum LoginFlow {
     /// The browser's Authorization Code callback.
     Browser,
     /// A device grant poll (RFC 8628).
     Device,
+    /// An app's sign-in through the system browser (ADR-0024).
+    App,
 }
 
 /// How a sign-in ended: the `result` label of `beam_auth_logins_total`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoginResult {
+pub(super) enum LoginResult {
     /// A session was minted.
     Success,
     /// The attempt was refused: the user, the identity provider's verdict, or
@@ -450,10 +484,11 @@ enum LoginResult {
     Error,
 }
 
-fn record_login(flow: LoginFlow, result: LoginResult) {
+pub(super) fn record_login(flow: LoginFlow, result: LoginResult) {
     let flow = match flow {
         LoginFlow::Browser => "browser",
         LoginFlow::Device => "device",
+        LoginFlow::App => "app",
     };
     let result = match result {
         LoginResult::Success => "success",
@@ -556,7 +591,7 @@ fn sanitize_redirect_path(raw: Option<&str>) -> String {
 /// The session record's view of the caller: its `User-Agent`, and the client
 /// address as far as the trusted-proxy policy (`BEAM_TRUSTED_PROXIES`) lets
 /// the forwarding fields be believed -- the socket peer when nobody is trusted.
-fn client_context(headers: &ClientHeaders, forwarded: &Forwarded) -> ClientContext {
+pub(super) fn client_context(headers: &ClientHeaders, forwarded: &Forwarded) -> ClientContext {
     ClientContext {
         user_agent: headers.user_agent.clone(),
         // `None` only where no socket and no trusted hop named an address: an
@@ -567,20 +602,23 @@ fn client_context(headers: &ClientHeaders, forwarded: &Forwarded) -> ClientConte
     }
 }
 
-/// Which of the two logins an outcome belongs to.
+/// Which of the logins an outcome belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SignInMethod {
+pub(super) enum SignInMethod {
     /// The browser's Authorization Code + PKCE round-trip.
     Browser,
     /// A native client's device authorization grant (RFC 8628).
     Device,
+    /// An app's sign-in through the system browser (ADR-0024).
+    App,
 }
 
 impl SignInMethod {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Browser => "browser",
             Self::Device => "device",
+            Self::App => "app",
         }
     }
 }
@@ -588,7 +626,7 @@ impl SignInMethod {
 /// How a sign-in this server began ended, as far as the identity provider
 /// took part in it.
 #[derive(Debug)]
-enum SignInOutcome {
+pub(super) enum SignInOutcome {
     /// A session was minted.
     SignedIn { user_id: Uuid, is_admin: bool },
     /// The identity verified; the local account is disabled.
@@ -605,8 +643,8 @@ enum SignInOutcome {
 /// Record a sign-in outcome in the process log and the admin log (NFR-403).
 ///
 /// Only outcomes of a login this server began are recorded here: a browser
-/// callback that matched and consumed a pending login, or a poll of an open
-/// device login. What a single request can produce -- a forged or replayed
+/// callback that matched and consumed a pending login, a poll of an open device
+/// login, or an app's exchange of a code Beam issued. What a single request can produce -- a forged or replayed
 /// callback, an unknown device handle -- is logged by the caller and kept out
 /// of the admin log, so filling the admin viewer takes starting a login for
 /// every row, which the auth rate limit holds down.
@@ -616,7 +654,7 @@ enum SignInOutcome {
 /// it already). Never the session token, a cookie, an authorization code, an
 /// IdP token, a device code or a device handle: none of them reaches this
 /// function.
-async fn record_sign_in(
+pub(super) async fn record_sign_in(
     admin_log: &dyn AdminLogRepository,
     method: SignInMethod,
     client: &ClientContext,
@@ -661,8 +699,9 @@ async fn record_sign_in(
     .await;
 }
 
-/// The wire shape of a user, shared by `GET /v1/me` and a device login.
-fn me_from(user: User) -> CurrentUser {
+/// The wire shape of a user, shared by `GET /v1/me` and the sign-ins that
+/// answer with one.
+pub(super) fn me_from(user: User) -> CurrentUser {
     CurrentUser {
         id: user.id,
         email: user.email,
@@ -677,6 +716,9 @@ fn me_from(user: User) -> CurrentUser {
 /// Begins an Authorization Code + PKCE flow and redirects the browser to
 /// the IdP. `redirect` (query param) is where the callback sends the
 /// browser back to on success; sanitized to a same-origin-relative path.
+///
+/// With an `app_challenge` the sign-in is an app's, and the callback ends it by
+/// asking the user to confirm (see `POST /v1/auth/app`).
 #[kynos::get("/auth/login", tag = Auth, operation_id = "oidcLogin")]
 pub async fn oidc_login(
     Query(query): Query<LoginQuery>,
@@ -685,6 +727,11 @@ pub async fn oidc_login(
     Inject(config): Inject<OidcRuntimeConfig>,
 ) -> Result<WithHeaders<Redirect<302>, SetCookieHeaders>, LoginStartError> {
     let redirect_path = sanitize_redirect_path(query.redirect.as_deref());
+    let app_challenge = query
+        .app_challenge
+        .as_deref()
+        .map(|raw| AppChallenge::parse(raw).ok_or(LoginStartError::AppChallengeInvalid))
+        .transpose()?;
 
     let begin = oidc_client.begin_auth().map_err(|e| {
         LoginStartError::OidcUnavailable(ServerFault::new(format_args!(
@@ -699,6 +746,7 @@ pub async fn oidc_login(
                 nonce: begin.nonce.clone(),
                 pkce_verifier: begin.pkce_verifier.clone(),
                 redirect_path: Some(redirect_path),
+                app_challenge,
             },
             STATE_TTL_SECS,
         )
@@ -725,10 +773,14 @@ pub async fn oidc_login(
 
 /// Completes the Authorization Code + PKCE exchange, JIT-provisions or
 /// looks up the user, mints a session, and redirects back into the web app.
-// Ten parameters, and none of them is an argument in the sense the lint
+///
+/// Where an app began the sign-in, no session is minted and none is touched:
+/// the answer is a page asking the user to confirm, and the session is the
+/// app's to collect (see `POST /v1/auth/app/token`).
+// Eleven parameters, and none of them is an argument in the sense the lint
 // means. Nothing calls this function: Kynos resolves each parameter from the
 // request or the context, and the list *is* the operation's declared contract --
-// four extractors and six injected dependencies. Collapsing them into a
+// four extractors and seven injected dependencies. Collapsing them into a
 // struct would hide the contract from the description without removing a single
 // dependency. `expect` rather than `allow` so it reports itself if the
 // signature ever shrinks below the threshold.
@@ -744,13 +796,17 @@ pub async fn oidc_callback(
     forwarded: Forwarded,
     Inject(oidc_client): Inject<Arc<dyn OidcClient>>,
     Inject(pending_auth_store): Inject<Arc<dyn PendingAuthStore>>,
+    Inject(app_login_store): Inject<Arc<dyn AppLoginStore>>,
     Inject(session_store): Inject<Arc<dyn SessionStore>>,
     Inject(user_repo): Inject<Arc<dyn UserRepository>>,
     Inject(config): Inject<OidcRuntimeConfig>,
     Inject(admin_log): Inject<Arc<dyn AdminLogRepository>>,
-) -> Result<WithHeaders<Redirect<302>, SetCookieHeaders>, LoginCallbackError> {
-    // Every answer the callback gives ends a sign-in, so each is counted; the
-    // block is the handler's body, so no early return can skip the count.
+) -> Result<CallbackReply, LoginCallbackError> {
+    // Every answer the callback gives but the confirmation page ends a sign-in,
+    // so each is counted; the block is the handler's body, so no early return
+    // can skip the count.
+    let mut flow = LoginFlow::Browser;
+    let flow_seen = &mut flow;
     let outcome = async move {
         let client = client_context(&headers, &forwarded);
         // Every refusal before the pending login is consumed is one any request
@@ -810,11 +866,18 @@ pub async fn oidc_callback(
                 ))
             })?;
 
+        let method = if pending.app_challenge.is_some() {
+            *flow_seen = LoginFlow::App;
+            SignInMethod::App
+        } else {
+            SignInMethod::Browser
+        };
+
         let Some(code) = query.code else {
             let detail = "Missing code parameter".to_owned();
             record_sign_in(
                 admin_log.as_ref(),
-                SignInMethod::Browser,
+                method,
                 &client,
                 SignInOutcome::Failed {
                     reason: "attempt_invalid",
@@ -837,7 +900,7 @@ pub async fn oidc_callback(
                 let detail = format!("Login failed: {e}");
                 record_sign_in(
                     admin_log.as_ref(),
-                    SignInMethod::Browser,
+                    method,
                     &client,
                     SignInOutcome::Failed {
                         reason: "verification_failed",
@@ -848,6 +911,29 @@ pub async fn oidc_callback(
                 return Err(LoginCallbackError::LoginFailed(detail));
             }
         };
+
+        if let Some(challenge) = pending.app_challenge {
+            let user = match admit(&identity, user_repo.as_ref(), &config).await {
+                Ok(user) => user,
+                Err(e @ LoginError::AccountDisabled { user_id }) => {
+                    record_sign_in(
+                        admin_log.as_ref(),
+                        method,
+                        &client,
+                        SignInOutcome::AccountDisabled { user_id },
+                    )
+                    .await;
+                    return Err(LoginCallbackError::AccountDisabled(e.to_string()));
+                }
+                Err(LoginError::Internal(message)) => {
+                    return Err(LoginCallbackError::Internal(ServerFault::new(message)));
+                }
+            };
+            let ticket = await_confirmation(user.id, challenge, app_login_store.as_ref())
+                .await
+                .map_err(|e| LoginCallbackError::Internal(ServerFault::new(e)))?;
+            return Ok(CallbackReply::Confirm(confirmation_page(&user, &ticket)));
+        }
 
         // A browser signing in again ends the session it already holds before
         // a new one is minted (issue #526). The new token is always freshly
@@ -883,7 +969,7 @@ pub async fn oidc_callback(
             Err(e @ LoginError::AccountDisabled { user_id }) => {
                 record_sign_in(
                     admin_log.as_ref(),
-                    SignInMethod::Browser,
+                    method,
                     &client,
                     SignInOutcome::AccountDisabled { user_id },
                 )
@@ -896,7 +982,7 @@ pub async fn oidc_callback(
         };
         record_sign_in(
             admin_log.as_ref(),
-            SignInMethod::Browser,
+            method,
             &client,
             SignInOutcome::SignedIn {
                 user_id: user.id,
@@ -915,23 +1001,22 @@ pub async fn oidc_callback(
 
         let redirect_path = pending.redirect_path.unwrap_or_else(|| "/".to_owned());
 
-        Ok(WithHeaders::new(
+        Ok(CallbackReply::SignedIn(WithHeaders::new(
             Redirect::to(Location::try_from(format!(
                 "{}{}",
                 config.web_url, redirect_path
             ))?),
             set_cookie(cookie),
-        ))
+        )))
     }
     .await;
 
-    record_login(
-        LoginFlow::Browser,
-        match &outcome {
-            Ok(_) => LoginResult::Success,
-            Err(error) => error.login_result(),
-        },
-    );
+    match &outcome {
+        Ok(CallbackReply::SignedIn(_)) => record_login(flow, LoginResult::Success),
+        // Not over: the exchange counts it.
+        Ok(CallbackReply::Confirm(_)) => {}
+        Err(error) => record_login(flow, error.login_result()),
+    }
     outcome
 }
 

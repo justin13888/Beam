@@ -294,7 +294,7 @@ pub const DESCRIPTIONS: &[Description] = &[
         name: "beam_auth_logins_total",
         kind: Kind::Counter,
         unit: Some(Unit::Count),
-        help: "Sign-ins that ended, by flow (browser or device) and result: success, failure (refused, a 4xx), or error (Beam or the identity provider failed, a 5xx).",
+        help: "Sign-ins that ended, by flow (browser, device or app) and result: success, failure (refused, a 4xx), or error (Beam or the identity provider failed, a 5xx).",
     },
     Description {
         name: "beam_session_store_errors_total",

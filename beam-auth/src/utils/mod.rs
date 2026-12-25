@@ -1,4 +1,6 @@
 pub mod admin_claim;
+pub mod app_login;
+pub mod app_login_store;
 // Shared behavioural contracts. Not `cfg`-gated: the module holds only
 // `macro_rules!` definitions, which are inert until invoked, and a
 // `#[macro_export]` inside a `cfg`-gated module cannot be referred to by an

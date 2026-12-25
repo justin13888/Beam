@@ -5,8 +5,8 @@
 //!
 //! Three limiter *classes*, each keyed per client:
 //!
-//! * **auth** — `/v1/auth/login`, `/v1/auth/callback` and `/v1/auth/device`.
-//!   These start an OIDC flow and are the classic credential-stuffing /
+//! * **auth** — `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`,
+//!   `/v1/auth/app/confirm` and `/v1/auth/app/token`. These carry a sign-in and are the classic credential-stuffing /
 //!   callback-replay target.
 //! * **device_poll** — `POST /v1/auth/device/token`. A waiting device polls
 //!   every few seconds for minutes, which the auth budget would refuse, so it
@@ -82,7 +82,8 @@ struct Bucket {
 /// one policy with several instances rather than several policies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
-    /// `/v1/auth/login`, `/v1/auth/callback` and `/v1/auth/device`.
+    /// `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`,
+    /// `/v1/auth/app/confirm` and `/v1/auth/app/token`.
     Auth,
     /// `GET /v1/media` and `GET /v1/people`, one budget between them.
     Search,

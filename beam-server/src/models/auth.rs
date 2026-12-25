@@ -1,5 +1,6 @@
 //! Wire types of the sign-in and session endpoints (`routes::auth`): the
-//! current user, the session list, and the device login's bodies.
+//! current user, the session list, and the bodies of the device login and of an
+//! app's sign-in through the browser.
 
 use beam_auth::utils::session_store::SessionData;
 use jiff::Timestamp;
@@ -132,6 +133,50 @@ pub struct DeviceLoginComplete {
     /// cookie (the `BeamSession` scheme) on every later request; it is the
     /// same opaque session a browser login mints, with the same idle and
     /// absolute expiry.
+    pub session_token: String,
+    /// The session's hard lifetime from now, in seconds.
+    pub session_expires_in_secs: u64,
+    /// Who signed in.
+    pub user: CurrentUser,
+}
+
+/// The body of `POST /v1/auth/app`.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub struct AppLoginRequest {
+    /// The SHA-256 of a random verifier the app keeps to itself, in unpadded
+    /// base64url (RFC 7636's `S256`).
+    pub app_challenge: String,
+}
+
+/// What `POST /v1/auth/app` answers.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub struct AppLoginStart {
+    /// The path on this server to open in the system browser. The sign-in ends
+    /// at `net.justinchung.beam://sign-in?code=...`.
+    pub login_path: String,
+}
+
+/// The form the confirmation page posts to `/v1/auth/app/confirm`.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub struct AppLoginConfirmation {
+    /// The single-use value the page was served with.
+    pub ticket: String,
+}
+
+/// The body of `POST /v1/auth/app/token`.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub struct AppLoginExchange {
+    /// The `code` of the address the browser opened the app with.
+    pub code: String,
+    /// The verifier whose challenge this sign-in began with.
+    pub verifier: String,
+}
+
+/// An app's finished sign-in: the session it minted.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub struct AppLoginComplete {
+    /// The session credential. Present it as the `__Host-beam_session`
+    /// cookie (the `BeamSession` scheme) on every later request.
     pub session_token: String,
     /// The session's hard lifetime from now, in seconds.
     pub session_expires_in_secs: u64,

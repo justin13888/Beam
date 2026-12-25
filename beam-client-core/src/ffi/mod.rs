@@ -645,6 +645,7 @@ impl BeamClient {
             }))
             .map(|url| url.to_string())
             .map_err(|error| BeamError::InvalidServerUrl {
+                app_challenge: None,
                 detail: format!("could not build the login URL: {error}"),
             })
     }

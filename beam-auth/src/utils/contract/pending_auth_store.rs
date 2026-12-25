@@ -67,6 +67,7 @@ macro_rules! pending_auth_store_contract {
             assert_eq!(consumed.nonce, format!("nonce-for-{state}"));
             assert_eq!(consumed.pkce_verifier, format!("verifier-for-{state}"));
             assert_eq!(consumed.redirect_path.as_deref(), Some("/libraries"));
+            assert_eq!(consumed.app_challenge, None);
         }
 
         #[tokio::test]
@@ -212,6 +213,20 @@ macro_rules! pending_auth_store_contract {
                 .unwrap()
                 .expect("the re-minted state is live");
             assert_eq!(consumed.nonce, "a-fresh-nonce");
+        }
+
+        #[tokio::test]
+        async fn an_apps_challenge_survives_the_round_trip() {
+            // Losing it would end an app's sign-in as this browser's own.
+            let fixture = $setup().await;
+            let state = ::uuid::Uuid::new_v4().to_string();
+            let challenge = $crate::utils::app_login_store::AppChallenge::of("an-apps-verifier");
+            let mut auth = pending(&state);
+            auth.app_challenge = Some(challenge.clone());
+            fixture.store().create(&auth, TTL).await.unwrap();
+
+            let consumed = fixture.store().consume(&state).await.unwrap().unwrap();
+            assert_eq!(consumed.app_challenge, Some(challenge));
         }
 
         #[tokio::test]

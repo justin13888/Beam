@@ -19,6 +19,7 @@ use beam_entity::pending_auth::{
     ActiveModel as PendingAuthActiveModel, Column, Entity as PendingAuthEntity,
 };
 
+use crate::utils::app_login_store::AppChallenge;
 use crate::utils::opaque_token::seconds;
 
 #[derive(Debug, Clone)]
@@ -27,6 +28,10 @@ pub struct PendingAuth {
     pub nonce: String,
     pub pkce_verifier: String,
     pub redirect_path: Option<String>,
+    /// Set for an app signing in through the system browser (ADR-0024): the
+    /// callback ends in a code only the holder of the challenge's verifier can
+    /// exchange, never in this browser's own session.
+    pub app_challenge: Option<AppChallenge>,
 }
 
 #[derive(Debug, Error)]
@@ -77,6 +82,7 @@ fn to_pending_auth(model: beam_entity::pending_auth::Model) -> PendingAuth {
         nonce: model.nonce,
         pkce_verifier: model.pkce_verifier,
         redirect_path: model.redirect_path,
+        app_challenge: model.app_challenge.map(AppChallenge::from_stored),
     }
 }
 
@@ -98,6 +104,10 @@ impl PendingAuthStore for SqlPendingAuthStore {
             nonce: Set(auth.nonce.clone()),
             pkce_verifier: Set(auth.pkce_verifier.clone()),
             redirect_path: Set(auth.redirect_path.clone()),
+            app_challenge: Set(auth
+                .app_challenge
+                .as_ref()
+                .map(|challenge| challenge.as_str().to_owned())),
             created_at: Set(now.into()),
             expires_at: Set(expires_at.into()),
         };
@@ -211,6 +221,7 @@ pub mod test_utils {
             nonce: format!("nonce-for-{state}"),
             pkce_verifier: format!("verifier-for-{state}"),
             redirect_path: Some("/libraries".to_owned()),
+            app_challenge: None,
         }
     }
 }

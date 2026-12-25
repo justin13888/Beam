@@ -5,6 +5,8 @@
 //! Run with `mise run rust:test:pg`.
 #![cfg(feature = "pg-integration")]
 
+#[path = "pg_integration/app_login_store.rs"]
+mod app_login_store;
 #[path = "pg_integration/device_auth_store.rs"]
 mod device_auth_store;
 #[path = "pg_integration/pending_auth_store.rs"]

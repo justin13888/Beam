@@ -1,8 +1,9 @@
 //! Shared behavioural contracts for this crate's stores: the
 //! [`crate::utils::repository::UserRepository`], the
 //! [`crate::utils::session_store::SessionStore`], the
-//! [`crate::utils::pending_auth_store::PendingAuthStore`] and the
-//! [`crate::utils::device_auth_store::DeviceAuthStore`], one file each.
+//! [`crate::utils::pending_auth_store::PendingAuthStore`], the
+//! [`crate::utils::device_auth_store::DeviceAuthStore`] and the
+//! [`crate::utils::app_login_store::AppLoginStore`], one file each.
 //!
 //! Each is instantiated over its in-memory double (hermetic, always run) and,
 //! under the opt-in `pg-integration` feature, over its SQL implementation
@@ -14,6 +15,7 @@
 //! Each macro is `#[macro_export]`ed, so it is invoked from the crate root
 //! (`$crate::user_repository_contract!`) whichever file defines it.
 
+mod app_login_store;
 mod device_auth_store;
 mod pending_auth_store;
 mod session_store;
@@ -27,6 +29,7 @@ pub mod fixture {
 
     use crate::utils::repository::UserRepository;
 
+    use crate::utils::app_login_store::AppLoginStore;
     use crate::utils::device_auth_store::DeviceAuthStore;
     use crate::utils::pending_auth_store::PendingAuthStore;
     use crate::utils::session_store::SessionStore;
@@ -61,6 +64,19 @@ pub mod fixture {
 
         /// The clock the store reads the TTL against.
         fn clock(&self) -> &TestClock;
+    }
+
+    #[async_trait::async_trait]
+    pub trait AppLoginStoreFixture: Send + Sync {
+        /// The store under contract, holding no sign-ins yet.
+        fn store(&self) -> &dyn AppLoginStore;
+
+        /// The clock the store reads every expiry against.
+        fn clock(&self) -> &TestClock;
+
+        /// A user that exists as far as the backing store is concerned, for
+        /// the reason [`SessionStoreFixture::new_user`] gives.
+        async fn new_user(&self) -> uuid::Uuid;
     }
 
     #[async_trait::async_trait]

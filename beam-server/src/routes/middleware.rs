@@ -159,13 +159,24 @@ impl Interceptor<AppState> for ResponseHeaders {
         context: &AppState,
         next: Next<'_, AppState>,
     ) -> Result<Continued<ResponseHeaderFields>, std::convert::Infallible> {
+        // The sign-in callback's one page is served with a policy written for
+        // it, which this would replace (`app_login::ConfirmationHeaders`). Its
+        // other answers are redirects and problem documents, which no policy
+        // governs.
+        let sends_its_own_policy = next
+            .route()
+            .is_some_and(|route| route.operation_id() == "oidcCallback");
         let policy = &context.config.response_headers;
         let secure = kynos::http::forwarded::Forwarded::of(&request)
             .and_then(kynos::http::forwarded::Forwarded::client_is_secure)
             .unwrap_or_else(|| context.config.resolved_cookie_secure());
         let fields = ResponseHeaderFields {
             strict_transport_security: policy.strict_transport_security().filter(|_| secure),
-            content_security_policy: policy.content_security_policy.value().map(str::to_owned),
+            content_security_policy: policy
+                .content_security_policy
+                .value()
+                .filter(|_| !sends_its_own_policy)
+                .map(str::to_owned),
         };
 
         Ok(next.run(request).await.with_headers(fields))
