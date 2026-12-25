@@ -643,11 +643,14 @@ app to one process for 200 seconds, which `BEAM_ANDROID_BACKGROUND_SECONDS` chan
 device, and is outside `ci` for the reasons `android:e2e` is. That the browser is destroyed with its
 screen is `SignInWebViewReleaseTest`'s to show, on the JVM.
 
-The device has to be a phone or an emulator image with 4 KB pages, not the default `medium_phone` AVD,
-and the script refuses the latter. That image emulates 16 KB pages on x86_64, where the kernel reports
-more shared than resident memory in `/proc/<pid>/statm`. WebView 149 aborts on that when it measures
-the process on a trim, which it can do in any app that has used a WebView, even one since destroyed.
-Chromium has since made the same measurement report nothing instead.
+The device to run it on is the default `medium_phone` AVD. Its image emulates 16 KB pages on x86_64,
+where a kernel older than `android16-6.12-2026-06` converts the shared count in `/proc/<pid>/statm`
+twice, and so reports more shared than resident memory. WebView 141 to 154 aborts on that when it
+measures the process on the trim, which it does in any app that has used a WebView, even one since
+destroyed; WebView 155 reports nothing instead. `BeamApplication` therefore withholds the trim while
+its own count is impossible, and that image is where the check shows it. A phone, a 4 KB image, or a
+16 KB device that counts correctly runs the same check with the trim passed on as usual, and the script
+says which of the two it is running.
 
 Two gaps are deliberate:
 
