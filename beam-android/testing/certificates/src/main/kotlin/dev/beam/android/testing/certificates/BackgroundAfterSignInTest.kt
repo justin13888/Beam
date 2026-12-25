@@ -21,9 +21,9 @@ import java.util.regex.Pattern
  *
  * About a minute after an app leaves the screen Android caches it and asks it
  * to trim its memory, which the browser's library answers in the app's own
- * process for as long as it has work left there. So each test signs in, goes
- * to the launcher, and holds the app to one process for [beamBackgroundSeconds]
- * -- time passing is what is tested here, not something waited for.
+ * process. So each test signs in, goes to the launcher, asks for that trim,
+ * and holds the app to one process for [beamBackgroundSeconds] -- time passing
+ * is what is tested here, not something waited for.
  *
  * Run by `mise run android:release:background`, and skipped by `android:e2e`.
  */
@@ -88,6 +88,10 @@ class BackgroundAfterSignInTest {
     private fun staysAliveInTheBackground() {
         val process = shell("pidof $APP")
         screen.home()
+        // Android asks this of a cached app in its own time, and on some
+        // versions not within the hold, so it is asked here first. An answer
+        // is a refusal: the app was not in the background to be asked.
+        assertEquals("the trim", "", shell("am send-trim-memory $APP BACKGROUND"))
         val until = SystemClock.elapsedRealtime() + checkNotNull(beamBackgroundSeconds) * MILLIS_PER_SECOND
         while (SystemClock.elapsedRealtime() < until) {
             assertEquals("the app's process", process, shell("pidof $APP"))

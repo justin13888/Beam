@@ -101,8 +101,8 @@ internal fun SignInWebView(
         onRelease = { view ->
             onEnd()
             // A WebView runs until it is destroyed, whether or not anything
-            // shows it: its renderer, its timers, and the work its library
-            // does in this process when Android trims a cached app (#606).
+            // shows it: its renderer, its page's timers, and the activity it
+            // was made with (#606).
             view.destroy()
         },
         update = { view ->

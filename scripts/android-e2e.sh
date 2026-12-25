@@ -424,6 +424,15 @@ case "$mode" in
             echo "android:e2e: the release build is not installed; run 'mise run android:release:background'" >&2
             exit 1
         }
+        # WebView 149 can abort any app that has used one when Android trims it
+        # on a device whose kernel counts more shared than resident memory, as
+        # the emulated 16 KB pages of an x86_64 image do (#606). Destroying the
+        # WebView does not prevent it, so such a device cannot answer the
+        # question.
+        "$adb" shell cat /proc/self/statm | awk '{ exit !($3 > $2) }' && {
+            echo "android:e2e: $serial miscounts shared memory, on which WebView 149 crashes; use a 4 KB-page image" >&2
+            exit 1
+        }
         set -- "$@" \
             "-Pandroid.testInstrumentationRunnerArguments.beamApp=dev.beam.android" \
             "-Pandroid.testInstrumentationRunnerArguments.beamBackgroundSeconds=${BEAM_ANDROID_BACKGROUND_SECONDS:-200}"
