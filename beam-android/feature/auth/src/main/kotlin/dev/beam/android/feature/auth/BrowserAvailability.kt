@@ -14,10 +14,10 @@ import javax.inject.Inject
 /**
  * Whether this device has a browser a person can sign in with.
  *
- * It decides which sign-in [AuthViewModel] opens with (ADR-0017 D151-8): a
- * phone keeps the in-app browser and offers device sign-in as a second choice,
- * while a device without a usable browser goes straight to the code. An
- * interface so both paths can be tested without a device of each kind.
+ * It decides which sign-in [AuthViewModel] opens with (ADR-0024): a phone signs
+ * in in a browser and offers device sign-in as a second choice, while a device
+ * without a usable browser goes straight to the code. An interface so each path
+ * can be tested without a device of each kind.
  */
 public fun interface BrowserAvailability {
     /** `true` when an in-app browser sign-in is something a person can use here. */

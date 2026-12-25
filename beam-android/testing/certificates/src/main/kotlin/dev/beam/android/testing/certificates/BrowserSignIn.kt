@@ -1,6 +1,7 @@
 package dev.beam.android.testing.certificates
 
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import java.util.regex.Pattern
 
 /** The emulator's browser, which `scripts/android-e2e.sh` starts without its welcome screens. */
@@ -28,13 +29,15 @@ internal fun BeamScreen.signInToPrivateServer(server: String) {
     val (email, password) = all(fields)
     email.text = "admin@beam.localhost"
     password.text = "password"
-    val button = By.pkg(CHROME).clazz("android.widget.Button")
-    await(button.text(LOGIN), "the form's button").click()
+    await(chromeButton().text(LOGIN), "the form's button").click()
     // Beam's own page, on the server: no code exists until this is answered.
     await(By.pkg(CHROME).text("Sign in to the Beam app?"), "the server's confirmation page")
     capture("confirm")
-    await(button.text("Continue"), "Continue").click()
+    await(chromeButton().text("Continue"), "Continue").click()
 }
+
+/** A new selector each time, because naming its text changes it. */
+private fun chromeButton(): BySelector = By.pkg(CHROME).clazz("android.widget.Button")
 
 /** Give the app [server]'s address and connect to it. */
 internal fun BeamScreen.connect(server: String) {
