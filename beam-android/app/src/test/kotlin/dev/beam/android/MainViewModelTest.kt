@@ -1,7 +1,9 @@
 package dev.beam.android
 
 import android.app.Application
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.UserPreferences
 import dev.beam.android.core.testing.FakePlaybackRepository
@@ -54,12 +56,16 @@ class MainViewModelTest {
         playback: FakePlaybackRepository = FakePlaybackRepository(),
         preferences: FakePreferencesRepository = FakePreferencesRepository(),
         downloads: DownloadRepository = NoDownloads(),
+        demo: DemoMode = DemoMode(),
+        savedState: SavedStateHandle = SavedStateHandle(),
     ) = MainViewModel(
         servers = servers,
         playback = playback,
         preferences = preferences,
         downloads = downloads,
         context = ApplicationProvider.getApplicationContext(),
+        demo = demo,
+        savedState = savedState,
     )
 
     @Test
@@ -207,4 +213,19 @@ class MainViewModelTest {
             assertTrue("signing in again restores it", model.state.value.isSignedIn)
             assertFalse(model.state.value.isSessionExpired)
         }
+
+    @Test
+    fun `the demo is opened again after the system ended the process, and not once it was left`() {
+        val savedState = SavedStateHandle()
+        viewModel(savedState = savedState).enterDemo()
+
+        val restarted = DemoMode()
+        val afterDeath = viewModel(demo = restarted, savedState = savedState)
+        assertTrue("before any restored screen asks for anything", restarted.isActive.value)
+
+        afterDeath.leaveDemo()
+        val restartedAgain = DemoMode()
+        viewModel(demo = restartedAgain, savedState = savedState)
+        assertFalse(restartedAgain.isActive.value)
+    }
 }

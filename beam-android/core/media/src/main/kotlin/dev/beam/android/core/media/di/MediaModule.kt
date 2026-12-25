@@ -19,6 +19,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.beam.android.core.ffi.demo.RealServers
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
@@ -69,7 +70,7 @@ internal object MediaModule {
     fun serverCallFactory(
         clients: BeamHttpClientFactory,
         client: BeamClient,
-        registry: ServerRepository,
+        @RealServers registry: ServerRepository,
     ): ServerCallFactory =
         ServerCallFactory.signedInServers(
             clients,

@@ -1,6 +1,7 @@
 package dev.beam.android.feature.detail
 
 import androidx.lifecycle.SavedStateHandle
+import dev.beam.android.core.ffi.demo.isDemo
 import dev.beam.android.core.model.LoadState
 import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.UiText
@@ -249,6 +250,26 @@ class DetailTest {
             assertEquals(
                 "a silent tap that does nothing reads as a broken button",
                 uiText(R.string.detail_download_needs_sign_in),
+                model.state.value.valueOrNull
+                    ?.message,
+            )
+        }
+
+    @Test
+    fun `the demo downloads nothing and says so`() =
+        runTest {
+            val downloads = FakeDownloadRepository()
+            val demo = Fixtures.server().copy(id = "demo:server")
+            assertTrue(demo.isDemo)
+            val model = viewModel(downloads = downloads, servers = FakeServerRepository(listOf(demo), restored = true))
+            testScheduler.advanceUntilIdle()
+
+            model.download("file-9", "Sintel")
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(downloads.enqueued.isEmpty())
+            assertEquals(
+                uiText(R.string.detail_download_off_in_demo),
                 model.state.value.valueOrNull
                     ?.message,
             )

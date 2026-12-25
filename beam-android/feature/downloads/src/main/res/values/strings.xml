@@ -2,6 +2,9 @@
 <resources>
     <string name="downloads_empty_title">No downloads</string>
     <string name="downloads_empty_description">Download a movie or an episode and it will play here with no connection at all.</string>
+    <!-- In place of the list while the demo is shown. -->
+    <string name="downloads_demo_title">Downloads are off in the demo</string>
+    <string name="downloads_demo_description">With your own server, movies and episodes you download play here with no connection.</string>
     <string name="downloads_section_in_progress">In progress</string>
     <string name="downloads_section_failed">Failed</string>
     <string name="downloads_section_downloaded">Downloaded</string>

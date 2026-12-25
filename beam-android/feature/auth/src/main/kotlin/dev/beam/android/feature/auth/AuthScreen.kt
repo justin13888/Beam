@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,10 +44,11 @@ import dev.beam.android.core.ui.LocalNetworkAccess
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.rememberLocalNetworkAccess
 
-/** Sign-in, wired to its view model. */
+/** Sign-in, wired to its view model; [onTryDemo] opens the app on sample data instead. */
 @Composable
 public fun AuthRoute(
     onSignedIn: () -> Unit,
+    onTryDemo: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: AuthViewModel = hiltViewModel(),
     certificates: SignInCertificates = hiltViewModel(),
@@ -78,6 +80,7 @@ public fun AuthRoute(
         onClientCertificateRequest = certificates::answer,
         onBrowserStart = certificates::begin,
         onBrowserEnd = certificates::end,
+        onTryDemo = onTryDemo,
     )
 }
 
@@ -103,6 +106,7 @@ internal fun AuthScreen(
     onClientCertificateRequest: (ClientCertRequest) -> Unit = ClientCertRequest::ignore,
     onBrowserStart: (url: String, clientCertificate: String?) -> Unit = { _, _ -> },
     onBrowserEnd: () -> Unit = {},
+    onTryDemo: () -> Unit = {},
 ) {
     // Both ways of connecting ask for the local network permission first,
     // where Android has one (#552), and connect whatever the answer.
@@ -189,11 +193,14 @@ internal fun AuthScreen(
         return
     }
 
+    // Scrolls, so a short window or a large font can still reach what is
+    // below the form.
     Column(
         modifier =
             modifier
                 .fillMaxSize()
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(BeamSpacing.Large),
         verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
     ) {
@@ -243,8 +250,8 @@ internal fun AuthScreen(
 
         if (state.knownServers.isNotEmpty()) {
             SectionHeader(title = stringResource(R.string.auth_recent_servers))
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                items(state.knownServers, key = { it.id }) { server ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                state.knownServers.forEach { server ->
                     ListItem(
                         headlineContent = { Text(server.displayName) },
                         supportingContent = { Text(server.baseUrl) },
@@ -268,5 +275,29 @@ internal fun AuthScreen(
                 }
             }
         }
+
+        // After the servers this device knows: they are what someone who has
+        // any came for. With none, it follows Connect.
+        TryDemo(onTryDemo = onTryDemo, enabled = !state.isConnecting)
+    }
+}
+
+/** The way in for someone with no server: what the demo is, under the button that opens it. */
+@Composable
+private fun TryDemo(
+    onTryDemo: () -> Unit,
+    enabled: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(BeamSpacing.Tiny)) {
+        OutlinedButton(
+            onClick = onTryDemo,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.auth_try_demo)) }
+        Text(
+            text = stringResource(R.string.auth_try_demo_description),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

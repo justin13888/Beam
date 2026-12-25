@@ -6,6 +6,8 @@
     <string name="detail_download_needs_sign_in">Sign in before downloading.</string>
     <!-- Confirms a download was queued: "Downloading Arrival." -->
     <string name="detail_download_started">Downloading %1$s.</string>
+    <!-- The demo shows sample data and has no server to download from. -->
+    <string name="detail_download_off_in_demo">Downloads are off in the demo.</string>
     <string name="detail_download_failed">The download could not be started.</string>
 
     <!-- A TMDB rating out of 100, as a percentage: "81%". -->

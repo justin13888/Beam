@@ -12,6 +12,9 @@ removed, fails `android:test` until this file answers for it.
 The public privacy policy is the `/privacy` page of the docs site
 (`beam-docs/src/pages/privacy/index.astro`); its URL goes in **App content → Privacy policy**.
 
+The answer to **App content → Sign in details** is in [demo-mode.md](demo-mode.md). The demo it
+describes sends nothing anywhere, so it changes no answer here.
+
 ## Form answers
 
 | Question | Answer |

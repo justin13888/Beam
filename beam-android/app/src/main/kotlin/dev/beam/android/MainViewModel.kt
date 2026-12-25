@@ -1,9 +1,12 @@
 package dev.beam.android
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.DeviceProfiles
+import dev.beam.android.core.ffi.demo.DemoMode
+import dev.beam.android.core.ffi.demo.RealServers
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
@@ -31,7 +34,8 @@ public data class MainUiState(
      *
      * A stored session counts from the moment it is restored -- the core
      * restores it signed in without asking the server -- and stops counting
-     * when the server refuses it.
+     * when the server refuses it. The demo is not a session: this says what is
+     * on this device whether or not the demo is shown.
      */
     val isSignedIn: Boolean = false,
     /**
@@ -52,16 +56,25 @@ public data class MainUiState(
 public class MainViewModel
     @Inject
     constructor(
-        private val servers: ServerRepository,
+        @param:RealServers private val servers: ServerRepository,
         private val playback: PlaybackRepository,
         private val preferences: PreferencesRepository,
         private val downloads: DownloadRepository,
         @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+        private val demo: DemoMode,
+        private val savedState: SavedStateHandle,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(MainUiState())
         public val state: StateFlow<MainUiState> = mutableState.asStateFlow()
 
+        /** Whether the demo is shown instead of the viewer's own servers. */
+        public val isDemo: StateFlow<Boolean> = demo.isActive
+
         init {
+            // The system restores the screens the viewer was on after it has
+            // ended the process, so the demo they were in is opened again,
+            // afresh, before any of them asks for anything.
+            if (savedState.get<Boolean>(DEMO_KEY) == true) demo.enter()
             viewModelScope.launch {
                 preferences.preferences.collect { value ->
                     mutableState.update { it.copy(preferences = value) }
@@ -123,6 +136,18 @@ public class MainViewModel
             }
         }
 
+        /** Show the demo (#615). Nothing the viewer has on this device changes. */
+        public fun enterDemo() {
+            savedState[DEMO_KEY] = true
+            demo.enter()
+        }
+
+        /** Go back to the viewer's own servers, forgetting what was done in the demo. */
+        public fun leaveDemo() {
+            savedState[DEMO_KEY] = false
+            demo.leave()
+        }
+
         /**
          * The viewer has read that this device's storage was reset.
          *
@@ -149,5 +174,9 @@ public class MainViewModel
          */
         private suspend fun sendDeviceProfile(allowSoftware: Boolean) {
             runCatching { playback.setDeviceProfile(DeviceProfiles.build(context, allowSoftware)) }
+        }
+
+        private companion object {
+            const val DEMO_KEY = "demo"
         }
     }

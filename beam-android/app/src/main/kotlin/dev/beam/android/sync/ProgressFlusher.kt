@@ -1,5 +1,7 @@
 package dev.beam.android.sync
 
+import dev.beam.android.core.ffi.demo.DemoMode
+import dev.beam.android.core.ffi.demo.RealServers
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import kotlinx.coroutines.NonCancellable
@@ -43,17 +45,26 @@ import kotlin.time.Duration.Companion.seconds
  * A trigger arriving while a drain is running waits for that drain to finish
  * and then starts one more, so the queue is never sent twice over at once;
  * one arriving during a retry wait ends the wait.
+ *
+ * The queue stays as it is while the demo is shown, which uses no network
+ * (#615). Leaving it starts over, so what was waiting goes then.
  */
 @Singleton
 internal class ProgressFlusher
     @Inject
     constructor(
-        private val servers: ServerRepository,
-        private val playback: PlaybackRepository,
+        @param:RealServers private val servers: ServerRepository,
+        @param:RealServers private val playback: PlaybackRepository,
         private val network: NetworkAvailability,
+        private val demo: DemoMode,
     ) {
         /** Drain on every trigger, until the caller's scope is cancelled. */
         suspend fun run() {
+            // A send under way when the demo opens is finished, not cut off.
+            demo.isActive.collectLatest { isDemo -> if (!isDemo) drainOnTriggers() }
+        }
+
+        private suspend fun drainOnTriggers() {
             try {
                 servers.restore()
             } catch (_: BeamException) {

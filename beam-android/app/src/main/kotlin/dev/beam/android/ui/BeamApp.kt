@@ -1,11 +1,16 @@
 package dev.beam.android.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -15,9 +20,12 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
@@ -31,9 +39,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.ViewModelProvider
@@ -49,7 +59,9 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.encodeToSavedState
+import dev.beam.android.MainViewModel
 import dev.beam.android.R
+import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.ui.ProvideListInsets
 import dev.beam.android.feature.admin.AdminRoute
@@ -83,6 +95,10 @@ import kotlinx.serialization.KSerializer
  *
  * Compose it only once the stored session has been read: [isSignedIn] picks
  * the start destination in the first composition and is not read for it again.
+ *
+ * [isSignedIn], [isAdmin] and [isSessionExpired] are about the viewer's own
+ * server, whether or not the demo (#615) is shown. The demo opens on home with
+ * everything available, stays marked, and leaves for the connect screen.
  */
 @Composable
 public fun BeamApp(
@@ -90,20 +106,45 @@ public fun BeamApp(
     isAdmin: Boolean,
     isSessionExpired: Boolean,
     modifier: Modifier = Modifier,
+    viewModel: MainViewModel = hiltViewModel(),
 ) {
-    val backStack = rememberNavBackStack(if (isSignedIn) TopLevel.Home else SignIn)
+    // Held here so that it changes together with the back stack: the screens
+    // of one side are never composed over the other's data. Only this shell
+    // turns the demo on or off.
+    var isDemo by remember { mutableStateOf(viewModel.isDemo.value) }
+    val backStack = rememberNavBackStack(if (isSignedIn || isDemo) TopLevel.Home else SignIn)
     var selectedTab by rememberSaveable { mutableStateOf(TopLevel.Home) }
 
     // The start destination is chosen once, so a session the server refuses
     // mid-use has to move the viewer explicitly. Everything on the stack was
     // reached with the refused session, so it goes rather than sitting under
     // sign-in for back to return to.
-    LaunchedEffect(isSessionExpired) {
-        if (isSessionExpired && backStack.lastOrNull() !is SignIn) {
+    LaunchedEffect(isSessionExpired, isDemo) {
+        if (isSessionExpired && !isDemo && backStack.lastOrNull() !is SignIn) {
             backStack.clear()
             backStack.add(SignIn)
         }
     }
+
+    val enterDemo = {
+        viewModel.enterDemo()
+        isDemo = true
+        backStack.clear()
+        backStack.add(TopLevel.Home)
+        selectedTab = TopLevel.Home
+    }
+    // To the connect screen, with home under it for a viewer who was signed in
+    // all along, so that back takes them to their own server.
+    val leaveDemo = {
+        viewModel.leaveDemo()
+        isDemo = false
+        backStack.clear()
+        if (isSignedIn) backStack.add(TopLevel.Home)
+        backStack.add(SignIn)
+        selectedTab = TopLevel.Home
+    }
+    val demo = DemoControls(isDemo, enter = enterDemo, leave = leaveDemo)
+    val canAdminister = isAdmin || isDemo
 
     // The player and sign-in take the whole screen: a navigation bar over a
     // film, or beside a sign-in form, is chrome for a place the viewer cannot
@@ -116,7 +157,7 @@ public fun BeamApp(
         // content colour, and sign-in was black text on the launch theme's
         // near-black window.
         Surface(modifier.fillMaxSize()) {
-            BeamNavDisplay(backStack, selectedTab, isAdmin, Modifier.fillMaxSize()) { selectedTab = it }
+            BeamNavDisplay(backStack, demo, canAdminister, Modifier.fillMaxSize()) { selectedTab = it }
         }
         return
     }
@@ -147,13 +188,54 @@ public fun BeamApp(
         // navigation bar already stands there or, beside a rail, a list runs to
         // the window's edge and only its last row is brought clear (#579).
         val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-        ProvideListInsets { measured ->
-            BeamNavDisplay(
-                backStack,
-                selectedTab,
-                isAdmin,
-                Modifier.fillMaxSize().windowInsetsPadding(insets).then(measured),
-            ) { selectedTab = it }
+        Column(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
+            if (isDemo) DemoBar(onLeave = leaveDemo)
+            ProvideListInsets { measured ->
+                BeamNavDisplay(
+                    backStack,
+                    demo,
+                    canAdminister,
+                    Modifier.fillMaxSize().then(measured),
+                ) { selectedTab = it }
+            }
+        }
+    }
+}
+
+/** Whether the demo is shown, and the ways into and out of it. */
+private class DemoControls(
+    val isActive: Boolean,
+    val enter: () -> Unit,
+    val leave: () -> Unit,
+) {
+    /**
+     * What an entry's view models and saved state are kept under. The demo's
+     * are its own: home there and home on the viewer's server are the same
+     * destination, and one must never open with what the other loaded.
+     */
+    fun contentKey(destination: NavKey): Any = if (isActive) "demo:$destination" else destination.toString()
+}
+
+/** Says this is the demo on every screen but the player, with the way out of it. */
+@Composable
+private fun DemoBar(onLeave: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = BeamSpacing.Medium, end = BeamSpacing.Small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
+        ) {
+            Text(
+                text = stringResource(R.string.demo_bar_label),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onLeave,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onTertiaryContainer),
+            ) {
+                Text(stringResource(R.string.demo_bar_leave))
+            }
         }
     }
 }
@@ -162,7 +244,7 @@ public fun BeamApp(
 @Composable
 private fun BeamNavDisplay(
     backStack: NavBackStack<NavKey>,
-    selectedTab: TopLevel,
+    demo: DemoControls,
     isAdmin: Boolean,
     modifier: Modifier = Modifier,
     onSelectTab: (TopLevel) -> Unit,
@@ -196,7 +278,7 @@ private fun BeamNavDisplay(
             ),
         entryProvider =
             entryProvider {
-                entry<TopLevel>(metadata = { it.paneMetadata() }) { destination ->
+                entry<TopLevel>(clazzContentKey = demo::contentKey, metadata = { it.paneMetadata() }) { destination ->
                     when (destination) {
                         TopLevel.Home -> {
                             HomeRoute(
@@ -235,9 +317,14 @@ private fun BeamNavDisplay(
 
                         TopLevel.Settings -> {
                             SettingsRoute(
+                                // Signing out of the demo is leaving it.
                                 onSignedOut = {
-                                    backStack.clear()
-                                    backStack.add(SignIn)
+                                    if (demo.isActive) {
+                                        demo.leave()
+                                    } else {
+                                        backStack.clear()
+                                        backStack.add(SignIn)
+                                    }
                                 },
                                 onOpenHistory = { backStack.showDetail(History) },
                                 onOpenAdmin = { backStack.showDetail(Admin) },
@@ -250,14 +337,15 @@ private fun BeamNavDisplay(
                                     onSelectTab(TopLevel.Home)
                                 },
                                 // On top of settings, so backing out of adding
-                                // a server returns here.
-                                onAddServer = { backStack.add(SignIn) },
+                                // a server returns here. The demo's own server
+                                // is the only one it has.
+                                onAddServer = { if (demo.isActive) demo.leave() else backStack.add(SignIn) },
                             )
                         }
                     }
                 }
 
-                entry<MediaDetail> {
+                entry<MediaDetail>(clazzContentKey = demo::contentKey) {
                     ProvideArguments(it, MediaDetail.serializer()) {
                         DetailRoute(
                             onPlay = { request -> backStack.add(Player.of(request)) },
@@ -265,7 +353,7 @@ private fun BeamNavDisplay(
                     }
                 }
 
-                entry<LibraryDetail>(metadata = { it.paneMetadata() }) {
+                entry<LibraryDetail>(clazzContentKey = demo::contentKey, metadata = { it.paneMetadata() }) {
                     // The library's contents are the catalog filtered to it, so
                     // the explore screen renders them rather than a near-duplicate
                     // screen existing solely to show a different query. Its view
@@ -275,15 +363,15 @@ private fun BeamNavDisplay(
                     }
                 }
 
-                entry<History>(metadata = { it.paneMetadata() }) {
+                entry<History>(clazzContentKey = demo::contentKey, metadata = { it.paneMetadata() }) {
                     HistoryRoute(onOpenMedia = { backStack.add(MediaDetail(it)) })
                 }
 
-                entry<Admin>(metadata = { it.paneMetadata() }) {
+                entry<Admin>(clazzContentKey = demo::contentKey, metadata = { it.paneMetadata() }) {
                     if (isAdmin) AdminRoute() else Box(Modifier.fillMaxSize())
                 }
 
-                entry<Player> { destination ->
+                entry<Player>(clazzContentKey = demo::contentKey) { destination ->
                     ProvideArguments(destination, Player.serializer()) {
                         PlayerRoute(
                             request =
@@ -300,13 +388,14 @@ private fun BeamNavDisplay(
                     }
                 }
 
-                entry<SignIn> {
+                entry<SignIn>(clazzContentKey = demo::contentKey) {
                     AuthRoute(
                         onSignedIn = {
                             backStack.clear()
                             backStack.add(TopLevel.Home)
                             onSelectTab(TopLevel.Home)
                         },
+                        onTryDemo = demo.enter,
                         // Here rather than around the display, which it shares
                         // with the player: that one stays edge to edge.
                         modifier = Modifier.safeDrawingPadding(),

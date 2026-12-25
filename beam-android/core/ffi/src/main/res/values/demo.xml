@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The demo: sample data shown with no server. See the demo package. -->
+    <string name="demo_server_name">Beam demo</string>
+    <!-- Stands where a server's address would. -->
+    <string name="demo_server_address">Sample data on this device</string>
+    <!-- Stands where a server's version number would. -->
+    <string name="demo_server_version">Demo</string>
+    <string name="demo_user_name">Demo viewer</string>
+    <string name="demo_library_films">Films</string>
+    <string name="demo_library_films_description">Open films from the Blender Foundation.</string>
+    <string name="demo_library_series">Series</string>
+    <string name="demo_library_series_description">A short series from the Blender Foundation.</string>
+
+    <string name="demo_genre_animation">Animation</string>
+    <string name="demo_genre_comedy">Comedy</string>
+    <string name="demo_genre_drama">Drama</string>
+    <string name="demo_genre_fantasy">Fantasy</string>
+    <string name="demo_genre_science_fiction">Science fiction</string>
+
+    <!-- Synopses. The names of films and characters are not translated. -->
+    <string name="demo_synopsis_big_buck_bunny">A gentle giant of a rabbit is pushed too far by three small bullies, and plans his revenge.</string>
+    <string name="demo_synopsis_sintel">A lonely young woman crosses the world in search of the baby dragon she once nursed back to health.</string>
+    <string name="demo_synopsis_tears_of_steel">In a ruined Amsterdam, a group of scientists tries to undo an old heartbreak and save the world from robots.</string>
+    <string name="demo_synopsis_cosmos_laundromat">On a desolate island, a despairing sheep meets a salesman who offers him any life he could want.</string>
+    <string name="demo_synopsis_sprite_fright">A group of rowdy teenagers trek into an isolated forest and find out that the peaceful mushroom creatures there are not so peaceful.</string>
+    <string name="demo_synopsis_caminandes">Koro the llama explores Patagonia, and something is always in his way.</string>
+    <string name="demo_synopsis_caminandes_1">Koro has trouble crossing an apparently quiet road.</string>
+    <string name="demo_synopsis_caminandes_2">Koro hunts for food on the other side of a fence.</string>
+    <string name="demo_synopsis_caminandes_3">Koro meets Oti, a pesky penguin, in an argument over tasty red berries.</string>
+
+    <!-- The argument is another film's title: only two films' clips are in the app. -->
+    <string name="demo_plays_clip_of">In the demo, this plays a short clip of %1$s.</string>
+
+    <!-- Attribution the licences require. Names, addresses and licence names are not translated. -->
+    <string name="demo_credit_big_buck_bunny">© 2008 Blender Foundation, www.bigbuckbunny.org. Trailer and poster, resized. CC BY 3.0: creativecommons.org/licenses/by/3.0</string>
+    <string name="demo_credit_sintel">© Blender Foundation, durian.blender.org. Trailer, resized, and a picture cropped and brightened from it. CC BY 3.0: creativecommons.org/licenses/by/3.0</string>
+    <string name="demo_credit_tears_of_steel">© Blender Foundation, mango.blender.org. Poster, resized. CC BY 3.0: creativecommons.org/licenses/by/3.0</string>
+    <string name="demo_credit_cosmos_laundromat">© 2015 Blender Foundation, cloud.blender.org. Poster by Andy Goralczyk, resized. CC BY 4.0: creativecommons.org/licenses/by/4.0</string>
+    <string name="demo_credit_sprite_fright">© Blender Studio, studio.blender.org. Poster, resized. CC BY 4.0: creativecommons.org/licenses/by/4.0</string>
+    <string name="demo_credit_caminandes">© Pablo Vazquez, Beorn Leonard, Francesco Siddi and Blender Foundation, caminandes.com. Pictures, resized and cropped. Episodes 1 and 2 CC BY 3.0: creativecommons.org/licenses/by/3.0. Episode 3 CC BY 4.0: creativecommons.org/licenses/by/4.0</string>
+
+    <!-- The admin area: the accounts, the server's log and why one title is unmatched. -->
+    <string name="demo_user_family">Family</string>
+    <string name="demo_user_guest">Guest</string>
+    <string name="demo_log_started">The demo server started</string>
+    <!-- The argument is a library's name. -->
+    <string name="demo_log_scan_finished">Finished scanning %1$s</string>
+    <!-- The argument is a film's title. -->
+    <string name="demo_log_unmatched">No match found for %1$s</string>
+    <string name="demo_enrichment_unmatched">No candidate scored high enough.</string>
+</resources>

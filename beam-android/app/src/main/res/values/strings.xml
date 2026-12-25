@@ -12,6 +12,10 @@
     <string name="storage_reset_message">What Beam had saved on this device was damaged and could not be read. Add your server and sign in again. Downloads need to be downloaded again. Nothing on your server has changed.</string>
     <string name="storage_reset_dismiss">OK</string>
 
+    <!-- Always on screen while the demo is shown, beside the way out of it. -->
+    <string name="demo_bar_label">Demo: sample data</string>
+    <string name="demo_bar_leave">Leave demo</string>
+
     <!-- The top-level destinations, in the navigation bar or rail. -->
     <string name="nav_home">Home</string>
     <string name="nav_libraries">Libraries</string>

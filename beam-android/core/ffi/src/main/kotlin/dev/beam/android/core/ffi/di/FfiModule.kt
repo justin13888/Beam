@@ -13,6 +13,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.beam.android.core.ffi.demo.RealServers
 import dev.beam.android.core.ffi.preferences.DataStorePreferencesRepository
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.ffi.preferences.StorageWasResetKey
@@ -104,7 +105,9 @@ public object FfiProvidesModule {
 }
 
 /**
- * Binds each repository interface to the implementation over the core.
+ * Binds each repository interface to the implementation over the core, as the
+ * [RealServers] one: what a screen injects is `DemoModule`'s, which answers from
+ * the demo while that is on.
  *
  * Public for the same reason as [FfiProvidesModule]. An abstract class rather
  * than an interface because the implementations are internal to this module:
@@ -115,23 +118,30 @@ public object FfiProvidesModule {
 @InstallIn(SingletonComponent::class)
 public abstract class FfiBindsModule {
     @Binds
+    @RealServers
     internal abstract fun serverRepository(impl: BeamServerRepository): ServerRepository
 
     @Binds
+    @RealServers
     internal abstract fun catalogRepository(impl: BeamCatalogRepository): CatalogRepository
 
     @Binds
+    @RealServers
     internal abstract fun playbackRepository(impl: BeamPlaybackRepository): PlaybackRepository
 
     @Binds
+    @RealServers
     internal abstract fun sessionRepository(impl: BeamSessionRepository): SessionRepository
 
     @Binds
+    @RealServers
     internal abstract fun adminRepository(impl: BeamAdminRepository): AdminRepository
 
     @Binds
+    @RealServers
     internal abstract fun telemetryRepository(impl: BeamTelemetryRepository): TelemetryRepository
 
     @Binds
+    @RealServers
     internal abstract fun preferencesRepository(impl: DataStorePreferencesRepository): PreferencesRepository
 }
