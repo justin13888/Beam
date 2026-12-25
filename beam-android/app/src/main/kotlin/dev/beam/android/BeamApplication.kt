@@ -53,8 +53,10 @@ public class BeamApplication :
      * Every callback registered on the application is called from the super
      * method, WebView's among them, so not calling it is what keeps the trim
      * from WebView. It also keeps it from the image loader, which then holds
-     * its decoded artwork until Android reclaims the process. Activities,
-     * services and content providers are told by the framework directly.
+     * its decoded artwork until Android reclaims the process, and from Compose,
+     * which holds its shadow cache until then or until the view drawing the
+     * shadows leaves its window. Activities, services and content providers are
+     * told by the framework directly.
      */
     override fun onTrimMemory(level: Int) {
         if (!abortsWebView(level, statm)) super.onTrimMemory(level)
