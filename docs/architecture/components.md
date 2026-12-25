@@ -481,8 +481,9 @@ against the `Seo`, `SiteHeader` and `SiteFooter` imports, all marked fixable. Re
 that glob and running `mise run ts:check`; the exclusion can go when that comes back clean.
 `astro check` (`bun run typecheck`) validates content; there is no separate test suite, and
 `mise run docs:build` is the only gate that meaningfully exercises the site. On a
-published release, `release-build.yml` builds the site from the tag, uploads `dist/client` to the
-Pages project's production branch, and then checks the live privacy page with
+published release, `release-build.yml` builds the site from the tag, uploads `dist` to the Pages
+project's production branch (`dist/client` when it repairs a release whose tag still builds with the
+Cloudflare adapter), and then checks the live privacy page with
 `mise run docs:check-live`; [ADR-0009](decisions/ADR-0009-release-engineering.md) has the detail,
 including what happens without the Cloudflare secrets. Both the deploy job and CI's docs build check
 out full git history because Starlight's `lastUpdated` reads it and renders wrong dates rather than
