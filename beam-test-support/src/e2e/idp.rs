@@ -6,7 +6,7 @@
 //! server receives is exactly what a browser would have produced. The
 //! accounts are `dex/config.yaml`'s static users.
 
-use reqwest::header::{COOKIE, LOCATION, SET_COOKIE};
+use reqwest::header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE};
 use reqwest::{StatusCode, Url};
 
 /// Environment variable naming the issuer, when it is not the one
@@ -98,9 +98,55 @@ impl Browser {
     /// serves plain HTTP (ADR-0023) -- and the state is sent back under the
     /// same name, as a browser would.
     pub async fn sign_in(&self, server: &str, account: Account) -> String {
+        let landed = self.to_callback(server, "/v1/auth/login", account).await;
+        assert_eq!(
+            landed.status(),
+            StatusCode::FOUND,
+            "the callback redirects into the web app"
+        );
+        beam_client_core::transport::session_cookie_names()
+            .iter()
+            .find_map(|name| cookie(&landed, name))
+            .expect("the callback sets the session cookie")
+    }
+
+    /// An app's sign-in (ADR-0024): open `login_path` as the system browser
+    /// does, sign in at Dex as `account`, press the confirmation page's button,
+    /// and return the link the browser would open the app with.
+    pub async fn sign_in_app(&self, server: &str, login_path: &str, account: Account) -> Url {
+        let landed = self.to_callback(server, login_path, account).await;
+        assert_eq!(landed.status(), StatusCode::OK, "the callback asks first");
+        for name in beam_client_core::transport::session_cookie_names() {
+            assert_eq!(cookie(&landed, &name), None, "the browser gets no session");
+        }
+        let page_url = landed.url().clone();
+        let body = landed.text().await.expect("the confirmation page");
+        let action = form_action(&body).expect("the confirmation page has a form");
+        let ticket = input_value(&body, "ticket").expect("the form carries its ticket");
+
+        let confirmed = self
+            .http
+            .post(page_url.join(&action).expect("the form's action"))
+            .header(ORIGIN, page_url.origin().ascii_serialization())
+            .form(&[("ticket", ticket.as_str())])
+            .send()
+            .await
+            .expect("confirm the app's sign-in");
+        assert_eq!(confirmed.status(), StatusCode::SEE_OTHER);
+        location(&confirmed, &page_url)
+    }
+
+    /// Start at `{server}{login_path}`, sign in at Dex as `account`, and return
+    /// what the server's callback answers.
+    async fn to_callback(
+        &self,
+        server: &str,
+        login_path: &str,
+        account: Account,
+    ) -> reqwest::Response {
         let login = self
             .http
-            .get(format!("{server}/v1/auth/login"))
+            .get(format!("{server}{login_path}"))
             .send()
             .await
             .expect("GET /v1/auth/login");
@@ -123,22 +169,12 @@ impl Browser {
             "Dex sends the browser back to the server's callback, not to {callback}"
         );
 
-        let landed = self
-            .http
+        self.http
             .get(callback)
             .header(COOKIE, format!("{state_name}={state}"))
             .send()
             .await
-            .expect("GET /v1/auth/callback");
-        assert_eq!(
-            landed.status(),
-            StatusCode::FOUND,
-            "the callback redirects into the web app"
-        );
-        beam_client_core::transport::session_cookie_names()
-            .iter()
-            .find_map(|name| cookie(&landed, name))
-            .expect("the callback sets the session cookie")
+            .expect("GET /v1/auth/callback")
     }
 
     /// Approve a device sign-in (RFC 8628) as `account`, the way its user
