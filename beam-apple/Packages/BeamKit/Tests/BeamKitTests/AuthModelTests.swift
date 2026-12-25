@@ -23,7 +23,8 @@ struct AuthModelTests {
         notAfterUnix: 4_000_000_000,
         subjectAltNames: ["beam.example.com"],
         serialHex: "01",
-        isSelfSigned: true
+        isSelfSigned: true,
+        isExpired: false
     )
 
     /// A model that has been told to connect to a server typed without a scheme.
