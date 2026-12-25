@@ -515,13 +515,15 @@ jobs:
         run: gh release upload "$TAG" assets/* --clobber
 
   # Cloudflare Pages' Git integration only triggers on branch pushes, never on
-  # tags or releases, so the released docs must be pushed with wrangler. Skips
-  # silently until the two Cloudflare secrets are configured.
+  # tags or releases, so the released docs must be pushed with wrangler. A
+  # release without the two Cloudflare secrets deploys nothing and warns.
   docs-deploy:
     name: ${{ inputs.publish && 'Deploy' || 'Build' }} the docs site
     needs: [plan]
     if: needs.plan.outputs.newest == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      deployed: ${{ steps.deploy.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -536,10 +538,52 @@ jobs:
 
       - run: mise run docs:build
 
+      # Inline, not a mise task: a repair takes its tasks from the tag, which may
+      # be older than this step.
+      - name: Warn that the docs site is not deployed
+        env:
+          HAS_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        if: inputs.publish && (env.HAS_API_TOKEN != 'true' || env.HAS_ACCOUNT_ID != 'true')
+        run: |
+          missing=()
+          [ "$HAS_API_TOKEN" = true ] || missing+=(CLOUDFLARE_API_TOKEN)
+          [ "$HAS_ACCOUNT_ID" = true ] || missing+=(CLOUDFLARE_ACCOUNT_ID)
+          message="The docs site was not deployed. Missing repository secrets: ${missing[*]}. The live site, including the privacy policy Google Play links to, is unchanged."
+          echo "::warning title=Docs site not deployed::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
+      # Wrangler takes the branch from git, and a checked-out tag has none: it
+      # reads "HEAD", which is not the project's production branch, and uploads a
+      # preview the live site never serves. So ask the project which branch is.
+      #
+      # The Astro adapter builds the site into dist/client, beside a generated
+      # Workers configuration that wrangler prefers to wrangler.jsonc and then
+      # refuses, because this is a Pages project. Removing it leaves wrangler.jsonc.
       - name: Deploy to Cloudflare Pages
+        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         if: inputs.publish && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         working-directory: beam-docs
-        run: bunx wrangler pages deploy dist --project-name=beam-docs --commit-dirty=true
+        run: |
+          set -o pipefail
+          branch=$(curl -fsS --retry 3 --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/beam-docs" \
+            | jq -er .result.production_branch)
+          rm -rf .wrangler/deploy dist/client/wrangler.json
+          bunx wrangler pages deploy dist/client --project-name=beam-docs --branch="$branch" --commit-dirty=true
+
+  # A job of its own so that it runs the caller's commit, not the tag's: a repair
+  # of a release cut before the task existed still gets the check. It can also be
+  # re-run without deploying again.
+  docs-live:
+    name: Check the live privacy page
+    needs: [docs-deploy]
+    if: needs.docs-deploy.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v4
+      - run: mise run docs:check-live

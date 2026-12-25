@@ -1303,7 +1303,99 @@ depends = ["deps:js"]
 run = [
     "bun run --filter beam-docs typecheck",
     "bun run --filter beam-docs build",
+    "mise run docs:check-live:test",
 ]
+
+[tasks."docs:check-live"]
+description = "Check that the live docs site serves the privacy policy Google Play links to"
+# release-build.yml runs this after a deploy. The address is the site's own
+# (beam-docs/src/site.ts). A new deployment takes a moment to reach the edge, so
+# it tries for about two minutes. BEAM_DOCS_ORIGIN names another site to check;
+# BEAM_DOCS_ATTEMPTS and BEAM_DOCS_DELAY (seconds) change how long it tries.
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+url=$(bun -e '
+import { site } from "./beam-docs/src/site.ts";
+console.log(new URL(site.privacyPath, process.env.BEAM_DOCS_ORIGIN || site.origin).href);
+')
+attempts=${BEAM_DOCS_ATTEMPTS:-12}
+page=$(mktemp)
+trap 'rm -f "$page"' EXIT
+for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if [ "$attempt" -gt 1 ]; then sleep "${BEAM_DOCS_DELAY:-10}"; fi
+    if ! status=$(curl -sSL --max-time 20 -o "$page" -w '%{http_code}' "$url"); then
+        problem="no response"
+    elif [ "$status" != 200 ]; then
+        problem="HTTP $status"
+    elif ! grep -qE '<h1[^>]*>Privacy policy</h1>' "$page"; then
+        problem="HTTP 200, but the page is not the privacy policy"
+    else
+        echo "docs:check-live: $url serves the privacy policy"
+        exit 0
+    fi
+    echo "docs:check-live: attempt $attempt of $attempts: $url: $problem" >&2
+done
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    echo "::error title=Privacy policy not live::$url: $problem"
+fi
+exit 1
+'''
+
+[tasks."docs:check-live:test"]
+description = "Assert that docs:check-live accepts the built privacy page and refuses anything else"
+# Runs inside docs:build, over the site it just built, so rewording the page's
+# heading fails there and not after a release has deployed.
+hide = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+bun -e '
+const page = (path) => Bun.file(`beam-docs/dist/client/${path}`).text();
+const policy = await page("privacy/index.html");
+const home = await page("index.html");
+const found = (body) => () => new Response(body);
+const missing = () => new Response(policy, { status: 404 });
+const cases = [
+  ["the built policy passes", [found(policy)], true],
+  ["a policy that appears on the second attempt passes", [missing, found(policy)], true],
+  ["a 404 fails, whatever its body", [missing, missing], false],
+  ["another page served as 200 fails", [found(home), found(home)], false],
+];
+let failed = false;
+for (const [name, responses, want] of cases) {
+  const paths = [];
+  using server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      paths.push(new URL(request.url).pathname);
+      return responses[paths.length - 1]?.() ?? new Response("unexpected", { status: 500 });
+    },
+  });
+  const check = Bun.spawn(["mise", "run", "--quiet", "docs:check-live"], {
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: "",
+      BEAM_DOCS_ORIGIN: server.url.origin,
+      BEAM_DOCS_ATTEMPTS: "2",
+      BEAM_DOCS_DELAY: "0",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, stderr] = await Promise.all([check.exited, new Response(check.stderr).text()]);
+  // The count is what tells a refusal from a check that never made a request.
+  const ok = (code === 0) === want && paths.length === responses.length && paths.every((p) => p === "/privacy/");
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
+  if (!ok) {
+    failed = true;
+    console.error(`  exit ${code}, requested ${JSON.stringify(paths)}\n${stderr}`);
+  }
+}
+process.exit(failed ? 1 : 0);
+'
+'''
 
 # ---------------------------------------------------------------------------
 # Codegen
