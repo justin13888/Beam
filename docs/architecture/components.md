@@ -383,7 +383,7 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
 - **Auth** opens the system browser in a Custom Tab on a phone, where passkeys work, and is opened
   again by `net.justinchung.beam://sign-in` with a code the core exchanges for the session
   ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)). A server trusted by its certificate's
-  fingerprint, a server too old for that, or a device whose browser has no Custom Tabs uses an in-app
+  fingerprint, a server too old for that, or a device with no browser that supports Custom Tabs uses an in-app
   WebView instead, and the app lifts the session cookie out of it. Every way offers a secondary **Sign in with a code** that runs the device authorization grant — the
   screen shows the user code and the verification address while the core polls. Where there is no
   usable browser (`FEATURE_LEANBACK`, or no WebView installed) the device grant is the default, and

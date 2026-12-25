@@ -58,10 +58,12 @@ wrong verifier is used up too, and is recorded in the admin log.
   protection. Chrome also opens an app from a page only after a tap.
 - **D613-5 -- the page carries its own `Content-Security-Policy`.** Chrome applies `form-action` to
   the redirect that follows a form, so the policy must name the app's scheme. The operator's
-  `BEAM_CONTENT_SECURITY_POLICY` is not applied to this one operation.
+  `BEAM_CONTENT_SECURITY_POLICY` is not applied to this one page; the
+  callback's other answers carry it like any response.
 - **D613-6 -- a server trusted by its fingerprint keeps the WebView.** The system browser knows
   nothing of a certificate the user accepted in Beam, and would show its own warning. So does a
-  server too old for `startAppLogin`, and a device with no browser that supports Custom Tabs. A
+  server too old for `startAppLogin`, and a device with no browser that supports Custom Tabs. The
+  default browser is used if it does, otherwise another installed one that does. A
   certificate from an authority installed in Android, and a client certificate
   ([#562](https://github.com/justin13888/beam/issues/562)), work in the browser, which asks for the
   client certificate itself.

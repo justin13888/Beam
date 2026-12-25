@@ -532,21 +532,25 @@ async fn send_from(
         .status()
 }
 
-/// Starting a browser login, finishing one and starting a device login spend
-/// one budget between them, as `rest_routes` groups them: spending it on
-/// two of them leaves none for the third, whichever it is.
+/// The operations a sign-in is made of -- starting a browser login, finishing
+/// one, starting a device login, and an app confirming and exchanging its code
+/// -- spend one budget between them, as `rest_routes` groups them: spending it
+/// on all but one leaves none for the last, whichever it is.
 #[tokio::test]
-async fn login_callback_and_device_start_share_one_budget_through_the_served_router() {
+async fn the_operations_of_a_sign_in_share_one_budget_through_the_served_router() {
     use kynos::http::Method;
 
     let operations = [
         (Method::GET, "/v1/auth/login"),
         (Method::GET, "/v1/auth/callback?state=s&code=c"),
         (Method::POST, "/v1/auth/device"),
+        (Method::POST, "/v1/auth/app/confirm"),
+        (Method::POST, "/v1/auth/app/token"),
     ];
+    let all_but_one = u32::try_from(operations.len() - 1).unwrap();
     for refused in 0..operations.len() {
         let client = served(|config| {
-            config.rate_limit_auth_per_minute = 2;
+            config.rate_limit_auth_per_minute = all_but_one;
             config.rate_limit_search_per_minute = 1_000;
             config.rate_limit_device_poll_per_minute = 1_000;
         });
@@ -565,7 +569,7 @@ async fn login_callback_and_device_start_share_one_budget_through_the_served_rou
         assert_eq!(
             send_from(&client, method.clone(), path, CLIENT).await,
             StatusCode::TOO_MANY_REQUESTS,
-            "{path} finds the budget the other two spent"
+            "{path} finds the budget the others spent"
         );
         assert_ne!(
             send_from(&client, method.clone(), path, OTHER_CLIENT).await,

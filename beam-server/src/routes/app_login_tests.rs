@@ -142,6 +142,18 @@ impl Harness {
     /// The browser's half up to the identity provider's callback, holding
     /// `session` as its own session where there is one.
     async fn callback_after(&self, login_path: &str, session: Option<&str>) -> TestResponse {
+        self.callback_with(login_path, "code=idp-code", session)
+            .await
+    }
+
+    /// As [`Self::callback_after`], where the identity provider sent the
+    /// browser back with `answer` beside the state.
+    async fn callback_with(
+        &self,
+        login_path: &str,
+        answer: &str,
+        session: Option<&str>,
+    ) -> TestResponse {
         let login = self.client.get(login_path).send().await;
         login.assert_status(StatusCode::FOUND);
         let state = self.oidc.last_begin().expect("the IdP was asked").state;
@@ -150,7 +162,7 @@ impl Harness {
             cookies = format!("{cookies}; {SESSION_COOKIE}={session}");
         }
         self.client
-            .get(&format!("/v1/auth/callback?code=idp-code&state={state}"))
+            .get(&format!("/v1/auth/callback?{answer}&state={state}"))
             .header("Cookie", &cookies)
             .send()
             .await
@@ -204,6 +216,37 @@ impl Harness {
             .unwrap();
         entries.reverse();
         entries
+    }
+
+    /// The details of each of [`Self::sign_in_records`].
+    async fn record_details(&self) -> Vec<Value> {
+        self.sign_in_records()
+            .await
+            .into_iter()
+            .map(|record| record.details.unwrap_or_default())
+            .collect()
+    }
+
+    /// Disables the account an earlier callback provisioned, and returns its ID.
+    async fn disable_the_user(&self) -> String {
+        let user = self
+            .users
+            .find_by_oidc_identity("https://dex.test", "phone-user")
+            .await
+            .unwrap()
+            .expect("provisioned by the callback");
+        self.users.set_disabled(user.id, true).await.unwrap();
+        user.id.to_string()
+    }
+
+    /// The admin log holds one sign-in: the app's, refused because `user_id` is
+    /// disabled.
+    async fn assert_only_record_is_disabled(&self, user_id: &str) {
+        let details = self.record_details().await;
+        assert_eq!(details.len(), 1, "{details:?}");
+        assert_eq!(details[0]["method"], "app");
+        assert_eq!(details[0]["outcome"], "account_disabled");
+        assert_eq!(details[0]["user_id"], user_id);
     }
 }
 
@@ -386,19 +429,93 @@ async fn a_code_is_refused_with_the_wrong_verifier_and_is_then_used_up() {
 async fn an_account_disabled_before_the_exchange_gets_no_session() {
     let harness = harness();
     let code = harness.code().await;
-    let user = harness
-        .users
-        .find_by_oidc_identity("https://dex.test", "phone-user")
-        .await
-        .unwrap()
-        .expect("provisioned by the callback");
-    harness.users.set_disabled(user.id, true).await.unwrap();
+    let user_id = harness.disable_the_user().await;
 
     let response = harness.exchange(&code, VERIFIER).await;
     response
         .assert_status(StatusCode::FORBIDDEN)
         .assert_problem_type(&problem("account-disabled"));
     assert!(!response.text().contains("session_token"));
+    harness.assert_only_record_is_disabled(&user_id).await;
+}
+
+// ─── The callback ─────────────────────────────────────────────────────────────
+
+/// An account disabled already is refused before there is anything to confirm:
+/// no page, and no ticket behind it.
+#[tokio::test]
+async fn an_account_already_disabled_is_refused_at_the_callback() {
+    let harness = harness();
+    // The first sign-in provisions the account; its code is then used up.
+    let code = harness.code().await;
+    let user_id = harness.disable_the_user().await;
+    harness.logins.consume(Stage::Code, &code).await.unwrap();
+    assert!(harness.logins.stored().is_empty());
+
+    let path = harness.login_path().await;
+    let response = harness.callback_after(&path, None).await;
+
+    response
+        .assert_status(StatusCode::FORBIDDEN)
+        .assert_problem_type(&problem("account-disabled"));
+    assert!(harness.logins.stored().is_empty(), "a ticket was stored");
+    harness.assert_only_record_is_disabled(&user_id).await;
+}
+
+/// A sign-in that fails at the callback is the app's, not the browser's: it is
+/// recorded and counted as one, and leaves nothing to confirm. Its answer
+/// carries the operator's policy, as only the confirmation page does not.
+#[tokio::test]
+async fn a_sign_in_that_fails_at_the_callback_is_recorded_as_the_apps() {
+    use crate::routes::test_support::Recorded;
+
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _local = metrics::set_default_local_recorder(&recorder);
+
+    let cases = [
+        (
+            FakeOidcClient::with_identity(identity("Phone User")),
+            "session_state=x",
+            "login-attempt-invalid",
+            "attempt_invalid",
+        ),
+        (
+            FakeOidcClient::with_exchange_error("the code has expired"),
+            "code=idp-code",
+            "login-failed",
+            "verification_failed",
+        ),
+    ];
+    for (oidc, answer, problem_name, outcome) in cases {
+        let harness = harness_over(oidc, None);
+        let path = harness.login_path().await;
+        let response = harness.callback_with(&path, answer, None).await;
+
+        response.assert_problem_type(&problem(problem_name));
+        assert_eq!(
+            response.header("content-security-policy"),
+            Some(OPERATOR_POLICY),
+            "{outcome}"
+        );
+        assert!(harness.logins.stored().is_empty(), "{outcome}");
+
+        let recorded = Recorded::of(&snapshotter);
+        let failures = |flow| {
+            recorded
+                .counter(
+                    "beam_auth_logins_total",
+                    &[("flow", flow), ("result", "failure")],
+                )
+                .unwrap_or(0)
+        };
+        assert_eq!((failures("app"), failures("browser")), (1, 0), "{outcome}");
+
+        let details = harness.record_details().await;
+        assert_eq!(details.len(), 1, "{details:?}");
+        assert_eq!(details[0]["method"], "app");
+        assert_eq!(details[0]["outcome"], outcome);
+    }
 }
 
 // ─── The return address ───────────────────────────────────────────────────────
@@ -560,10 +677,7 @@ async fn each_sign_in_is_recorded_and_counted_when_it_ends() {
     assert_eq!(logins(), [0, 2, 0]);
 
     let records = harness.sign_in_records().await;
-    let details: Vec<Value> = records
-        .iter()
-        .map(|record| record.details.clone().unwrap_or_default())
-        .collect();
+    let details = harness.record_details().await;
     assert_eq!(
         details
             .iter()
