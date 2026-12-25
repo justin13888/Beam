@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The app under test, whose strings the journey reads and which it starts. -->
+    <!-- For approving a device sign-in at the stack's Dex, from this process. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <!-- The app under test, whose strings the journeys read and which they start:
+         the release build for the background check, the debug build otherwise. -->
     <queries>
+        <package android:name="dev.beam.android" />
         <package android:name="dev.beam.android.debug" />
     </queries>
 

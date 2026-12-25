@@ -630,6 +630,28 @@ app afresh over the session the first one stored, and fails if it meets sign-in 
 Every journey turns on software decoding in Settings first, as a viewer with no hardware decoder
 would: an emulator has none, and without it every title reads as unavailable.
 
+### The release build in the background
+
+After an app leaves the screen Android caches its process and asks it to trim its memory, which
+WebView's library answers from inside that process once a sign-in has used it
+([#606](https://github.com/justin13888/beam/issues/606)). The journeys above drive the debug build and
+barely leave the foreground, so `mise run android:release:background` is a check of its own. It
+installs the shrunk release build as `android:release:smoke` does, starts the stack above, and signs
+in to it in the browser with a client certificate, with a device code, and part-way, choosing the
+code and never approving it. After each it goes to the launcher, asks for that trim, and holds the
+app to one process for 200 seconds, which `BEAM_ANDROID_BACKGROUND_SECONDS` changes. It needs a booted
+device, and is outside `ci` for the reasons `android:e2e` is. That the browser is destroyed with its
+screen is `SignInWebViewReleaseTest`'s to show, on the JVM.
+
+The device to run it on is the default `medium_phone` AVD. Its image emulates 16 KB pages on x86_64,
+where a kernel older than `android16-6.12-2026-06` converts the shared part of the resident total in
+`/proc/<pid>/statm` twice, and so reports more shared than resident memory. WebView 141 to 154
+aborts on that when it measures the process on the trim, which it does in any app that has used a
+WebView, even one since destroyed; WebView 155 reports nothing instead. `BeamApplication` therefore
+withholds the trim while its own count is impossible, and that image is where the check shows it. A
+phone, a 4 KB image, or a 16 KB device that counts correctly runs the same check with the trim
+passed on as usual, and the script says which of the two it is running.
+
 Two gaps are deliberate:
 
 - **One device profile.** The journeys run on the phone AVD, so the tablet's adaptive layout --

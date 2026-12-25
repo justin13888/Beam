@@ -11,9 +11,11 @@ import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import java.util.regex.Pattern
 
-/** The app under test: the debug build, whose id has a suffix. */
-internal const val APP = "dev.beam.android.debug"
+/** The app under test: the debug build, whose id has a suffix, unless the script names the release build. */
+internal val APP: String =
+    InstrumentationRegistry.getArguments().getString("beamApp") ?: "dev.beam.android.debug"
 
 /** The device's screen, and the app on it, by what it says. */
 internal class BeamScreen {
@@ -46,6 +48,17 @@ internal class BeamScreen {
         }
 
     fun all(selector: BySelector): List<UiObject2> = device.findObjects(selector)
+
+    /** What the app says that [text] matches, once it says it. */
+    fun awaitText(
+        text: Pattern,
+        what: String,
+    ): String = await(By.pkg(APP).text(text), what).text
+
+    fun home() {
+        device.pressHome()
+        awaitGone(By.pkg(APP).depth(0), "the app")
+    }
 
     fun back() {
         device.pressBack()

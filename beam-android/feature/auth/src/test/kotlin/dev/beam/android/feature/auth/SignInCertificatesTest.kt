@@ -94,6 +94,32 @@ class SignInCertificatesTest {
     }
 
     @Test
+    fun `a page that has gone is not answered, nor asked about`() {
+        certificates.begin("https://beam.test/v1/auth/login", "viewer")
+        val request = ask("login.test", 443)
+
+        certificates.end()
+        certificates.onChosen("work")
+
+        assertNull(certificates.question.value)
+        assertFalse("its view is destroyed", request.isAnswered)
+    }
+
+    @Test
+    fun `the next sign-in is not held up by a question the last one left open`() {
+        certificates.begin("https://beam.test/v1/auth/login", "viewer")
+        ask("login.test", 443)
+        certificates.end()
+
+        certificates.begin("https://beam.test/v1/auth/login", "viewer")
+        val request = ask("other.test", 443)
+        assertEquals("other.test", certificates.question.value?.host)
+        certificates.onChosen("work")
+
+        assertEquals(providerKey, request.outcome())
+    }
+
+    @Test
     fun `a certificate gone from the device leaves the page without one`() {
         certificates.begin("https://beam.test/v1/auth/login", "viewer")
         device.remove("viewer")
@@ -119,6 +145,8 @@ class SignInCertificatesTest {
         private val port: Int,
     ) : ClientCertRequest() {
         private val answered = CompletableDeferred<PrivateKey?>()
+
+        val isAnswered: Boolean get() = answered.isCompleted
 
         /** The key the page went on with, or null when it went on without. */
         fun outcome(): PrivateKey? = runBlocking { withTimeout(ANSWER_WITHIN_MS) { answered.await() } }

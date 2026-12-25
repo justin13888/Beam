@@ -1,6 +1,7 @@
 package dev.beam.android.feature.auth
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.os.Build
@@ -42,6 +43,9 @@ internal val SESSION_COOKIES: List<String> by lazy { sessionCookieNames() }
  *
  * [trustedFingerprints] are the certificates the viewer accepted for the
  * server [url] is on; see [SignInWebViewClient] for what they admit.
+ *
+ * [onEnd] is called when the browser leaves the screen, however the sign-in
+ * went, before the view is destroyed.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -53,6 +57,7 @@ internal fun SignInWebView(
     clientCertificate: String? = null,
     onClientCertificateRequest: (ClientCertRequest) -> Unit = ClientCertRequest::ignore,
     onStart: (url: String, clientCertificate: String?) -> Unit = { _, _ -> },
+    onEnd: () -> Unit = {},
 ) {
     DisposableEffect(url) {
         onDispose {
@@ -74,7 +79,7 @@ internal fun SignInWebView(
     AndroidView(
         modifier = modifier,
         factory = { context ->
-            WebView(context).apply {
+            SignInBrowserView(context).apply {
                 // The provider's login page is an ordinary web page and will
                 // not render without these; Dex's own form does not work with
                 // JavaScript disabled.
@@ -90,8 +95,15 @@ internal fun SignInWebView(
                 // The WebView remembers its answers to requests for a client
                 // certificate for as long as the app runs. Forgotten first, or
                 // a certificate chosen since would never be shown.
-                WebView.clearClientCertPreferences { loadUrl(url) }
+                WebView.clearClientCertPreferences { open(url) }
             }
+        },
+        onRelease = { view ->
+            onEnd()
+            // A WebView runs until it is destroyed, whether or not anything
+            // shows it: its renderer, its page's timers, and the activity it
+            // was made with (#606).
+            view.destroy()
         },
         update = { view ->
             // Set again here, so a view that outlives a change of pins decides
@@ -99,6 +111,22 @@ internal fun SignInWebView(
             view.webViewClient = client()
         },
     )
+}
+
+/** A [WebView] that opens nothing once destroyed, for the callbacks that arrive after its screen has gone. */
+private class SignInBrowserView(
+    context: Context,
+) : WebView(context) {
+    private var isDestroyed = false
+
+    fun open(url: String) {
+        if (!isDestroyed) loadUrl(url)
+    }
+
+    override fun destroy() {
+        isDestroyed = true
+        super.destroy()
+    }
 }
 
 /**

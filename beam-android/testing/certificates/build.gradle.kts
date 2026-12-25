@@ -19,4 +19,6 @@ dependencies {
     implementation(libs.androidx.test.ext.junit)
     implementation(libs.androidx.test.runner)
     implementation(libs.androidx.test.uiautomator)
+    // Approving a device sign-in at Dex, as the other journeys do.
+    implementation(projects.testing.dex)
 }

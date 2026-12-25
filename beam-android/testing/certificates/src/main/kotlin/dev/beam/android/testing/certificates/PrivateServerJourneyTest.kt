@@ -9,7 +9,6 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.regex.Pattern
 
 /**
  * A server only its own people can reach (#562): its certificate and its
@@ -48,8 +47,7 @@ class PrivateServerJourneyTest {
     @Test
     fun aServerBehindAPrivateAuthorityAndAClientCertificate() {
         screen.restartApp()
-        connect()
-        signInInTheBrowser()
+        screen.signInToPrivateServer(server)
 
         screen.await(poster, "the server's title on Home")
         screen.awaitPicture(poster)
@@ -70,24 +68,6 @@ class PrivateServerJourneyTest {
         screen.await(By.pkg(APP).textContains(unavailable()), "word that the certificate is gone")
         screen.capture("certificate-gone")
         chooseAnotherInSettings()
-    }
-
-    private fun connect() {
-        screen.await(By.pkg(APP).clazz("android.widget.EditText"), "the server address").text = server
-        screen.await(screen.labelled("auth_connect"), "Connect").click()
-        screen.pickCertificate(ClientKey.Rsa.alias)
-    }
-
-    private fun signInInTheBrowser() {
-        // The page's own fields: the address field is one too, and is on
-        // screen until the browser opens.
-        val fields = By.clazz("android.widget.EditText").hasAncestor(By.pkg(APP).clazz("android.webkit.WebView"))
-        screen.await(fields, "the identity provider's form")
-        screen.capture("browser")
-        val (email, password) = screen.all(fields)
-        email.text = "admin@beam.localhost"
-        password.text = "password"
-        screen.await(By.pkg(APP).clazz("android.widget.Button").text(LOGIN), "the form's button").click()
     }
 
     /** An emulator has no hardware decoder, so without it every title reads as unavailable. */
@@ -134,6 +114,5 @@ class PrivateServerJourneyTest {
     private companion object {
         /** Android 17, which asks before an app may reach the local network (#552). */
         const val LOCAL_NETWORK_API = 37
-        val LOGIN = Pattern.compile("(?i)log ?in")
     }
 }

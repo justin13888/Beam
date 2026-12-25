@@ -77,6 +77,7 @@ public fun AuthRoute(
         onDeclineClientCertificate = viewModel::declineClientCertificate,
         onClientCertificateRequest = certificates::answer,
         onBrowserStart = certificates::begin,
+        onBrowserEnd = certificates::end,
     )
 }
 
@@ -101,6 +102,7 @@ internal fun AuthScreen(
     onDeclineClientCertificate: () -> Unit = {},
     onClientCertificateRequest: (ClientCertRequest) -> Unit = ClientCertRequest::ignore,
     onBrowserStart: (url: String, clientCertificate: String?) -> Unit = { _, _ -> },
+    onBrowserEnd: () -> Unit = {},
 ) {
     // Both ways of connecting ask for the local network permission first,
     // where Android has one (#552), and connect whatever the answer.
@@ -181,6 +183,7 @@ internal fun AuthScreen(
                 clientCertificate = state.clientCertificate,
                 onClientCertificateRequest = onClientCertificateRequest,
                 onStart = onBrowserStart,
+                onEnd = onBrowserEnd,
             )
         }
         return

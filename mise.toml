@@ -4086,6 +4086,22 @@ printf '%s' "$launch" | grep -q "Status: ok" || {
 echo "android:release:smoke: signed bundle installed and launched"
 '''
 
+[tasks."android:release:background"]
+description = "Opt-in tier: the shrunk release build stays alive in the background after each kind of sign-in (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:release:smoke"]
+# Android asks a cached app to trim its memory once it has left the screen, and
+# WebView's library answers from inside the app's process after a sign-in that
+# used it (#606). `android:release:smoke` installs the build a viewer would run,
+# so this needs a booted device as it does -- best the default `medium_phone`
+# AVD, which docs/testing.md explains; scripts/android-e2e.sh --background signs
+# in to the `android:e2e` stack in each way that opens the browser and leaves
+# the app in the background for BEAM_ANDROID_BACKGROUND_SECONDS (default 200)
+# after each. Outside `ci` for every reason `android:e2e` is.
+run = '''
+set -eu
+exec scripts/android-e2e.sh --background
+'''
+
 [tasks."android:e2e"]
 description = "Opt-in tier: the app on an emulator through its core journeys against the real server stack (needs KVM and a container runtime)"
 depends = ["android:stack:server", "android:sdk"]
