@@ -1,8 +1,12 @@
 package dev.beam.android.feature.auth
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -10,6 +14,7 @@ import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.testing.LargestFontScale
 import dev.beam.android.core.testing.assertAccessible
 import dev.beam.android.core.testing.setScreen
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,8 +85,29 @@ class AuthScreenTest {
         captureScreenRoboImage("src/test/screenshots/auth-certificate-prompt-font-scale-2.png")
     }
 
+    @Test
+    @Config(qualifiers = "w640dp-h240dp-land-xhdpi")
+    fun `the demo can be opened from a short window at the largest font scale`() {
+        var opened = 0
+        composeRule.setScreen(fontScale = LargestFontScale) { Auth(AuthUiState(), onTryDemo = { opened++ }) }
+
+        composeRule.onNodeWithText("Try the demo").performScrollTo().performClick()
+
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun `the demo waits for a connection under way`() {
+        composeRule.setScreen { Auth(knownServersForm.copy(isConnecting = true)) }
+
+        composeRule.onNodeWithText("Try the demo").assertIsNotEnabled()
+    }
+
     @Composable
-    private fun Auth(state: AuthUiState) {
+    private fun Auth(
+        state: AuthUiState,
+        onTryDemo: () -> Unit = {},
+    ) {
         AuthScreen(
             state = state,
             onAddressChange = {},
@@ -93,6 +119,7 @@ class AuthScreenTest {
             onSessionCookie = {},
             onSignInCancelled = {},
             onSignedIn = {},
+            onTryDemo = onTryDemo,
         )
     }
 

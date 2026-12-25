@@ -33,6 +33,7 @@ import dagger.hilt.components.SingletonComponent
 import dev.beam.android.MainActivity
 import dev.beam.android.R
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.ffi.demo.RealServers
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import uniffi.beam_client_core.ContinueWatchingEntry
@@ -151,12 +152,16 @@ internal class ContinueWatchingWidgetReceiver : GlanceAppWidgetReceiver() {
  * How the widget reaches the graph.
  *
  * A widget is created by the platform, not by Hilt, so it cannot be an
- * `@AndroidEntryPoint`; an entry point is the supported way in.
+ * `@AndroidEntryPoint`; an entry point is the supported way in. It asks for the
+ * viewer's own servers by name: the demo stays in the app, never on the home
+ * screen.
  */
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 internal interface WidgetEntryPoint {
+    @RealServers
     fun playbackRepository(): PlaybackRepository
 
+    @RealServers
     fun serverRepository(): ServerRepository
 }

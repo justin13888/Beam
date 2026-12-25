@@ -1,5 +1,6 @@
 package dev.beam.android.sync
 
+import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeServerRepository
 import dev.beam.android.core.testing.Fixtures
@@ -42,7 +43,7 @@ class ProgressFlusherTest {
                 )
             val playback = FakePlaybackRepository().apply { pending = 2u }
             val network = Network(initial = true)
-            backgroundScope.launch { ProgressFlusher(servers, playback, network).run() }
+            backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
             assertEquals("the start drains what an earlier run queued", 1, playback.drainCalls)
@@ -76,7 +77,7 @@ class ProgressFlusherTest {
         runTest {
             val servers = FakeServerRepository(listOf(Fixtures.server(id = "home", isActive = true)))
             val playback = FakePlaybackRepository().apply { pending = 2u }
-            backgroundScope.launch { ProgressFlusher(servers, playback, Network(initial = true)).run() }
+            backgroundScope.launch { ProgressFlusher(servers, playback, Network(initial = true), DemoMode()).run() }
 
             testScheduler.runCurrent()
 
@@ -94,7 +95,7 @@ class ProgressFlusherTest {
                     retryInSecs = 90uL
                 }
             val network = Network(initial = true)
-            backgroundScope.launch { ProgressFlusher(servers, playback, network).run() }
+            backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
             assertEquals(1, playback.drainCalls)
@@ -126,7 +127,7 @@ class ProgressFlusherTest {
                     failedDrainRetrySecs = 5uL
                 }
             val network = Network(initial = true)
-            backgroundScope.launch { ProgressFlusher(servers, playback, network).run() }
+            backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
             testScheduler.advanceTimeBy(5.seconds + 1.milliseconds)
@@ -160,7 +161,7 @@ class ProgressFlusherTest {
                     failedDrainRetrySecs = 60uL
                 }
             val network = Network(initial = true)
-            backgroundScope.launch { ProgressFlusher(servers, playback, network).run() }
+            backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
             assertEquals(1, playback.drainCalls)
@@ -182,5 +183,35 @@ class ProgressFlusherTest {
             testScheduler.runCurrent()
             assertEquals(4, playback.drainCalls)
             assertEquals("a drain that answered resets the count", listOf(1u, 1u, 1u), playback.failedDrainAttempts)
+        }
+
+    @Test
+    fun the_demo_leaves_the_queue_as_it_is_and_leaving_it_sends_what_waited() =
+        runTest {
+            val servers = FakeServerRepository(listOf(Fixtures.server(id = "home", isActive = true)), restored = true)
+            val playback =
+                FakePlaybackRepository().apply {
+                    pending = 2u
+                    serverDown = true
+                    retryInSecs = 90uL
+                }
+            val network = Network(initial = true)
+            val demo = DemoMode()
+            backgroundScope.launch { ProgressFlusher(servers, playback, network, demo).run() }
+            testScheduler.runCurrent()
+            assertEquals(1, playback.drainCalls)
+
+            demo.enter()
+            playback.serverDown = false
+            network.state.value = false
+            testScheduler.advanceTimeBy(1.hours)
+            network.state.value = true
+            testScheduler.advanceTimeBy(1.hours)
+            assertEquals("neither the retry nor the network coming back sends anything", 1, playback.drainCalls)
+            assertEquals("and nothing queued is lost", 2u, playback.pending)
+
+            demo.leave()
+            testScheduler.runCurrent()
+            assertEquals(0u, playback.pending)
         }
 }

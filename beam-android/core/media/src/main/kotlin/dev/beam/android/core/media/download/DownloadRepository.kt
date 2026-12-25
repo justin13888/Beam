@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadIndex
 import androidx.media3.exoplayer.offline.DownloadManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.beam.android.core.ffi.demo.RealServers
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.media.http.ServerCallFactory
 import kotlinx.coroutines.CoroutineScope
@@ -116,7 +117,8 @@ public fun interface CompletedDownloads {
  * The network requirement follows the stored cellular preference from the
  * moment this is constructed, rather than waiting for a screen to send it:
  * the system can start the process for the download service alone, and the
- * viewer's choice must hold then too.
+ * viewer's choice must hold then too. It is the device's own setting that is
+ * followed: one tried in the demo changes nothing about downloads.
  */
 @Singleton
 internal class MediaDownloadRepository
@@ -128,7 +130,7 @@ internal class MediaDownloadRepository
         private val commands: DownloadCommands,
         private val cache: Cache,
         private val artwork: DownloadArtwork,
-        preferences: PreferencesRepository,
+        @RealServers preferences: PreferencesRepository,
     ) : DownloadRepository,
         CompletedDownloads,
         DownloadManagerHolder {

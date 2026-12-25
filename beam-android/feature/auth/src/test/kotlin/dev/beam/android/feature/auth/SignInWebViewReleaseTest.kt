@@ -79,7 +79,14 @@ class SignInWebViewReleaseTest {
         val servers = FakeServerRepository(stored = listOf(Fixtures.server(id = "home")))
         val signIn = AuthViewModel(servers, { true }, FakeDownloadRepository())
         val certificates = SignInCertificates(FakeDeviceCertificates())
-        composeRule.setContent { AuthRoute(onSignedIn = {}, viewModel = signIn, certificates = certificates) }
+        composeRule.setContent {
+            AuthRoute(
+                onSignedIn = {},
+                onTryDemo = {},
+                viewModel = signIn,
+                certificates = certificates,
+            )
+        }
         signIn.connect("home")
         composeRule.waitForIdle()
         browser()

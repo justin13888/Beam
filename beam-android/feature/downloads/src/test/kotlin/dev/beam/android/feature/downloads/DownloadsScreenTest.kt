@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.LargestFontScale
@@ -126,14 +127,26 @@ class DownloadsScreenTest {
     }
 
     private fun showRoute(repository: FakeDownloadRepository) {
-        val viewModel = DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository())
+        val viewModel = DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository(), DemoMode())
         composeRule.setScreen { DownloadsRoute(onPlay = {}, viewModel = viewModel) }
     }
 
+    @Test
+    fun `the demo explains that downloads are off, and offers nothing to delete`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Downloads(DownloadsUiState(isDemo = true)) }
+
+        composeRule.onNodeWithText("Downloads are off in the demo").assertIsDisplayed()
+        composeRule.onNodeWithText(DELETE_ALL).assertDoesNotExist()
+        composeRule.assertAccessible()
+    }
+
     @Composable
-    private fun Downloads(state: ScreenState = ScreenState.Content) {
+    private fun Downloads(state: ScreenState = ScreenState.Content) = Downloads(downloadsIn(state))
+
+    @Composable
+    private fun Downloads(state: DownloadsUiState) {
         DownloadsScreen(
-            state = downloadsIn(state),
+            state = state,
             onPlay = {},
             onPause = {},
             onResume = {},

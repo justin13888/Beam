@@ -3,15 +3,20 @@ package dev.beam.android.feature.downloads
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.model.verbatim
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -31,6 +36,12 @@ public data class DownloadsUiState(
     val inProgress: List<DownloadRecord> = emptyList(),
     /** Stopped by an error. */
     val failed: List<DownloadRecord> = emptyList(),
+    /**
+     * Whether the demo is shown, which downloads nothing. The viewer's own
+     * downloads are theirs, not the demo's, so none of them is listed or can
+     * be deleted from here.
+     */
+    val isDemo: Boolean = false,
 ) {
     /** Whether there is nothing at all. */
     public val isEmpty: Boolean
@@ -45,8 +56,24 @@ public class DownloadsViewModel
         private val downloads: DownloadRepository,
         private val catalog: CatalogRepository,
         private val playback: PlaybackRepository,
+        demo: DemoMode,
     ) : ViewModel() {
+        @OptIn(ExperimentalCoroutinesApi::class)
         public val state: StateFlow<DownloadsUiState> =
+            demo.isActive
+                .flatMapLatest { isDemo ->
+                    if (isDemo) flowOf(DownloadsUiState(isDemo = true)) else listed()
+                }.stateIn(
+                    viewModelScope,
+                    SharingStarted.WhileSubscribed(5_000),
+                    DownloadsUiState(isDemo = demo.isActive.value),
+                )
+
+        /** The resume lookup Play is waiting on, if any. */
+        private var pendingPlay: Job? = null
+
+        /** What this device has downloaded and is downloading. */
+        private fun listed(): Flow<DownloadsUiState> =
             downloads.downloads
                 .map { records ->
                     DownloadsUiState(
@@ -68,10 +95,6 @@ public class DownloadsViewModel
                 // corrupt index -- shows an empty screen rather than crashing the tab
                 // the viewer just switched to.
                 .catch { emit(DownloadsUiState()) }
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsUiState())
-
-        /** The resume lookup Play is waiting on, if any. */
-        private var pendingPlay: Job? = null
 
         /** Stop a download, keeping what has been fetched. */
         public fun pause(fileId: String) {

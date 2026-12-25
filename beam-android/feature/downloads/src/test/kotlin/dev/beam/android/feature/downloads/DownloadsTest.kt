@@ -1,5 +1,6 @@
 package dev.beam.android.feature.downloads
 
+import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.model.UiText
 import dev.beam.android.core.testing.FakeCatalogRepository
 import dev.beam.android.core.testing.FakePlaybackRepository
@@ -59,7 +60,8 @@ class DownloadsTest {
                         downloadRecord(fileId = "f", state = DownloadState.FAILED),
                     ),
                 )
-            val viewModel = DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository())
+            val viewModel =
+                DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository(), DemoMode())
             backgroundScope.observe(viewModel)
             testScheduler.advanceUntilIdle()
 
@@ -77,11 +79,38 @@ class DownloadsTest {
     fun `an empty store renders as empty rather than as an error`() =
         runTest {
             val viewModel =
-                DownloadsViewModel(FakeDownloadRepository(), FakeCatalogRepository(), FakePlaybackRepository())
+                DownloadsViewModel(
+                    FakeDownloadRepository(),
+                    FakeCatalogRepository(),
+                    FakePlaybackRepository(),
+                    DemoMode(),
+                )
             backgroundScope.observe(viewModel)
             testScheduler.advanceUntilIdle()
 
             assertTrue(viewModel.state.value.isEmpty)
+        }
+
+    @Test
+    fun `the demo shows none of this device's downloads, and leaving it brings them back`() =
+        runTest {
+            val repository =
+                FakeDownloadRepository(listOf(downloadRecord(fileId = "a", state = DownloadState.COMPLETED)))
+            val demo = DemoMode()
+            val viewModel = DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository(), demo)
+            backgroundScope.observe(viewModel)
+
+            demo.enter()
+            testScheduler.advanceUntilIdle()
+            assertEquals(DownloadsUiState(isDemo = true), viewModel.state.value)
+
+            demo.leave()
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf("a"),
+                viewModel.state.value.completed
+                    .map { it.fileId },
+            )
         }
 
     @Test
@@ -91,7 +120,8 @@ class DownloadsTest {
                 FakeDownloadRepository(
                     listOf(downloadRecord(fileId = "a", state = DownloadState.DOWNLOADING)),
                 )
-            val viewModel = DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository())
+            val viewModel =
+                DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository(), DemoMode())
             backgroundScope.observe(viewModel)
             testScheduler.advanceUntilIdle()
 
@@ -121,7 +151,8 @@ class DownloadsTest {
                 FakeDownloadRepository(
                     listOf(downloadRecord(fileId = "a", state = DownloadState.COMPLETED)),
                 )
-            val viewModel = DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository())
+            val viewModel =
+                DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository(), DemoMode())
             backgroundScope.observe(viewModel)
             testScheduler.advanceUntilIdle()
 
@@ -140,7 +171,8 @@ class DownloadsTest {
                 FakeDownloadRepository().apply {
                     failWith = IllegalStateException("no session yet")
                 }
-            val viewModel = DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository())
+            val viewModel =
+                DownloadsViewModel(repository, FakeCatalogRepository(), FakePlaybackRepository(), DemoMode())
             backgroundScope.observe(viewModel)
             testScheduler.advanceUntilIdle()
 

@@ -709,3 +709,8 @@ strength. Each requirement is independently testable. See `product.md` for narra
   that invokes the full-download endpoint (FR-502) rather than the streaming endpoint.
 - **FR-706**: The web client MUST reflect real-time scan and enrichment progress (admin area) by
   consuming the SSE streams from FR-208/FR-309, and MUST NOT implement this via polling.
+- **FR-707**: The Android client MUST offer, on the screen that connects to a server, a demo that
+  needs no server, account or network: browsing, detail, playback, history, settings and the admin
+  area over sample data and openly licensed clips the app carries. It MUST stay marked as the demo,
+  MUST leave the viewer's servers, sessions, downloads and queued progress as they were, and MUST
+  drop what was changed in it when it is left. See [demo-mode.md](../android/demo-mode.md).
