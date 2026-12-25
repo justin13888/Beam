@@ -38,6 +38,8 @@ responsibility.
 5. **[`android/`](android/)** — what the Android app tells Google Play.
    - [`data-safety.md`](android/data-safety.md) — the Data safety form's answers and every
      permission the release build requests, held to the merged manifest by a test.
+   - [`demo-mode.md`](android/demo-mode.md) — the *Sign in details* answer for Play review, what the
+     in-app demo does, and the credits for the media it carries.
 
 ## Conventions
 
