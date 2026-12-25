@@ -15,8 +15,8 @@
 /*
  * `source(none)` disables Tailwind's automatic source detection, which would otherwise root at the
  * working directory and scan the Markdown under `src/content/docs/` -- treating every prose word as
- * a candidate class name -- along with the 8k-line generated `worker-configuration.d.ts`. The
- * explicit list below keeps the generated stylesheet deterministic and small.
+ * a candidate class name. The explicit list below keeps the generated stylesheet deterministic and
+ * small.
  */
 @source "../pages";
 @source "../layouts";

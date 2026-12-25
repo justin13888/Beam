@@ -9,7 +9,6 @@
     "preview": "wrangler pages dev ./dist",
     "astro": "astro",
     "deploy": "astro build && wrangler pages deploy",
-    "cf-typegen": "wrangler types",
     "format": "biome format .",
     "lint": "biome lint .",
     "check": "biome check .",
@@ -20,7 +19,6 @@
     "og:build": "bun run scripts/build-og-image.mjs"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.4.11",
     "@astrojs/starlight": "^0.41.11",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.5.3",
