@@ -557,9 +557,10 @@ jobs:
       # reads "HEAD", which is not the project's production branch, and uploads a
       # preview the live site never serves. So ask the project which branch is.
       #
-      # The Astro adapter builds the site into dist/client, beside a generated
-      # Workers configuration that wrangler prefers to wrangler.jsonc and then
-      # refuses, because this is a Pages project. Removing it leaves wrangler.jsonc.
+      # The site is in dist. A repair may name a tag from before #618, whose Astro
+      # adapter builds into dist/client, beside a generated Workers configuration
+      # that wrangler prefers to wrangler.jsonc and then refuses, because this is
+      # a Pages project. For such a tag, removing it leaves wrangler.jsonc.
       - name: Deploy to Cloudflare Pages
         id: deploy
         env:
@@ -572,8 +573,12 @@ jobs:
           branch=$(curl -fsS --retry 3 --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/beam-docs" \
             | jq -er .result.production_branch)
-          rm -rf .wrangler/deploy dist/client/wrangler.json
-          bunx wrangler pages deploy dist/client --project-name=beam-docs --branch="$branch" --commit-dirty=true
+          site=dist
+          if [ -f dist/client/wrangler.json ]; then
+            site=dist/client
+            rm -rf .wrangler/deploy dist/client/wrangler.json
+          fi
+          bunx wrangler pages deploy "$site" --project-name=beam-docs --branch="$branch" --commit-dirty=true
 
   # A job of its own so that it runs the caller's commit, not the tag's: a repair
   # of a release cut before the task existed still gets the check. It can also be
