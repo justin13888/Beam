@@ -1,3 +1,24 @@
+pluginManagement {
+    // For `kotlin-dsl` and its classpath, which neither the block below nor the
+    // main build's own `pluginManagement` covers: without this they come from
+    // the plugin portal alone, which redirects to Maven Central for them.
+    repositories {
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        // Before the portal, for the reason given below. Central itself is left
+        // out: `kotlin-dsl` is only on the portal, so Central would be asked
+        // for it, and could answer 429, on every cold build. The portal still
+        // redirects there for anything else the mirror lacks.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        gradlePluginPortal()
+    }
+}
+
 dependencyResolutionManagement {
     repositories {
         google {
