@@ -6,20 +6,27 @@
 //! happens server-side and the client's only credential is the opaque
 //! session cookie, presented as `__Host-beam_session` (ADR-0023).
 //!
-//! There are two ways to obtain that value. The **device authorization
-//! grant** ([ADR-0017]) needs no browser: the server starts it, the user
-//! approves on another device, and polling hands the value back in a response
-//! body -- `BeamClient::start_device_login`/`poll_device_login`. Where the
-//! identity provider does not offer that grant, the browser flow remains:
-//! `sanitize_redirect_path` in `beam-server` accepts only same-origin relative
-//! paths, so the server cannot be asked to redirect to a custom scheme, and
-//! the cookie is lifted from an in-app browser's jar -- the foreign side's job.
-//! Either way, everything after "a credential was obtained" is here, and is a
-//! pure state machine so it can be tested exhaustively without a network or a
-//! WebView.
+//! There are three ways to obtain that value:
+//!
+//! - The **device authorization grant** ([ADR-0017]) needs no browser: the
+//!   server starts it, the user approves on another device, and polling hands
+//!   the value back in a response body --
+//!   `BeamClient::start_device_login`/`poll_device_login`.
+//! - The **system browser** ([ADR-0024]) signs in and opens the app with a
+//!   single-use code, exchanged for the value together with a verifier only
+//!   this device has -- `BeamClient::start_browser_login`/
+//!   `complete_browser_login`.
+//! - An **in-app browser**, for a server too old for that or trusted by its
+//!   certificate's fingerprint, which the system browser would refuse. The
+//!   cookie is lifted from its jar -- the foreign side's job.
+//!
+//! Whichever it is, everything after "a credential was obtained" is here, and
+//! is a pure state machine so it can be tested exhaustively without a network
+//! or a browser.
 //!
 //! [ADR-0003]: ../../../docs/architecture/decisions/ADR-0003-oidc-bff-auth.md
 //! [ADR-0017]: ../../../docs/architecture/decisions/ADR-0017-device-authorization-grant.md
+//! [ADR-0024]: ../../../docs/architecture/decisions/ADR-0024-system-browser-sign-in.md
 
 /// Who is signed in to one server.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -75,6 +82,20 @@ pub enum DeviceLoginStep {
         /// Who the server says this is.
         user: UserSummary,
     },
+}
+
+/// A sign-in the system browser finished ([ADR-0024]).
+///
+/// Names its server because the app may have been closed while the browser was
+/// in front, and no longer know which one it was adding.
+///
+/// [ADR-0024]: ../../../docs/architecture/decisions/ADR-0024-system-browser-sign-in.md
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BrowserSignIn {
+    /// The server now signed in to.
+    pub server_id: String,
+    /// Who the server says this is.
+    pub user: UserSummary,
 }
 
 /// The authentication state of one server.

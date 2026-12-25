@@ -9,11 +9,13 @@
 //! [`BeamClient`] is defined here with the server registry, sign-in and the
 //! plumbing every request shares. Each API resource adds its own exported
 //! `impl` block in a submodule: `playback`, `catalog`, `preferences`,
-//! `progress`, `telemetry`, `download` and `admin`. `device_login` adds the
-//! device grant's poll loop, and `client_certificate` the server probe and the
-//! client certificate a server may ask for.
+//! `progress`, `telemetry`, `download` and `admin`. `browser_login` adds sign-in
+//! through the system browser, `device_login` the device grant's poll loop,
+//! and `client_certificate` the server probe and the client certificate a server
+//! may ask for.
 
 mod admin;
+mod browser_login;
 mod catalog;
 mod client_certificate;
 mod device_login;
@@ -585,6 +587,7 @@ impl BeamClient {
         self.storage.remove_secret(session_key(server_id)).await?;
         self.storage.remove_secret(identity_key(server_id)).await?;
         self.forget_abandoned(server_id);
+        self.forget_browser_login(server_id).await?;
         self.storage
             .remove(format!("progress_queue/{server_id}"))
             .await?;
@@ -619,12 +622,12 @@ impl BeamClient {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl BeamClient {
-    /// The URL to open in the in-app browser to sign in.
+    /// The URL to open in the in-app browser to sign in, where
+    /// [`Self::start_browser_login`] cannot be used.
     ///
-    /// The server cannot redirect to a custom scheme -- `sanitize_redirect_path`
-    /// accepts only same-origin relative paths -- so the foreign side watches
-    /// for a session cookie -- one of [`crate::transport::session_cookie_names`]
-    /// -- appearing instead of for a callback URL.
+    /// This login ends in the web app, so the foreign side watches for a
+    /// session cookie -- one of [`crate::transport::session_cookie_names`] --
+    /// appearing instead of for a callback URL.
     ///
     /// # Errors
     ///
@@ -642,10 +645,10 @@ impl BeamClient {
             .client
             .oidc_login_url(Some(crate::api::OidcLoginParams {
                 redirect: Some("/".to_owned()),
+                app_challenge: None,
             }))
             .map(|url| url.to_string())
             .map_err(|error| BeamError::InvalidServerUrl {
-                app_challenge: None,
                 detail: format!("could not build the login URL: {error}"),
             })
     }

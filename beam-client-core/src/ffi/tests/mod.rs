@@ -6,6 +6,7 @@ use crate::progress::QueuedProgress;
 use crate::transport::CannedBackend;
 
 mod admin;
+mod browser_login;
 mod catalog;
 mod client_certificate;
 mod device_login;
