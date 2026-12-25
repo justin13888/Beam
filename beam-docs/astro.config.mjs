@@ -1,29 +1,47 @@
 // @ts-check
 
-import cloudflare from "@astrojs/cloudflare";
+import { writeFile } from "node:fs/promises";
 import starlight from "@astrojs/starlight";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "astro/config";
 import { ogImageUrl, site } from "./src/site";
 
+/**
+ * Cloudflare Pages has browsers revalidate every file on each visit unless `_headers` says
+ * otherwise. Astro puts a content hash in the name of everything under its assets directory, so
+ * those files can be cached for good.
+ *
+ * @returns {import("astro").AstroIntegration}
+ */
+function immutableAssets() {
+	let assets = "";
+	return {
+		name: "beam-docs:immutable-assets",
+		hooks: {
+			"astro:config:done": ({ config }) => {
+				assets = config.build.assets;
+			},
+			"astro:build:done": async ({ dir }) => {
+				await writeFile(
+					new URL("_headers", dir),
+					`/${assets}/*\n  Cache-Control: public, max-age=31536000, immutable\n`,
+				);
+			},
+		},
+	};
+}
+
+// The site is fully static, so it needs no adapter: `astro build` writes it straight into `dist`,
+// which wrangler.jsonc names as the Pages output directory.
 // https://astro.build/config
 export default defineConfig({
-	adapter: cloudflare({
-		imageService: "compile",
-		// Prerender in Astro's node environment rather than the adapter's default
-		// workerd preview server. workerd resolves the wrangler config first, and
-		// this is a Pages project (`pages_build_output_dir` in wrangler.jsonc), so
-		// it rejects the adapter's generated `ASSETS` binding -- a name Pages
-		// reserves. The site is fully static, so nothing here needs the workerd
-		// runtime at build time.
-		prerenderEnvironment: "node",
-	}),
 	site: "https://beam.justinchung.net",
 	// Tailwind styles only the marketing pages under `src/pages/`, which reach it through
 	// `src/layouts/LandingLayout.astro`; Starlight's pages never import that stylesheet, so its
 	// Preflight reset cannot reach them and no `@astrojs/starlight-tailwind` shim is needed.
 	vite: { plugins: [tailwindcss()] },
 	integrations: [
+		immutableAssets(),
 		starlight({
 			title: "Beam",
 			// src/pages/404.astro serves this instead. Both routes are entirely static segments,

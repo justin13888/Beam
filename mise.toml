@@ -1351,7 +1351,7 @@ run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 bun -e '
-const page = (path) => Bun.file(`beam-docs/dist/client/${path}`).text();
+const page = (path) => Bun.file(`beam-docs/dist/${path}`).text();
 const policy = await page("privacy/index.html");
 const home = await page("index.html");
 const found = (body) => () => new Response(body);

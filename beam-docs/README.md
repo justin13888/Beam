@@ -22,16 +22,18 @@ bun run build
 ### Preview
 
 ```bash
+bun run build
 bun run preview
 ```
+
+If wrangler stops at a deploy configuration in `.wrangler/deploy/config.json`, a build from before the
+Cloudflare adapter was removed left it behind. Delete `beam-docs/.wrangler/deploy`; no build writes it now.
 
 ### Deploy to Cloudflare Pages
 
 A release deploys the site itself, given the repository secrets `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`; without them it warns and deploys nothing
-([ADR-0009](../docs/architecture/decisions/ADR-0009-release-engineering.md)). The script for deploying by
-hand does not work with the current build
-([#618](https://github.com/justin13888/Beam/issues/618)):
+([ADR-0009](../docs/architecture/decisions/ADR-0009-release-engineering.md)). To build and deploy by hand:
 
 ```bash
 bun run deploy
