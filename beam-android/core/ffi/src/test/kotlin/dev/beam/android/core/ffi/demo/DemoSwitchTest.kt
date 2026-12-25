@@ -6,6 +6,7 @@ import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.FakeServerRepository
+import dev.beam.android.core.testing.FakeSessionRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import dev.beam.android.core.testing.Fixtures
 import kotlinx.coroutines.flow.first
@@ -92,6 +93,31 @@ class DemoSwitchTest {
 
             assertEquals(emptyList<Any>(), real.allEvents)
             assertEquals(0, real.flushCount)
+        }
+
+    @Test
+    fun `sessions ended and languages chosen in the demo leave the viewer's account alone`() =
+        runTest {
+            val real = FakeSessionRepository()
+            val sessions = SwitchedSessionRepository(mode, real, DemoSessionRepository(worlds))
+            val ownSessions = real.deviceSessions.toList()
+            val ownLanguages = real.languages
+            val chosen = ownLanguages.copy(audioLanguages = listOf("jpn"))
+
+            mode.enter()
+            // One of the viewer's own, which only their server could end.
+            sessions.revoke(ownSessions.first().id)
+            sessions.setLanguagePreferences(chosen)
+            assertEquals(chosen, sessions.languagePreferences())
+            sessions.logoutEverywhere()
+
+            assertEquals(ownSessions, real.deviceSessions)
+            assertEquals(ownLanguages, real.languages)
+            assertFalse(real.loggedOutEverywhere)
+
+            mode.leave()
+            assertEquals(ownSessions, sessions.sessions())
+            assertEquals(ownLanguages, sessions.languagePreferences())
         }
 
     @Test

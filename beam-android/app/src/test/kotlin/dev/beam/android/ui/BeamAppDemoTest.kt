@@ -144,6 +144,20 @@ class BeamAppDemoTest {
     }
 
     @Test
+    fun `adding a server from the demo's settings leaves it for the connect screen`() {
+        enteringFromSettings {
+            compose.openTab("Settings")
+            assertMarkedAsDemo()
+            compose.openRow("Add")
+            compose.waitForIdle()
+
+            assertFalse(demo.isActive.value)
+            compose.onNodeWithText("Server address").assertExists()
+            compose.onNodeWithText("Leave demo").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun `a signed-in viewer finds their own server again, with nothing of the demo on it`() {
         val movie = Fixtures.movie()
         catalog.details[movie.id] = Fixtures.movieDetail(movie)
