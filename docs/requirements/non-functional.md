@@ -336,8 +336,9 @@ requirements (referenced below as FR-xxx).
   browser, and the client presents it as that cookie; no client holds an IdP token. On a phone
   `beam-android` signs in through the system browser (FR-113), or in an in-app WebView it lifts the
   cookie out of where that is not possible, and offers device sign-in as a secondary action; without a usable browser it signs in this way first and falls back to the
-  WebView when the server answers `501` (the IdP does not offer the grant); `beam-apple` still lifts it out of a
-  `WKWebView`. The browser redirect stays same-origin only — `sanitize_redirect_path` accepts only
+  WebView when the server answers `501` (the IdP does not offer the grant); `beam-apple` signs in
+  through the system browser too, or in a `WKWebView` for a server that is too old or trusted by a pinned
+  certificate, and has no device sign-in. The browser redirect stays same-origin only — `sanitize_redirect_path` accepts only
   relative paths, so the IdP never redirects to a custom scheme;
   only the server's own confirmation does, to one constant address. On a platform with **no web view
   at all** (tvOS, Android TV — [#66](https://github.com/justin13888/beam/issues/66),

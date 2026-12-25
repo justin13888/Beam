@@ -5,7 +5,8 @@
 Accepted. Extends [ADR-0003](ADR-0003-oidc-bff-auth.md) and amends
 [ADR-0012](ADR-0012-native-client-rust-core.md) and
 [ADR-0017](ADR-0017-device-authorization-grant.md) (D151-8: a phone's default sign-in is no longer
-the WebView). Settles [#613](https://github.com/justin13888/beam/issues/613).
+the WebView). Settles [#613](https://github.com/justin13888/beam/issues/613) for Android and
+[#627](https://github.com/justin13888/beam/issues/627) for Apple.
 
 ## Context
 
@@ -69,13 +70,15 @@ wrong verifier is used up too, and is recorded in the admin log.
   client certificate itself.
 - **D613-7 -- `startAppLogin` stores nothing and is outside the auth rate budget.** It only checks
   the challenge's form. The login it leads to, the confirmation and the exchange are in that budget.
-- **D613-8 -- Apple follows separately.** Its client can use the same four operations through
-  `ASWebAuthenticationSession`. Until it does, it keeps its `WKWebView`.
+- **D613-8 -- Apple uses the same four operations, through `ASWebAuthenticationSession`.** The
+  session claims the scheme while it runs, so the app registers none. It shares the browser's
+  cookies, so a sign-in the user already has at the provider counts. The `WKWebView` stays for the
+  two servers D613-6 names, and accepts a certificate the user accepted by the core's own rule.
 
 ## Consequences
 
 - A provider that accepts only passkeys and offers no device grant can be used from an Android
-  phone.
+  phone, an iPhone, an iPad or a Mac.
 - Signing in takes one more tap, and the browser stays signed in at the identity provider, as it
   would after any website's login. Beam's own web session in that browser is neither made nor
   changed.

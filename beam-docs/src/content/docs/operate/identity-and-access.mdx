@@ -70,17 +70,19 @@ later -- even to another name for the same provider -- everyone's next sign-in m
 account, and the old one's watch history stays behind.
 </Aside>
 
-## Sign-in in the Android app
+## Sign-in in the Android and Apple apps
 
-On a phone the app opens your provider in the phone's own browser, so passkeys, saved passwords and
-an existing sign-in at your provider all work. Beam then asks **Sign in to the Beam app?** and
+On a phone, tablet or Mac the app opens your provider in the device's own browser, so passkeys,
+saved passwords and an existing sign-in at your provider all work. Beam then asks **Sign in to the Beam app?** and
 returns you to the app. Nothing needs to be set up for this, in Beam or at your provider.
 
-The phone's browser has to reach both Beam and your provider, and trust their certificates. Install
-a private certificate authority in Android's settings for that, and a client certificate too if your
-server asks for one; the browser asks which to use. If you instead told the app to trust a
-certificate by its fingerprint, the app signs in through a browser of its own, where passkeys do not
-work.
+The device's browser has to reach both Beam and your provider, and trust their certificates. On
+Android, install a private certificate authority in Android's settings for that, and a client
+certificate too if your server asks for one; the browser asks which to use. The app for iPhone, iPad
+and Mac uses neither yet: there, Beam needs a certificate from a public authority.
+
+If you instead told the app to trust a certificate by its fingerprint, the app signs in through a
+browser of its own, where passkeys do not work.
 
 <Aside type="caution" title="Only continue if you started it">
 Any app can open that page. If you did not just choose to sign in from the Beam app, close it.
@@ -92,7 +94,7 @@ A device with no browser — Android TV, Apple TV — cannot complete a redirect
 the OAuth 2.0 **device authorization grant**: the app shows a short code and an address, you open
 the address on your phone or computer, sign in at your provider as usual, and enter the code. Beam
 then gives the app a session exactly like a browser's — same lifetime, same admin rule, and it
-appears under your sessions and can be revoked the same way. On a phone, **Sign in with a code** starts a device sign-in too.
+appears under your sessions and can be revoked the same way. On an Android phone, **Sign in with a code** starts a device sign-in too.
 On a device with no usable browser it goes straight to the code, and uses the built-in browser only
 when your provider does not offer device sign-in.
 

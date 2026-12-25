@@ -424,9 +424,11 @@ and `BeamAppShell`.
 - **Liquid Glass** is applied as a system: related controls share a `GlassEffectContainer` so they
   merge and separate in motion, artwork sits under glass rather than being tinted by it, and colours
   are expressed against the system palette so the material keeps adapting.
-- **Auth** lifts the `beam_session` cookie from a `WKWebView` -- see NFR-605 and
-  [ADR-0012](decisions/ADR-0012-native-client-rust-core.md). It does not use the system-browser
-  sign-in ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)) yet. The server's device authorization
+- **Auth** opens the system browser through `ASWebAuthenticationSession`, where passkeys work, and
+  hands the link it comes back with to the core, which exchanges its code for the session
+  ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)). A server trusted by its certificate's
+  fingerprint, or too old for that, uses a `WKWebView` instead: it accepts the certificate the viewer
+  accepted, by the core's rule, and the app lifts the session cookie out of it. The server's device authorization
   grant ([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) is not used here yet; it is
   what a future tvOS client signs in with. The cookie's domain is
   checked against the server's host, so a cookie set by an identity provider in the redirect chain

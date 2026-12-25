@@ -63,7 +63,7 @@ strength. Each requirement is independently testable. See `product.md` for narra
   and only then MAY the server issue the app a code, sent to one fixed address that no request can
   change. A code MUST work once, MUST expire within a minute, and MUST be refused without the
   verifier whose challenge began the sign-in; only its hash MUST be stored. The session it is
-  exchanged for is FR-103's. `beam-android` MUST sign in this way unless the server does not offer
+  exchanged for is FR-103's. `beam-android` and `beam-apple` MUST sign in this way unless the server does not offer
   it, the server is trusted by a pinned certificate, or the device has no browser to do it with. See
   [ADR-0024](../architecture/decisions/ADR-0024-system-browser-sign-in.md).
 
