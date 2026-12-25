@@ -16,6 +16,10 @@
     <string name="auth_certificate_not_accepted">The server\'s certificate was not accepted, so it was not added.</string>
 
     <!-- Signing in. -->
+    <!-- Shown while the phone's own browser is open on the sign-in page. -->
+    <string name="auth_browser_title">Sign in with your browser</string>
+    <string name="auth_browser_instructions">Sign in there, then choose Continue to come back to Beam.</string>
+    <string name="auth_browser_reopen">Open the browser again</string>
     <string name="auth_sign_in_with_code">Sign in with a code</string>
     <string name="auth_approve_device">Approve this device</string>
     <string name="auth_approve_device_instructions">On a phone or computer, open %1$s and enter:</string>

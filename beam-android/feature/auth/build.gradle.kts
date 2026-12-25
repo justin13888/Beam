@@ -13,4 +13,6 @@ dependencies {
     // Forgetting a server from the sign-in screen deletes the downloads
     // fetched from it, and the downloads live in the Media3 module.
     implementation(projects.core.media)
+    // Custom Tabs: sign-in in the viewer's own browser (#613).
+    implementation(libs.androidx.browser)
 }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onStart
 import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.BrowserSignIn
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.UserSummary
@@ -68,6 +69,10 @@ internal class SwitchedServerRepository
         override suspend fun removeServer(serverId: String) = shown.removeServer(serverId)
 
         override suspend fun loginUrl(serverId: String): String = shown.loginUrl(serverId)
+
+        override suspend fun startBrowserLogin(serverId: String): String? = shown.startBrowserLogin(serverId)
+
+        override suspend fun completeBrowserLogin(link: String): BrowserSignIn? = shown.completeBrowserLogin(link)
 
         override suspend fun startDeviceLogin(serverId: String): DeviceLoginPrompt = shown.startDeviceLogin(serverId)
 

@@ -80,6 +80,16 @@ class AuthScreenshotTest(
                 }
         },
 
+        /** Waiting for the system browser, already opened: opening it is not this test's to do. */
+        SystemBrowser("auth-system-browser", setOf(ScreenState.Error, ScreenState.Content)) {
+            override fun stateIn(state: ScreenState): AuthUiState =
+                when (state) {
+                    ScreenState.Error -> systemBrowser.copy(error = offlineFailure().message)
+                    ScreenState.Content -> systemBrowser
+                    ScreenState.Loading, ScreenState.Empty -> error("waiting for the browser has no $state state")
+                }
+        },
+
         /**
          * A device code waiting for approval. Waiting is all it does: a code
          * that is refused or expires returns to the address form with the
@@ -141,6 +151,14 @@ internal val browser =
     AuthUiState(
         address = "beam.local:8000",
         loginUrl = "https://idp.test/authorize",
+        serverId = "https://beam.local:8000",
+    )
+
+/** The system browser out on the sign-in page. */
+internal val systemBrowser =
+    AuthUiState(
+        address = "beam.local:8000",
+        browserLogin = SystemBrowserLogin("https://beam.local:8000/v1/auth/login", isOpened = true),
         serverId = "https://beam.local:8000",
     )
 

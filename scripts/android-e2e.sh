@@ -37,7 +37,7 @@
 #   https://10.0.2.2:8443 -> server A    https://10.0.2.2:8444 -> server B
 #   https://10.0.2.2:5558 -> Dex, for the tests approving a device sign-in
 #   https://10.0.2.2:8445 -> server C, to those with a client certificate
-#   https://dex.beam.localhost:8446 -> server C's Dex, for the app's browser;
+#   https://dex.beam.localhost:8446 -> server C's Dex, for the system browser;
 #     `adb reverse` carries the emulator's own loopback here
 #
 # The servers run on the host rather than as an image, as `e2e:server` runs
@@ -139,6 +139,8 @@ teardown() {
     if [ -n "${certificates_device:-}" ]; then
         "$adb" shell rm -rf "$certificates_device" >/dev/null 2>&1 || true
         "$adb" reverse --remove tcp:8446 >/dev/null 2>&1 || true
+        "$adb" shell rm -f "$chrome_flags" >/dev/null 2>&1 || true
+        "$adb" shell am clear-debug-app >/dev/null 2>&1 || true
     fi
     if [ -n "$booted_emulator" ]; then
         "$adb" -s "$booted_emulator" emu kill >/dev/null 2>&1 || true
@@ -229,7 +231,7 @@ extendedKeyUsage=serverAuth" rsa:2048
     sign client-rsa "extendedKeyUsage=clientAuth" rsa:2048
     sign client-ec "extendedKeyUsage=clientAuth" ec -pkeyopt ec_paramgen_curve:P-256
     # The same accounts and client as the other journeys' Dex, at the address
-    # server C and the app's browser both reach it by.
+    # server C and the system browser both reach it by.
     sed -e "s|^issuer: .*|issuer: $private_issuer|" \
         -e "s|http://localhost:8000/v1/auth/callback|https://10.0.2.2:8445/v1/auth/callback|" \
         -e "s|/var/dex/dex.db|/tmp/dex.db|" \
@@ -374,6 +376,7 @@ done
 "$adb" shell rm -rf "$screens_device"
 "$adb" shell mkdir -p "$screens_device"
 certificates_device=/data/local/tmp/beam-e2e-certificates
+chrome_flags=/data/local/tmp/chrome-command-line
 if [ "$private_server" = true ]; then
     "$adb" shell rm -rf "$certificates_device"
     "$adb" shell mkdir -p "$certificates_device"
@@ -381,6 +384,12 @@ if [ "$private_server" = true ]; then
         "$adb" push "$private/$file.der" "$certificates_device/$file.der" >/dev/null
     done
     "$adb" reverse tcp:8446 tcp:8446 >/dev/null
+    # Sign-in to server C opens Chrome, whose welcome screens come before any
+    # page. Chrome reads flags from this file only while it is the app being
+    # debugged, which it is until teardown.
+    "$adb" shell "echo '_ --disable-fre --no-first-run --no-default-browser-check' >$chrome_flags"
+    "$adb" shell am set-debug-app --persistent com.android.chrome
+    "$adb" shell am force-stop com.android.chrome
 fi
 
 # --- 5. The journeys --------------------------------------------------------

@@ -1,12 +1,11 @@
 package dev.beam.android.core.testing
 
 import dev.beam.android.core.ffi.repository.ServerRepository
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.BrowserSignIn
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionState
@@ -125,19 +124,34 @@ public class FakeServerRepository(
         return "${server.baseUrl}/v1/auth/login?redirect=/"
     }
 
-    /**
-     * How a device login ends once awaited. `null` models an identity
-     * provider without the device grant: starting answers the server's 501.
-     * The pacing between polls is the core's, and tested there; this fake
-     * only says where the wait ends.
-     */
+    private val browserLogin = BrowserLogin()
+
+    /** Whether the servers can sign an app in through the system browser; off, they predate it. */
+    public var signsInThroughBrowser: Boolean by browserLogin::isSupported
+
+    override suspend fun startBrowserLogin(serverId: String): String? {
+        reach()
+        return browserLogin.start(serverId)
+    }
+
+    /** Signs in with [BrowserLogin.LINK] and refuses any other, as the core does while a sign-in is out. */
+    override suspend fun completeBrowserLogin(link: String): BrowserSignIn? {
+        val serverId = browserLogin.awaited ?: return null
+        reach()
+        browserLogin.accept(link)
+        return BrowserSignIn(serverId, signIn(serverId, Fixtures.user()))
+    }
+
+    /** How a device login ends once awaited. `null` models an identity provider without the device grant. */
     public var deviceLogin: DeviceLoginEnding? = null
 
+    private val deviceWaits = DeviceLoginWaits()
+
     /** How many device logins were awaited. */
-    public var deviceLoginsAwaited: Int = 0
+    public val deviceLoginsAwaited: Int by deviceWaits::awaited
 
     /** How many awaited device logins were cancelled before they ended. */
-    public var deviceLoginsCancelled: Int = 0
+    public val deviceLoginsCancelled: Int by deviceWaits::cancelled
 
     override suspend fun startDeviceLogin(serverId: String): DeviceLoginPrompt {
         reach()
@@ -157,28 +171,7 @@ public class FakeServerRepository(
         prompt: DeviceLoginPrompt,
     ): UserSummary {
         failWith?.let { throw it }
-        val ending = checkNotNull(deviceLogin) { "no device login was started" }
-        deviceLoginsAwaited += 1
-        when (ending) {
-            is DeviceLoginEnding.Approved -> {
-                setState(serverId, SessionState.Authenticated(ending.user))
-                republish()
-                return ending.user
-            }
-
-            is DeviceLoginEnding.Fails -> {
-                throw ending.failure
-            }
-
-            DeviceLoginEnding.Unanswered -> {
-                try {
-                    awaitCancellation()
-                } catch (cancelled: CancellationException) {
-                    deviceLoginsCancelled += 1
-                    throw cancelled
-                }
-            }
-        }
+        return signIn(serverId, deviceWaits.await(checkNotNull(deviceLogin) { "no device login was started" }))
     }
 
     /**
@@ -200,7 +193,13 @@ public class FakeServerRepository(
             setState(serverId, SessionState.LoggedOut)
             throw failure
         }
-        val user = Fixtures.user()
+        return signIn(serverId, Fixtures.user())
+    }
+
+    private fun signIn(
+        serverId: String,
+        user: UserSummary,
+    ): UserSummary {
         setState(serverId, SessionState.Authenticated(user))
         republish()
         return user

@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -81,6 +80,12 @@ public fun AuthRoute(
         onBrowserStart = certificates::begin,
         onBrowserEnd = certificates::end,
         onTryDemo = onTryDemo,
+        systemBrowser =
+            SystemBrowserActions(
+                onOpened = viewModel::onSystemBrowserOpened,
+                onReopen = viewModel::reopenSystemBrowser,
+                onCancel = viewModel::onSignInCancelled,
+            ),
     )
 }
 
@@ -107,6 +112,7 @@ internal fun AuthScreen(
     onBrowserStart: (url: String, clientCertificate: String?) -> Unit = { _, _ -> },
     onBrowserEnd: () -> Unit = {},
     onTryDemo: () -> Unit = {},
+    systemBrowser: SystemBrowserActions = SystemBrowserActions(),
 ) {
     // Both ways of connecting ask for the local network permission first,
     // where Android has one (#552), and connect whatever the answer.
@@ -139,34 +145,26 @@ internal fun AuthScreen(
 
     val devicePrompt = state.devicePrompt
     if (devicePrompt != null) {
-        Column(
-            modifier = modifier.fillMaxSize().padding(BeamSpacing.Large),
-            verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
-        ) {
-            Text(
-                text = stringResource(R.string.auth_approve_device),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = stringResource(R.string.auth_approve_device_instructions, devicePrompt.verificationUri),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = devicePrompt.userCode,
-                style = MaterialTheme.typography.displaySmall,
-            )
-            CircularProgressIndicator()
-            Button(onClick = onDeviceLoginCancelled) { Text(stringResource(R.string.auth_cancel)) }
-        }
+        DeviceCode(prompt = devicePrompt, onCancel = onDeviceLoginCancelled, modifier = modifier)
+        return
+    }
+
+    val browserLogin = state.browserLogin
+    if (browserLogin != null) {
+        SystemBrowserWaiting(
+            login = browserLogin,
+            error = state.error,
+            actions = systemBrowser,
+            onSignInWithCode = onSignInWithCode,
+            modifier = modifier,
+        )
         return
     }
 
     val loginUrl = state.loginUrl
     if (loginUrl != null) {
         Column(modifier = modifier.fillMaxSize()) {
-            // The browser sign-in is the phone's default and stays as it was;
-            // this is the second way in, by the device authorization grant.
+            // The second way in, by the device authorization grant.
             TextButton(
                 onClick = onSignInWithCode,
                 modifier = Modifier.padding(horizontal = BeamSpacing.Small),

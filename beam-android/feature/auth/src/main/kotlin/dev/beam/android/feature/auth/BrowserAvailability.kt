@@ -3,6 +3,7 @@ package dev.beam.android.feature.auth
 import android.content.Context
 import android.content.pm.PackageManager
 import android.webkit.WebView
+import androidx.browser.customtabs.CustomTabsClient
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -21,6 +22,13 @@ import javax.inject.Inject
 public fun interface BrowserAvailability {
     /** `true` when an in-app browser sign-in is something a person can use here. */
     public fun hasUsableBrowser(): Boolean
+
+    /**
+     * `true` when the device also has a browser of its own that can open over
+     * the app. That one is preferred where the server allows it (ADR-0024):
+     * unlike a WebView it offers the viewer's passkeys and saved passwords.
+     */
+    public fun hasSystemBrowser(): Boolean = false
 }
 
 /**
@@ -36,6 +44,10 @@ internal class PlatformBrowserAvailability
         override fun hasUsableBrowser(): Boolean =
             !context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) &&
                 WebView.getCurrentWebViewPackage() != null
+
+        // The viewer's default browser if it supports Custom Tabs, or another
+        // that does. Visible because the manifest's `<queries>` asks for it.
+        override fun hasSystemBrowser(): Boolean = CustomTabsClient.getPackageName(context, null) != null
     }
 
 @Module

@@ -32,7 +32,9 @@ public data class AuthUiState(
      * Set instead of [loginUrl] whenever the server offers the device grant.
      */
     val devicePrompt: DeviceLoginPrompt? = null,
-    /** The URL to open in the sign-in browser, once a server is reachable. */
+    /** The sign-in the system browser is out on. Set instead of [loginUrl] wherever it can be used. */
+    val browserLogin: SystemBrowserLogin? = null,
+    /** The URL to open in the in-app browser, where the system's cannot be used. */
     val loginUrl: String? = null,
     /**
      * The certificates the viewer accepted for the server being signed in to,
@@ -50,6 +52,14 @@ public data class AuthUiState(
     public val canConnect: Boolean
         get() = address.isNotBlank() && !isConnecting
 }
+
+/** A sign-in in the system browser. */
+public data class SystemBrowserLogin(
+    /** What to open it with. */
+    val url: String,
+    /** Whether it has been, so that it is opened once and then only when asked. */
+    val isOpened: Boolean = false,
+)
 
 /** A server that will not go on without a client certificate it accepts. */
 public data class ClientCertificateNeed(

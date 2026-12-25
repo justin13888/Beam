@@ -20,14 +20,15 @@ import javax.inject.Inject
 /**
  * Adding a server, deciding whether to trust it, and signing in.
  *
- * Where there is a usable browser -- a phone -- sign-in opens the in-app
- * browser, lifting the session cookie out of it since the provider
- * cannot redirect back to a custom scheme, and [signInWithCode] offers the
- * device authorization grant (ADR-0017) as a second choice. Where there is
- * none -- a TV -- the device grant comes first: the screen shows a code, the
- * viewer approves it in any browser, and polling hands back the session; the
- * in-app browser is the fallback when the server answers 501 because its
- * identity provider does not offer the grant.
+ * Where there is a usable browser -- a phone -- sign-in opens the system's,
+ * which comes back with a link only this app can use (ADR-0024). It opens the
+ * in-app one instead, and lifts the session cookie out of it, for a server too
+ * old for that and for one trusted by its certificate's fingerprint, which the
+ * system browser would refuse. [signInWithCode] offers the device
+ * authorization grant (ADR-0017) as a second choice. Where there is no browser
+ * -- a TV -- the device grant comes first: the screen shows a code, the viewer
+ * approves it in any browser, and polling hands back the session; the in-app
+ * browser is the fallback when the identity provider does not offer the grant.
  */
 @HiltViewModel
 public class AuthViewModel
@@ -36,6 +37,7 @@ public class AuthViewModel
         private val servers: ServerRepository,
         private val browser: BrowserAvailability,
         private val downloads: DownloadRepository,
+        links: SignInLinks = SignInLinks(),
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(AuthUiState())
 
@@ -48,6 +50,7 @@ public class AuthViewModel
                 val known = runCatching { servers.restore() }.getOrDefault(emptyList())
                 mutableState.update { it.copy(knownServers = known) }
             }
+            viewModelScope.launch { links.links.collect { finishInSystemBrowser(it) } }
         }
 
         /** The viewer typed an address. */
@@ -63,14 +66,18 @@ public class AuthViewModel
             mutableState.update {
                 it.copy(isConnecting = true, error = null, pendingTrust = null, clientCertificateNeed = null)
             }
+            connecting {
+                val serverId = existingServerId ?: servers.addServer(current.address.trim(), displayName = null).id
+                servers.selectServer(serverId)
+                beginSignIn(serverId)
+            }
+        }
+
+        /** Run [step] of connecting, and leave the connecting state if it fails. */
+        private fun connecting(step: suspend () -> Unit) {
             viewModelScope.launch {
                 try {
-                    val serverId =
-                        existingServerId ?: servers
-                            .addServer(current.address.trim(), displayName = null)
-                            .id
-                    servers.selectServer(serverId)
-                    beginSignIn(serverId)
+                    step()
                 } catch (failure: BeamException) {
                     fail(failure) { it.copy(isConnecting = false) }
                 }
@@ -86,13 +93,9 @@ public class AuthViewModel
          */
         public fun acceptCertificate(trust: PendingTrust) {
             mutableState.update { it.copy(pendingTrust = null, isConnecting = true) }
-            viewModelScope.launch {
-                try {
-                    servers.trustCertificate(trust.serverId, trust.details.sha256Fingerprint)
-                    beginSignIn(trust.serverId)
-                } catch (failure: BeamException) {
-                    fail(failure) { it.copy(isConnecting = false) }
-                }
+            connecting {
+                servers.trustCertificate(trust.serverId, trust.details.sha256Fingerprint)
+                beginSignIn(trust.serverId)
             }
         }
 
@@ -114,13 +117,9 @@ public class AuthViewModel
                 return
             }
             mutableState.update { it.copy(clientCertificateNeed = null, isConnecting = true, error = null) }
-            viewModelScope.launch {
-                try {
-                    servers.setClientCertificate(need.serverId, alias)
-                    beginSignIn(need.serverId)
-                } catch (failure: BeamException) {
-                    fail(failure) { it.copy(isConnecting = false) }
-                }
+            connecting {
+                servers.setClientCertificate(need.serverId, alias)
+                beginSignIn(need.serverId)
             }
         }
 
@@ -136,10 +135,10 @@ public class AuthViewModel
         }
 
         /**
-         * Once the server answers at all, the in-app browser where there is
-         * one. Otherwise device login first, and the in-app browser when the
-         * server says it has no device grant. Any other failure is the
-         * caller's to report.
+         * Once the server answers at all, a browser where there is one, the
+         * system's if it can be used. Otherwise device login first, and the
+         * in-app browser when the server says it has no device grant. Any
+         * other failure is the caller's to report.
          *
          * The server is asked first because the browser cannot ask the viewer
          * to trust a certificate or to choose one: it would show a blank page.
@@ -148,7 +147,7 @@ public class AuthViewModel
             mutableState.update { it.copy(serverId = serverId) }
             servers.probe(serverId)
             if (browser.hasUsableBrowser()) {
-                openBrowser(serverId)
+                mutableState.update(browser.openOn(serverId, servers))
                 return
             }
             val prompt =
@@ -156,37 +155,46 @@ public class AuthViewModel
                     servers.startDeviceLogin(serverId)
                 } catch (unsupported: BeamException.Server) {
                     if (unsupported.status.toInt() != NOT_IMPLEMENTED) throw unsupported
-                    openBrowser(serverId)
+                    mutableState.update(inAppBrowserOn(serverId, servers))
                     return
                 }
             mutableState.update { it.copy(isConnecting = false, devicePrompt = prompt) }
             startPolling(serverId, prompt)
         }
 
+        /** The system browser was opened, or nothing on the device could, and the in-app one is. */
+        public fun onSystemBrowserOpened(isOpened: Boolean) {
+            if (isOpened) {
+                mutableState.update { it.copy(browserLogin = it.browserLogin?.copy(isOpened = true)) }
+                return
+            }
+            val serverId = mutableState.value.serverId ?: return
+            connecting { mutableState.update(inAppBrowserOn(serverId, servers)) }
+        }
+
+        /** The viewer wants the system browser again: the same sign-in, which is still open. */
+        public fun reopenSystemBrowser() {
+            mutableState.update { it.copy(browserLogin = it.browserLogin?.copy(isOpened = false), error = null) }
+        }
+
         /**
-         * Open the sign-in browser on [serverId], with the certificates the
-         * viewer accepted for it. Read here rather than once per server,
-         * because accepting a certificate begins sign-in again, and the
-         * browser must see the pin it just recorded.
+         * The system browser opened the app with [link]. A refused one leaves
+         * the browser's sign-in open, as the core does.
          */
-        private suspend fun openBrowser(serverId: String) {
-            val url = servers.loginUrl(serverId)
-            val fingerprints = servers.trustedCertificates(serverId)
-            val clientCertificate = servers.clientCertificate(serverId)
-            mutableState.update {
-                it.copy(
-                    isConnecting = false,
-                    loginUrl = url,
-                    trustedFingerprints = fingerprints,
-                    clientCertificate = clientCertificate,
-                )
+        private suspend fun finishInSystemBrowser(link: String) {
+            try {
+                val signedIn = servers.completeBrowserLogin(link) ?: return
+                servers.selectServer(signedIn.serverId)
+                mutableState.update { it.copy(browserLogin = null, isSignedIn = true) }
+            } catch (failure: BeamException) {
+                fail(failure) { it }
             }
         }
 
         /**
-         * The viewer chose to sign in with a code rather than in the in-app
-         * browser. The browser stays open until the server has issued one, so
-         * a server without the device grant leaves the viewer where they were.
+         * The viewer chose to sign in with a code rather than in a browser.
+         * The browser stays until the server has issued one, so a server
+         * without the device grant leaves the viewer where they were.
          */
         public fun signInWithCode() {
             val serverId = mutableState.value.serverId ?: return
@@ -199,11 +207,16 @@ public class AuthViewModel
                         fail(failure) { it }
                         return@launch
                     }
-                mutableState.update { it.copy(loginUrl = null, devicePrompt = prompt) }
+                mutableState.update { it.copy(loginUrl = null, browserLogin = null, devicePrompt = prompt) }
                 startPolling(serverId, prompt)
             }
         }
 
+        /**
+         * Wait until the viewer approves, refuses, or the code expires. The
+         * polling is the core's, written once for every client; only what ends
+         * the flow reaches here.
+         */
         private fun startPolling(
             serverId: String,
             prompt: DeviceLoginPrompt,
@@ -211,28 +224,13 @@ public class AuthViewModel
             devicePolling?.cancel()
             devicePolling =
                 viewModelScope.launch {
-                    awaitDeviceLogin(serverId, prompt)
+                    try {
+                        servers.awaitDeviceLogin(serverId, prompt)
+                        mutableState.update { it.copy(devicePrompt = null, isSignedIn = true) }
+                    } catch (failure: BeamException) {
+                        fail(failure) { it.copy(devicePrompt = null) }
+                    }
                 }
-        }
-
-        /**
-         * Wait until the viewer approves, refuses, or the code expires.
-         *
-         * The polling -- its interval, `slow_down`, `Retry-After`, polling
-         * through a failure a later poll could get past -- is the core's,
-         * written once for every client. Only what ends the flow reaches
-         * here: a sign-in, or a failure shown to the viewer.
-         */
-        private suspend fun awaitDeviceLogin(
-            serverId: String,
-            prompt: DeviceLoginPrompt,
-        ) {
-            try {
-                servers.awaitDeviceLogin(serverId, prompt)
-                mutableState.update { it.copy(devicePrompt = null, isSignedIn = true) }
-            } catch (failure: BeamException) {
-                fail(failure) { it.copy(devicePrompt = null) }
-            }
         }
 
         /** The viewer gave up waiting for the device login. */
@@ -265,9 +263,9 @@ public class AuthViewModel
             }
         }
 
-        /** The viewer closed the sign-in browser without finishing. */
+        /** The viewer gave up on signing in in a browser, whichever it was. */
         public fun onSignInCancelled() {
-            mutableState.update { it.copy(loginUrl = null) }
+            mutableState.update { it.copy(loginUrl = null, browserLogin = null, error = null) }
         }
 
         /**

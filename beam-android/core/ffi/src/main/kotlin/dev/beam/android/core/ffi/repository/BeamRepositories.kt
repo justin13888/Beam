@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.BrowseQuery
+import uniffi.beam_client_core.BrowserSignIn
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.DeviceSession
 import uniffi.beam_client_core.EpisodeSummary
@@ -108,6 +109,16 @@ internal class BeamServerRepository
         override suspend fun removeServer(serverId: String) = client.removeServer(serverId)
 
         override suspend fun loginUrl(serverId: String): String = client.loginUrl(serverId)
+
+        override suspend fun startBrowserLogin(serverId: String): String? = client.startBrowserLogin(serverId)
+
+        // After the stored registry is read: the browser may have been in front
+        // long enough for the system to end this process, and the link is then
+        // what starts it again.
+        override suspend fun completeBrowserLogin(link: String): BrowserSignIn? {
+            restore()
+            return client.completeBrowserLogin(link)
+        }
 
         override suspend fun startDeviceLogin(serverId: String): DeviceLoginPrompt = client.startDeviceLogin(serverId)
 

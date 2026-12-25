@@ -2,6 +2,7 @@ package dev.beam.android.core.ffi.repository
 
 import kotlinx.coroutines.flow.Flow
 import uniffi.beam_client_core.BrowseQuery
+import uniffi.beam_client_core.BrowserSignIn
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.DeviceProfile
@@ -63,6 +64,15 @@ public interface ServerRepository {
 
     /** The URL to open in the in-app browser to sign in. */
     public suspend fun loginUrl(serverId: String): String
+
+    /** The URL to open in the system browser to sign in; null when the server is too old for it. */
+    public suspend fun startBrowserLogin(serverId: String): String?
+
+    /**
+     * Finish the sign-in the system browser opened the app with [link] for.
+     * Null when there is none to finish.
+     */
+    public suspend fun completeBrowserLogin(link: String): BrowserSignIn?
 
     /**
      * Begin signing in without a browser, by the device authorization grant.
