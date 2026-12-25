@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.beam_client_core.BrowseQuery
+import uniffi.beam_client_core.CountRange
 import uniffi.beam_client_core.EnrichmentStatus
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaSortField
@@ -154,12 +156,48 @@ class DemoContentTest {
             val desk = DemoAdmin(world)
             val library = world.libraries.first()
             assertNull(desk.scanJob(library.id))
+            val eventsBefore = desk.events
+            val logsBefore = desk.logs()
 
             desk.startScan(library.id)
+            now += 1
+            // Asked for again while it runs, it is still the one scan.
+            desk.startScan(library.id)
             assertEquals(ScanJobState.RUNNING, desk.scanJob(library.id)?.state)
+            assertEquals("nothing has finished yet", eventsBefore, desk.events)
+            assertEquals(logsBefore, desk.logs())
+
             now += 60
-            assertEquals(ScanJobState.SUCCEEDED, desk.scanJob(library.id)?.state)
+            val job = desk.scanJob(library.id)
+            assertEquals(ScanJobState.SUCCEEDED, job?.state)
+            assertEquals(eventsBefore.size + 1, desk.events.size)
             assertEquals(library.id, desk.events.first().libraryId)
+            assertEquals(job?.finishedAtUnix, desk.events.first().timestampUnix)
+            assertEquals(logsBefore.size + 1, desk.logs().size)
+        }
+
+    @Test
+    fun `the library report's payload says what the report beside it says`() =
+        runTest {
+            admin.deleteLibrary(catalog.libraries().last().id)
+            val preview = admin.libraryTelemetryPreview()
+            assertEquals(CountRange.FROM1_TO9, preview.report.movies)
+            assertEquals(CountRange.NONE, preview.report.shows)
+
+            val payload = JSONObject(preview.payload)
+            assertEquals(preview.report.serverVersion, payload.getString("server_version"))
+            assertEquals(preview.report.generatedOn, payload.getString("generated_on"))
+            val titles = payload.getJSONObject("titles")
+            assertEquals("from_1_to_9", titles.getString("movies"))
+            assertEquals("none", titles.getString("shows"))
+            val codec = payload.getJSONObject("codecs").getJSONArray("video").getJSONObject(0)
+            assertEquals(
+                preview.report.videoCodecs
+                    .single()
+                    .name,
+                codec.getString("name"),
+            )
+            assertEquals("under_100_gib", payload.getString("total_size"))
         }
 
     @Test

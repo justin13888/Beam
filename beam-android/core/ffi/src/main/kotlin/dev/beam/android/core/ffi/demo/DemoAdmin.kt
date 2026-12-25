@@ -1,6 +1,8 @@
 package dev.beam.android.core.ffi.demo
 
 import dev.beam.android.core.ffi.R
+import org.json.JSONArray
+import org.json.JSONObject
 import uniffi.beam_client_core.AdminEvent
 import uniffi.beam_client_core.AdminLogEntry
 import uniffi.beam_client_core.AdminUser
@@ -45,11 +47,15 @@ internal class DemoAdmin(
     /** When each library was last asked to be scanned, by its id. */
     private val scans = mutableMapOf<String, Long>()
 
-    /** Newest first. */
-    val events: MutableList<AdminEvent> =
+    /** Every scan's finish, newest first, including that of one still under way. */
+    private val scanEvents: MutableList<AdminEvent> =
         world.libraries
             .map { scanEvent(it.id, it.name, world.daysAgo(1)) }
             .toMutableList()
+
+    /** What has happened by now, newest first: a scan is reported once it has finished. */
+    val events: List<AdminEvent>
+        get() = world.nowUnix().let { now -> scanEvents.filter { it.timestampUnix <= now } }
 
     /** The title nothing was found for, so there is one to fix by hand. */
     private val unmatched = world.catalog.titles.first { it.id == "${DEMO_ID_PREFIX}sprite-fright" }
@@ -74,11 +80,13 @@ internal class DemoAdmin(
     /** What stands in for a metadata provider's identifier of [title]. */
     fun providerRef(title: DemoTitle): String = title.id
 
+    /** Scans the library, unless a scan of it is already under way. */
     fun startScan(libraryId: String) {
         val library = world.libraries.firstOrNull { it.id == libraryId } ?: throw DemoWorld.missing(libraryId)
+        if (scanJob(libraryId)?.state == ScanJobState.RUNNING) return
         val now = world.nowUnix()
         scans[libraryId] = now
-        events.add(0, scanEvent(library.id, library.name, now))
+        scanEvents.add(0, scanEvent(library.id, library.name, now + SCAN_SECS))
     }
 
     /** Runs for a few seconds after it was asked for, so the row shows a scan under way and then finished. */
@@ -107,8 +115,9 @@ internal class DemoAdmin(
     }
 
     /** The scans, the title that did not match, and the server's start, newest first. */
-    fun logs(): List<AdminLogEntry> =
-        events.mapIndexed { index, event ->
+    fun logs(): List<AdminLogEntry> {
+        val events = events
+        return events.mapIndexed { index, event ->
             log("scan-${events.size - index}", event.level, "library_scan", event.message, event.timestampUnix)
         } +
             log(
@@ -125,6 +134,7 @@ internal class DemoAdmin(
                 world.resources.getString(R.string.demo_log_started),
                 world.daysAgo(UPTIME_DAYS),
             )
+    }
 
     fun playbackTelemetry(
         from: String?,
@@ -162,34 +172,35 @@ internal class DemoAdmin(
         val files = world.titles.flatMap { it.playables }
         val shows = world.titles.count { it.episodes.isNotEmpty() }
         val episodes = world.titles.sumOf { it.episodes.size }
+        val report =
+            LibraryReport(
+                schemaVersion = 1u,
+                serverVersion = version,
+                generatedOn = Instant.ofEpochSecond(world.nowUnix()).toString().substringBefore('T'),
+                libraries = few(world.libraries.size),
+                movies = few(world.titles.size - shows),
+                shows = few(shows),
+                seasons = few(shows),
+                episodes = few(episodes),
+                movieFiles = few(files.size - episodes),
+                episodeFiles = few(episodes),
+                unclassifiedFiles = CountRange.NONE,
+                containers = named("mp4", files.size),
+                videoCodecs = named("h264", files.size),
+                audioCodecs = named("aac", files.size),
+                subtitleCodecs = emptyList(),
+                fileSizes =
+                    listOf(FileSizeCount(FileSizeRange.UNDER1_GIB, few(files.size))).filter { files.isNotEmpty() },
+                totalSize = TotalSizeRange.UNDER100_GIB,
+            )
         return LibraryTelemetryPreview(
             destinationConfigured = false,
             destinationOrigin = null,
             lastSentAtUnix = null,
             nextSendAtUnix = null,
-            report =
-                LibraryReport(
-                    schemaVersion = 1u,
-                    serverVersion = version,
-                    generatedOn = Instant.ofEpochSecond(world.nowUnix()).toString().substringBefore('T'),
-                    libraries = few(world.libraries.size),
-                    movies = few(world.titles.size - shows),
-                    shows = few(shows),
-                    seasons = few(shows),
-                    episodes = few(episodes),
-                    movieFiles = few(files.size - episodes),
-                    episodeFiles = few(episodes),
-                    unclassifiedFiles = CountRange.NONE,
-                    containers = named("mp4", files.size),
-                    videoCodecs = named("h264", files.size),
-                    audioCodecs = named("aac", files.size),
-                    subtitleCodecs = emptyList(),
-                    fileSizes =
-                        listOf(FileSizeCount(FileSizeRange.UNDER1_GIB, few(files.size))).filter { files.isNotEmpty() },
-                    totalSize = TotalSizeRange.UNDER100_GIB,
-                ),
+            report = report,
             contentType = "application/json",
-            payload = "{}",
+            payload = report.toJson().toString(),
         )
     }
 
@@ -263,3 +274,41 @@ internal class DemoAdmin(
         const val MATCH_CONFIDENCE = 0.98
     }
 }
+
+/** The report as JSON, under the names a server gives its fields and ranges. */
+private fun LibraryReport.toJson(): JSONObject =
+    JSONObject()
+        .put("schema_version", schemaVersion.toInt())
+        .put("server_version", serverVersion)
+        .put("generated_on", generatedOn)
+        .put("libraries", libraries.wireName())
+        .put("titles", JSONObject().put("movies", movies.wireName()).put("shows", shows.wireName()))
+        .put("seasons", seasons.wireName())
+        .put("episodes", episodes.wireName())
+        .put(
+            "files",
+            JSONObject()
+                .put("movie", movieFiles.wireName())
+                .put("episode", episodeFiles.wireName())
+                .put("unclassified", unclassifiedFiles.wireName()),
+        ).put("containers", containers.toJson())
+        .put(
+            "codecs",
+            JSONObject()
+                .put("video", videoCodecs.toJson())
+                .put("audio", audioCodecs.toJson())
+                .put("subtitle", subtitleCodecs.toJson()),
+        ).put(
+            "file_sizes",
+            JSONArray(
+                fileSizes.map {
+                    JSONObject().put("bucket", it.range.wireName()).put("count", it.count.wireName())
+                },
+            ),
+        ).put("total_size", totalSize.wireName())
+
+private fun List<NamedCount>.toJson() =
+    JSONArray(map { JSONObject().put("name", it.name).put("count", it.count.wireName()) })
+
+/** `FROM1_TO9` as a server spells it: `from_1_to_9`. */
+private fun Enum<*>.wireName(): String = name.lowercase().replace(Regex("(?<=[a-z])(?=[0-9])"), "_")
