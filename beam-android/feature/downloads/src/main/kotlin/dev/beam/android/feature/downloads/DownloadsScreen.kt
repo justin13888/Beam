@@ -82,6 +82,15 @@ internal fun DownloadsScreen(
     onRemoveAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (state.isDemo) {
+        BeamEmptyState(
+            title = stringResource(R.string.downloads_demo_title),
+            description = stringResource(R.string.downloads_demo_description),
+            modifier = modifier.verticalScroll(rememberScrollState()).clearOfNavigationBar(),
+        )
+        return
+    }
+
     var confirmingRemoveAll by remember { mutableStateOf(false) }
     if (confirmingRemoveAll) {
         RemoveAllDialog(

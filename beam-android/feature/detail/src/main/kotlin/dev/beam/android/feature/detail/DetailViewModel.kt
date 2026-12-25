@@ -256,9 +256,8 @@ public class DetailViewModel
             subtitle: String? = null,
         ) {
             viewModelScope.launch {
-                val serverId = runCatching { servers.activeServer()?.id }.getOrNull()
-                if (serverId == null) {
-                    setMessage(uiText(R.string.detail_download_needs_sign_in))
+                servers.downloadRefusal()?.let {
+                    setMessage(it)
                     return@launch
                 }
                 val outcome =

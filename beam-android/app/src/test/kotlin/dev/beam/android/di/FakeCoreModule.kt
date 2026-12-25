@@ -4,6 +4,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.testing.TestInstallIn
+import dev.beam.android.core.ffi.demo.RealServers
 import dev.beam.android.core.ffi.di.FfiBindsModule
 import dev.beam.android.core.ffi.di.FfiProvidesModule
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
@@ -37,6 +38,9 @@ import javax.inject.Singleton
  * is provided as itself as well as behind its interface, so a test injects the
  * same instance the screens read and drives it directly.
  *
+ * The fakes stand in for the viewer's own servers only. The demo (#615) and the
+ * switch between the two are the app's, so a test can enter it.
+ *
  * The device starts signed in to one server, which is what a stored session
  * restores as. A test that needs another start configures the fakes before it
  * launches the activity.
@@ -68,6 +72,7 @@ object FakeCoreModule {
     fun fakeServers(): FakeServerRepository = FakeServerRepository(listOf(Fixtures.server(isActive = true)))
 
     @Provides
+    @RealServers
     fun servers(fake: FakeServerRepository): ServerRepository = fake
 
     @Provides
@@ -75,6 +80,7 @@ object FakeCoreModule {
     fun fakeCatalog(): FakeCatalogRepository = FakeCatalogRepository()
 
     @Provides
+    @RealServers
     fun catalog(fake: FakeCatalogRepository): CatalogRepository = fake
 
     @Provides
@@ -82,6 +88,7 @@ object FakeCoreModule {
     fun fakePlayback(): FakePlaybackRepository = FakePlaybackRepository()
 
     @Provides
+    @RealServers
     fun playback(fake: FakePlaybackRepository): PlaybackRepository = fake
 
     @Provides
@@ -89,6 +96,7 @@ object FakeCoreModule {
     fun fakeSessions(): FakeSessionRepository = FakeSessionRepository()
 
     @Provides
+    @RealServers
     fun sessions(fake: FakeSessionRepository): SessionRepository = fake
 
     @Provides
@@ -96,6 +104,7 @@ object FakeCoreModule {
     fun fakeAdmin(catalog: FakeCatalogRepository): FakeAdminRepository = FakeAdminRepository(catalog)
 
     @Provides
+    @RealServers
     fun admin(fake: FakeAdminRepository): AdminRepository = fake
 
     @Provides
@@ -103,6 +112,7 @@ object FakeCoreModule {
     fun fakeTelemetry(): FakeTelemetryRepository = FakeTelemetryRepository()
 
     @Provides
+    @RealServers
     fun telemetry(fake: FakeTelemetryRepository): TelemetryRepository = fake
 
     @Provides
@@ -110,5 +120,6 @@ object FakeCoreModule {
     fun fakePreferences(): FakePreferencesRepository = FakePreferencesRepository()
 
     @Provides
+    @RealServers
     fun preferences(fake: FakePreferencesRepository): PreferencesRepository = fake
 }

@@ -154,7 +154,12 @@ proposed; delete it so the next run regenerates it from scratch under the new on
 
 Optionally, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` enable the docs deploy. Cloudflare
 Pages' Git integration triggers only on branch pushes, never on tags or Releases, so a released docs
-site has to be pushed with `wrangler`; the job skips silently until those secrets exist.
+site has to be pushed with `wrangler`. (Amended — issue #616.) A release without either secret
+deploys nothing, and says so in a warning annotation and a job-summary line naming what is missing;
+the release itself still succeeds. The deploy goes to the Pages project's production branch, which
+it reads from Cloudflare: wrangler's own guess, made from a checked-out tag, is a preview. After a
+deploy, `mise run docs:check-live` fails the release's "Check the live privacy page" job unless the
+live site serves the privacy policy Google Play's listing links to. A rehearsal does neither.
 
 **Android release signing and Play delivery are optional too.** (Amended — issue #528.) Every
 release attaches the Android APK, the App Bundle (`beam-vX.Y.Z.aab`), the R8 mapping

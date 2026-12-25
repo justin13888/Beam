@@ -1,5 +1,6 @@
 package dev.beam.android.feature.downloads
 
+import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.FakeCatalogRepository
@@ -40,7 +41,7 @@ class DownloadsPlayTest {
         catalog: CatalogRepository,
         playback: FakePlaybackRepository = FakePlaybackRepository(),
     ): PlaybackRequest? {
-        val viewModel = DownloadsViewModel(FakeDownloadRepository(listOf(record)), catalog, playback)
+        val viewModel = DownloadsViewModel(FakeDownloadRepository(listOf(record)), catalog, playback, DemoMode())
         var request: PlaybackRequest? = null
         viewModel.play(record) { request = it }
         testScheduler.advanceUntilIdle()
@@ -68,6 +69,7 @@ class DownloadsPlayTest {
                     FakeDownloadRepository(listOf(record)),
                     FakeCatalogRepository(),
                     FakePlaybackRepository(),
+                    DemoMode(),
                 )
             val requests = mutableListOf<PlaybackRequest>()
 

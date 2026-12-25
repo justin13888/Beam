@@ -194,6 +194,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
 
     testImplementation(libs.junit)
+    // The viewer's own servers, for what the demo must leave alone.
+    testImplementation(projects.core.testing)
     testImplementation(libs.kotlinx.coroutines.test)
     // The DataStore-backed stores and the device profile run under
     // Robolectric: `android.util.Base64` and `MediaCodecList` are platform.

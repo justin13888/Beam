@@ -17,6 +17,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dev.beam.android.MainActivity
 import dev.beam.android.R
+import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.testing.FakePreferencesRepository
@@ -62,6 +63,9 @@ class BeamAppAccessibilityTest(
     @Inject
     lateinit var preferences: FakePreferencesRepository
 
+    @Inject
+    lateinit var demo: DemoMode
+
     @Before
     fun setUp() {
         hilt.inject()
@@ -101,6 +105,18 @@ class BeamAppAccessibilityTest(
         listOf(ThemeMode.Light, ThemeMode.Dark).forEach { theme ->
             runBlocking { preferences.update { it.copy(themeMode = theme) } }
             launch { compose.assertAccessible() }
+        }
+    }
+
+    @Test
+    fun `the demo, marked as one, passes the checks in the light theme and the dark`() {
+        demo.enter()
+        listOf(ThemeMode.Light, ThemeMode.Dark).forEach { theme ->
+            runBlocking { preferences.update { it.copy(themeMode = theme) } }
+            launch {
+                compose.onNodeWithText(string(R.string.demo_bar_label)).assertExists()
+                compose.assertAccessible()
+            }
         }
     }
 

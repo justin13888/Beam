@@ -8,6 +8,9 @@
     <string name="auth_server_address_placeholder" translatable="false">beam.example.com</string>
     <string name="auth_connecting">Connecting</string>
     <string name="auth_connect">Connect</string>
+    <!-- Opens the app on sample data, for looking around with no server. -->
+    <string name="auth_try_demo">Try the demo</string>
+    <string name="auth_try_demo_description">No server? Look around with sample data. No account or connection needed.</string>
     <string name="auth_recent_servers">Recent servers</string>
     <string name="auth_forget_server_description">Forget %1$s</string>
     <string name="auth_certificate_not_accepted">The server\'s certificate was not accepted, so it was not added.</string>
