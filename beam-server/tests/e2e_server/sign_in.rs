@@ -1,6 +1,6 @@
 //! Signing in: the RFC 8628 device grant a native client uses (#151, #215),
-//! and the browser's Authorization Code + PKCE flow, both through Dex's real
-//! login form. Admin rights come from the IdP's `groups` claim alone (FR-106).
+//! the browser's Authorization Code + PKCE flow, and an app's sign-in through
+//! the system browser (#613), all through Dex's real login form. Admin rights come from the IdP's `groups` claim alone (FR-106).
 
 use std::time::Duration;
 
@@ -10,6 +10,10 @@ use beam_test_support::e2e::client::api;
 use sea_orm::EntityTrait;
 
 use crate::common::{self, ADMIN_ACCOUNT, VIEWER, assert_refused};
+
+/// Held by a test whose server is on port 8000: Dex's static client registers
+/// exactly that callback, so the tests that need it take turns.
+static CALLBACK_PORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The device grant end to end: the server hands out a code, says
 /// `authorization_pending` until the user approves at Dex, then mints the
@@ -103,12 +107,87 @@ async fn the_device_grant_signs_a_native_client_in() {
     stack.finish().await;
 }
 
+/// An app's sign-in through the system browser: the browser is asked to
+/// confirm, the app is opened with a code, and the code buys one session for
+/// the app that holds the verifier and nothing for anybody else.
+#[tokio::test]
+async fn the_system_browser_hands_an_app_a_code_only_it_can_use() {
+    // RFC 7636 appendix B's pair.
+    const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+    let _port = CALLBACK_PORT.lock().await;
+    let stack = common::start_with(StackOptions::new().port(8000)).await;
+    let anonymous = stack.anonymous();
+    let login_path = anonymous
+        .start_app_login(api::types::AppLoginRequest {
+            app_challenge: CHALLENGE.to_owned(),
+        })
+        .await
+        .expect("begin an app's sign-in")
+        .into_inner()
+        .login_path;
+    let sign_in = async || {
+        let link = stack
+            .browser()
+            .sign_in_app(stack.base_url(), &login_path, ADMIN_ACCOUNT)
+            .await;
+        let code = link
+            .as_str()
+            .strip_prefix("net.justinchung.beam://sign-in?code=")
+            .unwrap_or_else(|| panic!("the browser opens the app, not {link}"));
+        code.to_owned()
+    };
+    let exchange = async |code: &str, verifier: &str| {
+        anonymous
+            .exchange_app_login(api::types::AppLoginExchange {
+                code: code.to_owned(),
+                verifier: verifier.to_owned(),
+            })
+            .await
+    };
+
+    let stolen = sign_in().await;
+    assert_refused(
+        "a code with another app's verifier",
+        400,
+        exchange(&stolen, &VERIFIER.replace('d', "e")).await,
+    );
+    assert_refused(
+        "a code already presented",
+        400,
+        exchange(&stolen, VERIFIER).await,
+    );
+    let sessions = session::Entity::find()
+        .all(stack.db())
+        .await
+        .expect("read the sessions table");
+    assert!(sessions.is_empty(), "no session was minted for either");
+
+    let code = sign_in().await;
+    let complete = exchange(&code, VERIFIER)
+        .await
+        .expect("exchange the code")
+        .into_inner();
+    let me = stack
+        .client(&complete.session_token)
+        .get_current_user()
+        .await
+        .expect("GET /v1/me with the app's session")
+        .into_inner();
+    assert_eq!(me.id, complete.user.id);
+    assert!(me.is_admin, "admin@ is in the beam-admin group");
+    assert_refused("a code used twice", 400, exchange(&code, VERIFIER).await);
+
+    stack.finish().await;
+}
+
 /// The browser flow: login redirects to Dex, the callback checks the state
 /// cookie and sets the session cookie, and the IdP's claim -- nothing else --
 /// decides who is an administrator.
 #[tokio::test]
 async fn the_browser_flow_signs_in_and_only_the_idp_makes_an_administrator() {
-    // Dex's static client registers exactly this callback.
+    let _port = CALLBACK_PORT.lock().await;
     let stack = common::start_with(StackOptions::new().port(8000)).await;
 
     let admin_session = stack.sign_in_with_browser(ADMIN_ACCOUNT).await;

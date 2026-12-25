@@ -88,6 +88,19 @@ fn a_stored_identity_reads_back() {
     );
 }
 
+/// First stored by the release after 0.2.0-rc.1, and only while the browser is
+/// out: an app update in that minute must not cost the user their sign-in.
+#[test]
+fn a_stored_browser_login_reads_back() {
+    assert_stored_as(
+        include_str!("stored/browser_login.json"),
+        &crate::ffi::browser_login::PendingBrowserLogin {
+            server_id: "https://beam.local:8000".to_owned(),
+            verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned(),
+        },
+    );
+}
+
 #[test]
 fn a_stored_download_reads_back() {
     let raw = include_str!("stored/downloads.json");

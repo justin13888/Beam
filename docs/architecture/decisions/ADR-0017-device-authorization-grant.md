@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Extends [ADR-0003](ADR-0003-oidc-bff-auth.md) and amends
+Accepted; D151-8's default on a phone is amended by
+[ADR-0024](ADR-0024-system-browser-sign-in.md). Extends [ADR-0003](ADR-0003-oidc-bff-auth.md) and amends
 [ADR-0012](ADR-0012-native-client-rust-core.md) and
 [ADR-0013](ADR-0013-apple-client-two-engines.md). Settles
 [#151](https://github.com/justin13888/beam/issues/151).

@@ -159,16 +159,31 @@ impl Interceptor<AppState> for ResponseHeaders {
         context: &AppState,
         next: Next<'_, AppState>,
     ) -> Result<Continued<ResponseHeaderFields>, std::convert::Infallible> {
+        let is_sign_in_callback = next
+            .route()
+            .is_some_and(|route| route.operation_id() == "oidcCallback");
         let policy = &context.config.response_headers;
         let secure = kynos::http::forwarded::Forwarded::of(&request)
             .and_then(kynos::http::forwarded::Forwarded::client_is_secure)
             .unwrap_or_else(|| context.config.resolved_cookie_secure());
+        let response = next.run(request).await;
+        // The sign-in callback's one page is served with a policy written for
+        // it, which this would replace (`app_login::ConfirmationHeaders`); its
+        // other answers carry none and get the operator's. Asked of that
+        // operation alone, because Kynos's `/openapi` page also carries a
+        // policy, and the operator's does replace that one.
+        let keeps_its_own_policy =
+            is_sign_in_callback && response.headers().contains_key("content-security-policy");
         let fields = ResponseHeaderFields {
             strict_transport_security: policy.strict_transport_security().filter(|_| secure),
-            content_security_policy: policy.content_security_policy.value().map(str::to_owned),
+            content_security_policy: policy
+                .content_security_policy
+                .value()
+                .filter(|_| !keeps_its_own_policy)
+                .map(str::to_owned),
         };
 
-        Ok(next.run(request).await.with_headers(fields))
+        Ok(response.with_headers(fields))
     }
 }
 

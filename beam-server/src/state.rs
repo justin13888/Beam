@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use beam_auth::utils::oidc_config::OidcRuntimeConfig;
 use beam_auth::utils::{
+    app_login_store::{AppLoginStore, SqlAppLoginStore},
     device_auth_store::{DeviceAuthStore, SqlDeviceAuthStore},
     oidc::{NotConfiguredOidcClient, OidcClient, OidcSettings, RefreshingOidcClient},
     pending_auth_store::{PendingAuthStore, SqlPendingAuthStore},
@@ -186,6 +187,7 @@ provides_service! {
     Arc<dyn OidcClient> => oidc_client,
     Arc<dyn PendingAuthStore> => pending_auth_store,
     Arc<dyn DeviceAuthStore> => device_auth_store,
+    Arc<dyn AppLoginStore> => app_login_store,
     Arc<dyn AdminLogRepository> => admin_log,
 }
 
@@ -254,6 +256,9 @@ pub struct AppServices {
     pub pending_auth_store: Arc<dyn PendingAuthStore>,
     /// In-flight device logins for clients with no browser (ADR-0017).
     pub device_auth_store: Arc<dyn DeviceAuthStore>,
+    /// Apps' sign-ins the identity provider vouched for and the app has yet to
+    /// collect (ADR-0024).
+    pub app_login_store: Arc<dyn AppLoginStore>,
     pub oidc_config: OidcRuntimeConfig,
     /// How the filesystem watcher observes each library. Written by the
     /// background indexing runtime (`main` hands it this instance), read by
@@ -406,6 +411,9 @@ impl AppServices {
 
         let device_auth_store: Arc<dyn DeviceAuthStore> =
             Arc::new(SqlDeviceAuthStore::with_clock(db.clone(), clock.clone()));
+
+        let app_login_store: Arc<dyn AppLoginStore> =
+            Arc::new(SqlAppLoginStore::with_clock(db.clone(), clock.clone()));
 
         let oidc_client = connect_oidc(config, clock.clone()).await;
 
@@ -677,6 +685,7 @@ impl AppServices {
             oidc_client,
             pending_auth_store,
             device_auth_store,
+            app_login_store,
             oidc_config,
             watch_status,
             telemetry,

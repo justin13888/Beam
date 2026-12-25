@@ -6,6 +6,7 @@ import dev.beam.android.core.ffi.repository.SessionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.BrowserSignIn
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.DeviceSession
 import uniffi.beam_client_core.LanguagePreferences
@@ -87,6 +88,10 @@ internal class DemoServerRepository
         ): ServerSummary = throw noSignIn()
 
         override suspend fun loginUrl(serverId: String): String = throw noSignIn()
+
+        override suspend fun startBrowserLogin(serverId: String): String? = throw noSignIn()
+
+        override suspend fun completeBrowserLogin(link: String): BrowserSignIn? = null
 
         override suspend fun startDeviceLogin(serverId: String): DeviceLoginPrompt = throw noSignIn()
 

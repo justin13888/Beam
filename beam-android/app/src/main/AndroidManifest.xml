@@ -36,6 +36,21 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+                Where the system browser sends a finished sign-in (ADR-0024):
+                the server's one return address. Any app can claim the same
+                scheme, or open this with a code of its own making, so nothing
+                here is trusted: the code is no use without the verifier only
+                the app that began the sign-in has.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="sign-in"
+                    android:scheme="net.justinchung.beam" />
+            </intent-filter>
         </activity>
 
         <receiver

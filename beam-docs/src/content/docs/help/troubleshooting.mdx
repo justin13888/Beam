@@ -32,6 +32,18 @@ Almost always the session cookie not surviving the round trip.
    fails by design.
 </Steps>
 
+## My passkey does not work in the Android app
+
+<Steps>
+1. Update Beam's server and the app. Older versions sign in through a browser inside the app, where
+   passkeys do not work.
+2. If you told the app to trust the server's certificate by its fingerprint, it still uses that
+   browser. Give the server a certificate from a public authority, or install your own authority in
+   Android's settings, then remove the server from the app and add it again.
+3. Check the server's address opens in the phone's browser.
+4. If your provider offers it, choose **Sign in with a code** and approve on another device.
+</Steps>
+
 ## "OIDC login unavailable"
 
 Beam cannot start a sign-in flow.

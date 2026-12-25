@@ -3,6 +3,7 @@
 pub mod access;
 pub mod admin;
 pub mod api_error;
+pub mod app_login;
 pub mod artwork;
 pub mod auth;
 pub mod collections;
@@ -87,7 +88,7 @@ pub type RestScopes = Cons<
     Cons<
         SameOriginOnWrites,
         Cons<
-            // The operations that begin an OIDC flow.
+            // The operations a sign-in is made of.
             BeamLimiter,
             Cons<
                 SameOriginOnWrites,
@@ -153,16 +154,18 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
                 .intercept(BeamRateLimit::interceptor(Class::Search)),
         )
         .group(member_routes())
-        // The operations that begin an OIDC flow, sharing one budget -- which
-        // is what makes the auth class a class. Keyed by client only, so
-        // spending the budget on `login` also spends it for `callback` and for
-        // starting a device login.
+        // The operations a sign-in is made of, sharing one budget -- which is
+        // what makes the auth class a class. Keyed by client only, so spending
+        // the budget on `login` also spends it for `callback`, for starting a
+        // device login, and for an app confirming and exchanging its code.
         .group(
             v1_group()
                 .mount(kynos::routes![
                     auth::oidc_login,
                     auth::oidc_callback,
                     auth::start_device_login,
+                    app_login::confirm_app_login,
+                    app_login::exchange_app_login,
                 ])
                 .intercept(BeamRateLimit::interceptor(Class::Auth)),
         )
@@ -279,6 +282,9 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             auth::oidc_list_sessions,
             auth::oidc_delete_session,
         ])
+        // Not in the auth budget: it touches no store and no identity
+        // provider, and a sign-in through it already spends four requests.
+        .mount(kynos::routes![app_login::start_app_login])
         .mount(kynos::routes![
             me::get_language_preferences,
             me::set_language_preferences,

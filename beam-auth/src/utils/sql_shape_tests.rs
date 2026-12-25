@@ -106,6 +106,8 @@ fn bound_instant(at: chrono::DateTime<chrono::Utc>) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
+#[path = "sql_shape/app_login_store.rs"]
+mod app_login_store;
 #[path = "sql_shape/device_auth_store.rs"]
 mod device_auth_store;
 
@@ -727,6 +729,7 @@ mod expiry_rules {
             nonce: "nonce".to_string(),
             pkce_verifier: "verifier".to_string(),
             redirect_path: None,
+            app_challenge: None,
             created_at: offset(now()),
             expires_at: offset(expires_at),
         }

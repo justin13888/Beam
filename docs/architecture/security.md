@@ -8,7 +8,9 @@ session's httpOnly, `SameSite=Lax` cookie, `__Host-beam_session` where cookies a
 — for everything, including video playback. A native
 client with no browser signs in by the device authorization grant, which the server also runs
 against the IdP itself, and holds the same opaque credential (see
-[below](#device-authorization-grant) and [ADR-0017](decisions/ADR-0017-device-authorization-grant.md)). See
+[below](#device-authorization-grant) and [ADR-0017](decisions/ADR-0017-device-authorization-grant.md)).
+A phone app signs in through the system browser and collects the same credential with a
+[single-use code](#system-browser-sign-in-for-an-app). See
 [ADR-0003](decisions/ADR-0003-oidc-bff-auth.md) for why OIDC/BFF and
 [ADR-0005](decisions/ADR-0005-sessions-in-postgres.md) for why sessions live in Postgres.
 
@@ -109,6 +111,32 @@ start. The residual risk is inherent to the grant.
 
 **Handles are hashed at rest** like session tokens: a dump of `device_auths` cannot be replayed as a
 poll.
+
+## System-browser sign-in for an app
+
+An app on a phone runs the browser flow above in the system browser, where passkeys work, and is
+handed a code ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)):
+
+1. **Start.** The app keeps a random verifier and sends its `S256` challenge to `POST /v1/auth/app`,
+   which answers with the login path to open. Nothing is stored.
+2. **Sign in.** Steps 1-4 of the browser flow run unchanged, with the challenge kept in
+   `pending_auths`. The callback then mints no session: it serves a page asking "Sign in to the Beam
+   app?", with a ticket that lasts ten minutes. The browser's own Beam session is left as it was.
+3. **Confirm.** `POST /v1/auth/app/confirm` uses the ticket up and redirects to
+   `net.justinchung.beam://sign-in?code=...`. That address is a constant in the server; no request
+   can name another.
+4. **Exchange.** `POST /v1/auth/app/token` deletes the code (`DELETE ... RETURNING`) before it looks
+   at anything else, then checks its age, the verifier and that the account is still enabled, and
+   mints an ordinary session.
+
+**What each part stops.** Any app may register the same scheme. One that receives another's code
+lacks the verifier, and presenting the code without it uses the code up and is recorded in the admin
+log. One that starts a sign-in of its own is stopped by the confirmation, which nothing but the
+user's tap answers: the page may not be framed, and the same-origin check applies to its form. A
+user who confirms a sign-in they did not start is the residual risk.
+
+Tickets and codes are stored only as SHA-256 in `app_logins`, and one is never accepted as the
+other. Unknown, used, expired and mismatched codes all get the same `400 app-login-invalid`.
 
 ## Session model
 
@@ -323,7 +351,8 @@ longer than an honest file of the same size.
   credential fields, and destructures all fields so adding a config field without classifying it is
   a compile error.
 - Rate limiting: in-process token buckets (see `beam-server/src/routes/rate_limit.rs`) guard the auth
-  endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`), device-login polls
+  endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`, `/v1/auth/app/confirm`,
+  `/v1/auth/app/token`), device-login polls
   (`/v1/auth/device/token`, their own class) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
   keyed per client IP, returning `429` with a `Retry-After` header when exceeded. Streaming/download
   paths are excluded on purpose. Enforced since [#69](https://github.com/justin13888/beam/issues/69);
@@ -344,7 +373,9 @@ and a second copy of a policy is one more to keep in agreement.
   A proxy nobody listed in `BEAM_TRUSTED_PROXIES` is not believed, so a client cannot switch the
   header on or off by writing the field itself. A policy is per host, so in the same-origin
   deployment it covers the web client too.
-- **CSP.** `BEAM_CONTENT_SECURITY_POLICY` is sent, as written, on every response the server sends.
+- **CSP.** `BEAM_CONTENT_SECURITY_POLICY` is sent, as written, on every response the server sends
+  but one: the page that confirms an app's sign-in carries a policy of its own, always, because it
+  has to name the app's address in `form-action` ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)).
   For the API alone the strict choice is `default-src 'none'; frame-ancestors 'none'`.
 - **The web client's CSP is not a toggle.** The `beam-web` image's Caddy configuration always sends
   `Content-Security-Policy` (scripts and styles from its own origin only, connections, images and

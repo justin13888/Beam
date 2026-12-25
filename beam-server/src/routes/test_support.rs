@@ -761,6 +761,9 @@ fn services_over(
         device_auth_store: Arc::new(
             beam_auth::utils::device_auth_store::in_memory::InMemoryDeviceAuthStore::default(),
         ),
+        app_login_store: Arc::new(
+            beam_auth::utils::app_login_store::in_memory::InMemoryAppLoginStore::default(),
+        ),
         oidc_config: OidcRuntimeConfig {
             web_url: "http://localhost:5173".to_string(),
             cookie_secure: false,

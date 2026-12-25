@@ -16,12 +16,13 @@ import org.junit.runner.RunWith
 import java.util.regex.Pattern
 
 /**
- * The release app stays alive in the background after a sign-in that opened
- * the in-app browser (#606).
+ * The release app stays alive in the background after each kind of sign-in
+ * (#606): through the system browser, and at a server trusted by its
+ * certificate's fingerprint, where the in-app browser opens.
  *
  * About a minute after an app leaves the screen Android caches it and asks it
- * to trim its memory, which the browser's library answers in the app's own
- * process. So each test signs in, goes to the launcher, asks for that trim,
+ * to trim its memory, which the in-app browser's library answers in the app's
+ * own process. So each test signs in, goes to the launcher, asks for that trim,
  * and holds the app to one process for [beamBackgroundSeconds] -- time passing
  * is what is tested here, not something waited for.
  *
@@ -54,7 +55,7 @@ class BackgroundAfterSignInTest {
     }
 
     @Test
-    fun afterABrowserSignInWithAClientCertificate() {
+    fun afterASystemBrowserSignInWithAClientCertificate() {
         screen.signInToPrivateServer(argument("beamPrivateServer"))
         screen.await(screen.labelled("nav_home"), "Home")
 

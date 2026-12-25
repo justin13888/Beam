@@ -294,8 +294,8 @@ pub struct ServerConfig {
     pub rate_limit_enabled: bool,
 
     /// Sustained request rate — and burst capacity — for the endpoints that
-    /// begin a login (`/v1/auth/login`, `/v1/auth/callback`,
-    /// `/v1/auth/device`), per client key, in requests per minute. Must be at
+    /// carry a sign-in (`/v1/auth/login`, `/v1/auth/callback`,
+    /// `/v1/auth/device`, `/v1/auth/app/confirm`, `/v1/auth/app/token`), per client key, in requests per minute. Must be at
     /// least 1.
     #[config(env = "BEAM_RATE_LIMIT_AUTH_PER_MINUTE", default = 10)]
     pub rate_limit_auth_per_minute: u32,

@@ -376,6 +376,24 @@ means two sign-ins raced in the same browser. An `invalid_client` means the prov
 Beam presented its secret: set `BEAM_OIDC_CLIENT_AUTH_METHOD` to the method Beam's client is
 registered with there.
 
+### app-challenge-invalid
+
+**400.** From `/v1/auth/app` or `/v1/auth/login`. The `app_challenge` is not the SHA-256 digest of
+a verifier in unpadded base64url.
+
+**What to do.** Apps: send the `S256` challenge of RFC 7636, 43 characters long. `/v1/auth/login`
+refuses a malformed one rather than ignoring it, because ignoring it would sign in the browser
+instead of the app.
+
+### app-login-invalid
+
+**400.** From `/v1/auth/app/confirm` or `/v1/auth/app/token`. The app's sign-in was never started
+here, was already used, has expired, or belongs to another app. The confirmation page is good for
+ten minutes and the code it sends the app for one; each works once.
+
+**What to do.** Start again from the app. One code covers every case deliberately: an app does the
+same thing for each, and which one it was helps only somebody holding a code that is not theirs.
+
 ### account-disabled
 
 **403.** The identity verified, and the local account is disabled. No session is created.
@@ -476,7 +494,7 @@ Carries **`Retry-After`** in seconds, plus `X-RateLimit-Limit`, `-Remaining` and
 
 | Class | Endpoints | Default |
 |---|---|---|
-| Auth | `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device` | 10 per minute |
+| Auth | `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`, `/v1/auth/app/confirm`, `/v1/auth/app/token` | 10 per minute |
 | Device poll | `/v1/auth/device/token` | 30 per minute |
 | Search | `/v1/media` (browse and search) | 60 per minute |
 

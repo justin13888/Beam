@@ -19,7 +19,7 @@ strength. Each requirement is independently testable. See `product.md` for narra
   opaque session credential. A browser receives it as a cookie, which MUST be `httpOnly` and MUST
   use `SameSite=Lax`, and which MUST be the `__Host-`-prefixed `__Host-beam_session` wherever it is
   `Secure`, so no other host can set it (`beam_session` only on a plain-HTTP deployment, which
-  cannot set a `__Host-` cookie; ADR-0023); a native client signing in by FR-111 receives the same
+  cannot set a `__Host-` cookie; ADR-0023); a native client signing in by FR-111 or FR-113 receives the same
   opaque value in the response body and presents it as `__Host-beam_session`, which every
   deployment accepts. Either way it is one session
   row with the same idle and absolute expiry.
@@ -58,6 +58,14 @@ strength. Each requirement is independently testable. See `product.md` for narra
   /v1/sessions/{id}` revokes one of them, answering `404` alike for a session that does not exist
   and for one of another user's; and `POST /v1/logout-all` deletes every session of theirs and
   clears the session cookie.
+- **FR-113**: The server MUST let an app sign in through the device's system browser: the FR-102
+  login runs there, the user MUST confirm on a page of the server's that they are signing the app in,
+  and only then MAY the server issue the app a code, sent to one fixed address that no request can
+  change. A code MUST work once, MUST expire within a minute, and MUST be refused without the
+  verifier whose challenge began the sign-in; only its hash MUST be stored. The session it is
+  exchanged for is FR-103's. `beam-android` MUST sign in this way unless the server does not offer
+  it, the server is trusted by a pinned certificate, or the device has no browser to do it with. See
+  [ADR-0024](../architecture/decisions/ADR-0024-system-browser-sign-in.md).
 
 ## FR-2xx — Library & Indexing
 

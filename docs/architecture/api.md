@@ -19,7 +19,8 @@ with tooling that has not caught up — see "OpenAPI docs and codegen" for what 
 ## Surface
 
 All routes live under `/v1` and (except `/v1/health`, the OIDC login/callback pair and the device
-login pair `/v1/auth/device` and `/v1/auth/device/token`) require the session cookie --
+login pair `/v1/auth/device` and `/v1/auth/device/token`, and the app sign-in's `/v1/auth/app`,
+`/v1/auth/app/confirm` and `/v1/auth/app/token`) require the session cookie --
 `__Host-beam_session` (the `BeamSession` scheme), or `beam_session` (`BeamSessionPlainHttp`) on a
 plain-HTTP deployment only (see `security.md` and ADR-0023); the four stream and download operations accept a signed media grant in its place. Admin routes additionally require the resolved admin
 role.
@@ -72,7 +73,10 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/watchlist`, `/v1/favourites` | GET | The caller's watchlist or favourites, newest addition first: a `UserListConnection` of `{added_at, media}` items (`media` a browse result, with the caller's state for a movie) paged by `first` (1-100, default 50) and `after`, with `total`. Each list's cursor names it, so the other list's is `400 #invalid-cursor` |
 | `/v1/watchlist/{id}`, `/v1/favourites/{id}` | PUT, DELETE | Put a movie or show on the list / take it off; `204` either way, idempotently (a title already there keeps its place). `400` `not-a-title` for a season or episode id, `404` `media-not-found` for an id naming nothing |
 | `/v1/telemetry/playback` | POST | Report a batch of playback starts, start failures, rebuffers and source switches (at most 50 events). Counted as daily aggregates under the named files' coarse dimensions, never the file or the user; `409` `playback-telemetry-disabled` unless the operator enabled it, `422` `validation-failed` with per-pointer `errors` ([ADR-0019](decisions/ADR-0019-telemetry-posture.md)) |
-| `/v1/auth/login`, `/v1/auth/callback` | GET | OIDC login redirect and callback |
+| `/v1/auth/login`, `/v1/auth/callback` | GET | OIDC login redirect and callback. With `app_challenge` on the login, the callback serves a page asking to confirm the app's sign-in instead of setting a session |
+| `/v1/auth/app` | POST | Begin an app's sign-in through the system browser: takes the `S256` challenge of a verifier the app keeps, answers the path to open ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)) |
+| `/v1/auth/app/confirm` | POST | What the confirmation page posts: `303` to `net.justinchung.beam://sign-in` with a single-use code |
+| `/v1/auth/app/token` | POST | Exchange the code and the verifier, within a minute, for the session cookie's value. `400` `app-login-invalid`, `403` `account-disabled` |
 | `/v1/auth/device` | POST | Start a device login (RFC 8628) for a client with no browser: user code, verification URI, opaque device handle. `501` when the IdP does not offer the grant ([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) |
 | `/v1/auth/device/token` | POST | Poll a device login once: `202` while waiting (`authorization_pending` / `slow_down`), `200` with the session cookie's value on approval |
 | `/v1/me` | GET | Current user |

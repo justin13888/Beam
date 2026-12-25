@@ -61,8 +61,24 @@ Expired rows are swept whenever a new login starts.
 | `nonce` | TEXT | no | |
 | `pkce_verifier` | TEXT | no | |
 | `redirect_path` | TEXT | yes | post-login destination; sanitized to same-origin-relative before storage |
+| `app_challenge` | TEXT | yes | set when an app began the login: its verifier's `S256` challenge |
 | `created_at` | TIMESTAMPTZ | no | |
 | `expires_at` | TIMESTAMPTZ | no | indexed, for sweeping abandoned logins |
+
+### `app_logins`
+An app's sign-in through the system browser, after the identity provider has vouched for the user
+and before the app has its session (FR-113,
+[ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)). One sign-in is two rows in turn: the
+confirmation page's ticket, then the app's code. Each is deleted by the request that presents it.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `secret_hash` | TEXT | no | PK; SHA-256 of the ticket or the code, neither of which is stored |
+| `confirmed` | BOOLEAN | no | false for a ticket, true for a code; neither is accepted as the other |
+| `user_id` | UUID | no | FK to `users` |
+| `app_challenge` | TEXT | no | the challenge the app's verifier must match |
+| `created_at` | TIMESTAMPTZ | no | |
+| `expires_at` | TIMESTAMPTZ | no | ten minutes after creation for a ticket, one for a code |
 
 ### `device_auths`
 An in-flight OAuth 2.0 device authorization grant (FR-111,

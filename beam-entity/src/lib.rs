@@ -3,6 +3,7 @@
 //! These entities map to the database tables created by migrations.
 
 pub mod admin_log;
+pub mod app_login;
 pub mod applied_nfo;
 pub mod collection;
 pub mod collection_movie;
@@ -44,6 +45,7 @@ pub mod watch_state;
 // check each one against the migrated schema, so a default build sees no use
 // of them.
 pub use admin_log::Entity as AdminLog;
+pub use app_login::Entity as AppLogin;
 pub use applied_nfo::Entity as AppliedNfo;
 pub use collection::Entity as Collection;
 pub use collection_movie::Entity as CollectionMovie;

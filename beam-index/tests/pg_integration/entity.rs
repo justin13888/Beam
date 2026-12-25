@@ -31,6 +31,7 @@ pub(crate) fn entity_table_names() -> Vec<&'static str> {
         Collection.table_name(),
         CollectionMovie.table_name(),
         Credit.table_name(),
+        AppLogin.table_name(),
         DeviceAuth.table_name(),
         Episode.table_name(),
         FileChapter.table_name(),
@@ -131,6 +132,7 @@ async fn every_entity_reads_and_writes_against_the_migrated_schema() {
     selects(db, Collection).await;
     selects(db, CollectionMovie).await;
     selects(db, Credit).await;
+    selects(db, AppLogin).await;
     selects(db, DeviceAuth).await;
     selects(db, Episode).await;
     selects(db, FileChapter).await;
