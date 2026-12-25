@@ -73,6 +73,12 @@
 # server A's library so the grid has something to scroll, and with the
 # device's animations left on, since a fling with its animation scaled to
 # nothing is not the scroll a viewer sees.
+#
+# A first argument of `--background` runs one check instead, over the journeys'
+# whole stack: that the release build already installed on the device stays
+# alive for BEAM_ANDROID_BACKGROUND_SECONDS (default 200) in the background
+# after each kind of sign-in (#606). `mise run android:release:background`
+# installs that build first.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -83,12 +89,16 @@ mode=journeys
 case "${1:-}" in
     --profile) mode=profile; shift ;;
     --benchmark) mode=benchmark; shift ;;
+    --background) mode=background; shift ;;
 esac
 filter=${1:-}
+# Whether to run server C, which takes a client certificate.
+private_server=false
+case "$mode" in journeys | background) private_server=true ;; esac
 # The titles rendered for the grid to scroll: several phone screens of
 # posters, so three flings down never reach its end.
 catalogue=0
-[ "$mode" = journeys ] || catalogue=${BEAM_ANDROID_BENCHMARK_TITLES:-60}
+[ "$private_server" = true ] || catalogue=${BEAM_ANDROID_BENCHMARK_TITLES:-60}
 work="$root/beam-android/app/build/e2e-stack"
 screens_out="$root/beam-android/app/build/outputs/e2e-screens"
 # Where the tests write their screenshots on the device: a directory the
@@ -171,7 +181,7 @@ render() {
 # (beam-android/app/src/androidTest/.../E2eStack.kt).
 render "$work/videos-a/Films" "Beam Android Journey (2026)" 180
 render "$work/videos-b/Films" "Beam Second Server (2025)" 30
-[ "$mode" != journeys ] || render "$work/videos-c/Films" "Beam Private Server (2024)" 30
+[ "$private_server" != true ] || render "$work/videos-c/Films" "Beam Private Server (2024)" 30
 # The catalogue's titles are what `:benchmark:journeys` looks for
 # (`Stack.CATALOGUE_TITLE_PREFIX`); one second each, since only their posters
 # are ever on screen.
@@ -209,7 +219,7 @@ sign() {
     openssl x509 -in "$private/$name.pem" -outform DER -out "$private/$name.crt.der"
     openssl pkcs8 -topk8 -nocrypt -in "$private/$name.key" -outform DER -out "$private/$name.key.der"
 }
-if [ "$mode" = journeys ]; then
+if [ "$private_server" = true ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Beam journey authority" \
         -addext "keyUsage=critical,keyCertSign,cRLSign" \
         -keyout "$private/ca.key" -out "$private/ca.pem" 2>/dev/null
@@ -238,9 +248,9 @@ fi
 
 stack up -d --wait postgres dex
 stack up -d e2e-tls
-[ "$mode" != journeys ] || stack up -d e2e-private-dex e2e-private-tls
+[ "$private_server" != true ] || stack up -d e2e-private-dex e2e-private-tls
 stack exec -T postgres createdb -U beam beam_b
-[ "$mode" != journeys ] || stack exec -T postgres createdb -U beam beam_c
+[ "$private_server" != true ] || stack exec -T postgres createdb -U beam beam_c
 
 # --- 3. The servers ---------------------------------------------------------
 
@@ -302,7 +312,7 @@ until_ok() {
 }
 # Started once its Dex answers, because it reads the provider's keys as it
 # starts and finds none from a Dex still coming up.
-if [ "$mode" = journeys ]; then
+if [ "$private_server" = true ]; then
     until_ok 60 "server C's Dex to answer through TLS" \
         curl -fs --cacert "$private/ca.pem" "$private_issuer/healthz"
     serve c 8002 https://10.0.2.2:8445 beam_c "$work/videos-c" "$private_issuer" "$private/ca.pem"
@@ -318,7 +328,7 @@ until_ok 180 "server B to answer through TLS" curl -fsk https://127.0.0.1:8444/v
 until_ok 30 "Dex to answer through TLS" curl -fsk https://127.0.0.1:5558/dex/healthz
 until_ok 180 "server A to index its library" indexed beam $((1 + catalogue))
 until_ok 180 "server B to index its library" indexed beam_b 1
-if [ "$mode" = journeys ]; then
+if [ "$private_server" = true ]; then
     until_ok 180 "server C to answer a client with a certificate" \
         curl -fs --cacert "$private/ca.pem" --cert "$private/client-ec.pem" --key "$private/client-ec.key" \
         https://127.0.0.1:8445/v1/health
@@ -357,14 +367,14 @@ export ANDROID_SERIAL="$serial"
 # profile and the benchmarks put them back: a fling whose animation is scaled
 # to nothing draws a frame or two, not the scroll a viewer sees.
 animation_scale=0
-[ "$mode" = journeys ] || animation_scale=1
+[ "$private_server" = true ] || animation_scale=1
 for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
     "$adb" shell settings put global "$setting" "$animation_scale"
 done
 "$adb" shell rm -rf "$screens_device"
 "$adb" shell mkdir -p "$screens_device"
 certificates_device=/data/local/tmp/beam-e2e-certificates
-if [ "$mode" = journeys ]; then
+if [ "$private_server" = true ]; then
     "$adb" shell rm -rf "$certificates_device"
     "$adb" shell mkdir -p "$certificates_device"
     for file in ca.crt client-rsa.crt client-rsa.key client-ec.crt client-ec.key; do
@@ -408,6 +418,18 @@ case "$mode" in
         # its numbers are for comparing runs on one host, not for a phone.
         set -- "$@" "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR"
         task=:benchmark:connectedBenchmarkReleaseAndroidTest
+        ;;
+    background)
+        "$adb" shell pm path dev.beam.android >/dev/null || {
+            echo "android:e2e: the release build is not installed; run 'mise run android:release:background'" >&2
+            exit 1
+        }
+        set -- "$@" \
+            "-Pandroid.testInstrumentationRunnerArguments.beamApp=dev.beam.android" \
+            "-Pandroid.testInstrumentationRunnerArguments.beamBackgroundSeconds=${BEAM_ANDROID_BACKGROUND_SECONDS:-200}"
+        [ -n "$filter" ] || set -- "$@" \
+            "-Pandroid.testInstrumentationRunnerArguments.class=dev.beam.android.testing.certificates.BackgroundAfterSignInTest"
+        task=:testing:certificates:connectedDebugAndroidTest
         ;;
 esac
 
