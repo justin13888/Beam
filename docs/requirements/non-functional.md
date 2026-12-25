@@ -41,7 +41,8 @@ requirements (referenced below as FR-xxx).
 - **NFR-107**: Authentication-related endpoints (login initiation, callback, device login) SHOULD
   be subject to rate limiting or an equivalent abuse-resistance mechanism. Enforced since
   [#69](https://github.com/justin13888/beam/issues/69) via in-process token buckets on the auth
-  endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`), on device-login polls
+  endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`, `/v1/auth/app/confirm`,
+  `/v1/auth/app/token`), on device-login polls
   (`/v1/auth/device/token`, a class of its own because a waiting device polls every few seconds),
   and on the browse and search endpoints (`GET /v1/media`, `GET /v1/people`, which share one
   budget), keyed per client IP. Each device login is additionally paced by its own poll interval,
@@ -333,11 +334,12 @@ requirements (referenced below as FR-xxx).
   configured IdP offers the OAuth 2.0 device authorization grant (FR-111,
   [ADR-0017](../architecture/decisions/ADR-0017-device-authorization-grant.md)). The server mints the same opaque `beam_session` credential it gives a
   browser, and the client presents it as that cookie; no client holds an IdP token. On a phone
-  `beam-android` still lifts the cookie out of an in-app WebView and offers device sign-in as a
-  secondary action; without a usable browser it signs in this way first and falls back to the
+  `beam-android` signs in through the system browser (FR-113), or in an in-app WebView it lifts the
+  cookie out of where that is not possible, and offers device sign-in as a secondary action; without a usable browser it signs in this way first and falls back to the
   WebView when the server answers `501` (the IdP does not offer the grant); `beam-apple` still lifts it out of a
   `WKWebView`. The browser redirect stays same-origin only — `sanitize_redirect_path` accepts only
-  relative paths, so the IdP never redirects to a custom scheme. On a platform with **no web view
+  relative paths, so the IdP never redirects to a custom scheme;
+  only the server's own confirmation does, to one constant address. On a platform with **no web view
   at all** (tvOS, Android TV — [#66](https://github.com/justin13888/beam/issues/66),
   [#65](https://github.com/justin13888/beam/issues/65)) the device grant is the only way in, so
   those clients depend on an IdP that offers it; the server no longer blocks them. See

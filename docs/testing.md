@@ -581,8 +581,9 @@ the script generates for the run, and its terminator's *default* TLS options ref
 certificate from that authority -- default, since a client that connects by address sends no server
 name to choose options by. The APK makes itself the device's owner to put the authority and two client
 keys, RSA and elliptic-curve, in Android's own store, and gives the device up afterwards. UiAutomator
-then connects, picks the RSA certificate in Android's real picker, signs in at Dex in the app's
-browser, sees the poster, plays, downloads, kills the app and starts it again, takes the certificate
+then connects, picks the RSA certificate in Android's real picker for the app and again for Chrome,
+signs in at Dex in Chrome, presses Continue on the server's confirmation page and is returned to the
+app (ADR-0024), sees the poster, plays, downloads, kills the app and starts it again, takes the certificate
 away, reads the message about it, and picks the other one in Settings. What it cannot show is a key
 held in a phone's secure hardware, or a person installing the files through Android's settings.
 
@@ -637,7 +638,7 @@ WebView's library answers from inside that process once a sign-in has used it
 ([#606](https://github.com/justin13888/beam/issues/606)). The journeys above drive the debug build and
 barely leave the foreground, so `mise run android:release:background` is a check of its own. It
 installs the shrunk release build as `android:release:smoke` does, starts the stack above, and signs
-in to it in the browser with a client certificate, with a device code, and part-way, choosing the
+in to it in the system browser with a client certificate, with a device code, and part-way, choosing the
 code and never approving it. After each it goes to the launcher, asks for that trim, and holds the
 app to one process for 200 seconds, which `BEAM_ANDROID_BACKGROUND_SECONDS` changes. It needs a booted
 device, and is outside `ci` for the reasons `android:e2e` is. That the browser is destroyed with its

@@ -380,8 +380,11 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
   core's. Where the core cannot plan at all -- signed out, or the session expired -- a completed
   download still plays from its download record alone: a download holds one file, so that plan is
   the file alone, without sidecar subtitles or later parts.
-- **Auth** lifts the `beam_session` cookie from an in-app WebView on a phone, as it always has,
-  and offers a secondary **Sign in with a code** that runs the device authorization grant — the
+- **Auth** opens the system browser in a Custom Tab on a phone, where passkeys work, and is opened
+  again by `net.justinchung.beam://sign-in` with a code the core exchanges for the session
+  ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)). A server trusted by its certificate's
+  fingerprint, a server too old for that, or a device whose browser has no Custom Tabs uses an in-app
+  WebView instead, and the app lifts the session cookie out of it. Every way offers a secondary **Sign in with a code** that runs the device authorization grant — the
   screen shows the user code and the verification address while the core polls. Where there is no
   usable browser (`FEATURE_LEANBACK`, or no WebView installed) the device grant is the default, and
   the WebView the fallback when the server answers `501` because the IdP does not offer the grant.
@@ -422,7 +425,8 @@ and `BeamAppShell`.
   merge and separate in motion, artwork sits under glass rather than being tinted by it, and colours
   are expressed against the system palette so the material keeps adapting.
 - **Auth** lifts the `beam_session` cookie from a `WKWebView` -- see NFR-605 and
-  [ADR-0012](decisions/ADR-0012-native-client-rust-core.md). The server's device authorization
+  [ADR-0012](decisions/ADR-0012-native-client-rust-core.md). It does not use the system-browser
+  sign-in ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)) yet. The server's device authorization
   grant ([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) is not used here yet; it is
   what a future tvOS client signs in with. The cookie's domain is
   checked against the server's host, so a cookie set by an identity provider in the redirect chain
