@@ -8,9 +8,12 @@ import dev.beam.android.core.ffi.tls.DeviceCertificates
 import dev.beam.android.core.ui.ClientCertificateQuestion
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +53,9 @@ public class SignInCertificates
         private var serverAlias: String? = null
         private val elsewhere = mutableMapOf<Pair<String, Int>, String?>()
 
+        /** The answers the page is still waiting for. */
+        private val answering by lazy { SupervisorJob(viewModelScope.coroutineContext.job) }
+
         /** A sign-in at [url] is starting, to a server shown [alias]. Forgets what the last one was told. */
         internal fun begin(
             url: String,
@@ -61,6 +67,17 @@ public class SignInCertificates
             elsewhere.clear()
         }
 
+        /**
+         * The browser is gone. What it still waited for is dropped rather than
+         * answered, since the answer would go to a view that is destroyed, and
+         * nobody is asked on its behalf any longer.
+         */
+        internal fun end() {
+            answering.cancelChildren()
+            answer = null
+            mutableQuestion.value = null
+        }
+
         /** The viewer's choice for [question], or null for none. */
         internal fun onChosen(alias: String?) {
             mutableQuestion.value = null
@@ -69,7 +86,7 @@ public class SignInCertificates
 
         /** Someone the sign-in browser is connecting to asks for a certificate. */
         internal fun answer(request: ClientCertRequest) {
-            viewModelScope.launch {
+            viewModelScope.launch(answering) {
                 val alias = aliasFor(canonical(request.host) to request.port)
                 val identity = alias?.let { load(it) }
                 if (identity == null) {
