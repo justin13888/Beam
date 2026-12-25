@@ -1,12 +1,15 @@
 //! Servers behind a private CA, a demand for a client certificate, or both,
-//! over real handshakes with a terminator on loopback.
+//! and servers with one key exchange, over real handshakes with a terminator
+//! on loopback.
 
 mod terminator;
 
 use super::*;
 use crate::trust::ClientCertificateProblem;
-use rustls::ProtocolVersion;
+use rustls::crypto::SupportedKxGroup;
+use rustls::crypto::aws_lc_rs::kx_group::{X25519, X25519MLKEM768};
 use rustls::version::{TLS12, TLS13};
+use rustls::{HandshakeKind, ProtocolVersion};
 use terminator::{Answer, Authority, Device, Fault, Leaf, Policy, Terminator};
 
 const ALIAS: &str = "Ada's phone";
@@ -123,6 +126,41 @@ async fn every_kind_of_key_proves_the_device_over_both_versions() {
             assert_eq!(arrivals[0].version, version.version);
             assert_eq!(arrivals[0].client, Some(leaf.der.to_vec()));
         }
+    }
+}
+
+/// A server with nothing but the hybrid key exchange is reachable, and so is
+/// one that has only the classical one. Neither has to ask for a key share it
+/// was not sent, which is what a full handshake with no retry request shows:
+/// the hybrid is preferred, not merely listed.
+#[tokio::test]
+async fn a_server_with_one_key_exchange_is_met_on_it() {
+    let setup = Setup::new();
+    let leaf = setup.authority.client(&rcgen::PKCS_ECDSA_P256_SHA256, None);
+    for only in [X25519MLKEM768, X25519] {
+        let name = SupportedKxGroup::name(only);
+        let terminator = Terminator::start_exchanging(
+            vec![only],
+            &setup.server,
+            &setup.authority,
+            &[&TLS13],
+            Policy::Require,
+            healthy,
+        );
+        let id = setup.add(&terminator).await;
+
+        setup.choose(&id, &leaf).await.expect("usable");
+        setup
+            .client
+            .probe_server(id)
+            .await
+            .unwrap_or_else(|error| panic!("{name:?}: {error:?}"));
+
+        let arrivals = terminator.arrivals();
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!(arrivals[0].group, name);
+        assert_eq!(arrivals[0].handshake, HandshakeKind::Full, "{name:?}");
+        assert_eq!(arrivals[0].client, Some(leaf.der.to_vec()));
     }
 }
 

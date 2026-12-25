@@ -32,16 +32,25 @@ use crate::trust::CertificateDetails;
 use base64::Engine as _;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{WebPkiServerVerifier, verify_server_name};
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
 use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex, RwLock};
 
-/// Install the process-wide rustls crypto provider, once.
+/// The cryptography every connection of this crate is made with.
 ///
-/// `ring` rather than `aws-lc-rs`: aws-lc-rs needs cmake and a per-ABI C
-/// toolchain, which does not cross-compile cleanly to Android.
+/// `aws-lc-rs` rather than `ring`, which has no post-quantum key exchange. A
+/// handshake offers the hybrid `X25519MLKEM768` first and `X25519` beside it,
+/// each with its key share, so a server that has only one of them answers
+/// without a further round trip. The order is the `prefer-post-quantum`
+/// feature of rustls, set in this crate's manifest.
+pub(crate) fn crypto_provider() -> CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
+/// Install the process-wide rustls crypto provider, once.
 ///
 /// Installing twice is not an error worth propagating -- another crate in the
 /// same process may legitimately have installed the same provider first -- so
@@ -51,7 +60,7 @@ pub fn install_crypto_provider() {
     INSTALLED.call_once(|| {
         // Ignores the result: `install_default` fails only when a provider is
         // already installed, which is the outcome this function wants anyway.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crypto_provider().install_default();
     });
 }
 
@@ -309,7 +318,8 @@ impl ServerCertVerifier for TofuVerifier {
 /// # Errors
 ///
 /// Returns [`BeamError::Network`] when the verifier cannot be constructed,
-/// which in practice means the bundled root store is empty.
+/// which in practice means the bundled root store is empty, or when the crypto
+/// provider has no cipher suite for the TLS version asked for.
 pub fn client_config(
     decision: Arc<TrustDecision>,
     platform: Option<Arc<dyn PlatformTls>>,
@@ -320,8 +330,8 @@ pub fn client_config(
     let roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    let provider = rustls::crypto::ring::default_provider();
-    let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(provider))
+    let provider = Arc::new(crypto_provider());
+    let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
         .build()
         .map_err(|error| BeamError::Network {
             detail: format!("could not build the certificate verifier: {error}"),
@@ -333,16 +343,22 @@ pub fn client_config(
     } else {
         rustls::DEFAULT_VERSIONS
     };
-    Ok(
-        rustls::ClientConfig::builder_with_protocol_versions(versions)
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(TofuVerifier {
-                inner,
-                platform,
-                decision,
-            }))
-            .with_client_cert_resolver(Arc::new(ClientCertResolver(auth))),
-    )
+    // Given its provider rather than taking the process-wide one, which another
+    // crate may have installed first and which need not offer the hybrid.
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .map_err(|error| BeamError::Network {
+            detail: format!("could not configure TLS: {error}"),
+            retryable: false,
+        })?;
+    Ok(builder
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(TofuVerifier {
+            inner,
+            platform,
+            decision,
+        }))
+        .with_client_cert_resolver(Arc::new(ClientCertResolver(auth))))
 }
 
 /// Everything a trust prompt needs, read out of a DER certificate.
@@ -703,7 +719,7 @@ mod tests {
         let roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        let provider = rustls::crypto::ring::default_provider();
+        let provider = crypto_provider();
         let inner =
             WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(provider))
                 .build()

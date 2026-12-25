@@ -170,6 +170,14 @@ so it is shown only to the server it was chosen for:
 The server never sees any of this: a certificate is demanded, checked and terminated by the ingress in
 front of it, and is a condition of reaching Beam rather than an identity within it.
 
+The core's connections agree their keys with `X25519MLKEM768`, a post-quantum hybrid, where the server
+or proxy has it, so that what is recorded on the way stays unreadable to a quantum computer later. A
+server without it is met on a classical exchange such as `X25519`. This covers what goes through the
+core and nothing else: the sign-in page, playback, artwork and the bytes of a download have
+TLS stacks of their own (on Android the WebView and OkHttp), and whether those offer the hybrid depends
+on the platform's version. From which versions playback and sign-in work with a server that accepts *only*
+the hybrid is untested, so keep a classical exchange enabled beside it.
+
 ## Admin gating
 
 `is_admin` is derived **solely** from a claim the IdP asserts in the verified ID token — the IdP is

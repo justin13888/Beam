@@ -46,7 +46,13 @@ mutants = { workspace = true }
 # a self-hosted server on a LAN needs a trust-on-first-use exception, and that
 # is a `ServerCertVerifier`, which reqwest exposes only via a preconfigured
 # `ClientConfig`. See `src/tls.rs`.
-rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
+#
+# `aws_lc_rs` rather than `ring`, which has no post-quantum key exchange (#614).
+# `prefer-post-quantum` puts `X25519MLKEM768` first in what a handshake offers;
+# `X25519` is offered beside it, for a server that has no hybrid. AWS-LC is C and
+# assembly built from source per target. Its build script needs no cmake for the
+# targets this crate ships: a C compiler is enough, and the NDK and Xcode bring one.
+rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 webpki-roots = "1.0.9"
@@ -74,13 +80,10 @@ uuid = { workspace = true }
 # 1.0.1 is the floor it audits.
 http-body = "1.0.1"
 
-# rustls with `ring`, deliberately not `aws-lc-rs`: aws-lc-rs needs cmake and a
-# per-ABI C toolchain, which does not cross-compile cleanly to Android.
-#
 # 0.13.5 is the floor spargen 0.8 audits for a generated client (E023), so the
 # 0.12 this crate was held at (#132) is no longer an option. Of 0.13's two rustls
-# features, `rustls` forces aws-lc-rs; `rustls-no-provider` links no provider
-# and leaves the choice to `src/tls.rs`, but also compiles
+# features, `rustls` picks a provider itself; `rustls-no-provider` picks none
+# and leaves the choice to `src/tls.rs`. Both compile
 # `rustls-platform-verifier`. Nothing calls it: reqwest builds one only when it
 # is given no TLS configuration, and `tls_backend_preconfigured` always gives it
 # this crate's. So it costs build time, not a second trust decision.
@@ -107,8 +110,8 @@ spargen = "0.8.1"
 proptest = "1.11.0"
 # Real certificates, so the trust tests exercise the actual DER parsing and
 # digest rather than a hand-built struct that cannot disagree with reality.
-# `aws_lc_rs`, which reqwest already compiles in, because ring cannot generate
-# the RSA keys the client certificate tests need.
+# `aws_lc_rs`, the provider the crate itself links, which can also generate the
+# RSA keys the client certificate tests need.
 rcgen = { version = "0.14.10", features = ["aws_lc_rs"] }
 # `rt-multi-thread` so a test can await a request on one thread and see its
 # handshake run on another, as a phone's main thread requires.
