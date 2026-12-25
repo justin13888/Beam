@@ -12,13 +12,6 @@
     -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
-    <!-- Lets sign-in see whether a browser can open over the app (Custom Tabs, #613). -->
-    <queries>
-        <intent>
-            <action android:name="android.support.customtabs.action.CustomTabsService" />
-        </intent>
-    </queries>
-
     <application
         android:name=".BeamApplication"
         android:allowBackup="false"

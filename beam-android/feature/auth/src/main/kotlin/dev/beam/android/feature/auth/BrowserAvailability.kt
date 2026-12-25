@@ -1,9 +1,11 @@
 package dev.beam.android.feature.auth
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.webkit.WebView
 import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.customtabs.CustomTabsService
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -45,10 +47,24 @@ internal class PlatformBrowserAvailability
             !context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) &&
                 WebView.getCurrentWebViewPackage() != null
 
-        // The viewer's default browser if it supports Custom Tabs, or another
-        // that does. Visible because the manifest's `<queries>` asks for it.
-        override fun hasSystemBrowser(): Boolean = CustomTabsClient.getPackageName(context, null) != null
+        override fun hasSystemBrowser(): Boolean = context.customTabsBrowser() != null
     }
+
+/**
+ * The package of the browser that opens over the app: the viewer's default if
+ * it supports Custom Tabs, otherwise another installed one that does.
+ *
+ * The installed ones have to be named: given none, `getPackageName` looks at
+ * the default alone. They are visible because the manifest's `<queries>` asks
+ * for them.
+ */
+internal fun Context.customTabsBrowser(): String? {
+    val installed =
+        packageManager
+            .queryIntentServices(Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION), 0)
+            .map { it.serviceInfo.packageName }
+    return CustomTabsClient.getPackageName(this, installed)
+}
 
 @Module
 @InstallIn(SingletonComponent::class)

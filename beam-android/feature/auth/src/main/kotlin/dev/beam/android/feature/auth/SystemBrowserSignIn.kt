@@ -93,11 +93,20 @@ internal fun SystemBrowserWaiting(
     }
 }
 
-/** Whether something on the device opened [url]. */
-private fun Context.openInSystemBrowser(url: String): Boolean =
-    try {
-        CustomTabsIntent.Builder().build().launchUrl(this, url.toUri())
+/**
+ * Whether a browser on the device opened [url].
+ *
+ * The browser is named, because Android would otherwise pick the default one,
+ * which may not be the one that supports Custom Tabs.
+ */
+internal fun Context.openInSystemBrowser(url: String): Boolean {
+    val browser = customTabsBrowser() ?: return false
+    val customTab = CustomTabsIntent.Builder().build()
+    customTab.intent.setPackage(browser)
+    return try {
+        customTab.launchUrl(this, url.toUri())
         true
     } catch (_: ActivityNotFoundException) {
         false
     }
+}
