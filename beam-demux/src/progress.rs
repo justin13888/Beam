@@ -1,12 +1,10 @@
 //! A bound on how long one container-parser call may go round in circles.
 //!
-//! matroska-demuxer 0.8.1 has loops a file can turn into cycles. The one that
-//! hung `a_corrupted_file_never_panics` for seven hours (#545) is
-//! `search_seek_head`, which re-seeks to the start of the Segment on every
-//! turn: a Segment whose first element is a CRC-32 sends it straight back to
-//! that same CRC-32 header, forever (hasenbanck/matroska-demuxer#29). A
-//! corrupt byte produces that, and so does a well-formed file that happens to
-//! checksum its Segment.
+//! A file can turn a loop in the parser into a cycle. The one that hung
+//! `a_corrupted_file_never_panics` for seven hours (#545) re-read a CRC-32
+//! header at the start of the Segment forever (hasenbanck/matroska-demuxer#29).
+//! That one is fixed in 0.8.3; the guard stays for the next, because nothing
+//! about a parser's loops is promised to whoever hands it a file.
 //!
 //! The parser cannot be changed from here and does not expose its reader, so
 //! the guard sits in the reader it is handed. It needs to know nothing about
@@ -16,7 +14,7 @@
 //! already read, and past a limit no well-formed file approaches, it fails
 //! every read until the call returns.
 
-use crate::demux::reader::ByteSourceReader;
+use crate::reader::ByteSourceReader;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -136,7 +134,7 @@ impl Seek for GuardedReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::byte_source::InMemoryByteSource;
+    use crate::byte_source::InMemoryByteSource;
 
     fn reader(limit: u64) -> (GuardedReader, Arc<ProgressGuard>) {
         let bytes: Vec<u8> = (0..64).collect();

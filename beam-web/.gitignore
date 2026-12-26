@@ -21,6 +21,9 @@ coverage/
 # fails when the regenerated spec differs, so drift shows up as a diff.
 src/api.gen.ts
 
+# The demuxer `mise run demux:wasm` builds from beam-demux.
+src/lib/matroska/beam_demux.wasm
+
 # Playwright output (playwright.config.ts): traces, screenshots and the report
 # from `mise run ts:e2e`.
 e2e/.results/

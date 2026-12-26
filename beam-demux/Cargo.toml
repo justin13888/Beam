@@ -1,0 +1,36 @@
+[package]
+name = "beam-demux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# A plain library. The WebAssembly module beam-web loads is this same crate built
+# as a `cdylib` for `wasm32-unknown-unknown`, which `mise run demux:wasm` asks for
+# on the command line: naming the type here would link a second shared library for
+# every Android and Apple target beam-client-core is built for.
+[lib]
+
+[dependencies]
+# The Matroska parser. Pure Rust with no dependencies of its own, which is what
+# lets it link into an iOS app and build for wasm -- and permissively licensed
+# (Zlib OR MIT OR Apache-2.0), so it needs no `deny.toml` exception.
+matroska-demuxer = "0.8.3"
+# Provides `#[mutants::skip]`; see the workspace manifest.
+mutants = { workspace = true }
+thiserror = { workspace = true }
+
+# Only the wasm module describes its results as JSON; the native clients read
+# them as UniFFI records.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = "1.11.0"
+
+[features]
+# The name `mise run rust:mutants*` builds every workspace crate with
+# (`BEAM_MUTANTS_FEATURES`). Empty, as beam-client-core's are.
+mutation-testing = []
+mutation-testing-prebuilt = ["mutation-testing"]

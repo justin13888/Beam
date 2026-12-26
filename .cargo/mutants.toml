@@ -119,6 +119,13 @@ exclude_globs = [
     # The filesystem-watcher doubles, declared the same way for the same
     # reason (issue #426).
     "beam-index/src/services/watcher_in_memory.rs",
+    # The files beam-demux's tests are written over, declared the same way for
+    # the same reason (issue #641).
+    "beam-demux/src/test_media.rs",
+    # The wasm module's calls. They compile only for wasm32, where the hermetic
+    # suite does not run, so every mutant would be MISSED and none actionable;
+    # `mise run check:demux-wasm` tests them through the built module.
+    "beam-demux/src/wasm.rs",
 
     # Pure DDL: sea-orm-migration up/down bodies, with no unit tests by design
     # (docs/testing.md). The only thing that can validate a migration is running

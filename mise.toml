@@ -1151,6 +1151,38 @@ fi
 exec bun x --no-install vitest related --run --passWithNoTests $related
 '''
 
+# The Matroska demuxer beam-web runs in the browser (ADR-0025): beam-demux, the
+# crate the native clients link, built as a WebAssembly module. beam-web imports
+# the result by URL, so it is fetched only when a file needs it. Gitignored, and
+# rebuilt by every task that bundles the SPA; cargo makes that a no-op when
+# nothing changed.
+#
+# The library type is named here and not in Cargo.toml, where it would apply to
+# every target beam-client-core is built for as well.
+[tasks."demux:wasm"]
+description = "Build the Matroska demuxer beam-web loads as WebAssembly"
+run = '''
+set -eu
+cargo rustc --quiet --locked --package beam-demux --lib --crate-type cdylib \
+    --target wasm32-unknown-unknown --profile wasm
+cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm/beam_demux.wasm" \
+    beam-web/src/lib/matroska/beam_demux.wasm
+'''
+
+# beam-demux has to keep building for wasm, which `cargo test` cannot see: a
+# dependency that wants a clock, a socket or a file compiles for every target the
+# workspace is tested on. The module's own calls exist only there too, so clippy
+# and the tests of them run against that target and the built file.
+[tasks."check:demux-wasm"]
+description = "Check that beam-demux builds for WebAssembly, and that beam-web can drive it"
+depends = ["deps:js", "demux:wasm"]
+dir = "beam-web"
+env = { BEAM_DEMUX_WASM = "1" }
+run = [
+    "cargo clippy --quiet --locked --package beam-demux --target wasm32-unknown-unknown -- -D warnings",
+    "bun x --no-install vitest run src/lib/matroska/demuxer.wasm.test.ts",
+]
+
 [tasks."ts:e2e"]
 description = "Run the beam-web Playwright suite against the composed stack (needs a container runtime)"
 # The browser end-to-end suite (#74): OIDC login through Dex, adding and
@@ -1187,7 +1219,7 @@ description = "Run the beam-web Playwright suite against the composed stack (nee
 # container-driver builder, which is what CI provides. BEAM_CONTAINER overrides
 # the engine, which otherwise follows the compose provider scripts/compose.sh
 # picks, so the image is built where compose will look for it.
-depends = ["deps:js"]
+depends = ["deps:js", "demux:wasm"]
 run = '''
 set -eu
 . scripts/compose.sh
@@ -1284,7 +1316,7 @@ run = "bun run test:coverage"
 
 [tasks."ts:build"]
 description = "Build every JS/TS workspace"
-depends = ["deps:js", "codegen:openapi:web"]
+depends = ["deps:js", "codegen:openapi:web", "demux:wasm"]
 run = "bun run build"
 
 [tasks."ts:build:web"]

@@ -34,11 +34,9 @@ async-trait = { workspace = true }
 # workspace's so it stays the same `http` reqwest itself links.
 http = { workspace = true }
 base64 = "0.23.1"
-# The Matroska demuxer behind `crate::demux`. Pure Rust with no dependencies of
-# its own, which is what makes it viable in a static library that has to link
-# into an iOS app -- and permissively licensed (Zlib OR MIT OR Apache-2.0), so
-# it needs no `deny.toml` exception.
-matroska-demuxer = "0.8.1"
+# The Matroska demuxer behind `crate::demux`, a crate of its own because the web
+# player runs it too, as WebAssembly (ADR-0025).
+beam-demux = { path = "../beam-demux" }
 # Provides `#[mutants::skip]` for the test-only doubles; see the workspace
 # manifest and `mise run check:mutants-skip-fakes` for why they need it.
 mutants = { workspace = true }
