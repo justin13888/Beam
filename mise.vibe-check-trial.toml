@@ -1,0 +1,11 @@
+# Loaded only when MISE_ENV=vibe-check-trial, which only
+# .github/workflows/vibe-check-trial.yml sets. vibe-check runs each check with
+# an allowlisted environment, so the job-level BEAM_CARGO_FEATURES and the
+# PKG_CONFIG_PATH/LD_LIBRARY_PATH that setup-ffmpeg exports never reach cargo;
+# mise applies this file inside `mise exec`, which they do pass through. Same
+# system FFmpeg ci.yml's Rust jobs link (.github/actions/setup-ffmpeg).
+[env]
+BEAM_CARGO_FEATURES = ""
+PKG_CONFIG_PATH = "/opt/ffmpeg/lib/pkgconfig"
+LD_LIBRARY_PATH = "/opt/ffmpeg/lib:/usr/lib/x86_64-linux-gnu"
+_.path = ["/opt/ffmpeg/bin"]
