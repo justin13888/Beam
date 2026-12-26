@@ -278,8 +278,10 @@ fn next_frame(
     stream_index: usize,
     frame: &mut ffmpeg::frame::Video,
 ) -> Result<bool, TrickplayError> {
-    let mut packet = ffmpeg::Packet::empty();
     for _ in 0..MAX_PACKETS_PER_TILE {
+        // A new packet for each read: `Packet::read` overwrites the one it is
+        // given without freeing what it holds, so a reused one leaks the file.
+        let mut packet = ffmpeg::Packet::empty();
         match packet.read(input) {
             Ok(()) => {}
             Err(ffmpeg::Error::Eof) => {

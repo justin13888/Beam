@@ -160,13 +160,15 @@ fn decode_stretch(
         .audio()?;
     let mut down: Option<Downsampler> = None;
     let mut frame = ffmpeg::frame::Audio::empty();
-    let mut packet = ffmpeg::Packet::empty();
     let mut ended = false;
 
     while down.as_ref().is_none_or(|down| down.len() < wanted) && !ended {
         if cancel.load(Ordering::Relaxed) {
             return Err(FingerprintError::Cancelled);
         }
+        // A new packet for each read: `Packet::read` overwrites the one it is
+        // given without freeing what it holds, so a reused one leaks the file.
+        let mut packet = ffmpeg::Packet::empty();
         match packet.read(input) {
             Ok(()) => {
                 if packet.stream() != track.index {
