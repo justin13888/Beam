@@ -640,14 +640,19 @@ describe("the next episode", () => {
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 
-	it("does not play by itself an episode the viewer only selected", async () => {
+	it("does not play by itself an episode the viewer only selected, and keeps the place in the one left", async () => {
+		const positions = recordPositions();
 		serveShow();
 		const user = userEvent.setup();
 		renderRoute("/media/show-1?episodeId=ep-1");
 		await starts("file-ep-1", 0);
 		await playTo(50);
+		await raise((p) => p.onPosition?.(58, 1_000, false));
 		await user.click(screen.getByRole("button", { name: /Second/ }));
 		await starts("file-ep-2", 0);
 		expect(player().autoPlay).toBe(false);
+		await waitFor(() =>
+			expect(positions()).toEqual(["file-ep-1@50", "file-ep-1@58"]),
+		);
 	});
 });

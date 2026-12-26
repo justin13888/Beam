@@ -289,6 +289,9 @@ export function TitlePlayer({
 	const streamUrl = part ? absoluteUrl(part.stream_url) : null;
 
 	const { report, flush, discard } = usePlaybackBeacon(userId);
+	// Another episode was picked: the place in this one is kept.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: run as the title changes.
+	useEffect(() => () => flush(), [titleId, flush]);
 
 	useEffect(() => {
 		const leaving = () => void telemetry.flush({ keepalive: true });
