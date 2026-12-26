@@ -218,3 +218,30 @@ test("with autoplay off, the next episode waits to be asked for", async () => {
 	await expect.poll(async () => (await videoState()).file).not.toBe(first);
 	await expectPlaying();
 });
+
+test("a file that is gone says so, and another version plays instead", async () => {
+	// Whichever version the page asks for first is the one that is gone.
+	let gone: string | undefined;
+	const streams = /\/v1\/files\/([^/]+)\/stream$/;
+	await page.route(streams, async (route) => {
+		const file = streams.exec(new URL(route.request().url()).pathname)?.[1];
+		gone ??= file;
+		if (file !== gone) return route.continue();
+		return route.fulfill({
+			status: 404,
+			headers: {
+				"access-control-allow-origin": "http://localhost:8080",
+				"access-control-allow-credentials": "true",
+			},
+		});
+	});
+	await openTitle(MOVIE);
+	const notice = page.getByRole("alert");
+	await expect(notice).toContainText(
+		"This file is no longer available to you.",
+	);
+	await notice.getByRole("button", { name: /instead$/ }).click();
+	await expectPlaying();
+	expect((await videoState()).file).not.toBe(gone);
+	await page.unroute(streams);
+});
