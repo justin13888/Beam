@@ -105,10 +105,14 @@ function Drawer({ onClose }: { onClose: () => void }) {
 		if (!stops?.length) return;
 		const first = stops[0];
 		const last = stops[stops.length - 1];
-		if (event.shiftKey && document.activeElement === first) {
+		const { activeElement } = document;
+		if (
+			event.shiftKey &&
+			(activeElement === first || activeElement === drawer.current)
+		) {
 			event.preventDefault();
 			last.focus();
-		} else if (!event.shiftKey && document.activeElement === last) {
+		} else if (!event.shiftKey && activeElement === last) {
 			event.preventDefault();
 			first.focus();
 		}
@@ -128,8 +132,11 @@ function Drawer({ onClose }: { onClose: () => void }) {
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby={headingId}
+				// Takes the focus of a click on none of its controls, which would
+				// otherwise leave the drawer and its keys with it.
+				tabIndex={-1}
 				onKeyDown={handleKeyDown}
-				className="fixed top-0 left-0 z-50 flex h-full w-80 max-w-[85vw] animate-in flex-col border-r border-border bg-card shadow-2xl slide-in-from-left motion-reduce:animate-none"
+				className="outline-none fixed top-0 left-0 z-50 flex h-full w-80 max-w-[85vw] animate-in flex-col border-r border-border bg-card shadow-2xl slide-in-from-left motion-reduce:animate-none"
 			>
 				<div className="flex items-center justify-between border-b border-border p-4">
 					<h2 id={headingId} className="text-xl font-bold">

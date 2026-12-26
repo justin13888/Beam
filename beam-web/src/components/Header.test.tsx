@@ -117,6 +117,22 @@ describe("Header", () => {
 			expect(getLocation()).toBe("/");
 		});
 
+		it("keeps its keys after a click on none of its controls", async () => {
+			const user = userEvent.setup();
+			renderRoute("/");
+			const drawer = await openDrawer(user);
+			const heading = within(drawer).getByRole("heading");
+
+			await user.click(heading);
+			await user.tab({ shift: true });
+			expect(drawer).toContainElement(document.activeElement as HTMLElement);
+
+			await user.click(heading);
+			await user.keyboard("{Escape}");
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Open menu" })).toHaveFocus();
+		});
+
 		it("closes once a page is picked", async () => {
 			const user = userEvent.setup();
 			const { getLocation } = renderRoute("/");
