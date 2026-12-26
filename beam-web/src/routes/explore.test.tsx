@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import {
 	meUnauthenticatedHandler,
 } from "@/test/handlers";
 import { renderRoute, waitForRouter } from "@/test/harness";
+import { problem } from "@/test/problem";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
 
@@ -320,5 +321,166 @@ describe("/explore", () => {
 
 		const poster = await screen.findByAltText("Own Art");
 		expect(poster).toHaveAttribute("src", "https://posters.test/show.jpg");
+	});
+
+	it.each([
+		["Title", "title", "asc"],
+		["Date added", "date_added", "desc"],
+		["Year", "year", "desc"],
+		["Rating", "rating", "desc"],
+		["Runtime", "runtime", "asc"],
+	])(
+		"sorts by %s in the direction that is most use first",
+		async (label, field, order) => {
+			const requests = recordRequests();
+			// A search starts on its own sort, so that every one here is a change.
+			renderRoute("/explore?q=matrix");
+			await userEvent.selectOptions(
+				await screen.findByRole("combobox", { name: "Sort by" }),
+				label,
+			);
+
+			await waitFor(() => {
+				const query = mediaQueries(requests).at(-1);
+				expect(query?.get("sort_by")).toBe(field);
+				expect(query?.get("sort_order")).toBe(order);
+			});
+			await userEvent.click(
+				screen.getByRole("button", { name: /Sort direction/ }),
+			);
+			await waitFor(() =>
+				expect(mediaQueries(requests).at(-1)?.get("sort_order")).toBe(
+					order === "asc" ? "desc" : "asc",
+				),
+			);
+		},
+	);
+
+	it("ranks a search by how well a title matches, and only a search", async () => {
+		const requests = recordRequests();
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/explore");
+		const sort = await screen.findByRole("combobox", { name: "Sort by" });
+		expect(sort).toHaveDisplayValue("Title");
+		expect(screen.queryByText("Best match")).not.toBeInTheDocument();
+
+		const field = screen.getByRole("searchbox");
+		await user.type(field, "matrix");
+		await waitFor(() => expect(getLocation()).toBe("/explore?q=matrix"));
+		expect(sort).toHaveDisplayValue("Best match");
+		await waitFor(() => {
+			const query = mediaQueries(requests).at(-1);
+			expect(query?.get("query")).toBe("matrix");
+			expect(query?.get("sort_by")).toBe("relevance");
+			expect(query?.get("sort_order")).toBe("asc");
+		});
+		// One search for the word, none for the letters on the way to it.
+		expect(mediaQueries(requests)).toHaveLength(2);
+
+		// The server refuses to rank by relevance what nobody searched for.
+		await user.clear(field);
+		await waitFor(() => expect(getLocation()).toBe("/explore"));
+		expect(sort).toHaveDisplayValue("Title");
+		expect(
+			mediaQueries(requests).filter(
+				(q) => q.get("sort_by") === "relevance" && !q.has("query"),
+			),
+		).toEqual([]);
+	});
+
+	it("drops a relevance sort a link asks for", async () => {
+		const requests = recordRequests();
+		renderRoute("/explore?sortBy=relevance");
+		await waitFor(() => expect(mediaQueries(requests)).toHaveLength(1));
+		expect(mediaQueries(requests)[0].get("sort_by")).toBe("title");
+	});
+
+	it("shows in the search field what back and forward bring", async () => {
+		const { history } = renderRoute("/explore?q=matrix");
+		const field = await screen.findByRole("searchbox");
+		expect(field).toHaveValue("matrix");
+		act(() => history.push("/explore?q=alien"));
+		await waitFor(() => expect(field).toHaveValue("alien"));
+		act(() => history.back());
+		await waitFor(() => expect(field).toHaveValue("matrix"));
+	});
+
+	it("keeps the titles on screen while the next search is under way", async () => {
+		serveExplore({
+			mediaPages: [
+				connectionPage([movieItem("m1", "Movie One")], { hasNext: false }),
+			],
+		});
+		renderRoute("/explore");
+		await screen.findByRole("heading", { name: "Movie One" });
+
+		let answer = () => {};
+		const answered = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		server.use(
+			http.get(`${BASE_URL}/v1/media`, async () => {
+				await answered;
+				return HttpResponse.json(
+					connectionPage([movieItem("m2", "Movie Two")], { hasNext: false }),
+				);
+			}),
+		);
+		const { matching } = recordRequests();
+		await userEvent.click(screen.getByRole("button", { name: "Movies" }));
+		await waitFor(() => expect(matching("GET", "/v1/media")).toHaveLength(1));
+		expect(screen.getByRole("heading", { name: "Movie One" })).toBeVisible();
+
+		answer();
+		await screen.findByRole("heading", { name: "Movie Two" });
+		expect(
+			screen.queryByRole("heading", { name: "Movie One" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("keeps what it loaded when the next page fails, and gets it on request", async () => {
+		const requests = recordRequests();
+		serveExplore({
+			mediaPages: [
+				connectionPage([movieItem("m1", "Movie One")], {
+					hasNext: true,
+					endCursor: "cursor-1",
+				}),
+			],
+		});
+		const user = userEvent.setup();
+		renderRoute("/explore");
+		await screen.findByRole("heading", { name: "Movie One" });
+
+		server.use(http.get(`${BASE_URL}/v1/media`, () => problem(500, "no")));
+		await user.click(screen.getByRole("button", { name: "Load more" }));
+		await screen.findByRole("alert");
+		expect(screen.getByRole("heading", { name: "Movie One" })).toBeVisible();
+
+		serveExplore({
+			mediaPages: [
+				connectionPage([movieItem("m2", "Movie Two")], { hasNext: false }),
+			],
+		});
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		await screen.findByRole("heading", { name: "Movie Two" });
+		expect(screen.getByRole("heading", { name: "Movie One" })).toBeVisible();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(mediaQueries(requests).at(-1)?.get("after")).toBe("cursor-1");
+	});
+
+	it("offers a retry when nothing could be loaded, rather than none found", async () => {
+		server.use(http.get(`${BASE_URL}/v1/media`, () => problem(500, "no")));
+		renderRoute("/explore");
+		await screen.findByRole("alert");
+		expect(screen.queryByText("No media indexed yet.")).not.toBeInTheDocument();
+
+		serveExplore({
+			mediaPages: [
+				connectionPage([movieItem("m1", "Movie One")], { hasNext: false }),
+			],
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await screen.findByRole("heading", { name: "Movie One" });
 	});
 });
