@@ -276,6 +276,22 @@ describe("marking a title watched", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("has the history read again too", async () => {
+		const requests = recordRequests();
+		serveShow();
+		const { history } = renderRoute("/history");
+		await screen.findByText(/Nothing watched yet/);
+		history.push("/media/show-1");
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Mark episode 1 watched" }),
+		);
+
+		// As the mark is made, not once the viewer goes back to it.
+		await waitFor(() =>
+			expect(requests.matching("GET", "/v1/history")).toHaveLength(2),
+		);
+	});
+
 	it("says why it could not, and leaves the mark as it was", async () => {
 		serveShow();
 		server.use(

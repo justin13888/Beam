@@ -215,8 +215,12 @@ function serveMovie(sources: MediaSource[], user_state?: UserTitleState) {
 	);
 }
 
-/** Two episodes, each with its own 1080p file, `file-<id>`. */
-function serveShow(states: Record<string, UserTitleState> = {}) {
+/** Two episodes, each with its own 1080p file, `file-<id>`, in one season or
+ * one each. */
+function serveShow(
+	states: Record<string, UserTitleState> = {},
+	{ isSeasonEach = false } = {},
+) {
 	const episodes = ["ep-1", "ep-2"].map((id, i) =>
 		factory.episode({
 			id,
@@ -228,7 +232,15 @@ function serveShow(states: Record<string, UserTitleState> = {}) {
 	);
 	const show = factory.show({
 		id: "show-1",
-		seasons: [factory.season({ episodes })],
+		seasons: isSeasonEach
+			? episodes.map((episode, i) =>
+					factory.season({
+						id: `season-${i + 1}`,
+						season_number: i + 1,
+						episodes: [episode],
+					}),
+				)
+			: [factory.season({ episodes })],
 	});
 	server.use(
 		http.get(`${BASE_URL}/v1/media/show-1`, () =>
@@ -305,6 +317,25 @@ describe("a series opened by file", () => {
 		expect(
 			await screen.findByText("Select an episode to play."),
 		).toBeInTheDocument();
+	});
+});
+
+describe("a link followed to the title already open", () => {
+	it.each([
+		["another episode", "episodeId=ep-2", "file-ep-2"],
+		["another file", "episodeId=ep-1&fileId=file-ep-1-sd", "file-ep-1-sd"],
+	])("opens %s in a new player, without playing it", async (_, link, file) => {
+		serveShow();
+		const { history } = renderRoute("/media/show-1?episodeId=ep-1");
+		await starts("file-ep-1", 0);
+		await playTo(50);
+
+		act(() => history.push(`/media/show-1?${link}`));
+		await waitFor(() =>
+			expect(stage.props?.src).toBe(`${BASE_URL}/v1/files/${file}/stream`),
+		);
+		expect(player().autoPlay).toBe(false);
+		expect(stage.mounts).toBe(2);
 	});
 });
 
@@ -524,6 +555,63 @@ describe("reporting progress", () => {
 	});
 });
 
+describe("a session refused while a title plays", () => {
+	/** Play past the last position sent, then have the server refuse all. */
+	async function playPastSession() {
+		serveMovie([source("hd", 1080)]);
+		const rendered = renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		const positions = recordPositions();
+		await playTo(10);
+		await waitFor(() => expect(positions()).toEqual(["hd@10"]));
+		await raise((p) => p.onPosition?.(14, 1_000, false));
+		server.use(
+			http.all(`${BASE_URL}/v1/*`, () => problem(401, "Session expired")),
+		);
+		return rendered;
+	}
+
+	const signInButton = () =>
+		screen.findByRole("button", { name: "Sign in with SSO" });
+
+	it("holds the newest position for their next sign-in", async () => {
+		await playPastSession();
+		await userEvent.click(screen.getByRole("button", { name: /^Mark/ }));
+
+		await signInButton();
+		expect(localStorage.getItem("beam:progress-queue:user-1")).toContain(
+			'"positionSecs":14',
+		);
+	});
+
+	it("does not bring back to the page someone who is signing out", async () => {
+		const { getLocation } = await playPastSession();
+		const signOutAsked = vi.fn();
+		let answer = () => {};
+		const answered = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		server.use(
+			http.post(`${BASE_URL}/v1/logout`, async () => {
+				signOutAsked();
+				await answered;
+				return problem(401, "Session expired");
+			}),
+		);
+		await userEvent.click(screen.getByRole("button", { name: /logout/i }));
+
+		// The last position was refused before the sign-out was asked for, and
+		// that is no session ending under them.
+		await waitFor(() => expect(signOutAsked).toHaveBeenCalled());
+		await act(() => new Promise((resolve) => setImmediate(resolve)));
+		expect(screen.getByTestId("video-player")).toBeInTheDocument();
+
+		answer();
+		await signInButton();
+		expect(getLocation()).toBe("/login");
+	});
+});
+
 describe("sustained stalls", () => {
 	async function stallAtHd() {
 		serveMovie([source("uhd", 2160), source("hd", 1080), source("sd", 480)]);
@@ -740,6 +828,15 @@ describe("the next episode", () => {
 		expect(stage.mounts).toBe(1);
 		await waitFor(() =>
 			expect(positions()).toEqual(["file-ep-1@900", "file-ep-1@1000"]),
+		);
+	});
+
+	it("takes the episode list with it into another season", async () => {
+		serveShow({}, { isSeasonEach: true });
+		await finishPilot();
+		await starts("file-ep-2", 0);
+		expect(screen.getByRole("combobox", { name: "Season" })).toHaveDisplayValue(
+			"Season 2",
 		);
 	});
 
