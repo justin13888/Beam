@@ -57,11 +57,11 @@ code {
   --sidebar-border: oklch(0.92 0.004 286.32);
   --sidebar-ring: oklch(0.871 0.006 286.286);
   --primary-hover: oklch(0.45 0.085 224.283);
-  --link: oklch(0.48 0.1 223.128);
+  --link: oklch(0.465 0.1 223.128);
   --info: oklch(0.488 0.243 264.376);
-  --success: oklch(0.47 0.118 165.612);
+  --success: oklch(0.46 0.118 165.612);
   --warning: oklch(0.473 0.137 46.201);
-  --danger: oklch(0.505 0.213 27.518);
+  --danger: oklch(0.49 0.213 27.518);
 }
 
 .dark {
@@ -103,7 +103,7 @@ code {
   --info: oklch(0.75 0.13 255);
   --success: oklch(0.765 0.177 163.223);
   --warning: oklch(0.828 0.189 84.429);
-  --danger: oklch(0.75 0.16 22);
+  --danger: oklch(0.78 0.16 22);
 }
 
 /* Until the app has started and chosen, the page is the system's colour. */

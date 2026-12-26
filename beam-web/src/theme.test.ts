@@ -80,7 +80,7 @@ describe.each([
 	});
 
 	it.each(STATUSES)("keeps %s readable on a tint of itself", (status) => {
-		for (const surface of ["background", "card"]) {
+		for (const surface of SURFACES) {
 			const badge = tint(color(status), color(surface));
 			expect(contrast(color(status), badge)).toBeGreaterThanOrEqual(AA);
 		}
