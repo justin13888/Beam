@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
 	ChevronRight,
-	Clock,
 	FileVideo,
 	FolderOpen,
 	Library as LibraryIcon,
@@ -13,19 +12,16 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
-import type { components } from "@/api.gen";
+import { useLibraryScans, useStartScan } from "@/components/admin/libraryScans";
+import { ScanBadge, ScanReport } from "@/components/admin/ScanStatus";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/auth";
 import { apiClient } from "@/lib/apiClient";
+import { isUnderWay } from "@/lib/libraryScan";
 import { apiError } from "@/lib/problem";
 import { RouteError } from "../components/RouteError";
-
-type Library = components["schemas"]["Library"];
-
-/** The problem type of a 409 to a scan of a library already being scanned. */
-const SCAN_IN_PROGRESS = "#library-scan-in-progress";
 
 // `/libraries/` -- an index route, not a layout.
 //
@@ -38,57 +34,9 @@ export const Route = createFileRoute("/libraries/")({
 	component: LibrariesPage,
 });
 
-function formatTimeAgo(dateStr: unknown): string {
-	if (!dateStr) return "Never";
-	const date = new Date(dateStr as string);
-	const now = new Date();
-	const diffMs = now.getTime() - date.getTime();
-	const diffSecs = Math.floor(diffMs / 1000);
-	const diffMins = Math.floor(diffSecs / 60);
-	const diffHrs = Math.floor(diffMins / 60);
-	const diffDays = Math.floor(diffHrs / 24);
-
-	if (diffSecs < 60) return "Just now";
-	if (diffMins < 60) return `${diffMins}m ago`;
-	if (diffHrs < 24) return `${diffHrs}h ago`;
-	if (diffDays < 30) return `${diffDays}d ago`;
-	return date.toLocaleDateString();
-}
-
-function ScanStatusBadge({ library }: { library: Library }) {
-	const isScanning =
-		library.last_scan_started_at &&
-		(!library.last_scan_finished_at ||
-			new Date(library.last_scan_started_at) >
-				new Date(library.last_scan_finished_at));
-
-	if (isScanning) {
-		return (
-			<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-400 border border-amber-500/20">
-				<RefreshCw size={12} className="animate-spin" />
-				Scanning...
-			</span>
-		);
-	}
-
-	if (library.last_scan_finished_at) {
-		return (
-			<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
-				<Clock size={12} />
-				{formatTimeAgo(library.last_scan_finished_at)}
-			</span>
-		);
-	}
-
-	return (
-		<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-500/15 text-gray-400 border border-gray-500/20">
-			Not scanned
-		</span>
-	);
-}
-
 export function LibrariesPage() {
-	const { isAuthenticated } = useAuth();
+	const { isAuthenticated, user } = useAuth();
+	const isAdmin = user?.is_admin ?? false;
 	const queryClient = useQueryClient();
 	const {
 		data,
@@ -121,20 +69,7 @@ export function LibrariesPage() {
 		},
 	});
 
-	const scanLibraryMutation = useMutation({
-		mutationFn: async (libraryId: string) => {
-			const { error } = await apiClient.POST("/v1/admin/libraries/{id}/scan", {
-				params: { path: { id: libraryId } },
-				credentials: "include",
-			});
-			if (!error) return "started";
-			const failure = apiError(error, "Failed to scan library");
-			// Creating a library scans it at once, so this is an ordinary answer:
-			// the scan being asked for is already under way.
-			if (failure.code.endsWith(SCAN_IN_PROGRESS)) return "already-running";
-			throw failure;
-		},
-	});
+	const scanLibraryMutation = useStartScan();
 
 	const deleteLibraryMutation = useMutation({
 		mutationFn: async (libraryId: string) => {
@@ -175,7 +110,6 @@ export function LibrariesPage() {
 		setScanningIds((prev) => new Set(prev).add(libraryId));
 		try {
 			const outcome = await scanLibraryMutation.mutateAsync(libraryId);
-			invalidateLibraries();
 			toast.info(
 				outcome === "started"
 					? `Scan started for "${libraryName}"`
@@ -214,6 +148,7 @@ export function LibrariesPage() {
 	};
 
 	const libraries = data ?? [];
+	const scans = useLibraryScans(libraries.map((library) => library.id));
 	const creating = createLibraryMutation.isPending;
 	const createError = createLibraryMutation.error;
 
@@ -228,7 +163,9 @@ export function LibrariesPage() {
 							Libraries
 						</h1>
 						<p className="text-gray-400 mt-1">
-							Manage your media libraries and file indexing
+							{isAdmin
+								? "Manage your media libraries and file indexing"
+								: "Browse your media libraries"}
 						</p>
 					</div>
 					<div className="flex gap-3">
@@ -240,18 +177,20 @@ export function LibrariesPage() {
 							<RefreshCw size={16} className="mr-2" />
 							Refresh
 						</Button>
-						<Button
-							onClick={() => setShowCreateForm(!showCreateForm)}
-							className="bg-cyan-600 hover:bg-cyan-700 text-white"
-						>
-							<Plus size={16} className="mr-2" />
-							Add Library
-						</Button>
+						{isAdmin && (
+							<Button
+								onClick={() => setShowCreateForm(!showCreateForm)}
+								className="bg-cyan-600 hover:bg-cyan-700 text-white"
+							>
+								<Plus size={16} className="mr-2" />
+								Add Library
+							</Button>
+						)}
 					</div>
 				</div>
 
 				{/* Create Form */}
-				{showCreateForm && (
+				{isAdmin && showCreateForm && (
 					<div className="mb-8 p-6 rounded-xl bg-gray-800/60 backdrop-blur-sm border border-gray-700/50 shadow-lg">
 						<h2 className="text-xl font-semibold text-white mb-4">
 							Create New Library
@@ -341,93 +280,106 @@ export function LibrariesPage() {
 							No libraries yet
 						</h3>
 						<p className="text-gray-500 mb-6">
-							Create your first library to start indexing media files.
+							{isAdmin
+								? "Create your first library to start indexing media files."
+								: "Libraries you can watch appear here."}
 						</p>
-						<Button
-							onClick={() => setShowCreateForm(true)}
-							className="bg-cyan-600 hover:bg-cyan-700 text-white"
-						>
-							<Plus size={16} className="mr-2" />
-							Create Library
-						</Button>
+						{isAdmin && (
+							<Button
+								onClick={() => setShowCreateForm(true)}
+								className="bg-cyan-600 hover:bg-cyan-700 text-white"
+							>
+								<Plus size={16} className="mr-2" />
+								Create Library
+							</Button>
+						)}
 					</div>
 				) : (
 					<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-						{libraries.map((lib) => (
-							<div
-								key={lib.id}
-								className="group relative rounded-xl bg-gray-800/40 backdrop-blur-sm border border-gray-700/50 hover:border-cyan-500/30 transition-all duration-300 hover:shadow-lg hover:shadow-cyan-500/5 overflow-hidden"
-							>
-								{/* Card Header */}
-								<div className="p-5 pb-3">
-									<div className="flex items-start justify-between mb-3">
-										<div className="flex-1 min-w-0">
-											<h3 className="font-semibold text-lg text-white truncate">
-												{lib.name}
-											</h3>
-											{lib.description && (
-												<p className="text-sm text-gray-400 mt-0.5 truncate">
-													{lib.description}
-												</p>
+						{libraries.map((lib) => {
+							const scan = scans.get(lib.id);
+							const isScanning = scanningIds.has(lib.id) || isUnderWay(scan);
+							return (
+								<div
+									key={lib.id}
+									className="group relative rounded-xl bg-gray-800/40 backdrop-blur-sm border border-gray-700/50 hover:border-cyan-500/30 transition-all duration-300 hover:shadow-lg hover:shadow-cyan-500/5 overflow-hidden"
+								>
+									{/* Card Header */}
+									<div className="p-5 pb-3">
+										<div className="flex items-start justify-between mb-3">
+											<div className="flex-1 min-w-0">
+												<h3 className="font-semibold text-lg text-white truncate">
+													{lib.name}
+												</h3>
+												{lib.description && (
+													<p className="text-sm text-gray-400 mt-0.5 truncate">
+														{lib.description}
+													</p>
+												)}
+											</div>
+											{isAdmin && <ScanBadge library={lib} scan={scan} />}
+										</div>
+
+										{/* Stats */}
+										<div className="flex items-center gap-4 text-sm text-gray-400 mb-4">
+											<span className="flex items-center gap-1.5">
+												<FileVideo size={14} className="text-gray-500" />
+												{lib.file_count} files
+											</span>
+											{isAdmin && lib.last_scan_file_count != null && (
+												<span className="flex items-center gap-1.5">
+													<Scan size={14} className="text-gray-500" />
+													{lib.last_scan_file_count} scanned
+												</span>
 											)}
 										</div>
-										<ScanStatusBadge library={lib} />
+										{scan && <ScanReport scan={scan} />}
 									</div>
 
-									{/* Stats */}
-									<div className="flex items-center gap-4 text-sm text-gray-400 mb-4">
-										<span className="flex items-center gap-1.5">
-											<FileVideo size={14} className="text-gray-500" />
-											{lib.file_count} files
-										</span>
-										{lib.last_scan_file_count != null && (
-											<span className="flex items-center gap-1.5">
-												<Scan size={14} className="text-gray-500" />
-												{lib.last_scan_file_count} scanned
-											</span>
-										)}
-									</div>
-								</div>
-
-								{/* Card Actions */}
-								<div className="px-5 pb-4 flex items-center gap-2">
-									<Link
-										to="/libraries/$id"
-										params={{ id: lib.id }}
-										className="flex-1"
-									>
-										<Button
-											variant="outline"
-											className="w-full border-gray-600 text-gray-300 hover:bg-gray-700 hover:text-white text-sm"
+									{/* Card Actions */}
+									<div className="px-5 pb-4 flex items-center gap-2">
+										<Link
+											to="/libraries/$id"
+											params={{ id: lib.id }}
+											className="flex-1"
 										>
-											View Files
-											<ChevronRight size={14} className="ml-1" />
-										</Button>
-									</Link>
-									<Button
-										variant="outline"
-										className="border-gray-600 text-gray-300 hover:bg-cyan-600/20 hover:text-cyan-400 hover:border-cyan-500/40"
-										onClick={() => handleScan(lib.id, lib.name)}
-										disabled={scanningIds.has(lib.id)}
-										title="Scan library"
-									>
-										{scanningIds.has(lib.id) ? (
-											<RefreshCw size={16} className="animate-spin" />
-										) : (
-											<Scan size={16} />
+											<Button
+												variant="outline"
+												className="w-full border-gray-600 text-gray-300 hover:bg-gray-700 hover:text-white text-sm"
+											>
+												View Files
+												<ChevronRight size={14} className="ml-1" />
+											</Button>
+										</Link>
+										{isAdmin && (
+											<>
+												<Button
+													variant="outline"
+													className="border-gray-600 text-gray-300 hover:bg-cyan-600/20 hover:text-cyan-400 hover:border-cyan-500/40"
+													onClick={() => handleScan(lib.id, lib.name)}
+													disabled={isScanning}
+													title="Scan library"
+												>
+													{isScanning ? (
+														<RefreshCw size={16} className="animate-spin" />
+													) : (
+														<Scan size={16} />
+													)}
+												</Button>
+												<Button
+													variant="outline"
+													className="border-gray-600 text-gray-300 hover:bg-red-600/20 hover:text-red-400 hover:border-red-500/40"
+													onClick={() => handleDelete(lib.id, lib.name)}
+													title="Delete library"
+												>
+													<Trash2 size={16} />
+												</Button>
+											</>
 										)}
-									</Button>
-									<Button
-										variant="outline"
-										className="border-gray-600 text-gray-300 hover:bg-red-600/20 hover:text-red-400 hover:border-red-500/40"
-										onClick={() => handleDelete(lib.id, lib.name)}
-										title="Delete library"
-									>
-										<Trash2 size={16} />
-									</Button>
+									</div>
 								</div>
-							</div>
-						))}
+							);
+						})}
 					</div>
 				)}
 			</div>

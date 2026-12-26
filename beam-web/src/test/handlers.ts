@@ -123,6 +123,31 @@ export const handlers = [
 			{ status: 202 },
 		),
 	),
+	http.get(`${BASE_URL}/v1/admin/libraries/:id/scan`, () =>
+		problem(404, "No scan since the server started", "#scan-not-found"),
+	),
+	http.get(`${BASE_URL}/v1/admin/telemetry/library`, () =>
+		HttpResponse.json<Schemas["LibraryTelemetryPreview"]>(
+			factory.libraryTelemetryPreview(),
+		),
+	),
+	http.get(`${BASE_URL}/v1/admin/enrichment`, () =>
+		HttpResponse.json<Schemas["MediaEnrichmentConnection"]>(
+			factory.countedConnection([]),
+		),
+	),
+	http.get(`${BASE_URL}/v1/admin/media/:id/enrichment`, () =>
+		problem(404, "No title has that id", "#media-not-found"),
+	),
+	http.get(`${BASE_URL}/v1/admin/media/:id/match-candidates`, () =>
+		HttpResponse.json<Schemas["MatchCandidateConnection"]>(
+			factory.connection([]),
+		),
+	),
+	http.delete(
+		`${BASE_URL}/v1/admin/media/:id/match`,
+		() => new HttpResponse(null, { status: 204 }),
+	),
 	http.delete(
 		`${BASE_URL}/v1/admin/libraries/:id`,
 		() => new HttpResponse(null, { status: 204 }),
