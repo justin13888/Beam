@@ -56,7 +56,7 @@ class DetailScreenshotTest(
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun cases(): List<ScreenshotCase> =
-            ScreenshotMatrix.cases(setOf(ScreenState.Loading, ScreenState.Error, ScreenState.Content), store = true)
+            ScreenshotMatrix.cases(setOf(ScreenState.Loading, ScreenState.Error, ScreenState.Content))
     }
 }
 

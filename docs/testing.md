@@ -834,14 +834,7 @@ list-detail layouts belong to the app's navigation host rather than any feature,
 references are recorded by `BeamAppListDetailTest` in the app module, which drives the real
 activity at the matrix's tablet and phone sizes.
 
-The eight screens the Play listing shows also record their content state at the sizes Play's store
-screenshots take (`ScreenshotMatrix.StoreVariants`): a 1080 x 1920 phone and a 2560 x 1440 tablet.
-`mise run android:play:screenshots` copies them, without their alpha channel, into the fastlane
-metadata, and `PlayStoreScreenshotsTest` fails while a store screenshot differs from its reference
-or breaks one of Play's size, ratio or count rules -- so re-recording a screen means running that
-task too.
-
-`mise run android:play:assets` takes the whole listing's images from the running app instead: the
+`mise run android:play:assets` takes the Play listing's images from the running app: the
 icon, the feature graphic, and phone, 7-inch, 10-inch and foldable screenshots. It drives the app on
 the emulator over the stack `android:e2e` uses, with a library of Blender's open movies
 (`beam-android/e2e/store`) in place of the generated fixtures, and one emulator resized for each kind
@@ -852,6 +845,9 @@ they were taken of and each file's hash. So it refuses to run unless the working
 reports its decoders as hardware ones, as a phone's are; otherwise every title page would carry the
 software-decoding warning. Like `android:e2e` it is outside `ci`, and it asserts nothing about the
 app. Neither fastlane nor Gradle Play Publisher has a foldable type, so those are uploaded by hand.
+The task holds each image to Play's rules before it writes any, and `PlayAssetsTest` fails where the
+committed images are not exactly the ones the manifest lists. Nothing fails when a screen changes after its picture was taken: the manifest's commit
+says how old the set is, so take it again before a release that changes how the app looks.
 
 Run locally with `mise run rust:coverage`, `mise run ts:coverage`, `mise run android:test` and
 `mise run android:screenshot`. Both use the same commands CI

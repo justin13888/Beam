@@ -33,24 +33,6 @@ class ScreenshotMatrixTest {
     }
 
     @Test
-    fun `a store screen adds its content at the store sizes and nothing else`() {
-        val plain = ScreenshotMatrix.cases().map { it.name }
-        val store = ScreenshotMatrix.cases(store = true).map { it.name }
-
-        assertEquals(store.distinct(), store)
-        assertEquals(listOf("content-store-phone", "content-store-tablet"), store - plain.toSet())
-        assertEquals(plain, store.filter { it in plain })
-    }
-
-    @Test
-    fun `a store variant changes only the device`() {
-        val baseline = ScreenshotMatrix.Baseline
-        for (variant in ScreenshotMatrix.StoreVariants) {
-            assertEquals(baseline.copy(device = variant.device), variant)
-        }
-    }
-
-    @Test
     fun `a screen with no content state records only its baselines`() {
         val cases = ScreenshotMatrix.cases(setOf(ScreenState.Loading, ScreenState.Error))
 

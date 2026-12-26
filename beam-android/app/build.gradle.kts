@@ -90,21 +90,6 @@ tasks.register<PlayChangelogTask>("playChangelog") {
     )
 }
 
-// Play's store screenshots, from the screenshot matrix's store-size content
-// references (ScreenshotMatrix.StoreVariants): the eight screens a viewer
-// uses, in the order the listing shows them, on a phone and on a tablet. Play
-// takes at most eight of each. Admin and sign-in are left out; the listing
-// sells watching, not administering. Each of these screens' screenshot tests
-// asks the matrix for its store cases. `mise run android:play:screenshots`
-// runs it after a re-record.
-val storeScreens = listOf("home", "libraries", "explore", "detail", "player", "downloads", "history", "settings")
-tasks.register<PlayScreenshotsTask>("playScreenshots") {
-    features.set(rootProject.layout.projectDirectory.dir("feature"))
-    phone.set(storeScreens.map { "$it-content-store-phone" })
-    tablet.set(storeScreens.map { "$it-content-store-tablet" })
-    images.set(rootProject.layout.projectDirectory.dir("fastlane/metadata/android/en-US/images"))
-}
-
 // Play's icon, feature graphic and screenshots, from what the emulator run
 // behind `mise run android:play:assets` captured: checked against Play's rules,
 // re-encoded, and put in place of the last set with a manifest naming the
@@ -118,7 +103,7 @@ tasks.register<PlayAssetsTask>("playAssets") {
 }
 
 // What `android:publish:internal` sends Play besides the bundle (#555): the
-// listing text, the store screenshots and this version's "What's new", taken
+// listing text, its images and this version's "What's new", taken
 // from the fastlane metadata. That tree stays the one source -- F-Droid reads
 // it too -- so nothing is committed in Gradle Play Publisher's own layout.
 // This task lays the fastlane files out in that layout in src/release/play,
@@ -135,7 +120,8 @@ tasks.register<PlayAssetsTask>("playAssets") {
 // Sent as the release notes' `default.txt` rather than `internal.txt`, so a
 // change of `play.track` does not silently drop them. Play's 10-inch tablet
 // screenshots are Gradle Play Publisher's `large-tablet-screenshots`; its
-// `tablet-screenshots` are the 7-inch ones.
+// `tablet-screenshots` are the 7-inch ones. It has no type for the foldable
+// screenshots, which are uploaded in the Console by hand.
 val fastlaneListing = rootProject.layout.projectDirectory.dir("fastlane/metadata/android/en-US")
 val releaseNotesFile = fastlaneListing.file("changelogs/${checkNotNull(android.defaultConfig.versionCode)}.txt")
 val playChangelog = tasks.named<PlayChangelogTask>("playChangelog")
@@ -152,6 +138,15 @@ val playListing =
         from(fastlaneListing.dir("images/phoneScreenshots")) {
             into("listings/en-US/graphics/phone-screenshots")
         }
+        from(fastlaneListing.file("images/icon.png")) {
+            into("listings/en-US/graphics/icon")
+        }
+        from(fastlaneListing.file("images/featureGraphic.png")) {
+            into("listings/en-US/graphics/feature-graphic")
+        }
+        from(fastlaneListing.dir("images/sevenInchScreenshots")) {
+            into("listings/en-US/graphics/tablet-screenshots")
+        }
         from(fastlaneListing.dir("images/tenInchScreenshots")) {
             into("listings/en-US/graphics/large-tablet-screenshots")
         }
@@ -163,10 +158,9 @@ val playListing =
 // Registered by the plugin once the variants exist, hence by name and lazily.
 tasks.named { it == "generateReleasePlayResources" }.configureEach { dependsOn(playListing) }
 
-// The Play listing's own tests (PlayListingTest, PlayStoreScreenshotsTest)
-// read what Play Console is given outside the binary -- the fastlane metadata,
-// the data-safety answers and the store screenshots' matrix references -- and
-// the release variant's merged manifest, which is the one Play
+// The Play listing's own tests (PlayListingTest, PlayAssetsTest) read what
+// Play Console is given outside the binary -- the fastlane metadata and the
+// data-safety answers -- and the release variant's merged manifest, which is the one Play
 // derives the app's permissions from: a library can add a permission the
 // app's own manifest never names. Declared as inputs so an edit to any of
 // them re-runs the test rather than leaving a cached pass.
@@ -180,8 +174,6 @@ androidComponents {
         val dataSafetyAnswers =
             rootProject.layout.projectDirectory.asFile.parentFile
                 .resolve("docs/android/data-safety.md")
-        val features = rootProject.layout.projectDirectory.dir("feature")
-        val storeReferences = fileTree(features) { include("*/src/test/screenshots/*-store-*.png") }
         tasks.withType<Test>().configureEach {
             inputs
                 .file(
@@ -190,11 +182,6 @@ androidComponents {
                 .withPathSensitivity(PathSensitivity.NONE)
             inputs.dir(playMetadata).withPropertyName("playMetadata").withPathSensitivity(PathSensitivity.RELATIVE)
             inputs.file(dataSafetyAnswers).withPropertyName("playDataSafety").withPathSensitivity(PathSensitivity.NONE)
-            inputs
-                .files(
-                    storeReferences,
-                ).withPropertyName("playStoreReferences")
-                .withPathSensitivity(PathSensitivity.RELATIVE)
             // Passed as arguments of a provider rather than as system
             // properties, which Gradle would treat as inputs: an absolute path
             // in the cache key gives every checkout its own test cache entry.
@@ -208,7 +195,6 @@ androidComponents {
                             "-Dbeam.play.releaseManifest=${mergedManifest.get().asFile.absolutePath}",
                             "-Dbeam.play.metadata=${playMetadata.absolutePath}",
                             "-Dbeam.play.dataSafety=${dataSafetyAnswers.absolutePath}",
-                            "-Dbeam.play.features=${features.asFile.absolutePath}",
                         )
                 },
             )

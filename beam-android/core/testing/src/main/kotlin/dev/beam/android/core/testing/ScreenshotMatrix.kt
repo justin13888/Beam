@@ -60,7 +60,6 @@ public enum class ScreenState(
 public enum class ScreenDevice(
     internal val slug: String,
     internal val size: String,
-    internal val density: String = "mdpi",
 ) {
     /** A typical phone held upright: the compact width class. */
     Phone("phone", "w400dp-h800dp"),
@@ -82,18 +81,6 @@ public enum class ScreenDevice(
      * fold, half-open in the tabletop posture (#533).
      */
     Foldable("foldable", "w700dp-h840dp"),
-
-    /**
-     * A phone at the size Play's store screenshots take: 9:16, drawn at
-     * xxhdpi, so 1080 x 1920 pixels (#537).
-     */
-    StorePhone("store-phone", "w360dp-h640dp", "xxhdpi"),
-
-    /**
-     * A tablet at the size Play's 10-inch store screenshots take: 16:9 with
-     * both sides at least 1080 pixels, drawn at xhdpi, so 2560 x 1440 (#537).
-     */
-    StoreTablet("store-tablet", "w1280dp-h720dp", "xhdpi"),
 }
 
 /**
@@ -116,7 +103,7 @@ public data class ScreenVariant(
             listOfNotNull(
                 if (rtlPseudoLocale) RTL_PSEUDO_LOCALE else null,
                 device.size,
-                device.density,
+                "mdpi",
             ).joinToString("-")
 
     /** What this variant changes from the baseline, as a file-name suffix. */
@@ -158,31 +145,13 @@ public object ScreenshotMatrix {
         )
 
     /**
-     * The content state again at the sizes Play's store screenshots take, for
-     * the screens the listing shows. They are references like every other, so
-     * a store screenshot is always one `android:screenshot` verifies; the
-     * phone and tablet ones above stay at mdpi for reviewable diffs.
-     */
-    public val StoreVariants: List<ScreenVariant> =
-        listOf(
-            Baseline.copy(device = ScreenDevice.StorePhone),
-            Baseline.copy(device = ScreenDevice.StoreTablet),
-        )
-
-    /**
      * Every case a screen with [states] records: each state at the baseline,
-     * and the content state in every one of [ContentVariants] as well -- and
-     * in [StoreVariants] too when the screen is in the store listing
-     * ([store]).
+     * and the content state in every one of [ContentVariants] as well.
      */
-    public fun cases(
-        states: Set<ScreenState> = ScreenState.entries.toSet(),
-        store: Boolean = false,
-    ): List<ScreenshotCase> {
+    public fun cases(states: Set<ScreenState> = ScreenState.entries.toSet()): List<ScreenshotCase> {
         val baseline = ScreenState.entries.filter { it in states }.map { ScreenshotCase(it, Baseline) }
         val hasContent = ScreenState.Content in states
-        val variants = if (store) ContentVariants + StoreVariants else ContentVariants
-        val content = variants.filter { hasContent }.map { ScreenshotCase(ScreenState.Content, it) }
+        val content = ContentVariants.filter { hasContent }.map { ScreenshotCase(ScreenState.Content, it) }
         return baseline + content
     }
 }

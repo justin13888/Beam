@@ -1,0 +1,157 @@
+{
+    "commit": "33383f130e05f557cfeac627a68c1107ea3e53b6",
+    "version": "0.2.0-rc.1",
+    "systemImage": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CP31.260623.012/16064790:userdebug/dev-keys",
+    "files": {
+        "featureGraphic.png": {
+            "width": 1024,
+            "height": 500,
+            "sha256": "9d7f91de62047b604a459aa05940ed6ac7ddfcecec2824964907621439303127"
+        },
+        "foldableScreenshots/1_home.png": {
+            "width": 1080,
+            "height": 1728,
+            "sha256": "e6a7164d2cf7a14f396b397f5c288f78402d07be14cb2a231fe44b9f7bfd0acd"
+        },
+        "foldableScreenshots/2_detail.png": {
+            "width": 2160,
+            "height": 2160,
+            "sha256": "b944dc2efee046fd635d2d3ab852c869859d2a770fdabadc2b0b7d368b61de85"
+        },
+        "foldableScreenshots/3_player.png": {
+            "width": 2208,
+            "height": 1656,
+            "sha256": "886902bcb649637d54365f704a3841ec036a8e8d6441e4b70fb395f20ac07e80"
+        },
+        "foldableScreenshots/4_explore.png": {
+            "width": 2208,
+            "height": 1656,
+            "sha256": "91fbda3e1b7666a0efd22b14ed8aacf7bd108420ab35bb0d83e0d7e76765aa8d"
+        },
+        "icon.png": {
+            "width": 512,
+            "height": 512,
+            "sha256": "5c5a85966f43a1c04ca849855fb5f496d4486f53044fb05085eab72869473eaf"
+        },
+        "phoneScreenshots/1_home.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "837f0388efb57306bc259dfb96e1ff65c0be1367bdb2defb95ed3dacf5bccb30"
+        },
+        "phoneScreenshots/2_detail.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "99bc408262d143ea0437485a3988093e2c08ae35a6dcaa6d51b51f0f16a9636e"
+        },
+        "phoneScreenshots/3_player.png": {
+            "width": 1920,
+            "height": 1080,
+            "sha256": "86a13c81153a48e57b8ab2afe2798189aacdc8f82de4d7c492f7171ecdca18c9"
+        },
+        "phoneScreenshots/4_explore.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "4b0608af48ed839ebcf77e020d3714fadcaed5ccf586b58c95da6db3dc64f614"
+        },
+        "phoneScreenshots/5_libraries.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "3c84fcbe1774eca638b67de5711848fa057fb2bebd48f9a400c4efc4c97f6164"
+        },
+        "phoneScreenshots/6_downloads.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "ad0e841cca9b00c264be1f5b2a2891ba9584b005f36eec0767a8d73ab9c5878a"
+        },
+        "phoneScreenshots/7_history.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "a023b53286308b9be6edd95fbc0e785ec9b6bd6ce546168186729dc693c4a7dd"
+        },
+        "phoneScreenshots/8_settings.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "cef68a312ade9611d23bac1d12887dbed1b568eb518315fadf737363e4c258a6"
+        },
+        "sevenInchScreenshots/1_home.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "c602c42906956cb00c6da8ce7d4936cb159df29942491e1bf6233e2740e1eff4"
+        },
+        "sevenInchScreenshots/2_detail.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "21c419e0cb5f090224afe4bc6ac585e3b2fa270d8cd15218c48ecb7bf97606ff"
+        },
+        "sevenInchScreenshots/3_player.png": {
+            "width": 1920,
+            "height": 1080,
+            "sha256": "44f0510542da907ed8f01ddb5af7f032c2345a83b5090e09be7212e1ae8f1483"
+        },
+        "sevenInchScreenshots/4_explore.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "3b1edff335ef52056002250683b6a2ba4d00136ada8eee8cef2d90914ea897d7"
+        },
+        "sevenInchScreenshots/5_libraries.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "6458f4e46f02932de0fa7195e7e7d2450248c842b37bcc0a765c683f55034f77"
+        },
+        "sevenInchScreenshots/6_downloads.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "28c038c385c6db6b6ad5bf0e64ecc0292f335021d6c9d89c0dfea180f1a784cb"
+        },
+        "sevenInchScreenshots/7_history.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "95bedaac0018f02bc0807841aabbc34efae961b87a8d9c550ade96878c06ff58"
+        },
+        "sevenInchScreenshots/8_settings.png": {
+            "width": 1080,
+            "height": 1920,
+            "sha256": "8d6e3b47ae4ae196dbb38cb103fc0d52e317672ce1fc2068389e4fd6a86a6c9f"
+        },
+        "tenInchScreenshots/1_home.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "330568f8044ed73e549f42d8f34da11eac2d9dab8f7b9d0fdf4e4d41855f9fdf"
+        },
+        "tenInchScreenshots/2_detail.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "b93a2b261ea8425469c459d78f87fcd8171496708af4a5cceb90d45a6b4b54e6"
+        },
+        "tenInchScreenshots/3_player.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "d186e087b4e3a1e8f1766341299195e906f65ca0100d6bfb922d12f284aa8662"
+        },
+        "tenInchScreenshots/4_explore.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "8516535e96cabb31a4ba28fd11d7ba6370af654cd4341e47bf92fc0a820afe74"
+        },
+        "tenInchScreenshots/5_libraries.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "211b0e0dec3937fbb61f95b6b5f5775e4a4313070c31dc680d445ff168e14062"
+        },
+        "tenInchScreenshots/6_downloads.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "b950c9f0a61c55ac7a47f63d1b3c7b94641f698475d5ab8081872206008e85a3"
+        },
+        "tenInchScreenshots/7_history.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "a7de79db28e30085bc9e8ee98c44b2c7f7eb82a1d7862de458ece72e492e8043"
+        },
+        "tenInchScreenshots/8_settings.png": {
+            "width": 2560,
+            "height": 1440,
+            "sha256": "5913b4d2f945d14f5a6e9d2fe7bb7765124dfe8c5b7fd81b4ab17202e50a361d"
+        }
+    }
+}

@@ -4013,14 +4013,14 @@ description = "Upload the release bundle android:release built, its notes and th
 # Publisher reads the service account's key from ANDROID_PUBLISHER_CREDENTIALS.
 #
 # The bundle goes with this version's "What's new" as the internal release's
-# notes, and `publishReleaseListing` sends the listing text and the store
-# screenshots, all from the fastlane metadata that `android:play:stage` lays
+# notes, and `publishReleaseListing` sends the listing text, icon,
+# feature graphic and screenshots, all from the fastlane metadata that `android:play:stage` lays
 # out and lists first (#555).
 depends = ["android:sdk", "android:play:stage"]
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:publishReleaseBundle --artifact-dir \"$PWD/app/build/outputs/bundle/release\" :app:publishReleaseListing"
 
 [tasks."android:play:stage"]
-description = "List the listing, store screenshots and release notes android:publish:internal would send Play"
+description = "List the listing, its images and the release notes android:publish:internal would send Play"
 depends = ["android:sdk"]
 # The upload's dry run, needing no Play credentials: the release workflow runs
 # it whether or not PLAY_SERVICE_ACCOUNT_JSON exists, so its log shows what a
@@ -4042,7 +4042,7 @@ for file in listings/en-US/title.txt listings/en-US/short-description.txt \
         exit 1
     }
 done
-for kind in phone-screenshots large-tablet-screenshots; do
+for kind in icon feature-graphic phone-screenshots tablet-screenshots large-tablet-screenshots; do
     ls "$res/listings/en-US/graphics/$kind/"*.png >/dev/null 2>&1 || {
         echo "android:play:stage: $res has no $kind" >&2
         exit 1
@@ -4070,17 +4070,6 @@ depends = ["android:sdk"]
 # `android:test` (PlayListingTest) holds every changelog there to the limit.
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playChangelog"
 
-[tasks."android:play:screenshots"]
-description = "Copy the screenshot matrix's store-size references into the fastlane metadata as Play's store screenshots"
-depends = ["android:sdk"]
-# Writes fastlane/metadata/android/en-US/images/{phoneScreenshots,tenInchScreenshots}
-# from the `*-content-store-phone` and `*-content-store-tablet` references
-# (ScreenshotMatrix.StoreVariants), without their alpha channel, since Play
-# takes only JPEG or 24-bit PNG. Run it after `android:screenshot:record` and
-# commit the result: `android:test` (PlayStoreScreenshotsTest) fails while a
-# store screenshot differs from its reference.
-run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playScreenshots"
-
 [tasks."android:play:assets"]
 description = "Opt-in tier: take every image Play's listing needs on an emulator, pinned to the commit they show (needs KVM and a container runtime)"
 # The icon, the feature graphic and the phone, foldable, 7-inch and 10-inch
@@ -4090,7 +4079,8 @@ description = "Opt-in tier: take every image Play's listing needs on an emulator
 # and `android:stack:server` itself rather than depending on them, so a tree it
 # would refuse is refused before gigabytes are fetched and built.
 #
-# Outside `ci` for every reason `android:e2e` is. Commit what it writes.
+# Outside `ci` for every reason `android:e2e` is. Commit what it writes: `android:test`
+# (PlayAssetsTest) fails where the images are not the ones its manifest lists.
 run = "exec scripts/play-assets.sh"
 
 [tasks."android:release:smoke"]
