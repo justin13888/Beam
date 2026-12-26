@@ -16,6 +16,7 @@ import {
 	defaultLayoutIcons,
 } from "@vidstack/react/player/layouts/default";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { MEDIA_ERR_SRC_NOT_SUPPORTED } from "@/lib/playbackFailure";
 import {
 	type PlaybackListener,
 	PlayerController,
@@ -143,6 +144,38 @@ export function VideoPlayer({
 	}, [controller, src, startKey, startTime]);
 	useEffect(() => () => controller.stop(), [controller]);
 
+	const failed = useRef<(mediaErrorCode: number | undefined) => void>(() => {});
+	useEffect(() => {
+		failed.current = (code) => {
+			controller.stop();
+			onError?.(code);
+		};
+	});
+	// Vidstack loads a file through a `<source>`, and one that will not open
+	// raises `error` on that element alone: the `<video>` has no error to show
+	// and Vidstack says nothing. The event does not bubble, but it can be
+	// caught on its way down.
+	//
+	// `waiting` is taken from the element too: Vidstack passes it on 300 ms
+	// late, even when playback has gone on by then.
+	useEffect(() => {
+		const root = player.current?.el;
+		const onSourceError = (event: Event) => {
+			if (event.target instanceof HTMLSourceElement) {
+				failed.current(MEDIA_ERR_SRC_NOT_SUPPORTED);
+			}
+		};
+		const onWaiting = (event: Event) => {
+			if (event.target instanceof HTMLMediaElement) controller.waiting();
+		};
+		root?.addEventListener("error", onSourceError, true);
+		root?.addEventListener("waiting", onWaiting, true);
+		return () => {
+			root?.removeEventListener("error", onSourceError, true);
+			root?.removeEventListener("waiting", onWaiting, true);
+		};
+	}, [controller]);
+
 	// Vidstack is told which subtitle to show rather than handed a `default`:
 	// it keeps the first default it sees across sources.
 	const caption = startCaption(textTracks, preferences.captionPick)?.id;
@@ -191,13 +224,9 @@ export function VideoPlayer({
 			onPause={() => controller.pause()}
 			onSeeking={() => controller.seeking()}
 			onSeeked={() => controller.seeked()}
-			onWaiting={() => controller.waiting()}
 			onTimeUpdate={() => controller.timeUpdate()}
 			onEnded={() => controller.ended()}
-			onError={(detail) => {
-				controller.stop();
-				onError?.(detail.code);
-			}}
+			onError={(detail) => failed.current(detail.code)}
 		>
 			<MediaProvider>
 				{poster && <Poster className="vds-poster" src={poster} alt={title} />}

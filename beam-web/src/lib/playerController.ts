@@ -61,6 +61,11 @@ const STALL_POLL_MS = 1_000;
  * says so, and the end is reported for itself. */
 const END_MARGIN_SECS = 0.5;
 
+/** How far time must move from where it stalled to count as playing again,
+ * should `playing` never say so. The clock can creep, or be reported once
+ * more, just after a stall begins. */
+const RESUMED_AFTER_SECS = 0.25;
+
 export class PlayerController {
 	readonly #detector = new RebufferDetector();
 	#src: string | null = null;
@@ -81,6 +86,7 @@ export class PlayerController {
 	#wantsPlay = false;
 	#isFilling = true;
 	#stalledSinceMs: number | null = null;
+	#stalledAtSecs = 0;
 	#hasToldSustained = false;
 	#poll: ReturnType<typeof setInterval> | null = null;
 
@@ -177,7 +183,8 @@ export class PlayerController {
 			// Time moving on from where a seek landed is playback, whether or not
 			// `playing` said so: a seek inside the buffer produces no such event.
 			this.#isFilling = false;
-			this.#endStall();
+			const moved = (this.player()?.currentTime ?? 0) - this.#stalledAtSecs;
+			if (moved >= RESUMED_AFTER_SECS) this.#endStall();
 		}
 		this.#offerPosition(false);
 	}
@@ -193,6 +200,7 @@ export class PlayerController {
 		}
 		const now = this.nowMs();
 		this.#stalledSinceMs = now;
+		this.#stalledAtSecs = this.player()?.currentTime ?? 0;
 		this.#judge(this.#detector.stallStarted(now));
 		this.#poll = setInterval(
 			() => this.#judge(this.#detector.poll(this.nowMs())),

@@ -62,7 +62,7 @@ export function playbackFailure(kind: PlaybackFailureKind): PlaybackFailure {
 /** `MediaError`'s codes, which jsdom does not define. */
 const MEDIA_ERR_NETWORK = 2;
 const MEDIA_ERR_DECODE = 3;
-const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
 
 /** What the server said about the stream when asked: its status, or
  * `unreachable`; and for a 401, whether the session itself is still good. */

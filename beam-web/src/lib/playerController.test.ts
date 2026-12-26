@@ -212,6 +212,23 @@ describe("what a stall is", () => {
 		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_500);
 	});
 
+	it("is not over because the stalled time is reported again", () => {
+		playing();
+		controller.waiting();
+		elapse(16);
+		controller.timeUpdate();
+		elapse(1_484);
+		controller.playing();
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_500);
+	});
+
+	it("is over once time moves on, though nothing says playing", () => {
+		playing();
+		controller.waiting();
+		advance(1);
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_000);
+	});
+
 	it("does not count the buffering of a start", () => {
 		controller.load(start());
 		controller.play();
