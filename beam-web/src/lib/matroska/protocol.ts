@@ -54,31 +54,44 @@ export type WorkerLike = Pick<
 	"postMessage" | "terminate" | "onmessage" | "onerror"
 >;
 
-/** Calls the demuxer in `worker`. */
-export function remoteDemuxer(worker: WorkerLike): RemoteDemuxer {
+/**
+ * Calls the demuxer in the worker `start` gives, which is asked for at once.
+ *
+ * A worker whose script did not load says so once and never answers, so the next
+ * call goes to a new one. No file is lost with it: it never opened any.
+ */
+export function remoteDemuxer(start: () => WorkerLike): RemoteDemuxer {
 	const waiting = new Map<
 		number,
 		{ resolve(value: unknown): void; reject(error: Error): void }
 	>();
 	let lastId = 0;
 
-	worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
-		const call = waiting.get(data.id);
-		waiting.delete(data.id);
-		if ("error" in data) {
-			const { kind, detail, status } = data.error;
-			call?.reject(new DemuxError(kind, detail, status));
-		} else {
-			call?.resolve(data.result);
-		}
+	const launch = (): WorkerLike => {
+		const launched = start();
+		launched.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
+			const call = waiting.get(data.id);
+			waiting.delete(data.id);
+			if ("error" in data) {
+				const { kind, detail, status } = data.error;
+				call?.reject(new DemuxError(kind, detail, status));
+			} else {
+				call?.resolve(data.result);
+			}
+		};
+		// The script itself did not load or run, which is a request like any
+		// other.
+		launched.onerror = () => {
+			launched.terminate();
+			worker = null;
+			for (const call of waiting.values()) {
+				call.reject(new DemuxError("source", "the demuxer did not start"));
+			}
+			waiting.clear();
+		};
+		return launched;
 	};
-	// The script itself did not load or run, which is a request like any other.
-	worker.onerror = () => {
-		for (const call of waiting.values()) {
-			call.reject(new DemuxError("source", "the demuxer did not start"));
-		}
-		waiting.clear();
-	};
+	let worker: WorkerLike | null = launch();
 
 	const call =
 		(name: CallName) =>
@@ -87,6 +100,7 @@ export function remoteDemuxer(worker: WorkerLike): RemoteDemuxer {
 				lastId += 1;
 				waiting.set(lastId, { resolve, reject });
 				const request: WorkerRequest = { id: lastId, call: name, args };
+				worker ??= launch();
 				worker.postMessage(request);
 			});
 	return {
@@ -95,7 +109,7 @@ export function remoteDemuxer(worker: WorkerLike): RemoteDemuxer {
 		initSegment: call("initSegment"),
 		seek: call("seek"),
 		next: call("next"),
-		close: () => worker.terminate(),
+		close: () => worker?.terminate(),
 	} as RemoteDemuxer;
 }
 
@@ -103,6 +117,7 @@ export function remoteDemuxer(worker: WorkerLike): RemoteDemuxer {
  * before this. */
 export function startDemuxer(): RemoteDemuxer {
 	return remoteDemuxer(
-		new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
+		() =>
+			new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
 	);
 }

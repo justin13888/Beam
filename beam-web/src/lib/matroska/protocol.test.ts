@@ -3,18 +3,22 @@ import { remoteDemuxer, type WorkerLike, type WorkerRequest } from "./protocol";
 
 function setUp() {
 	const asked: WorkerRequest[] = [];
-	const worker: WorkerLike = {
-		onmessage: null,
-		onerror: null,
-		postMessage: (request: WorkerRequest) => void asked.push(request),
-		terminate: () => {},
-	};
+	const workers: WorkerLike[] = [];
+	const demuxer = remoteDemuxer(() => {
+		const worker: WorkerLike = {
+			onmessage: null,
+			onerror: null,
+			postMessage: (request: WorkerRequest) => void asked.push(request),
+			terminate: () => {},
+		};
+		workers.push(worker);
+		return worker;
+	});
+	const latest = () => workers.at(-1) as Worker;
 	const reply = (data: unknown) =>
-		worker.onmessage?.call(
-			worker as Worker,
-			new MessageEvent("message", { data }),
-		);
-	return { asked, worker, reply, demuxer: remoteDemuxer(worker) };
+		latest().onmessage?.(new MessageEvent("message", { data }));
+	const fail = () => latest().onerror?.(new ErrorEvent("error"));
+	return { asked, workers, reply, fail, demuxer };
 }
 
 describe("remoteDemuxer", () => {
@@ -44,10 +48,26 @@ describe("remoteDemuxer", () => {
 		});
 	});
 
-	it("fails the calls waiting on a worker that did not start", async () => {
-		const { worker, demuxer } = setUp();
-		const next = demuxer.next();
-		worker.onerror?.call(worker as Worker, new ErrorEvent("error"));
-		await expect(next).rejects.toMatchObject({ kind: "source" });
+	const file = { url: "/film", sizeBytes: 1, durationSecs: null };
+
+	it("tries again in a new worker after one that did not start", async () => {
+		const { asked, workers, reply, fail, demuxer } = setUp();
+		const first = demuxer.open(file);
+		fail();
+		await expect(first).rejects.toMatchObject({ kind: "source" });
+
+		const second = demuxer.open(file);
+		expect(workers).toHaveLength(2);
+		reply({ id: asked[1].id, result: { duration: 5, tracks: [] } });
+		expect(await second).toEqual({ duration: 5, tracks: [] });
+	});
+
+	it("replaces a worker that failed before anything was asked of it", async () => {
+		const { asked, workers, reply, fail, demuxer } = setUp();
+		fail();
+		const opened = demuxer.open(file);
+		expect(workers).toHaveLength(2);
+		reply({ id: asked[0].id, result: { duration: 5, tracks: [] } });
+		expect(await opened).toEqual({ duration: 5, tracks: [] });
 	});
 });
