@@ -1,8 +1,9 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
+import { FakeEventSource, stubEventSource } from "@/test/eventSource";
 import * as factory from "@/test/factories";
 import { BASE_URL, meUnauthenticatedHandler } from "@/test/handlers";
 import { renderRoute, waitForRouter } from "@/test/harness";
@@ -10,12 +11,7 @@ import { problem } from "@/test/problem";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
 
-// The admin page opens a Server-Sent Events connection; `EventSource` does not
-// exist in jsdom. The hook's own behaviour is covered by
-// `src/hooks/useAdminEventStream.test.ts`; here it is a collaborator.
-vi.mock("../hooks/useAdminEventStream", () => ({
-	useAdminEventStream: () => ({ events: [], connected: false }),
-}));
+stubEventSource();
 
 type AdminLogEntry = components["schemas"]["AdminLogEntry"];
 type AdminStatus = components["schemas"]["AdminStatus"];
@@ -223,6 +219,52 @@ describe("/admin users tab", () => {
 		);
 	});
 
+	it("enables a disabled user without asking to confirm", async () => {
+		const requests = recordRequests();
+		const confirm = vi.fn(() => false);
+		vi.stubGlobal("confirm", confirm);
+		serveAdmin({
+			users: [
+				factory.adminUser({
+					id: "user-2",
+					display_name: "Grace Hopper",
+					disabled: true,
+				}),
+			],
+		});
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=users");
+
+		await user.click(await screen.findByRole("button", { name: "Enable" }));
+
+		expect(
+			await screen.findByText('Enabled "Grace Hopper"'),
+		).toBeInTheDocument();
+		expect(
+			requests.matching("PATCH", "/v1/admin/users/user-2").map((r) => r.body),
+		).toEqual([{ disabled: false }]);
+		expect(confirm).not.toHaveBeenCalled();
+	});
+
+	it("says so when the users cannot be loaded", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/users`, () =>
+				problem(
+					400,
+					"That cursor is not one of this list's",
+					"#invalid-cursor",
+				),
+			),
+		);
+		renderRoute("/admin?tab=users");
+
+		expect(await screen.findByText("Failed to load users")).toBeInTheDocument();
+		expect(
+			screen.getByText("That cursor is not one of this list's"),
+		).toBeInTheDocument();
+	});
+
 	it("does not disable anything when the confirmation is declined", async () => {
 		const requests = recordRequests();
 		vi.stubGlobal(
@@ -300,6 +342,53 @@ describe("/admin status tab", () => {
 		expect(
 			screen.getByText("Failed to read /media/broken.mkv"),
 		).toBeInTheDocument();
+	});
+});
+
+describe("/admin status tab when it cannot be read", () => {
+	const failStatus = () =>
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/status`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+
+	it("offers a retry when there is nothing to show", async () => {
+		serveAdmin();
+		failStatus();
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=status");
+
+		expect(
+			await screen.findByText("Failed to load system status"),
+		).toBeInTheDocument();
+
+		serveAdmin();
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("3d 4h 12m")).toBeInTheDocument();
+	});
+
+	it("keeps the last good status through a failed refresh, and says it is old", async () => {
+		serveAdmin();
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=status");
+		await screen.findByText("3d 4h 12m");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+		failStatus();
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			/Out of date: last updated .* Failed to load system status/,
+		);
+		expect(screen.getByText("3d 4h 12m")).toBeInTheDocument();
+		expect(screen.getByText("4242")).toBeInTheDocument();
+
+		serveAdmin();
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() =>
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+		);
 	});
 });
 
@@ -483,6 +572,531 @@ describe("/admin logs tab", () => {
 
 		expect(
 			await screen.findByText("Page 1 of 2 (60 total)"),
+		).toBeInTheDocument();
+	});
+});
+
+describe("/admin live activity", () => {
+	const feed = () => screen.findByRole("region", { name: "Live activity" });
+
+	it("opens with recent history and adds live events of every category", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/events`, () =>
+				HttpResponse.json(
+					factory.connection([
+						factory.adminEvent({
+							id: "past",
+							category: "library_scan",
+							message: "Scanned before this page opened",
+						}),
+					]),
+				),
+			),
+		);
+		renderRoute("/admin?tab=logs");
+		const region = await feed();
+		expect(
+			await within(region).findByText("Scanned before this page opened"),
+		).toBeInTheDocument();
+		expect(region).toHaveTextContent("Connecting…");
+
+		const stream = FakeEventSource.current();
+		stream.open();
+		expect(region).toHaveTextContent("Connected");
+		stream.send(
+			factory.scanEvent(factory.scanJob(), "progress", {
+				total_count: 8,
+				processed_count: 2,
+			}),
+		);
+		stream.send(
+			factory.adminEvent({
+				id: "title",
+				category: "enrichment",
+				message: "No match for Arival",
+				enrichment: {
+					media_id: "media-1",
+					kind: "movie",
+					title: "Arival",
+					status: "unmatched",
+				},
+			}),
+		);
+		stream.send(factory.adminEvent({ id: "system", category: "system" }));
+
+		for (const label of [
+			"Library Scan",
+			"Scan Progress",
+			"Metadata",
+			"System",
+		]) {
+			expect(within(region).getByText(label)).toBeInTheDocument();
+		}
+		expect(region).toHaveTextContent("Scanning 2 of 8 files");
+		expect(
+			within(region).getByRole("link", { name: "Fix match" }),
+		).toHaveAttribute("href", "/admin?tab=metadata&media=media-1");
+	});
+
+	it("says so when the log cannot be loaded, and still shows live events", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/logs`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+		renderRoute("/admin?tab=logs");
+
+		expect(await screen.findByText("Failed to load logs")).toBeInTheDocument();
+		FakeEventSource.current().send(factory.adminEvent());
+		expect(screen.getByText("Server started")).toBeInTheDocument();
+	});
+});
+
+const MEDIA_ID = "22222222-2222-2222-2222-222222222222";
+const TITLE_PATH = `/v1/admin/media/${MEDIA_ID}`;
+
+describe("/admin metadata tab", () => {
+	it("lists unmatched titles first, and those of any other status", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/enrichment`, ({ request }) => {
+				const status = new URL(request.url).searchParams.get("status");
+				return HttpResponse.json(
+					factory.countedConnection([
+						status === "failed"
+							? factory.mediaEnrichment({
+									title: "Heat",
+									status: "failed",
+									last_error: "The provider timed out",
+								})
+							: factory.mediaEnrichment(),
+					]),
+				);
+			}),
+		);
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/admin?tab=metadata");
+
+		expect(await screen.findByText("Arival (2016)")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Failed" }));
+		expect(
+			await screen.findByText("The provider timed out"),
+		).toBeInTheDocument();
+		expect(getLocation()).toBe("/admin?tab=metadata&status=failed");
+		await user.click(screen.getByRole("button", { name: "All" }));
+		await screen.findByText("Arival (2016)");
+
+		expect(
+			requests
+				.matching("GET", "/v1/admin/enrichment")
+				.map(({ query }) => query.get("status")),
+		).toEqual(["unmatched", "failed", null]);
+	});
+
+	it("pages the list after the end cursor", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/enrichment`, ({ request }) =>
+				HttpResponse.json(counted(request, [factory.mediaEnrichment()], 60)),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=metadata");
+
+		await screen.findByText("Arival (2016)");
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await waitFor(() =>
+			expect(
+				requests
+					.matching("GET", "/v1/admin/enrichment")
+					.map(({ query }) => [query.get("status"), query.get("after")]),
+			).toEqual([
+				["unmatched", null],
+				["unmatched", "cursor-1"],
+			]),
+		);
+	});
+
+	it("says why the list could not be loaded", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/enrichment`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+		renderRoute("/admin?tab=metadata");
+		expect(
+			await screen.findByText("Failed to load titles"),
+		).toBeInTheDocument();
+	});
+
+	/** A title the server holds, changed by the requests that change it. */
+	function serveTitle(initial: Partial<factory.MediaEnrichment> = {}) {
+		const held = { title: factory.mediaEnrichment(initial) };
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/media/:id/enrichment`, () =>
+				HttpResponse.json(held.title),
+			),
+			http.get(`${BASE_URL}/v1/admin/enrichment`, () =>
+				HttpResponse.json(factory.countedConnection([held.title])),
+			),
+			http.get(`${BASE_URL}/v1/admin/media/:id/match-candidates`, () =>
+				HttpResponse.json(factory.connection([factory.matchCandidate()])),
+			),
+			http.post(`${BASE_URL}/v1/admin/media/:id/match`, () => {
+				held.title = {
+					...held.title,
+					status: "pending",
+					pinned_ref: "tmdb:329865",
+					pin_source: "admin",
+				};
+				return HttpResponse.json(held.title, { status: 202 });
+			}),
+			http.delete(`${BASE_URL}/v1/admin/media/:id/match`, () => {
+				held.title = { ...held.title, pinned_ref: null, pin_source: null };
+				return new HttpResponse(null, { status: 204 });
+			}),
+			http.put(
+				`${BASE_URL}/v1/admin/media/:id/enrichment/locks`,
+				async ({ request }) => {
+					const { locked_fields } =
+						(await request.json()) as components["schemas"]["SetFieldLocksRequest"];
+					held.title = { ...held.title, locked_fields };
+					return HttpResponse.json(held.title);
+				},
+			),
+		);
+		return held;
+	}
+
+	it("searches, fixes the match, and shows the title once it is fetched", async () => {
+		const requests = recordRequests();
+		vi.stubGlobal(
+			"confirm",
+			vi.fn(() => true),
+		);
+		serveAdmin();
+		const held = serveTitle();
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/admin?tab=metadata");
+
+		await user.click(
+			await screen.findByRole("button", { name: /Arival \(2016\)/ }),
+		);
+		expect(getLocation()).toBe(`/admin?tab=metadata&media=${MEDIA_ID}`);
+
+		await user.type(await screen.findByLabelText("Search for"), "Arrival");
+		await user.type(screen.getByRole("textbox", { name: "Year" }), "x2016");
+		await user.click(screen.getByRole("button", { name: "Search" }));
+		await user.click(
+			await screen.findByRole("button", { name: "Pick Arrival (2016)" }),
+		);
+
+		expect(
+			await screen.findByText("Pinned to tmdb:329865 by an administrator"),
+		).toBeInTheDocument();
+		expect(screen.getByText("Movie · Pending")).toBeInTheDocument();
+		const [search] = requests.matching("GET", `${TITLE_PATH}/match-candidates`);
+		expect(Object.fromEntries(search.query)).toEqual({
+			query: "Arrival",
+			year: "2016",
+		});
+		expect(
+			requests.matching("POST", `${TITLE_PATH}/match`).map((r) => r.body),
+		).toEqual([{ external_ref: "tmdb:329865" }]);
+
+		// The worker fetches it later, and the stream says when.
+		held.title = { ...held.title, title: "Arrival", status: "enriched" };
+		FakeEventSource.current().send(
+			factory.adminEvent({
+				category: "enrichment",
+				enrichment: { media_id: MEDIA_ID, kind: "movie", status: "enriched" },
+			}),
+		);
+		expect(
+			await screen.findByRole("heading", { name: "Arrival (2016)" }),
+		).toBeInTheDocument();
+		expect(screen.getByText("Movie · Enriched")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Back to titles" }));
+		expect(getLocation()).toBe("/admin?tab=metadata");
+	});
+
+	it("searches by the title's own name and year when none is typed", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveTitle();
+		const user = userEvent.setup();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+
+		await user.click(await screen.findByRole("button", { name: "Search" }));
+
+		await screen.findByText(/92% match/);
+		const [search] = requests.matching("GET", `${TITLE_PATH}/match-candidates`);
+		expect([...search.query]).toEqual([]);
+	});
+
+	it("changes nothing when picking a candidate is not confirmed", async () => {
+		const requests = recordRequests();
+		vi.stubGlobal(
+			"confirm",
+			vi.fn(() => false),
+		);
+		serveAdmin();
+		serveTitle();
+		const user = userEvent.setup();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+		await user.click(await screen.findByRole("button", { name: "Search" }));
+		await user.click(await screen.findByRole("button", { name: /^Pick/ }));
+
+		expect(requests.matching("POST", `${TITLE_PATH}/match`)).toEqual([]);
+	});
+
+	it.each([
+		[
+			"no provider is set up",
+			() =>
+				problem(
+					409,
+					"No metadata provider is configured",
+					"#provider-not-configured",
+				),
+			"No metadata provider is configured",
+		],
+		[
+			"the provider is down",
+			() => problem(502, "upstream 503", "#enrichment-provider-error"),
+			"The metadata provider did not answer. Try again shortly.",
+		],
+		[
+			"nothing is found",
+			() => HttpResponse.json(factory.connection([])),
+			"No candidates. Try other words or a year.",
+		],
+	])("says so when %s", async (_, answer, message) => {
+		serveAdmin();
+		serveTitle();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/media/:id/match-candidates`, answer),
+		);
+		const user = userEvent.setup();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+		await user.click(await screen.findByRole("button", { name: "Search" }));
+
+		expect(await screen.findByText(message)).toBeInTheDocument();
+	});
+
+	it("reports a match the server refuses, and keeps the candidates", async () => {
+		vi.stubGlobal(
+			"confirm",
+			vi.fn(() => true),
+		);
+		serveAdmin();
+		serveTitle();
+		server.use(
+			http.post(`${BASE_URL}/v1/admin/media/:id/match`, () =>
+				problem(409, "Another title has that id", "#external-ref-taken"),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+		await user.click(await screen.findByRole("button", { name: "Search" }));
+		await user.click(await screen.findByRole("button", { name: /^Pick/ }));
+
+		expect(
+			await screen.findByText(
+				"The match could not be fixed: Another title has that id",
+			),
+		).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /^Pick/ })).toBeEnabled();
+	});
+
+	it("clears a match an administrator fixed, and offers it for no other", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveTitle({ pinned_ref: "tmdb:1", pin_source: "admin" });
+		const user = userEvent.setup();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+
+		await user.click(
+			await screen.findByRole("button", { name: "Clear fixed match" }),
+		);
+
+		expect(await screen.findByText("Matched to nothing")).toBeInTheDocument();
+		expect(requests.matching("DELETE", `${TITLE_PATH}/match`)).toHaveLength(1);
+		expect(
+			screen.queryByRole("button", { name: "Clear fixed match" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("does not offer to clear an NFO file's pin", async () => {
+		serveAdmin();
+		serveTitle({ pinned_ref: "tmdb:1", pin_source: "nfo" });
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+
+		expect(
+			await screen.findByText("Pinned to tmdb:1 by an NFO file"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Clear fixed match" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("saves exactly the ticked locks", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveTitle({ locked_fields: ["year", "poster"] });
+		const user = userEvent.setup();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+
+		expect(await screen.findByLabelText("Lock Poster")).toBeChecked();
+		const save = screen.getByRole("button", { name: "Save locks" });
+		expect(save).toBeDisabled();
+		await user.click(screen.getByLabelText("Lock Poster"));
+		await user.click(screen.getByLabelText("Lock Title"));
+		await user.click(save);
+
+		expect(await screen.findByText("Locks saved")).toBeInTheDocument();
+		expect(
+			requests
+				.matching("PUT", `${TITLE_PATH}/enrichment/locks`)
+				.map((r) => r.body),
+		).toEqual([{ locked_fields: ["title", "year"] }]);
+		expect(screen.getByLabelText("Lock Title")).toBeChecked();
+		expect(screen.getByLabelText("Lock Poster")).not.toBeChecked();
+		expect(save).toBeDisabled();
+	});
+
+	it("keeps ticked locks when saving them fails", async () => {
+		serveAdmin();
+		serveTitle();
+		server.use(
+			http.put(`${BASE_URL}/v1/admin/media/:id/enrichment/locks`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+		await user.click(await screen.findByLabelText("Lock Genres"));
+		await user.click(screen.getByRole("button", { name: "Save locks" }));
+
+		expect(
+			await screen.findByText(/The locks could not be saved/),
+		).toBeInTheDocument();
+		expect(screen.getByLabelText("Lock Genres")).toBeChecked();
+		expect(screen.getByRole("button", { name: "Save locks" })).toBeEnabled();
+	});
+
+	it("offers a show no release date or runtime to lock", async () => {
+		serveAdmin();
+		serveTitle({ kind: "show" });
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+
+		expect(await screen.findByLabelText("Lock Genres")).toBeInTheDocument();
+		expect(
+			screen.queryByLabelText("Lock Release date"),
+		).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Lock Runtime")).not.toBeInTheDocument();
+	});
+
+	it("says so when the title does not exist", async () => {
+		serveAdmin();
+		renderRoute(`/admin?tab=metadata&media=${MEDIA_ID}`);
+		expect(await screen.findByText("No title has that id")).toBeInTheDocument();
+	});
+
+	it("reads the list again once for a burst of enriched titles", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveTitle();
+		renderRoute("/admin?tab=metadata");
+		await screen.findByText("Arival (2016)");
+		const lists = () => requests.matching("GET", "/v1/admin/enrichment").length;
+		expect(lists()).toBe(1);
+
+		vi.useFakeTimers();
+		try {
+			const stream = FakeEventSource.current();
+			for (let n = 0; n < 5; n++) {
+				stream.send(
+					factory.adminEvent({
+						id: `title-${n}`,
+						category: "enrichment",
+						enrichment: {
+							media_id: `media-${n}`,
+							kind: "movie",
+							status: "enriched",
+						},
+					}),
+				);
+			}
+			expect(lists()).toBe(1);
+			await act(() => vi.advanceTimersByTimeAsync(2_000));
+		} finally {
+			vi.useRealTimers();
+		}
+		await waitFor(() => expect(lists()).toBe(2));
+	});
+});
+
+describe("/admin library report tab", () => {
+	it("shows the payload as it would be sent, and what it says", async () => {
+		const payload = '{"resourceMetrics": [ {"a":1} ]}\n';
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/telemetry/library`, () =>
+				HttpResponse.json(factory.libraryTelemetryPreview({ payload })),
+			),
+		);
+		renderRoute("/admin?tab=report");
+
+		const sent = await screen.findByRole("region", { name: "Payload" });
+		expect(sent.querySelector("pre")?.textContent).toBe(payload);
+		expect(sent).toHaveTextContent("application/json");
+		expect(screen.getByText(/Not sending/)).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Library" })).toHaveTextContent(
+			"Movies100 to 999",
+		);
+		expect(
+			screen.getByRole("region", { name: "File sizes" }),
+		).toHaveTextContent("1 to 4 GiB10,000 or more");
+		expect(
+			screen.getByRole("region", { name: "Video codecs" }),
+		).toHaveTextContent("hevc100 to 999");
+	});
+
+	it("names where a configured server sends it", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/telemetry/library`, () =>
+				HttpResponse.json(
+					factory.libraryTelemetryPreview({
+						destination_configured: true,
+						destination_origin: "https://collector.example",
+					}),
+				),
+			),
+		);
+		renderRoute("/admin?tab=report");
+		expect(
+			await screen.findByText("Sending to https://collector.example."),
+		).toBeInTheDocument();
+	});
+
+	it("says so when the report cannot be loaded", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/telemetry/library`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+		renderRoute("/admin?tab=report");
+		expect(
+			await screen.findByText("Failed to load the library report"),
 		).toBeInTheDocument();
 	});
 });

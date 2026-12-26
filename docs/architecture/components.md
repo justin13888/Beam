@@ -272,10 +272,19 @@ sends; the pages that step through one keep the cursor each visited page was fet
 (`src/lib/cursorPages.ts`), since those lists take only `first` and `after`.
 
 - **Routes** (`src/routes/`, file-based via `createFileRoute`): `index.tsx` (home /
-  continue-watching), `libraries.tsx` / `libraries.$id.tsx`, `media.$id.tsx` (detail + player),
-  `explore.tsx` (search), `admin.tsx` (library CRUD, logs, SSE scan/enrichment progress via
-  `useAdminEventStream`), `profile.tsx`, `login.tsx` (a sign-in button that redirects to the
-  server's OIDC start endpoint).
+  continue-watching), `libraries.index.tsx` / `libraries.$id.tsx` (browsing for everyone; adding,
+  scanning and deleting a library, and every mention of it, for administrators alone),
+  `media.$id.tsx` (detail + player), `explore.tsx` (search), `admin.tsx` (the shell of the admin
+  tabs, each a component in `components/admin/`: users, status, metadata correction, playback
+  telemetry, the library report preview, logs), `profile.tsx`, `login.tsx` (a sign-in button that
+  redirects to the server's OIDC start endpoint).
+- **Admin events:** `hooks/useAdminEventStream.ts` holds the SSE stream open, reopens it with a
+  growing wait where the browser gives up (any answer but a `200`), and has its reader re-read state
+  whenever it opens, since the server replays nothing. Three things read it: the event feed over
+  `GET /v1/admin/events`, the metadata tab, and `components/admin/libraryScans.ts`, which keeps each
+  library's latest scan job current from `scan_progress` events. A library's own
+  `last_scan_started_at` never says it is being scanned: a failed scan leaves it newer than the
+  finish just as a running one does.
 - **Auth:** `hooks/auth.tsx` is a thin context that calls `GET /v1/me` on mount and relies
   entirely on the httpOnly session cookie — client-side JS never reads, stores, or sends any
   token, and nothing auth-related touches `localStorage`.
