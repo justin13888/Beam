@@ -418,6 +418,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var reports: [(fileId: String, position: Double, forced: Bool)] = []
         var profile: DeviceProfile?
         var serverURL = "https://beam.invalid"
+        var sessionCookie = "beam_session=opaque"
         var failure: BeamFailure?
     }
 
@@ -440,6 +441,11 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
     /// Make the server at `url`, an origin, the one being played from.
     public func setServer(url: String) {
         state.withLock { $0.serverURL = url }
+    }
+
+    /// Sign in to the server again, which replaces its session `cookie`.
+    public func setSession(cookie: String) {
+        state.withLock { $0.sessionCookie = cookie }
     }
 
     /// Provide the sources returned for `mediaId`.
@@ -508,7 +514,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
             try state.check()
             return ServerHttpConfig(
                 baseUrl: state.serverURL,
-                headers: ["Cookie": "beam_session=opaque"],
+                headers: ["Cookie": state.sessionCookie],
                 trustedFingerprints: [],
                 host: URL(string: state.serverURL)?.host() ?? ""
             )
