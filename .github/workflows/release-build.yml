@@ -121,6 +121,7 @@ jobs:
 
   # Generated once and shared: beam-web's image and the release assets both need
   # the spec, and producing it means compiling FFmpeg and the Rust workspace.
+  # The demuxer is built beside it for the image, which has no Rust toolchain.
   openapi:
     name: Export OpenAPI spec
     needs: [plan]
@@ -160,6 +161,14 @@ jobs:
           path: beam-web/openapi.json
           retention-days: ${{ inputs.publish && 7 || 1 }}
 
+      - run: mise run demux:wasm
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: demux-wasm
+          path: beam-web/src/lib/matroska/beam_demux.wasm
+          retention-days: ${{ inputs.publish && 7 || 1 }}
+
   # Built on native runners rather than under QEMU: beam-server compiles FFmpeg
   # from source, and emulated arm64 would take hours. Each build pushes by
   # digest; image-manifest then joins the digests under the human-facing tags.
@@ -184,11 +193,15 @@ jobs:
       - *fetch-version
       - *apply-version
 
-      # beam-web/Containerfile expects the spec in the build context.
+      # beam-web/Containerfile expects both in the build context.
       - uses: actions/download-artifact@v8
         with:
           name: openapi-spec
           path: beam-web
+      - uses: actions/download-artifact@v8
+        with:
+          name: demux-wasm
+          path: beam-web/src/lib/matroska
 
       - uses: docker/setup-buildx-action@v4
 
@@ -481,6 +494,10 @@ jobs:
       - *fetch-version
       - *apply-version
       - uses: jdx/mise-action@v4
+      # For the demuxer the bundle carries (`demux:wasm`).
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: warn
       - uses: ./.github/actions/bun-install
 
       - uses: actions/download-artifact@v8

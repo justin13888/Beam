@@ -123,6 +123,15 @@ could never see a request the app made, and that is *why* every test had mocked 
 [architecture/api.md](architecture/api.md#openapi-docs-and-codegen)), so the doubles are checked
 against the contract the server serves. Biome (`ts:check`) excludes the generated file.
 
+### The demuxer the web client runs
+
+`beam-demux` is tested as Rust, in `cargo test --workspace`: against committed Matroska files, with
+the repackaged timestamps of a film with reordered frames held to what `ffprobe` reported for it. What
+that cannot see is whether it still builds for a browser, and whether `beam-web` can drive the result.
+`mise run check:demux-wasm` does both, over the same files, and is in `mise run ci`; `ts:test` leaves
+its one test file out, so that the web suite needs no Rust toolchain. `playback.ts` is tested in jsdom
+against a fake Media Source and a fake demuxer, and against the real ones only in the browser tier.
+
 ## What a real test asserts
 
 A line-coverage percentage says a line executed. It says nothing about whether anything *checked*
@@ -381,8 +390,16 @@ resumes where it was paused, that changing version goes on from the same moment,
 survives leaving the page, and that a series opened from Continue Watching plays into its next
 episode with its speed, captions and fullscreen, or waits to be asked when autoplay is off.
 
+`beam-web/e2e/matroska.e2e.ts` plays Matroska through the page's own demuxer
+([ADR-0025](architecture/decisions/ADR-0025-browser-matroska-playback.md)). It makes Chromium refuse
+Matroska and WebM, so every file takes that path: H.264 with AAC and VP9 with Opus, seeking both
+ways, changing audio track (told apart by pitch), a subtitle inside the file, a film long enough to
+show that the buffer stays bounded, and a truncated one. Any Content-Security-Policy violation fails
+the test it happens in.
+
 The fixtures are generated per run, not committed: short H.264/AAC MP4s -- one title for the core
-loop, a movie in two versions, and two episodes with a subtitle file each -- written into the
+loop, a movie in two versions, and two episodes with a subtitle file each -- and the Matroska films,
+written into the
 library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
 own image, since that image already carries the FFmpeg CLI. The server still mounts the library
 read-only (FR-202).
@@ -398,11 +415,14 @@ Two gaps are deliberate:
 - **The SPA is served by Vite, not the `web` image.** That image's build runs `codegen:openapi` and
   `tsc`, which could not pass until [#146](https://github.com/justin13888/beam/issues/146)
   regenerated beam-web against the OpenAPI 3.2 contract. The bundle is the same `vite build`
-  output; what the suite does not exercise is the image's Caddy configuration, including its
-  Content-Security-Policy. Switching to the `web` service is now possible and not yet done.
+  output, under the image's Content-Security-Policy, which `vite.config.ts` reads from the
+  `Containerfile`; what the suite does not exercise is the rest of the image's Caddy configuration.
+  Switching to the `web` service is now possible and not yet done.
 - **One browser engine.** Chromium only. Whether a title direct-plays is decided by the browser's
   decoders, and the cross-browser matrix is a separate question
-  ([#139](https://github.com/justin13888/beam/issues/139)).
+  ([#139](https://github.com/justin13888/beam/issues/139)). For repackaged Matroska, **Safari,
+  Firefox and HEVC in any browser are unverified**: the code asks each browser what it decodes, but
+  only Chromium on Linux, with H.264 and VP9, has been seen to play it.
 
 ## The server end-to-end tier
 

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
 import * as factory from "@/test/factories";
 import {
+	audioChoices,
 	browserTypeSupport,
 	chooseSource,
 	type DecodingCapabilities,
@@ -13,6 +14,7 @@ import {
 	type MediaTypeSupport,
 	selectDowngrade,
 	softwareDecodeDetail,
+	startAudio,
 } from "./playback-capability";
 
 type MediaSource = components["schemas"]["MediaSource"];
@@ -247,6 +249,130 @@ describe("judgeSource", () => {
 	});
 });
 
+describe("judgeSource for a file the browser could be given repackaged", () => {
+	/** `chrome`, which also takes these codecs through a page's own media. */
+	function repackaging(codecs: string[]): MediaTypeSupport {
+		const { canPlay } = browser(["video/mp4", "audio/mp4"], codecs);
+		return Object.assign((type: string) => chrome.canPlay(type), {
+			repackaged: canPlay,
+		});
+	}
+	const canPlay = repackaging(["avc1", "vp09", "mp4a", "opus"]);
+	const mkv = "matroska,webm";
+
+	it("plays a Matroska file the browser cannot open as the MP4 it becomes", () => {
+		const verdict = judgeSource(
+			src("a", { container: mkv, audioCodecs: ["dts", "aac"] }),
+			canPlay,
+		);
+		expect(verdict).toMatchObject({
+			playable: true,
+			isRepackaged: true,
+			mimeType: "video/mp4",
+			audio: { track: { codec: "aac" }, codec: "mp4a.40.2" },
+		});
+	});
+
+	it("leaves a file the browser opens itself to the browser", () => {
+		const webm = src("a", {
+			container: mkv,
+			video: "vp9",
+			audioCodecs: ["opus"],
+		});
+		const verdict = judgeSource(webm, canPlay);
+		expect(verdict).toMatchObject({ playable: true, mimeType: "video/webm" });
+		expect(verdict).not.toHaveProperty("isRepackaged");
+	});
+
+	it.each([
+		[
+			"video no browser part decodes",
+			{ video: "vc1" },
+			"video_codec_unsupported",
+		],
+		[
+			"video MP4 has no place for here",
+			{ video: "vp8" },
+			"video_codec_unsupported",
+		],
+		[
+			"audio in no format it decodes",
+			{ audioCodecs: ["dts", "truehd"] },
+			"audio_codec_unsupported",
+		],
+	])("names %s rather than the container", (_, overrides, reason) => {
+		const verdict = judgeSource(
+			src("a", { container: mkv, ...overrides }),
+			canPlay,
+		);
+		expect(verdict).toMatchObject({ playable: false, reason });
+	});
+
+	it("repackages nothing but Matroska", () => {
+		for (const container of ["avi", "mpegts"]) {
+			const verdict = judgeSource(src("a", { container }), canPlay);
+			expect(verdict.playable).toBe(false);
+		}
+	});
+
+	it("asks how well it decodes as media a page supplies", () => {
+		const source = src("a", {
+			container: mkv,
+			frameRate: 24,
+			bitRate: 5_000_000,
+		});
+		const asked = decodingConfiguration(source, judgeSource(source, canPlay));
+		expect(asked?.type).toBe("media-source");
+		expect(asked?.video?.contentType).toMatch(/^video\/mp4; codecs="avc1/);
+	});
+
+	it("lists every audio track, each refused one with its reason", () => {
+		const choices = audioChoices(
+			src("a", { container: mkv, audioCodecs: ["truehd", "aac"] }),
+			canPlay,
+		);
+		expect(choices.map(({ problem }) => problem)).toEqual([
+			"this browser cannot decode TRUEHD",
+			null,
+		]);
+	});
+});
+
+describe("startAudio", () => {
+	const choice = (
+		index: number,
+		language: string | null,
+		{ title = null as string | null, problem = null as string | null } = {},
+	) => ({ track: { ...audio("aac"), index, language, title }, problem });
+	const refused = { problem: "no" };
+
+	it("starts on the track the server named, or the nearest that plays", () => {
+		const jpn = choice(3, "jpn");
+		const choices = [choice(1, "eng"), choice(2, "jpn", refused), jpn];
+		expect(startAudio(choices, 0, null)).toBe(0);
+		expect(startAudio(choices, 1, null)).toBe(2);
+		expect(startAudio([choice(1, "eng"), choices[1]], 1, null)).toBe(0);
+		expect(startAudio([choice(1, "eng", refused)], 0, null)).toBeNull();
+	});
+
+	it("follows the viewer's pick into a file with other tracks", () => {
+		const pick = choice(2, "eng", { title: "Commentary" }).track;
+		const choices = [
+			choice(1, "jpn"),
+			choice(2, "eng"),
+			choice(3, "eng", { title: "Commentary" }),
+		];
+		expect(startAudio(choices, 0, pick)).toBe(2);
+		expect(startAudio(choices.slice(0, 2), 0, pick)).toBe(1);
+		expect(startAudio(choices.slice(0, 1), 0, pick)).toBe(0);
+	});
+
+	it("tells tracks apart that are named alike", () => {
+		const choices = [choice(1, null), choice(2, null)];
+		expect(startAudio(choices, 0, choices[1].track)).toBe(1);
+	});
+});
+
 describe("chooseSource", () => {
 	const sources = [
 		src("4k-vp8", { video: "vp8", height: 2160 }),
@@ -330,6 +456,18 @@ describe("browserTypeSupport", () => {
 			expect(video.canPlayType).toHaveBeenCalledWith(type);
 		},
 	);
+
+	it("offers repackaging only where a page can do all of it", () => {
+		const video = { canPlayType: () => "" as const };
+		const mse = { isTypeSupported: (type: string) => type === "video/mp4" };
+		expect(browserTypeSupport(video, mse).repackaged).toBeUndefined();
+
+		vi.stubGlobal("Worker", class {});
+		const { repackaged } = browserTypeSupport(video, mse);
+		expect(repackaged?.("video/mp4")).toBe(true);
+		expect(repackaged?.("video/webm")).toBe(false);
+		vi.unstubAllGlobals();
+	});
 
 	it("relies on canPlayType alone where MediaSource does not exist", () => {
 		const video = { canPlayType: () => "" as const };

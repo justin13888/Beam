@@ -1321,7 +1321,7 @@ run = "bun run build"
 
 [tasks."ts:build:web"]
 description = "Build only the beam-web SPA (release asset)"
-depends = ["deps:js", "codegen:openapi:web"]
+depends = ["deps:js", "codegen:openapi:web", "demux:wasm"]
 run = "bun run --filter beam-web build"
 
 [tasks."docs:og"]
@@ -4833,6 +4833,7 @@ depends = [
     # gitignored), so it passes on a fresh checkout; ci.yml's ts-typecheck job
     # enforces the same.
     "ts:typecheck",
+    "check:demux-wasm",
     "docs:build",
     "android:lint",
     "android:test",

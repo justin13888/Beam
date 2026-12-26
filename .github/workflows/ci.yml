@@ -77,6 +77,8 @@ jobs:
               # The typed client is generated from the server's OpenAPI spec, so
               # changes to the API surface can break the TypeScript build.
               - 'beam-web/openapi.json'
+              # The demuxer the SPA loads is built from this crate (ADR-0025).
+              - 'beam-demux/**'
               - 'beam-auth/src/**/*.rs'
               - 'beam-server/src/**/*.rs'
             docs:
@@ -94,6 +96,7 @@ jobs:
               # a change there can break the Android build without touching a
               # single Kotlin file.
               - 'beam-client-core/**'
+              - 'beam-demux/**'
               - 'Cargo.lock'
             apple:
               - *tooling
@@ -102,6 +105,7 @@ jobs:
               # core, so a change there can break the Apple build without
               # touching a single Swift file.
               - 'beam-client-core/**'
+              - 'beam-demux/**'
               - 'Cargo.lock'
               # Every apple-* job cross-compiles for the five Apple triples
               # declared here, so a change that drops one -- or moves the
@@ -580,6 +584,20 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # beam-demux builds for the browser, which no job that compiles for the host
+  # would notice breaking (ADR-0025).
+  demux-wasm:
+    name: Web demuxer (WebAssembly)
+    needs: [changes]
+    if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: ./.github/actions/bun-install
+      - run: mise run check:demux-wasm
+
   ts-build:
     name: Web build
     needs: [changes]
@@ -590,6 +608,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
+      # For the demuxer the bundle carries (`demux:wasm`).
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/bun-install
       # beam-docs is built by the docs-build job, under its own path filter.
       - run: mise run ts:build:web
@@ -622,6 +642,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
+      # For the demuxer the bundle carries (`demux:wasm`).
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: ./.github/actions/bun-install
       # The default `docker` driver cannot export a cache; the container driver
       # this installs can, and `ts:e2e` loads the image back into docker.
@@ -898,6 +920,7 @@ jobs:
       - ts-check
       - ts-typecheck
       - ts-test
+      - demux-wasm
       - ts-build
       - web-e2e
       - docs-build
