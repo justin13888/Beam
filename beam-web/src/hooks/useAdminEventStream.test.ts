@@ -284,6 +284,54 @@ describe("useAdminEventStream", () => {
 			await waitFor(() => expect(ids()).toEqual(["system"]));
 			expect(reads()).toBe(1);
 		});
+
+		it("goes after its own silent minute while another library's scan reports", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			const requests = recordRequests();
+			serveLatestScan(() =>
+				HttpResponse.json(factory.scanJob({ ...job, state: "failed" })),
+			);
+			const other = factory.scanJob({
+				id: "job-2",
+				library_id: "22222222-2222-2222-2222-222222222222",
+				state: "running",
+			});
+			const { ids, source } = renderRunningScan();
+			const reportOther = (n: number) =>
+				source.send(
+					factory.scanEvent(
+						other,
+						"progress",
+						{},
+						{ id: `other-${n}`, occurred_at: at(1 + n) },
+					),
+				);
+
+			reportOther(1);
+			await act(() => vi.advanceTimersByTimeAsync(40_000));
+			reportOther(2);
+			await act(() => vi.advanceTimersByTimeAsync(20_000));
+
+			await waitFor(() => expect(ids()).toEqual(["other-2", "system"]));
+			// The scan still reporting was not asked about.
+			expect(
+				requests.matching(
+					"GET",
+					`/v1/admin/libraries/${other.library_id}/scan`,
+				),
+			).toHaveLength(0);
+		});
+
+		it("is not read again once unmounted", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			const requests = recordRequests();
+			const { unmount } = renderRunningScan();
+			unmount();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(
+				requests.matching("GET", `/v1/admin/libraries/${job.library_id}/scan`),
+			).toHaveLength(0);
+		});
 	});
 
 	it("reopens a refused stream, waiting longer each time until one opens", () => {

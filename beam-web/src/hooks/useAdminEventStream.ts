@@ -4,7 +4,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import type { components } from "@/api.gen";
 import { env } from "@/env";
@@ -216,8 +216,9 @@ export function useAdminEventStream(enabled: boolean) {
 		enabled,
 	});
 
-	const dropFinishedScans = async () => {
-		const running = live.filter(reportsRunningScan);
+	/** Read the job of each scan `running` reports on, and drop the rows of
+	 * those that are over. */
+	const dropFinishedScans = async (running: AdminEvent[]) => {
 		const over = await Promise.all(running.map(scanIsOver));
 		const finished = new Set(
 			running.filter((_, n) => over[n]).map(({ scan }) => scan?.job_id),
@@ -237,21 +238,40 @@ export function useAdminEventStream(enabled: boolean) {
 		onEvent: (event) => setLive((prev) => toFeed([event, ...prev])),
 		onOpen: () => {
 			readAgain(queryClient, HISTORY_KEY);
-			dropFinishedScans();
+			dropFinishedScans(live.filter(reportsRunningScan));
 		},
 	});
 
-	// Changes with every report of a running scan, which restarts the wait.
-	const runningReports = live
-		.filter(reportsRunningScan)
-		.map(({ id }) => id)
-		.join();
-	const checkSilentScans = useEffectEvent(dropFinishedScans);
+	// One wait per running scan, by the id of its latest report: a new report
+	// restarts its own scan's wait and leaves every other scan's running.
+	const silentWaits = useRef(new Map<string, ReturnType<typeof setInterval>>());
+	const checkSilentScan = useEffectEvent((report: AdminEvent) =>
+		dropFinishedScans([report]),
+	);
 	useEffect(() => {
-		if (!runningReports) return;
-		const timer = setInterval(() => checkSilentScans(), SILENT_SCAN_MS);
-		return () => clearInterval(timer);
-	}, [runningReports]);
+		const waits = silentWaits.current;
+		const reports = live.filter(reportsRunningScan);
+		const latest = new Set(reports.map(({ id }) => id));
+		for (const [id, wait] of waits) {
+			if (latest.has(id)) continue;
+			clearInterval(wait);
+			waits.delete(id);
+		}
+		for (const report of reports) {
+			if (waits.has(report.id)) continue;
+			waits.set(
+				report.id,
+				setInterval(() => checkSilentScan(report), SILENT_SCAN_MS),
+			);
+		}
+	}, [live]);
+	useEffect(() => {
+		const waits = silentWaits.current;
+		return () => {
+			for (const wait of waits.values()) clearInterval(wait);
+			waits.clear();
+		};
+	}, []);
 
 	const events = useMemo(
 		() => toFeed([...live, ...(history ?? [])]),
