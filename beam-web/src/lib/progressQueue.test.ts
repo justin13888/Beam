@@ -96,7 +96,7 @@ describe("ProgressQueue", () => {
 		const waits: number[] = [];
 		for (let i = 0; i < 4 * MAX_REJECTIONS; i++) {
 			queue.recordFailure(entry, "undelivered", null);
-			const due = queue.nextDueSecs() ?? Number.NaN;
+			const due = queue.load()[0].notBeforeSecs;
 			waits.push(due - now);
 			expect(queue.ready()).toHaveLength(0);
 			now = due;
@@ -113,13 +113,6 @@ describe("ProgressQueue", () => {
 		expect(queue.ready()).toHaveLength(0);
 		now += 1;
 		expect(queue.ready()).toHaveLength(1);
-	});
-
-	it("answers when the first held position falls due", () => {
-		expect(queue.nextDueSecs()).toBeNull();
-		queue.recordFailure(queue.enqueue(sample("t1", 1)), "undelivered", 500);
-		queue.recordFailure(queue.enqueue(sample("t2", 1)), "undelivered", 90);
-		expect(queue.nextDueSecs()).toBe(now + 90);
 	});
 
 	it("evicts the oldest past its bound", () => {

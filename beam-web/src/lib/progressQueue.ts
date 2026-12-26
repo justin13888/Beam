@@ -163,12 +163,6 @@ export class ProgressQueue {
 		);
 	}
 
-	/** When the first held entry falls due, or null when none is held. */
-	nextDueSecs(): number | null {
-		const due = this.load().map((entry) => entry.notBeforeSecs);
-		return due.length > 0 ? Math.min(...due) : null;
-	}
-
 	/** What storage holds. Entries that cannot be read are dropped at the next
 	 * write: they hold nothing that pressing play does not regenerate. */
 	#read(): QueuedProgress[] {
