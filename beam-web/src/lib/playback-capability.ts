@@ -18,6 +18,7 @@
  * does (`decodingQualities`), without rejecting any.
  */
 import type { components } from "@/api.gen";
+import { resolutionLabel } from "@/lib/resolution";
 
 type MediaSource = components["schemas"]["MediaSource"];
 type AudioTrack = components["schemas"]["AudioTrack"];
@@ -101,17 +102,17 @@ const AUDIO_CODECS: Record<string, string> = {
 const WEBM_VIDEO = new Set(["vp8", "vp9", "av1"]);
 const WEBM_AUDIO = new Set(["opus", "vorbis"]);
 
-type Container =
-	| { kind: "transport_stream" }
-	| { kind: "unknown"; label: string }
-	| { kind: "mp4" | "matroska" | "ogg" | "avi" | "mpeg_ps" };
+export type ContainerKind =
+	"transport_stream" | "mp4" | "matroska" | "ogg" | "avi" | "mpeg_ps";
+
+type Container = { kind: ContainerKind } | { kind: "unknown"; label: string };
 
 /**
  * The container a source's file is in. `container_format` is FFmpeg's demuxer
  * name list (`mov,mp4,m4a,3gp,3g2,mj2`, `matroska,webm`, `mpegts`); the
  * `mime_type` is consulted only when that is absent.
  */
-function containerOf(source: MediaSource): Container {
+export function containerOf(source: MediaSource): Container {
 	const raw =
 		source.container_format ?? source.mime_type?.replace(/^video\//, "") ?? "";
 	const names = raw.toLowerCase().split(/[,\s]+/);
@@ -517,8 +518,9 @@ function comparePicture(a: MediaSource, b: MediaSource): number {
 /** What to tell the viewer about a downgrade, worded as the native clients
  * word the core's `SelectionReason::Downgraded`. */
 export function downgradeMessage(source: MediaSource): string {
-	const height = source.video_tracks[0]?.height;
-	return height
-		? `Switched to ${height}p because playback kept stalling`
+	const video = source.video_tracks[0];
+	const resolution = video && resolutionLabel(video.width, video.height);
+	return resolution
+		? `Switched to ${resolution} because playback kept stalling`
 		: "Switched to a smaller version because playback kept stalling";
 }

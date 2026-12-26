@@ -53,7 +53,7 @@ export function LanguagePreferencesForm() {
 
 	if (isLoading) {
 		return (
-			<div className="flex items-center gap-3 py-4 text-gray-400">
+			<div className="flex items-center gap-3 py-4 text-muted-foreground">
 				<RefreshCw className="animate-spin" size={18} />
 				<span>Loading language preferences...</span>
 			</div>
@@ -62,13 +62,13 @@ export function LanguagePreferencesForm() {
 	if (error || !data) {
 		return (
 			<div className="space-y-4 py-4">
-				<p className="text-red-400">
+				<p className="text-danger">
 					Error: {error?.message ?? "No language preferences"}
 				</p>
 				<Button
 					onClick={() => refetch()}
 					variant="outline"
-					className="border-gray-600 text-gray-300 hover:bg-gray-700"
+					className="border-border text-foreground hover:bg-accent"
 				>
 					Retry
 				</Button>
@@ -125,7 +125,7 @@ function LanguageFields({ stored }: { stored: LanguagePreferenceSettings }) {
 			}}
 		>
 			<div className="space-y-2">
-				<Label htmlFor="audio-languages" className="text-gray-300">
+				<Label htmlFor="audio-languages" className="text-foreground">
 					Audio languages
 				</Label>
 				<Input
@@ -133,18 +133,18 @@ function LanguageFields({ stored }: { stored: LanguagePreferenceSettings }) {
 					value={audio}
 					onChange={(event) => setAudio(event.target.value)}
 					placeholder="The file's own default"
-					className="border-gray-700 bg-gray-900 text-white"
+					className="border-border bg-card text-foreground"
 				/>
 			</div>
 			<div className="space-y-2">
-				<Label htmlFor="subtitle-mode" className="text-gray-300">
+				<Label htmlFor="subtitle-mode" className="text-foreground">
 					Subtitles
 				</Label>
 				<select
 					id="subtitle-mode"
 					value={mode}
 					onChange={(event) => setMode(event.target.value as SubtitleMode)}
-					className="rounded-md border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm text-white"
+					className="rounded-md border border-border bg-card px-3 py-1.5 text-sm text-foreground"
 				>
 					{SUBTITLE_MODES.map((option) => (
 						<option key={option.value} value={option.value}>
@@ -154,7 +154,7 @@ function LanguageFields({ stored }: { stored: LanguagePreferenceSettings }) {
 				</select>
 			</div>
 			<div className="space-y-2">
-				<Label htmlFor="subtitle-languages" className="text-gray-300">
+				<Label htmlFor="subtitle-languages" className="text-foreground">
 					Subtitle languages
 				</Label>
 				<Input
@@ -162,14 +162,14 @@ function LanguageFields({ stored }: { stored: LanguagePreferenceSettings }) {
 					value={subtitles}
 					onChange={(event) => setSubtitles(event.target.value)}
 					placeholder="The file's own default"
-					className="border-gray-700 bg-gray-900 text-white"
+					className="border-border bg-card text-foreground"
 				/>
 			</div>
-			<p className="text-xs text-gray-500">
+			<p className="text-xs text-muted-foreground">
 				Most preferred first, separated by commas: codes or names, such as
 				&ldquo;ja, English&rdquo;.
 			</p>
-			{save.error && <p className="text-red-400">{save.error.message}</p>}
+			{save.error && <p className="text-danger">{save.error.message}</p>}
 			<Button type="submit" disabled={save.isPending}>
 				{save.isPending ? (
 					<RefreshCw size={16} className="mr-2 animate-spin" />

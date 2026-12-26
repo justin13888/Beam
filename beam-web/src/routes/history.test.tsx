@@ -10,11 +10,10 @@ import { problem } from "@/test/problem";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
 
-type MediaMetadata = components["schemas"]["MediaMetadata"];
-
 const movieInProgress = factory.historyItem({
 	file_id: "file-1",
 	media_id: "movie-1",
+	title: "Inception",
 	last_played_at: new Date(Date.now() - 5 * 60_000).toISOString(),
 });
 
@@ -30,54 +29,19 @@ const showEpisode = factory.historyItem({
 	file_id: "file-3",
 	media_id: "show-1",
 	media_type: "show",
+	title: "Severance",
+	season_number: 1,
+	episode_number: 2,
+	episode_title: "Half Loop",
 	episode_id: "ep-1",
 	position_secs: 300,
 	duration_secs: 1500,
 	last_played_at: new Date(Date.now() - 2 * 86400_000).toISOString(),
 });
 
-const mediaById: Record<string, MediaMetadata> = {
-	"movie-1": {
-		media_type: "movie",
-		...factory.movie({
-			id: "movie-1",
-			title: { original: "Inception", localized: null, alternatives: [] },
-			poster_url: "https://img.example/inception.jpg",
-		}),
-	},
-	"movie-2": {
-		media_type: "movie",
-		...factory.movie({
-			id: "movie-2",
-			title: { original: "Arrival", localized: null, alternatives: [] },
-			poster_url: null,
-		}),
-	},
-	"show-1": {
-		media_type: "show",
-		...factory.show({
-			id: "show-1",
-			title: { original: "Severance", localized: null, alternatives: [] },
-			seasons: [
-				factory.season({
-					season_number: 1,
-					poster_url: "https://img.example/severance-s1.jpg",
-					episodes: [
-						factory.episode({
-							id: "ep-1",
-							episode_number: 2,
-							title: "Half Loop",
-						}),
-					],
-				}),
-			],
-		}),
-	},
-};
-
 /**
- * Serve `/v1/history` and the media lookups the page fans out to. When `total`
- * exceeds the page, the page reports a next one after the cursor `cursor-1`.
+ * Serve `/v1/history`. When `total` exceeds the page, the page reports a next
+ * one after the cursor `cursor-1`.
  */
 function serveHistory(
 	items: components["schemas"]["HistoryItem"][],
@@ -94,12 +58,6 @@ function serveHistory(
 				),
 			),
 		),
-		http.get(`${BASE_URL}/v1/media/:id`, ({ params }) => {
-			const media = mediaById[String(params.id)];
-			return media
-				? HttpResponse.json(media)
-				: problem(404, "Not found", "#media-not-found");
-		}),
 	);
 }
 
@@ -120,17 +78,27 @@ describe("/history", () => {
 		renderRoute("/history");
 
 		expect(await screen.findByText("Inception")).toBeInTheDocument();
-		// "Arrival" has no poster, so its title also renders inside the
-		// poster-fallback tile — hence at least one match, not exactly one.
-		expect(screen.getAllByText("Arrival").length).toBeGreaterThan(0);
+		expect(screen.getByText("Arrival")).toBeInTheDocument();
 		expect(screen.getByText("Severance")).toBeInTheDocument();
 		expect(screen.getAllByText("Completed")).toHaveLength(1);
-		expect(screen.getByText("S01E02")).toBeInTheDocument();
+		expect(screen.getByText("S1 E2 · Half Loop")).toBeInTheDocument();
 		expect(screen.getByText("Watched 5m ago")).toBeInTheDocument();
 		expect(screen.getByText("Watched 3h ago")).toBeInTheDocument();
 	});
 
-	it("pages forward after the end cursor and back to the first page", async () => {
+	it("draws every row from the list itself, with no request per title", async () => {
+		const requests = recordRequests();
+		serveHistory([movieInProgress, showEpisode], 2);
+		renderRoute("/history");
+
+		await screen.findByText("Severance");
+		expect(requests.all().map((r) => r.path)).toEqual([
+			"/v1/me",
+			"/v1/history",
+		]);
+	});
+
+	it("adds the next page to the rows, which a failed one leaves in place", async () => {
 		const requests = recordRequests();
 		serveHistory([movieInProgress], 120);
 		const user = userEvent.setup();
@@ -140,22 +108,35 @@ describe("/history", () => {
 		const [first] = requests.matching("GET", "/v1/history");
 		expect(first.query.get("first")).toBe("50");
 		expect(first.query.has("after")).toBe(false);
-		expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /prev/i })).toBeDisabled();
 
-		await user.click(screen.getByRole("button", { name: /next/i }));
+		server.use(http.get(`${BASE_URL}/v1/history`, () => problem(500, "no")));
+		await user.click(screen.getByRole("button", { name: "Load more" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Failed to load watch history",
+		);
+		expect(screen.getByText("Inception")).toBeInTheDocument();
 
-		await waitFor(() => {
-			const afters = requests
-				.matching("GET", "/v1/history")
-				.map((r) => r.query.get("after"));
-			expect(afters).toContain("cursor-1");
-		});
-		expect(await screen.findByText("Page 2 of 3")).toBeInTheDocument();
+		serveHistory([movieCompleted], 1);
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByText("Arrival")).toBeInTheDocument();
+		expect(screen.getByText("Inception")).toBeInTheDocument();
+		expect(
+			requests.matching("GET", "/v1/history").at(-1)?.query.get("after"),
+		).toBe("cursor-1");
+		expect(
+			screen.queryByRole("button", { name: "Load more" }),
+		).not.toBeInTheDocument();
+	});
 
-		await user.click(screen.getByRole("button", { name: /prev/i }));
+	it("offers a retry when the list cannot be read", async () => {
+		server.use(http.get(`${BASE_URL}/v1/history`, () => problem(500, "no")));
+		renderRoute("/history");
+		await screen.findByRole("alert");
+		expect(screen.queryByText(/Nothing watched yet/)).not.toBeInTheDocument();
 
-		expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
+		serveHistory([movieInProgress], 1);
+		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByText("Inception")).toBeInTheDocument();
 	});
 
 	it("links Resume to the media page with the file deep-link", async () => {

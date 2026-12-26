@@ -1,5 +1,4 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Download, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "@/api.gen";
@@ -8,6 +7,7 @@ import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
+import { sourceDetails, sourceLabel } from "@/lib/mediaLabels";
 import {
 	browserTypeSupport,
 	chooseSource,
@@ -74,12 +74,6 @@ export const sourcesQueryOptions = (titleId: string) =>
 
 function absoluteUrl(path: string): string {
 	return path.startsWith("http") ? path : `${env.C_STREAM_SERVER_URL}${path}`;
-}
-
-/** A short human label for a quality/edition option in the source picker. */
-function sourceLabel(source: MediaSource): string {
-	const video = source.video_tracks[0];
-	return video ? `${video.height}p · ${video.codec}` : "Original";
 }
 
 /** Where in which source playback was put, by the resume point or since. */
@@ -529,24 +523,17 @@ export function TitlePlayer({
 		jump(source, { index: 0, offsetMs: 0 }, { autoPlay: wantsPlay() });
 	}
 
-	/** This page as it is now, for coming back to after signing in. */
-	function currentPage(): string {
-		const search = new URLSearchParams(fileId ? { fileId } : {});
-		if (isEpisode) search.set("episodeId", titleId);
-		return `/media/${mediaId}?${search}`;
-	}
-
 	if (!sources) {
 		// Loading renders nothing; a failed load says so and offers a retry,
 		// rather than leaving an empty page.
 		return sourcesError ? (
 			<div className="mb-6 flex items-center gap-3">
-				<p className="text-red-500">{sourcesError.message}</p>
+				<p className="text-danger">{sourcesError.message}</p>
 				<button
 					type="button"
 					onClick={() => refetchSources()}
 					disabled={sourcesFetching}
-					className="inline-flex items-center gap-1.5 rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800 hover:text-white disabled:opacity-50"
+					className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
 				>
 					<RefreshCw
 						size={14}
@@ -561,7 +548,7 @@ export function TitlePlayer({
 		return <UnplayableSources sources={sources} verdicts={verdicts} />;
 	}
 	if (!source || !part || !placement || !streamUrl) {
-		return <p className="mb-6 text-gray-500">No streamable file.</p>;
+		return <p className="mb-6 text-muted-foreground">No streamable file.</p>;
 	}
 
 	const verdict = choice.verdicts.get(source.file_id);
@@ -588,11 +575,11 @@ export function TitlePlayer({
 	return (
 		<>
 			{placement.resumedFromSecs !== null && (
-				<div className="mb-4 flex items-center gap-3 rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300">
+				<div className="mb-4 flex items-center gap-3 rounded-md bg-muted px-4 py-2 text-sm text-foreground">
 					<span>Resuming from {formatDuration(placement.resumedFromSecs)}</span>
 					<button
 						type="button"
-						className="text-cyan-400 hover:underline"
+						className="text-link hover:underline"
 						onClick={startOver}
 					>
 						Start over
@@ -634,15 +621,6 @@ export function TitlePlayer({
 							{failure.canRetry && (
 								<NoticeButton onClick={retry}>Try again</NoticeButton>
 							)}
-							{failure.kind === "session" && (
-								<Link
-									to="/login"
-									search={{ redirect: currentPage() }}
-									className="font-medium text-cyan-400 hover:underline"
-								>
-									Sign in
-								</Link>
-							)}
 							{anotherVersion && (
 								<NoticeButton
 									onClick={() =>
@@ -677,7 +655,7 @@ export function TitlePlayer({
 			</VideoPlayer>
 
 			{softwareDecodeNotice && (
-				<p className="mb-4 text-sm text-amber-400">{softwareDecodeNotice}</p>
+				<p className="mb-4 text-sm text-warning">{softwareDecodeNotice}</p>
 			)}
 
 			<div className="mb-6 flex flex-wrap items-center gap-3">
@@ -686,7 +664,7 @@ export function TitlePlayer({
 						aria-label="Version"
 						value={source.file_id}
 						onChange={(e) => pickVersion(e.target.value)}
-						className="rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-white"
+						className="max-w-full rounded-md border border-border bg-muted px-3 py-1.5 text-sm text-foreground"
 					>
 						{sources.map((s) => {
 							// An unplayable source is listed with its reason, not
@@ -703,27 +681,27 @@ export function TitlePlayer({
 									disabled={!!unplayable}
 								>
 									{unplayable
-										? `${sourceLabel(s)} — ${unplayable.detail}`
+										? `${sourceDetails(s)} — ${unplayable.detail}`
 										: software
-											? `${sourceLabel(s)} — decodes in software here`
-											: sourceLabel(s)}
+											? `${sourceDetails(s)} — decodes in software here`
+											: sourceDetails(s)}
 								</option>
 							);
 						})}
 					</select>
 				)}
 				{parts.length > 1 && (
-					<span className="text-sm text-gray-500">
+					<span className="text-sm text-muted-foreground">
 						Part {partIndex + 1} of {parts.length}
 					</span>
 				)}
 				{next && (
-					<span className="text-sm text-gray-500">
+					<span className="text-sm text-muted-foreground">
 						Up next: {next.episode_number}. {next.title}
 					</span>
 				)}
 				{isEpisode && (
-					<label className="inline-flex items-center gap-2 text-sm text-gray-300">
+					<label className="inline-flex items-center gap-2 text-sm text-foreground">
 						<input
 							type="checkbox"
 							checked={autoplaysNext}
@@ -737,7 +715,7 @@ export function TitlePlayer({
 				)}
 				<a
 					href={absoluteUrl(part.download_url)}
-					className="inline-flex items-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800 hover:text-white"
+					className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground"
 				>
 					<Download size={16} />
 					Download
@@ -760,7 +738,7 @@ function Notice({
 	return (
 		<div
 			role={role}
-			className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-md bg-gray-900/95 px-4 py-2 text-sm text-white shadow-lg"
+			className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-md bg-card px-4 py-2 text-sm text-foreground shadow-lg"
 		>
 			<span>{message}</span>
 			{children}
@@ -779,7 +757,7 @@ function NoticeButton({
 		<button
 			type="button"
 			onClick={onClick}
-			className="font-medium text-cyan-400 hover:underline"
+			className="font-medium text-link hover:underline"
 		>
 			{children}
 		</button>
@@ -801,16 +779,16 @@ function UnplayableSources({
 }) {
 	const primary = primarySource(sources);
 	return (
-		<section className="mb-6 max-w-4xl rounded-md border border-gray-700 bg-gray-800 p-4">
+		<section className="mb-6 max-w-4xl rounded-md border border-border bg-muted p-4">
 			<h2 className="mb-2 text-lg font-semibold">
 				This title can't play in this browser
 			</h2>
-			<ul className="mb-3 space-y-1 text-sm text-gray-300">
+			<ul className="mb-3 space-y-1 text-sm text-foreground">
 				{sources.map((s) => {
 					const verdict = verdicts.get(s.file_id);
 					return (
 						<li key={s.file_id}>
-							<span className="font-medium">{sourceLabel(s)}</span>
+							<span className="font-medium">{sourceDetails(s)}</span>
 							{verdict && !verdict.playable && `: ${verdict.detail}`}
 						</li>
 					);
@@ -819,7 +797,7 @@ function UnplayableSources({
 			{primary && (
 				<a
 					href={absoluteUrl(primary.download_url)}
-					className="inline-flex items-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700 hover:text-white"
+					className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground"
 				>
 					<Download size={16} />
 					Download to play it in a desktop player

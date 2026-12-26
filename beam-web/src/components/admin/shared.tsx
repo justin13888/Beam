@@ -10,7 +10,7 @@ export const PAGE_SIZE = 50;
 export function LevelBadge({ level }: { level: LogLevel }) {
 	if (level === "error") {
 		return (
-			<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-red-900/40 text-red-300 border border-red-700/50">
+			<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-danger/10 text-danger border border-danger/40">
 				<AlertCircle size={12} />
 				Error
 			</span>
@@ -18,14 +18,14 @@ export function LevelBadge({ level }: { level: LogLevel }) {
 	}
 	if (level === "warning") {
 		return (
-			<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-yellow-900/40 text-yellow-300 border border-yellow-700/50">
+			<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-warning/10 text-warning border border-warning/40">
 				<AlertTriangle size={12} />
 				Warning
 			</span>
 		);
 	}
 	return (
-		<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-cyan-900/40 text-cyan-300 border border-cyan-700/50">
+		<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-link/10 text-link border border-link/40">
 			<Info size={12} />
 			Info
 		</span>
@@ -46,7 +46,7 @@ const CATEGORY_LABELS: Record<Category, string> = {
 
 export function CategoryBadge({ category }: { category: Category }) {
 	return (
-		<span className="inline-block px-2 py-0.5 rounded text-xs text-gray-400 bg-gray-700/50 border border-gray-600/30">
+		<span className="inline-block px-2 py-0.5 rounded text-xs text-muted-foreground bg-accent border border-border">
 			{CATEGORY_LABELS[category]}
 		</span>
 	);
@@ -78,8 +78,7 @@ export function formatTimeAgo(iso: string): string {
 	return new Date(iso).toLocaleDateString();
 }
 
-export const cardClass =
-	"rounded-xl bg-gray-800/40 border border-gray-700/50 p-5";
+export const cardClass = "rounded-xl bg-card border border-border p-5";
 
 export function StatBlock({
 	label,
@@ -90,8 +89,8 @@ export function StatBlock({
 }) {
 	return (
 		<div className={`${cardClass} text-center`}>
-			<div className="text-3xl font-bold text-white">{value}</div>
-			<div className="text-sm text-gray-400 mt-1">{label}</div>
+			<div className="text-3xl font-bold text-foreground">{value}</div>
+			<div className="text-sm text-muted-foreground mt-1">{label}</div>
 		</div>
 	);
 }
@@ -109,7 +108,7 @@ export function RefreshButton({
 			size="sm"
 			onClick={() => onClick()}
 			disabled={isFetching}
-			className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
+			className="border-border text-foreground hover:text-foreground hover:bg-accent"
 		>
 			<RefreshCw
 				size={14}
@@ -132,16 +131,16 @@ export function LoadFailure({
 }) {
 	return (
 		<div className={`${cardClass} text-center`}>
-			<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
-			<p className="text-red-400 font-medium">{title}</p>
+			<AlertCircle className="mx-auto text-danger mb-3" size={32} />
+			<p className="text-danger font-medium">{title}</p>
 			{error.message !== title && (
-				<p className="text-gray-500 text-sm mt-1">{error.message}</p>
+				<p className="text-muted-foreground text-sm mt-1">{error.message}</p>
 			)}
 			<Button
 				variant="outline"
 				size="sm"
 				onClick={() => onRetry()}
-				className="mt-4 border-gray-600 text-gray-300 hover:bg-gray-700"
+				className="mt-4 border-border text-foreground hover:bg-accent"
 			>
 				Retry
 			</Button>
@@ -161,7 +160,7 @@ export function StaleNotice({
 	return (
 		<p
 			role="alert"
-			className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300"
+			className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning"
 		>
 			<AlertTriangle size={16} className="shrink-0" />
 			Out of date: last updated{" "}
@@ -185,17 +184,17 @@ export function Pager({
 }) {
 	if (pages.page === 0 && endCursor == null) return null;
 	return (
-		<div className="px-6 py-4 border-t border-gray-700/50 flex items-center justify-between">
+		<div className="px-6 py-4 border-t border-border flex items-center justify-between">
 			<Button
 				variant="outline"
 				size="sm"
 				onClick={pages.prev}
 				disabled={pages.page === 0 || disabled}
-				className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
+				className="border-border text-foreground hover:text-foreground hover:bg-accent"
 			>
 				Previous
 			</Button>
-			<span className="text-sm text-gray-500">
+			<span className="text-sm text-muted-foreground">
 				{pages.page + 1} / {totalPages}
 			</span>
 			<Button
@@ -203,7 +202,7 @@ export function Pager({
 				size="sm"
 				onClick={() => endCursor != null && pages.next(endCursor)}
 				disabled={endCursor == null || disabled}
-				className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
+				className="border-border text-foreground hover:text-foreground hover:bg-accent"
 			>
 				Next
 			</Button>

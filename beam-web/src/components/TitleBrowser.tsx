@@ -1,5 +1,8 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import {
+	keepPreviousData,
+	useInfiniteQuery,
+	useQuery,
+} from "@tanstack/react-query";
 import {
 	ArrowDown,
 	ArrowUp,
@@ -7,19 +10,35 @@ import {
 	Search as SearchIcon,
 	X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
 import type { components } from "@/api.gen";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { ListLoading, LoadError, LoadMore } from "@/components/ListStatus";
+import { TitleCard } from "@/components/TitleCard";
+import { useUrlText } from "@/hooks/useUrlText";
 import { apiClient } from "@/lib/apiClient";
-import { artworkSrc } from "@/lib/artwork";
 import { apiError } from "@/lib/problem";
 
 type MediaTypeFilter = components["schemas"]["TitleKind"];
 type SortOrder = components["schemas"]["SortOrder"];
 
-/** The subset of the API's `sort_by` fields exposed as explore controls. */
-const SORT_BY_OPTIONS = ["title", "year", "rating"] as const;
-type SortBy = (typeof SORT_BY_OPTIONS)[number];
+/** The API's `sort_by` fields that need no search, each with the direction it
+ * is most use in first: A-Z and shortest, but newest and best rated. */
+const SORTS = {
+	title: { label: "Title", order: "asc" },
+	date_added: { label: "Date added", order: "desc" },
+	year: { label: "Year", order: "desc" },
+	rating: { label: "Rating", order: "desc" },
+	runtime: { label: "Runtime", order: "asc" },
+} as const satisfies Partial<
+	Record<
+		components["schemas"]["MediaSortField"],
+		{ label: string; order: SortOrder }
+	>
+>;
+type SortBy = keyof typeof SORTS;
+
+function parseSortBy(value: unknown): SortBy | undefined {
+	return (Object.keys(SORTS) as SortBy[]).find((field) => field === value);
+}
 
 /** Minimum-rating choices, on the familiar 0-10 scale shown to users. */
 const MIN_RATING_OPTIONS = [6, 7, 8, 9] as const;
@@ -35,7 +54,9 @@ export interface TitleSearch {
 	yearTo?: number;
 	/** Minimum rating on a 0-10 scale (the API takes 0-100). */
 	minRating?: number;
+	/** Unset is the default: best match for a search, else by title. */
 	sortBy?: SortBy;
+	/** Unset is the direction the sort is most use in. */
 	sortOrder?: SortOrder;
 }
 
@@ -81,9 +102,7 @@ export function parseTitleSearch(search: Record<string, unknown>): TitleSearch {
 		yearFrom: coerceInt(search.yearFrom, 1, 9999),
 		yearTo: coerceInt(search.yearTo, 1, 9999),
 		minRating: coerceInt(search.minRating, 1, 10),
-		sortBy: SORT_BY_OPTIONS.includes(search.sortBy as SortBy)
-			? (search.sortBy as SortBy)
-			: undefined,
+		sortBy: parseSortBy(search.sortBy),
 		sortOrder:
 			search.sortOrder === "asc" || search.sortOrder === "desc"
 				? search.sortOrder
@@ -99,7 +118,7 @@ export type TitleNavigate = (opts: {
 }) => void;
 
 const selectClass =
-	"rounded-md border border-gray-700 bg-gray-800 px-2 py-1.5 text-xs text-gray-300 focus:border-cyan-500 focus:outline-none";
+	"rounded-md border border-border bg-muted px-2 py-1.5 text-xs text-foreground";
 
 /**
  * A searchable, filterable grid of titles over `GET /v1/media`: every title the
@@ -120,7 +139,7 @@ export function TitleBrowser({
 	emptyMessage: string;
 }) {
 	const {
-		q: qParam,
+		q,
 		mediaType,
 		genre,
 		yearFrom,
@@ -129,31 +148,30 @@ export function TitleBrowser({
 		sortBy,
 		sortOrder,
 	} = search;
-	const [inputValue, setInputValue] = useState(qParam ?? "");
-	const [yearFromInput, setYearFromInput] = useState(
-		yearFrom !== undefined ? String(yearFrom) : "",
-	);
-	const [yearToInput, setYearToInput] = useState(
-		yearTo !== undefined ? String(yearTo) : "",
-	);
-	const debouncedQuery = useDebouncedValue(inputValue, 300);
-	const debouncedYearFrom = useDebouncedValue(yearFromInput, 300);
-	const debouncedYearTo = useDebouncedValue(yearToInput, 300);
+	/** Change some of the search, in the URL, which is where it lives. */
+	const change = (changes: Partial<TitleSearch>) =>
+		navigate({ search: (prev) => ({ ...prev, ...changes }), replace: true });
 
-	// Keep the URL in sync with the settled text inputs so search state is
-	// shareable/bookmarkable and survives back/forward navigation, without
-	// firing a navigation (and a request) on every keystroke.
-	useEffect(() => {
-		navigate({
-			search: (prev) => ({
-				...prev,
-				q: debouncedQuery || undefined,
-				yearFrom: parseYearInput(debouncedYearFrom),
-				yearTo: parseYearInput(debouncedYearTo),
-			}),
-			replace: true,
-		});
-	}, [debouncedQuery, debouncedYearFrom, debouncedYearTo, navigate]);
+	const [queryText, setQueryText] = useUrlText(q ?? "", (text) => {
+		change({ q: text || undefined });
+		return text;
+	});
+	const [yearFromText, setYearFromText] = useUrlText(
+		String(yearFrom ?? ""),
+		(text) => {
+			const year = parseYearInput(text);
+			change({ yearFrom: year });
+			return String(year ?? "");
+		},
+	);
+	const [yearToText, setYearToText] = useUrlText(
+		String(yearTo ?? ""),
+		(text) => {
+			const year = parseYearInput(text);
+			change({ yearTo: year });
+			return String(year ?? "");
+		},
+	);
 
 	// The genre catalog backing the genre <select>. The control is simply
 	// hidden when the list is empty or fails to load -- browsing must not
@@ -171,34 +189,32 @@ export function TitleBrowser({
 	});
 	const genreOptions = genresQuery.data?.items ?? [];
 
-	// Without an explicit sort, a text search ranks by relevance (no
-	// sort_by) while plain browsing stays alphabetical.
-	const effectiveSortBy = sortBy ?? (debouncedQuery ? undefined : "title");
-	const effectiveSortOrder = sortOrder ?? "asc";
+	// The server sorts by title unless told otherwise, a search included, so
+	// ranking by how well a title matches has to be asked for.
+	const defaultSort = q ? "relevance" : "title";
+	const effectiveSortBy = sortBy ?? defaultSort;
+	// Relevance is a distance: ascending is the best match first, and the
+	// worst match first is no use to anyone.
+	const naturalOrder =
+		effectiveSortBy === "relevance" ? "asc" : SORTS[effectiveSortBy].order;
+	const effectiveSortOrder =
+		effectiveSortBy === "relevance" ? "asc" : (sortOrder ?? naturalOrder);
 
-	const {
-		data,
-		isLoading,
-		isFetching,
-		isFetchingNextPage,
-		hasNextPage,
-		fetchNextPage,
-		error,
-	} = useInfiniteQuery({
+	const titlesQuery = useInfiniteQuery({
 		// Every filter participates in the key: changing any of them refetches
 		// from the first page (pagination resets via the new key).
 		queryKey: [
 			"media",
 			"search",
 			libraryId,
-			debouncedQuery,
+			q,
 			mediaType,
 			genre,
 			yearFrom,
 			yearTo,
 			minRating,
-			sortBy,
-			sortOrder,
+			effectiveSortBy,
+			effectiveSortOrder,
 		],
 		queryFn: async ({ pageParam }) => {
 			const { data, error } = await apiClient.GET("/v1/media", {
@@ -208,7 +224,7 @@ export function TitleBrowser({
 						after: pageParam,
 						sort_by: effectiveSortBy,
 						sort_order: effectiveSortOrder,
-						query: debouncedQuery || undefined,
+						query: q || undefined,
 						library_id: libraryId,
 						media_type: mediaType,
 						genre,
@@ -230,7 +246,10 @@ export function TitleBrowser({
 			lastPage.page_info.has_next_page
 				? (lastPage.page_info.end_cursor ?? undefined)
 				: undefined,
+		// The titles on screen stay there until the new ones arrive.
+		placeholderData: keepPreviousData,
 	});
+	const { data, error, isFetching, isPlaceholderData } = titlesQuery;
 
 	const titles = data?.pages.flatMap((page) => page.items) ?? [];
 
@@ -244,8 +263,9 @@ export function TitleBrowser({
 		sortOrder !== undefined;
 
 	const clearFilters = () => {
-		setYearFromInput("");
-		setYearToInput("");
+		// The URL may not have heard of them yet.
+		setYearFromText("");
+		setYearToText("");
 		navigate({
 			search: (prev) => ({ q: prev.q || undefined }),
 			replace: true,
@@ -258,43 +278,45 @@ export function TitleBrowser({
 				<div className="relative flex-1">
 					<SearchIcon
 						size={16}
-						className="absolute top-1/2 left-3 -translate-y-1/2 text-gray-500"
+						className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+						aria-hidden
 					/>
 					<input
-						type="text"
-						value={inputValue}
-						onChange={(e) => setInputValue(e.target.value)}
+						type="search"
+						aria-label="Search titles"
+						value={queryText}
+						onChange={(e) => setQueryText(e.target.value)}
 						placeholder="Search titles..."
-						className="w-full rounded-md border border-gray-700 bg-gray-800 py-2 pr-10 pl-10 text-sm text-white placeholder-gray-500 focus:border-cyan-500 focus:outline-none"
+						className="w-full rounded-md border border-input bg-muted py-2 pr-10 pl-10 text-sm placeholder:text-muted-foreground"
 					/>
 					{isFetching && (
 						<Loader2
 							size={16}
-							className="absolute top-1/2 right-3 -translate-y-1/2 animate-spin text-gray-500"
+							className="absolute top-1/2 right-3 -translate-y-1/2 animate-spin text-muted-foreground"
+							aria-hidden
 						/>
 					)}
 				</div>
-				<div className="flex overflow-hidden rounded-lg border border-gray-700">
+				<fieldset
+					aria-label="Type"
+					className="flex w-fit overflow-hidden rounded-lg border border-border"
+				>
 					{MEDIA_TYPE_OPTIONS.map((opt) => (
 						<button
 							key={opt.label}
 							type="button"
-							onClick={() =>
-								navigate({
-									search: (prev) => ({ ...prev, mediaType: opt.value }),
-									replace: true,
-								})
-							}
-							className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+							aria-pressed={mediaType === opt.value}
+							onClick={() => change({ mediaType: opt.value })}
+							className={`px-3 py-1.5 text-xs font-medium transition-colors focus-visible:-outline-offset-2 ${
 								mediaType === opt.value
-									? "bg-cyan-600 text-white"
-									: "bg-gray-800 text-gray-400 hover:bg-gray-700 hover:text-white"
+									? "bg-primary text-primary-foreground"
+									: "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
 							}`}
 						>
 							{opt.label}
 						</button>
 					))}
-				</div>
+				</fieldset>
 			</div>
 
 			<div className="mb-6 flex flex-wrap items-center gap-2">
@@ -302,13 +324,7 @@ export function TitleBrowser({
 					<select
 						aria-label="Genre"
 						value={genre ?? ""}
-						onChange={(e) => {
-							const value = e.target.value || undefined;
-							navigate({
-								search: (prev) => ({ ...prev, genre: value }),
-								replace: true,
-							});
-						}}
+						onChange={(e) => change({ genre: e.target.value || undefined })}
 						className={selectClass}
 					>
 						<option value="">All genres</option>
@@ -322,33 +338,29 @@ export function TitleBrowser({
 				<input
 					type="number"
 					aria-label="Year from"
-					value={yearFromInput}
-					onChange={(e) => setYearFromInput(e.target.value)}
+					value={yearFromText}
+					onChange={(e) => setYearFromText(e.target.value)}
 					placeholder="Year from"
 					min={1}
 					max={9999}
-					className={`w-24 ${selectClass} placeholder-gray-500`}
+					className={`w-24 ${selectClass} placeholder:text-muted-foreground`}
 				/>
 				<input
 					type="number"
 					aria-label="Year to"
-					value={yearToInput}
-					onChange={(e) => setYearToInput(e.target.value)}
+					value={yearToText}
+					onChange={(e) => setYearToText(e.target.value)}
 					placeholder="Year to"
 					min={1}
 					max={9999}
-					className={`w-24 ${selectClass} placeholder-gray-500`}
+					className={`w-24 ${selectClass} placeholder:text-muted-foreground`}
 				/>
 				<select
 					aria-label="Minimum rating"
 					value={minRating ?? ""}
-					onChange={(e) => {
-						const value = coerceInt(e.target.value, 1, 10);
-						navigate({
-							search: (prev) => ({ ...prev, minRating: value }),
-							replace: true,
-						});
-					}}
+					onChange={(e) =>
+						change({ minRating: coerceInt(e.target.value, 1, 10) })
+					}
 					className={selectClass}
 				>
 					<option value="">Any rating</option>
@@ -360,142 +372,88 @@ export function TitleBrowser({
 				</select>
 				<select
 					aria-label="Sort by"
-					value={sortBy ?? ""}
+					value={effectiveSortBy}
 					onChange={(e) => {
-						const value = SORT_BY_OPTIONS.includes(e.target.value as SortBy)
-							? (e.target.value as SortBy)
-							: undefined;
-						navigate({
-							search: (prev) => ({ ...prev, sortBy: value }),
-							replace: true,
+						const picked = parseSortBy(e.target.value);
+						// Each sort starts in its own direction.
+						change({
+							sortBy: picked === defaultSort ? undefined : picked,
+							sortOrder: undefined,
 						});
 					}}
 					className={selectClass}
 				>
-					<option value="">Default sort</option>
-					<option value="title">Title</option>
-					<option value="year">Year</option>
-					<option value="rating">Rating</option>
+					{q && <option value="relevance">Best match</option>}
+					{Object.entries(SORTS).map(([field, { label }]) => (
+						<option key={field} value={field}>
+							{label}
+						</option>
+					))}
 				</select>
-				<button
-					type="button"
-					aria-label="Sort order"
-					title={effectiveSortOrder === "asc" ? "Ascending" : "Descending"}
-					onClick={() =>
-						navigate({
-							search: (prev) => ({
-								...prev,
-								sortOrder: effectiveSortOrder === "asc" ? "desc" : "asc",
-							}),
-							replace: true,
-						})
-					}
-					className={`${selectClass} inline-flex items-center gap-1 hover:bg-gray-700 hover:text-white`}
-				>
-					{effectiveSortOrder === "asc" ? (
-						<ArrowUp size={12} />
-					) : (
-						<ArrowDown size={12} />
-					)}
-					{effectiveSortOrder === "asc" ? "Asc" : "Desc"}
-				</button>
+				{effectiveSortBy !== "relevance" && (
+					<button
+						type="button"
+						aria-label={`Sort direction: ${effectiveSortOrder === "asc" ? "ascending" : "descending"}`}
+						onClick={() => {
+							const flipped = effectiveSortOrder === "asc" ? "desc" : "asc";
+							change({
+								sortOrder: flipped === naturalOrder ? undefined : flipped,
+							});
+						}}
+						className={`${selectClass} inline-flex items-center gap-1 hover:bg-accent`}
+					>
+						{effectiveSortOrder === "asc" ? (
+							<ArrowUp size={12} aria-hidden />
+						) : (
+							<ArrowDown size={12} aria-hidden />
+						)}
+						{effectiveSortOrder === "asc" ? "Asc" : "Desc"}
+					</button>
+				)}
 				{hasActiveFilters && (
 					<button
 						type="button"
 						onClick={clearFilters}
-						className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-gray-400 transition-colors hover:bg-gray-800 hover:text-white"
+						className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
-						<X size={12} />
+						<X size={12} aria-hidden />
 						Clear filters
 					</button>
 				)}
 			</div>
 
-			{isLoading ? (
-				<div className="flex items-center justify-center py-12 text-gray-400">
-					<Loader2 className="mr-2 animate-spin" size={18} />
-					Loading...
-				</div>
-			) : error ? (
-				<p className="text-red-400">{error.message}</p>
-			) : titles.length === 0 ? (
-				<p className="text-gray-500">
-					{debouncedQuery
-						? `No results for "${debouncedQuery}".`
-						: hasActiveFilters
-							? "No media matches the current filters."
-							: emptyMessage}
-				</p>
-			) : (
-				<>
+			{error && !titlesQuery.isFetchNextPageError && (
+				<LoadError
+					message={error.message}
+					onRetry={() => titlesQuery.refetch()}
+				/>
+			)}
+			{titlesQuery.isLoading ? (
+				<ListLoading />
+			) : titles.length > 0 ? (
+				<div
+					aria-busy={isPlaceholderData}
+					className={isPlaceholderData ? "opacity-60" : undefined}
+				>
 					<ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-						{titles.map((node) => {
-							const isMovie = node.media_type === "movie";
-							const title = node.title.original;
-							const year = node.year ?? null;
-							// A show without art of its own falls back to the first
-							// season that has a poster (a show's first season can
-							// lack art: specials, season-less shows).
-							const poster = artworkSrc(
-								node.media_type === "movie"
-									? node.poster_url
-									: (node.poster_url ??
-											node.seasons.find((s) => s.poster_url)?.poster_url ??
-											null),
-							);
-							const typeLabel = isMovie ? "Movie" : "Show";
-							return (
-								<li key={node.id}>
-									<Link
-										to="/media/$id"
-										params={{ id: node.id }}
-										className="group block"
-									>
-										<div className="aspect-2/3 w-full overflow-hidden rounded-md bg-gray-800">
-											{poster ? (
-												<img
-													src={poster}
-													alt={title}
-													className="h-full w-full object-cover transition-transform group-hover:scale-105"
-												/>
-											) : (
-												<div className="flex h-full items-center justify-center p-3 text-center text-sm text-gray-400">
-													{title}
-												</div>
-											)}
-										</div>
-										<h3 className="mt-2 line-clamp-2 text-sm font-medium">
-											{title}
-										</h3>
-										<p className="text-xs text-gray-500">
-											{typeLabel}
-											{year ? ` · ${year}` : ""}
-										</p>
-									</Link>
-								</li>
-							);
-						})}
+						{titles.map((media) => (
+							<li key={media.id}>
+								<TitleCard media={media} />
+							</li>
+						))}
 					</ul>
-					{hasNextPage && (
-						<div className="mt-8 flex justify-center">
-							<button
-								type="button"
-								onClick={() => fetchNextPage()}
-								disabled={isFetchingNextPage}
-								className="inline-flex items-center gap-2 rounded-md border border-gray-700 bg-gray-800 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
-							>
-								{isFetchingNextPage ? (
-									<>
-										<Loader2 className="animate-spin" size={16} />
-										Loading...
-									</>
-								) : (
-									"Load more"
-								)}
-							</button>
-						</div>
-					)}
-				</>
+					<LoadMore query={titlesQuery} />
+				</div>
+			) : (
+				!error && (
+					<p role="status" className="text-muted-foreground">
+						{q
+							? `No results for "${q}".`
+							: hasActiveFilters
+								? "No media matches the current filters."
+								: emptyMessage}
+					</p>
+				)
 			)}
 		</div>
 	);

@@ -635,7 +635,7 @@ describe("failures", () => {
 			"This browser cannot play this file.",
 		);
 		await user.click(
-			screen.getByRole("button", { name: "Play 480p · h264 instead" }),
+			screen.getByRole("button", { name: "Play 480p · H264 instead" }),
 		);
 		await starts("sd", 0);
 		await raise((p) => p.onError?.(4));
@@ -670,14 +670,10 @@ describe("failures", () => {
 		server.use(meUnauthenticatedHandler);
 		await raise((p) => p.onError?.(4));
 
-		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent("Your session expired.");
-		const user = userEvent.setup();
-		await user.click(within(alert).getByRole("link", { name: "Sign in" }));
 		await screen.findByRole("button", { name: "Sign in with SSO" });
 		const url = new URL(getLocation(), BASE_URL);
 		expect(url.searchParams.get("redirect")).toBe(
-			"/media/show-1?fileId=file-ep-1&episodeId=ep-1",
+			"/media/show-1?episodeId=ep-1",
 		);
 	});
 

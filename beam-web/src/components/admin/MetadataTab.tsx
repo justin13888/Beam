@@ -79,7 +79,7 @@ export function MetadataTab({
 	}
 	return (
 		<div className="space-y-6">
-			<div className="flex overflow-hidden rounded-lg border border-gray-700 w-fit">
+			<div className="flex overflow-hidden rounded-lg border border-border w-fit">
 				{ENRICHMENT_FILTERS.map((value) => (
 					<button
 						key={value}
@@ -88,8 +88,8 @@ export function MetadataTab({
 						onClick={() => onFilter(value)}
 						className={`px-3 py-1.5 text-sm transition-colors ${
 							value === filter
-								? "bg-cyan-600 text-white"
-								: "bg-gray-800 text-gray-400 hover:bg-gray-700 hover:text-white"
+								? "bg-primary text-primary-foreground"
+								: "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
 						}`}
 					>
 						{value === "all" ? "All" : STATUS_LABELS[value]}
@@ -133,53 +133,56 @@ function TitleList({
 	return (
 		<section
 			aria-label="Titles by enrichment"
-			className="rounded-xl bg-gray-800/30 border border-gray-700/50 overflow-hidden"
+			className="rounded-xl bg-card border border-border overflow-hidden"
 		>
-			<div className="px-6 py-4 border-b border-gray-700/50 flex items-center justify-between">
-				<h2 className="text-lg font-semibold text-white">Titles</h2>
-				<span className="text-sm text-gray-500">{total} total</span>
+			<div className="px-6 py-4 border-b border-border flex items-center justify-between">
+				<h2 className="text-lg font-semibold text-foreground">Titles</h2>
+				<span className="text-sm text-muted-foreground">{total} total</span>
 			</div>
 
 			{error && (
 				<div className="px-6 py-8 text-center">
-					<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
-					<p className="text-red-400 font-medium">{error.message}</p>
+					<AlertCircle className="mx-auto text-danger mb-3" size={32} />
+					<p className="text-danger font-medium">{error.message}</p>
 				</div>
 			)}
 			{isLoading && (
-				<div className="px-6 py-12 text-center text-gray-500">
+				<div className="px-6 py-12 text-center text-muted-foreground">
 					Loading titles...
 				</div>
 			)}
 			{data?.items.length === 0 && (
-				<div className="px-6 py-12 text-center text-gray-500">
+				<div className="px-6 py-12 text-center text-muted-foreground">
 					No titles have this status.
 				</div>
 			)}
 			{data && data.items.length > 0 && (
-				<ul className="divide-y divide-gray-700/30">
+				<ul className="divide-y divide-border">
 					{data.items.map((title) => (
 						<li key={title.media_id}>
 							<button
 								type="button"
 								onClick={() => onOpenTitle(title.media_id)}
-								className="w-full px-6 py-4 flex items-center gap-4 text-left hover:bg-gray-700/20 transition-colors"
+								className="w-full px-6 py-4 flex items-center gap-4 text-left hover:bg-accent transition-colors"
 							>
 								<span className="flex-1 min-w-0">
-									<span className="block text-gray-200 font-medium truncate">
+									<span className="block text-foreground font-medium truncate">
 										{titleWithYear(title)}
 									</span>
-									<span className="block text-xs text-gray-500 mt-0.5">
+									<span className="block text-xs text-muted-foreground mt-0.5">
 										{KIND_LABELS[title.kind]} · {STATUS_LABELS[title.status]}
 										{matchSummary(title) && ` · ${matchSummary(title)}`}
 									</span>
 									{title.last_error && (
-										<span className="block text-xs text-red-400 mt-0.5">
+										<span className="block text-xs text-danger mt-0.5">
 											{title.last_error}
 										</span>
 									)}
 								</span>
-								<ChevronRight size={16} className="text-gray-600 shrink-0" />
+								<ChevronRight
+									size={16}
+									className="text-muted-foreground shrink-0"
+								/>
 							</button>
 						</li>
 					))}

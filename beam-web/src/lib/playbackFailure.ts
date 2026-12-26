@@ -28,6 +28,8 @@ const FAILURES: Record<PlaybackFailureKind, Omit<PlaybackFailure, "kind">> = {
 		canRetry: true,
 		suggestsAnotherVersion: false,
 	},
+	// Asking about the session has already told the app that it ended, which
+	// takes the viewer to sign in and back.
 	session: {
 		message: "Your session expired. Sign in again to continue.",
 		canRetry: false,

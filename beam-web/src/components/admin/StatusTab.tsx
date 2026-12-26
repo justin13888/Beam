@@ -38,13 +38,13 @@ function RecentScanRow({ scan }: { scan: RecentScan }) {
 			<div className="flex items-center gap-2 mb-1 flex-wrap">
 				<LevelBadge level={scan.level} />
 				<span
-					className="text-xs text-gray-500 ml-auto"
+					className="text-xs text-muted-foreground ml-auto"
 					title={formatTimestamp(scan.created_at)}
 				>
 					{formatTimeAgo(scan.created_at)}
 				</span>
 			</div>
-			<p className="text-gray-200 text-sm">{scan.message}</p>
+			<p className="text-foreground text-sm">{scan.message}</p>
 		</div>
 	);
 }
@@ -70,7 +70,7 @@ export function StatusTab() {
 				onRetry={refetch}
 			/>
 		) : (
-			<div className="px-6 py-12 text-center text-gray-500">
+			<div className="px-6 py-12 text-center text-muted-foreground">
 				Loading system status...
 			</div>
 		);
@@ -87,19 +87,21 @@ export function StatusTab() {
 
 			<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 				<div className={cardClass}>
-					<div className="text-sm text-gray-400">Uptime</div>
-					<div className="text-2xl font-bold text-white mt-1">
+					<div className="text-sm text-muted-foreground">Uptime</div>
+					<div className="text-2xl font-bold text-foreground mt-1">
 						{humanizeUptime(uptime_secs)}
 					</div>
 				</div>
 				<div className={cardClass}>
-					<div className="text-sm text-gray-400">Version</div>
-					<div className="text-2xl font-bold text-white mt-1">v{version}</div>
+					<div className="text-sm text-muted-foreground">Version</div>
+					<div className="text-2xl font-bold text-foreground mt-1">
+						v{version}
+					</div>
 				</div>
 			</div>
 
 			<div>
-				<h2 className="text-lg font-semibold text-white mb-3">Counts</h2>
+				<h2 className="text-lg font-semibold text-foreground mb-3">Counts</h2>
 				<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
 					<StatBlock label="Users" value={counts.users} />
 					<StatBlock label="Libraries" value={counts.libraries} />
@@ -108,7 +110,7 @@ export function StatusTab() {
 			</div>
 
 			<div>
-				<h2 className="text-lg font-semibold text-white mb-3">
+				<h2 className="text-lg font-semibold text-foreground mb-3">
 					Enrichment queue
 				</h2>
 				<div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -119,16 +121,18 @@ export function StatusTab() {
 				</div>
 			</div>
 
-			<div className="rounded-xl bg-gray-800/30 border border-gray-700/50 overflow-hidden">
-				<div className="px-6 py-4 border-b border-gray-700/50">
-					<h2 className="text-lg font-semibold text-white">Recent scans</h2>
+			<div className="rounded-xl bg-card border border-border overflow-hidden">
+				<div className="px-6 py-4 border-b border-border">
+					<h2 className="text-lg font-semibold text-foreground">
+						Recent scans
+					</h2>
 				</div>
 				{recent_scans.length === 0 ? (
-					<div className="px-6 py-8 text-center text-gray-500 text-sm">
+					<div className="px-6 py-8 text-center text-muted-foreground text-sm">
 						No recent scan activity.
 					</div>
 				) : (
-					<div className="divide-y divide-gray-700/30 max-h-96 overflow-y-auto">
+					<div className="divide-y divide-border max-h-96 overflow-y-auto">
 						{recent_scans.map((scan) => (
 							<RecentScanRow
 								key={`${scan.created_at}-${scan.message}`}

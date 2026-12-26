@@ -1,151 +1,138 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import * as factory from "@/test/factories";
-import { BASE_URL, meUnauthenticatedHandler } from "@/test/handlers";
-import { renderRoute, waitForRouter } from "@/test/harness";
+import { BASE_URL } from "@/test/handlers";
+import { renderRoute } from "@/test/harness";
 import { problem } from "@/test/problem";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
 
-/**
- * Exercised through the dashboard route that mounts it, so the `useQueries`
- * fan-out runs against the real router and the real client. Rendering it in
- * isolation would need its own router context anyway.
- */
+/** Exercised through the home page that mounts it. */
 function serveContinueWatching(
 	items: ReturnType<typeof factory.continueWatchingItem>[],
-	media: Record<string, unknown> = {},
 ) {
 	server.use(
 		http.get(`${BASE_URL}/v1/continue-watching`, () =>
 			HttpResponse.json(factory.connection(items)),
 		),
-		http.get(`${BASE_URL}/v1/media/:id`, ({ params }) => {
-			const found = media[String(params.id)];
-			return found
-				? HttpResponse.json(found)
-				: problem(404, "Not found", "#media-not-found");
-		}),
 	);
 }
 
+const nextUp = factory.continueWatchingItem({
+	reason: "next_up",
+	file_id: "file-3",
+	media_id: "show-3",
+	media_type: "show",
+	title: "Severance",
+	episode_id: "ep-3",
+	season_number: 2,
+	episode_number: 4,
+	episode_title: "Woe's Hollow",
+	position_secs: 0,
+	poster_url: "/v1/artwork/show/show-3/poster",
+	thumbnail_url: "/v1/artwork/episode/ep-3/thumbnail",
+});
+
 describe("ContinueWatchingRow", () => {
 	it("renders nothing when there is nothing in progress", async () => {
-		serveContinueWatching([]);
 		renderRoute("/");
-		await waitForRouter();
 
-		await waitFor(() =>
-			expect(screen.getByText(/Welcome to/)).toBeInTheDocument(),
-		);
+		expect(await screen.findByText("Nothing here yet")).toBeInTheDocument();
 		expect(screen.queryByText("Continue Watching")).not.toBeInTheDocument();
 	});
 
-	it("links each card straight back to the exact file that was playing", async () => {
-		serveContinueWatching(
-			[
-				factory.continueWatchingItem({
-					file_id: "file-9",
-					media_id: "movie-9",
-					position_secs: 300,
-					duration_secs: 1200,
-				}),
-			],
-			{
-				"movie-9": {
-					media_type: "movie",
-					...factory.movie({
-						id: "movie-9",
-						title: {
-							original: "Primer",
-							localized: null,
-							alternatives: [],
-						},
-						poster_url: null,
-					}),
-				},
-			},
-		);
+	it("links a card straight back to the exact file that was playing, and says how much is left", async () => {
+		serveContinueWatching([
+			factory.continueWatchingItem({
+				title: "Primer",
+				file_id: "file-9",
+				media_id: "movie-9",
+				position_secs: 300,
+				duration_secs: 1200,
+			}),
+		]);
 		renderRoute("/");
 
-		expect(await screen.findByText("Continue Watching")).toBeInTheDocument();
 		const link = await screen.findByRole("link", { name: /Primer/ });
 		expect(link).toHaveAttribute("href", "/media/movie-9?fileId=file-9");
-		// 1200 - 300 = 900s remaining, rendered as m:ss.
-		expect(screen.getByText("15:00 left")).toBeInTheDocument();
+		expect(link).toHaveTextContent("15m left");
+		expect(link).not.toHaveTextContent("Next episode");
 	});
 
-	it("links a show's card to the episode as well as its file", async () => {
-		serveContinueWatching(
-			[
-				factory.continueWatchingItem({
-					file_id: "file-3",
-					media_id: "show-3",
-					media_type: "show",
-					episode_id: "ep-3",
-				}),
-			],
-			{
-				"show-3": { media_type: "show", ...factory.show({ id: "show-3" }) },
-			},
+	it("names the episode that will play, and that it is the next one", async () => {
+		serveContinueWatching([nextUp]);
+		renderRoute("/");
+
+		const link = await screen.findByRole("link", { name: /Severance/ });
+		expect(link).toHaveAttribute(
+			"href",
+			"/media/show-3?fileId=file-3&episodeId=ep-3",
+		);
+		expect(link).toHaveTextContent("S2 E4 · Woe's Hollow");
+		expect(link).toHaveTextContent("Next episode");
+		expect(link).not.toHaveTextContent("left");
+	});
+
+	it("shows the episode's own picture, else the title's", async () => {
+		serveContinueWatching([
+			nextUp,
+			factory.continueWatchingItem({
+				title: "Primer",
+				file_id: "file-9",
+				poster_url: "/v1/artwork/movie/movie-9/poster",
+			}),
+		]);
+		renderRoute("/");
+
+		const art = async (name: RegExp) =>
+			within(await screen.findByRole("link", { name }))
+				.getByRole("presentation")
+				.getAttribute("src");
+		expect(await art(/Severance/)).toBe(
+			`${BASE_URL}/v1/artwork/episode/ep-3/thumbnail`,
+		);
+		expect(await art(/Primer/)).toBe(
+			`${BASE_URL}/v1/artwork/movie/movie-9/poster`,
+		);
+	});
+
+	it("draws every card from the row itself, with no request per title", async () => {
+		const requests = recordRequests();
+		serveContinueWatching([nextUp, factory.continueWatchingItem()]);
+		renderRoute("/");
+
+		await screen.findByRole("link", { name: /Arrival/ });
+		expect(
+			requests.all().filter((r) => r.path.startsWith("/v1/media/")),
+		).toEqual([]);
+	});
+
+	it("says it failed to load, and recovers on request", async () => {
+		server.use(
+			http.get(`${BASE_URL}/v1/continue-watching`, () =>
+				problem(500, "database exploded"),
+			),
 		);
 		renderRoute("/");
 
+		const row = await screen.findByRole("region", {
+			name: "Continue Watching",
+		});
+		expect(within(row).getByRole("alert")).toHaveTextContent(
+			"Failed to load continue watching",
+		);
+
+		serveContinueWatching([nextUp]);
+		await userEvent.click(
+			within(row).getByRole("button", { name: "Try again" }),
+		);
 		expect(
 			await screen.findByRole("link", { name: /Severance/ }),
-		).toHaveAttribute("href", "/media/show-3?fileId=file-3&episodeId=ep-3");
-	});
-
-	it("drops an item whose media document 404s rather than rendering a blank card", async () => {
-		serveContinueWatching(
-			[
-				factory.continueWatchingItem({
-					file_id: "file-gone",
-					media_id: "movie-gone",
-				}),
-				factory.continueWatchingItem({
-					file_id: "file-ok",
-					media_id: "movie-ok",
-				}),
-			],
-			{
-				"movie-ok": {
-					media_type: "movie",
-					...factory.movie({
-						id: "movie-ok",
-						title: {
-							original: "Still Here",
-							localized: null,
-							alternatives: [],
-						},
-					}),
-				},
-			},
-		);
-		renderRoute("/");
-
-		expect(await screen.findByText("Continue Watching")).toBeInTheDocument();
-		expect(
-			await screen.findByRole("link", { name: /Still Here/ }),
 		).toBeInTheDocument();
-		expect(
-			screen
-				.getAllByRole("link")
-				.filter((el) => el.textContent?.includes("left")),
-		).toHaveLength(1);
-	});
-
-	it("does not query continue-watching at all for a signed-out visitor", async () => {
-		const requests = recordRequests();
-		server.use(meUnauthenticatedHandler);
-
-		renderRoute("/");
-		await waitForRouter();
-
 		await waitFor(() =>
-			expect(screen.getByText(/Welcome to/)).toBeInTheDocument(),
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
 		);
-		expect(requests.matching("GET", "/v1/continue-watching")).toEqual([]);
 	});
 });

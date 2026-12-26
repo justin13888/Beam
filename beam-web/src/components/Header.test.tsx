@@ -3,104 +3,127 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import * as factory from "@/test/factories";
 import { meAdminHandler, meUnauthenticatedHandler } from "@/test/handlers";
-import { renderRoute, waitForRouter } from "@/test/harness";
+import { renderRoute } from "@/test/harness";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
 
-/** The slide-out navigation drawer. It is always in the DOM -- open/closed is
- * a CSS transform -- so every assertion about it is scoped rather than global. */
-function drawer(): HTMLElement {
-	return screen.getByRole("complementary");
+/** The top bar. */
+function banner(): Promise<HTMLElement> {
+	return screen.findByRole("banner");
 }
 
-/** The top bar. */
-function banner(): HTMLElement {
-	return screen.getByRole("banner");
+async function openDrawer(user = userEvent.setup()): Promise<HTMLElement> {
+	await user.click(await screen.findByRole("button", { name: "Open menu" }));
+	return screen.getByRole("dialog", { name: "Navigation" });
 }
 
 describe("Header", () => {
 	it("greets a signed-in user and offers logout", async () => {
 		renderRoute("/");
-		await waitForRouter();
 
 		expect(
 			await screen.findByText(`Hello, ${factory.user().display_name}`),
 		).toBeInTheDocument();
 		expect(
-			within(banner()).getByRole("button", { name: /logout/i }),
+			within(await banner()).getByRole("button", { name: /logout/i }),
 		).toBeInTheDocument();
 		expect(
-			within(banner()).queryByRole("button", { name: /sign in/i }),
+			within(await banner()).queryByRole("link", { name: /sign in/i }),
 		).not.toBeInTheDocument();
 	});
 
 	it("offers sign-in instead when there is no session", async () => {
 		server.use(meUnauthenticatedHandler);
 		renderRoute("/");
-		await waitForRouter();
 
-		await waitFor(() =>
-			expect(
-				within(banner()).getByRole("button", { name: /sign in/i }),
-			).toBeInTheDocument(),
-		);
 		expect(
-			within(banner()).queryByRole("button", { name: /logout/i }),
+			await within(await banner()).findByRole("link", { name: /sign in/i }),
+		).toHaveAttribute("href", "/login");
+		expect(
+			within(await banner()).queryByRole("button", { name: /logout/i }),
 		).not.toBeInTheDocument();
 	});
 
-	it("hides the admin link from a non-admin", async () => {
-		const user = userEvent.setup();
+	it("leads to every page, but not to the admin area for a viewer", async () => {
 		renderRoute("/");
-		await waitForRouter();
 
-		await user.click(await screen.findByRole("button", { name: "Open menu" }));
-
+		const pages = within(await openDrawer()).getByRole("navigation");
 		expect(
-			within(drawer()).queryByRole("link", { name: "Admin" }),
-		).not.toBeInTheDocument();
-		// The ordinary destinations are still there.
-		expect(
-			within(drawer()).getByRole("link", { name: "Libraries" }),
-		).toBeInTheDocument();
+			within(pages)
+				.getAllByRole("link")
+				.map((link) => link.getAttribute("href")),
+		).toEqual(["/", "/explore", "/libraries", "/history"]);
 	});
 
 	it("shows the admin link to an admin, pointing at the logs tab", async () => {
 		server.use(meAdminHandler);
-		const user = userEvent.setup();
 		renderRoute("/");
-		await waitForRouter();
-
-		await user.click(await screen.findByRole("button", { name: "Open menu" }));
 
 		expect(
-			within(drawer()).getByRole("link", { name: "Admin" }),
+			within(await openDrawer()).getByRole("link", { name: "Admin" }),
 		).toHaveAttribute("href", "/admin?tab=logs");
 	});
 
-	it("logging out from the drawer clears the session and lands on login", async () => {
-		const requests = recordRequests();
-		const user = userEvent.setup();
-		const { getLocation } = renderRoute("/");
-		await waitForRouter();
+	it.each([
+		["the top bar", banner],
+		["the drawer", openDrawer],
+	])(
+		"logging out from %s lands on sign-in, with no way back in",
+		async (_, place) => {
+			const requests = recordRequests();
+			const user = userEvent.setup();
+			const { getLocation } = renderRoute("/history");
+			await screen.findByRole("heading", { name: "Watch History" });
 
-		await user.click(await screen.findByRole("button", { name: "Open menu" }));
-		await user.click(within(drawer()).getByRole("button", { name: /logout/i }));
+			await user.click(
+				within(await place()).getByRole("button", { name: /logout/i }),
+			);
 
-		await waitFor(() =>
-			expect(requests.matching("POST", "/v1/logout")).toHaveLength(1),
-		);
-		await waitFor(() => expect(getLocation()).toBe("/login"));
-	});
+			await screen.findByRole("button", { name: "Sign in with SSO" });
+			expect(requests.matching("POST", "/v1/logout")).toHaveLength(1);
+			expect(getLocation()).toBe("/login");
+		},
+	);
 
-	it("closing the drawer leaves the page in place", async () => {
-		const user = userEvent.setup();
-		const { getLocation } = renderRoute("/");
-		await waitForRouter();
+	describe("the drawer, by keyboard", () => {
+		it("holds nothing to tab to while it is closed", async () => {
+			renderRoute("/");
+			await banner();
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(
+				screen.queryByRole("link", { name: "Explore" }),
+			).not.toBeInTheDocument();
+		});
 
-		await user.click(await screen.findByRole("button", { name: "Open menu" }));
-		await user.click(screen.getByRole("button", { name: "Close menu" }));
+		it("takes focus, keeps it, and gives it back on Escape", async () => {
+			const user = userEvent.setup();
+			const { getLocation } = renderRoute("/");
+			const drawer = await openDrawer(user);
+			const close = within(drawer).getByRole("button", { name: "Close menu" });
+			expect(close).toHaveFocus();
 
-		expect(getLocation()).toBe("/");
+			// Backwards from the first control is the last, and on from that the
+			// first again.
+			await user.tab({ shift: true });
+			const last = document.activeElement;
+			expect(drawer).toContainElement(last as HTMLElement);
+			expect(last).not.toBe(close);
+			await user.tab();
+			expect(close).toHaveFocus();
+
+			await user.keyboard("{Escape}");
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Open menu" })).toHaveFocus();
+			expect(getLocation()).toBe("/");
+		});
+
+		it("closes once a page is picked", async () => {
+			const user = userEvent.setup();
+			const { getLocation } = renderRoute("/");
+			const drawer = await openDrawer(user);
+			await user.click(within(drawer).getByRole("link", { name: "Explore" }));
+			await waitFor(() => expect(getLocation()).toBe("/explore"));
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		});
 	});
 });

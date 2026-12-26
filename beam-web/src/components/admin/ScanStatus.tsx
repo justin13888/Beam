@@ -46,10 +46,10 @@ export function scanSummary({
 }
 
 const BADGE_TONES = {
-	active: "bg-amber-500/15 text-amber-400 border-amber-500/20",
-	good: "bg-emerald-500/15 text-emerald-400 border-emerald-500/20",
-	bad: "bg-red-500/15 text-red-400 border-red-500/20",
-	idle: "bg-gray-500/15 text-gray-400 border-gray-500/20",
+	active: "bg-warning/10 text-warning border-warning/40",
+	good: "bg-success/10 text-success border-success/40",
+	bad: "bg-danger/10 text-danger border-danger/40",
+	idle: "bg-muted text-muted-foreground border-border",
 };
 
 function Badge({
@@ -141,13 +141,15 @@ export function ScanReport({ scan }: { scan: LibraryScan }) {
 	const { state, progress } = scan;
 	return (
 		<div className="space-y-1.5 text-sm">
-			<p className={state === "failed" ? "text-red-400" : "text-gray-400"}>
+			<p
+				className={state === "failed" ? "text-danger" : "text-muted-foreground"}
+			>
 				{scanSummary(scan)}
 			</p>
 			{state === "running" && (
 				<progress
 					aria-label="Scan progress"
-					className="block h-1.5 w-full accent-cyan-500"
+					className="block h-1.5 w-full accent-primary"
 					// Without a value the bar is indeterminate, which a scan is
 					// until its walk has counted the files.
 					value={

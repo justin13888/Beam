@@ -1,4 +1,4 @@
-import { createRouter, RouterProvider } from "@tanstack/react-router";
+import { createBrowserHistory, createRouter } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import ReactDOM from "react-dom/client";
 
@@ -9,40 +9,33 @@ import { routeTree } from "./routeTree.gen";
 
 import "./styles.css";
 
-import { AuthProvider, useAuth } from "./hooks/auth";
+import { App } from "./components/App";
+import { AuthProvider } from "./hooks/auth";
 
-// Create a new router instance
 const TanStackQueryProviderContext = TanStackQueryProvider.getContext();
-const router = createRouter({
-	routeTree,
-	context: {
-		...TanStackQueryProviderContext,
-		// biome-ignore lint/style/noNonNullAssertion: intentional placeholder overwritten by RouterProvider
-		auth: undefined!,
-	},
-	defaultPreload: "intent",
-	scrollRestoration: true,
-	defaultStructuralSharing: true,
-	defaultPreloadStaleTime: 0,
-});
+const history = createBrowserHistory();
 
-// Register the router instance for type safety
+/** A router over the one history, for one viewer (see `App`). */
+const createAppRouter = () =>
+	createRouter({
+		routeTree,
+		history,
+		context: {
+			...TanStackQueryProviderContext,
+			// biome-ignore lint/style/noNonNullAssertion: intentional placeholder overwritten by App
+			auth: undefined!,
+		},
+		defaultPreload: "intent",
+		scrollRestoration: true,
+		defaultStructuralSharing: true,
+		defaultPreloadStaleTime: 0,
+	});
+
+// Register the router for type safety
 declare module "@tanstack/react-router" {
 	interface Register {
-		router: typeof router;
+		router: ReturnType<typeof createAppRouter>;
 	}
-}
-
-function App() {
-	const auth = useAuth();
-	// Block router rendering until the initial `GET /v1/me` check resolves --
-	// route `beforeLoad` guards read `context.auth.isAuthenticated`
-	// synchronously and must never see a transient "logged out" state while
-	// the session cookie is still being verified.
-	if (auth.isLoading) {
-		return null;
-	}
-	return <RouterProvider router={router} context={{ auth }} />;
 }
 
 // Render the app
@@ -53,7 +46,10 @@ if (rootElement && !rootElement.innerHTML) {
 		<StrictMode>
 			<AuthProvider>
 				<TanStackQueryProvider.Provider {...TanStackQueryProviderContext}>
-					<App />
+					<App
+						createRouter={createAppRouter}
+						queryClient={TanStackQueryProviderContext.queryClient}
+					/>
 				</TanStackQueryProvider.Provider>
 			</AuthProvider>
 		</StrictMode>,

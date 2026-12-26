@@ -18,26 +18,30 @@ code {
     source-code-pro, Menlo, Monaco, Consolas, 'Courier New', monospace;
 }
 
+/* The theme. Every colour a page uses is one of these tokens, never a palette
+ * class (`text-gray-400`), so it reads in both themes; `src/theme.test.ts` holds
+ * the pairs to WCAG AA. `lib/theme.ts` puts `.dark` on the root element. */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.141 0.005 285.823);
+  color-scheme: light;
+  --background: oklch(0.985 0.002 247.839);
+  --foreground: oklch(0.21 0.034 264.665);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.141 0.005 285.823);
+  --card-foreground: oklch(0.21 0.034 264.665);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.21 0.006 285.885);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
-  --accent: oklch(0.967 0.001 286.375);
-  --accent-foreground: oklch(0.21 0.006 285.885);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.577 0.245 27.325);
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.871 0.006 286.286);
+  --popover-foreground: oklch(0.21 0.034 264.665);
+  --primary: oklch(0.52 0.105 223.128);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.967 0.003 264.542);
+  --secondary-foreground: oklch(0.21 0.034 264.665);
+  --muted: oklch(0.967 0.003 264.542);
+  --muted-foreground: oklch(0.446 0.03 256.802);
+  --accent: oklch(0.928 0.006 264.531);
+  --accent-foreground: oklch(0.21 0.034 264.665);
+  --destructive: oklch(0.505 0.213 27.518);
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(0.872 0.01 258.338);
+  --input: oklch(0.872 0.01 258.338);
+  --ring: oklch(0.52 0.105 223.128);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -52,28 +56,35 @@ code {
   --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
   --sidebar-border: oklch(0.92 0.004 286.32);
   --sidebar-ring: oklch(0.871 0.006 286.286);
+  --primary-hover: oklch(0.45 0.085 224.283);
+  --link: oklch(0.48 0.1 223.128);
+  --info: oklch(0.488 0.243 264.376);
+  --success: oklch(0.47 0.118 165.612);
+  --warning: oklch(0.473 0.137 46.201);
+  --danger: oklch(0.505 0.213 27.518);
 }
 
 .dark {
-  --background: oklch(0.141 0.005 285.823);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.141 0.005 285.823);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.141 0.005 285.823);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.985 0 0);
-  --primary-foreground: oklch(0.21 0.006 285.885);
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.274 0.006 286.033);
-  --muted-foreground: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.274 0.006 286.033);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.396 0.141 25.723);
-  --destructive-foreground: oklch(0.637 0.237 25.331);
-  --border: oklch(0.274 0.006 286.033);
-  --input: oklch(0.274 0.006 286.033);
-  --ring: oklch(0.442 0.017 285.786);
+  color-scheme: dark;
+  --background: oklch(0.13 0.028 261.692);
+  --foreground: oklch(0.967 0.003 264.542);
+  --card: oklch(0.21 0.034 264.665);
+  --card-foreground: oklch(0.967 0.003 264.542);
+  --popover: oklch(0.21 0.034 264.665);
+  --popover-foreground: oklch(0.967 0.003 264.542);
+  --primary: oklch(0.52 0.105 223.128);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.278 0.033 256.848);
+  --secondary-foreground: oklch(0.967 0.003 264.542);
+  --muted: oklch(0.278 0.033 256.848);
+  --muted-foreground: oklch(0.75 0.022 261.325);
+  --accent: oklch(0.33 0.034 259.733);
+  --accent-foreground: oklch(0.967 0.003 264.542);
+  --destructive: oklch(0.505 0.213 27.518);
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(0.373 0.034 259.733);
+  --input: oklch(0.373 0.034 259.733);
+  --ring: oklch(0.789 0.154 211.53);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -87,6 +98,21 @@ code {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(0.274 0.006 286.033);
   --sidebar-ring: oklch(0.442 0.017 285.786);
+  --primary-hover: oklch(0.45 0.085 224.283);
+  --link: oklch(0.789 0.154 211.53);
+  --info: oklch(0.75 0.13 255);
+  --success: oklch(0.765 0.177 163.223);
+  --warning: oklch(0.828 0.189 84.429);
+  --danger: oklch(0.75 0.16 22);
+}
+
+/* Until the app has started and chosen, the page is the system's colour. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --background: oklch(0.13 0.028 261.692);
+    --foreground: oklch(0.967 0.003 264.542);
+  }
 }
 
 @theme inline {
@@ -109,6 +135,12 @@ code {
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-primary-hover: var(--primary-hover);
+  --color-link: var(--link);
+  --color-info: var(--info);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);

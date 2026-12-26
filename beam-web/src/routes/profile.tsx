@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import {
 	LogOut,
 	MapPin,
@@ -13,22 +13,15 @@ import type { components } from "@/api.gen";
 import { LanguagePreferencesForm } from "@/components/LanguagePreferencesForm";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/auth";
+import { usePageTitle } from "@/hooks/usePageTitle";
 import { apiClient } from "@/lib/apiClient";
 import { apiError } from "@/lib/problem";
+import { requireSignIn } from "@/lib/routeGuards";
 
 type Session = components["schemas"]["SessionSummary"];
 
 export const Route = createFileRoute("/profile")({
-	beforeLoad: ({ context, location }) => {
-		if (!context.auth.isAuthenticated) {
-			throw redirect({
-				to: "/login",
-				search: {
-					redirect: location.href,
-				},
-			});
-		}
-	},
+	beforeLoad: requireSignIn,
 	component: ProfilePage,
 });
 
@@ -63,10 +56,10 @@ function SessionRow({
 	revoking: boolean;
 }) {
 	return (
-		<li className="flex flex-col gap-3 rounded-lg bg-gray-900 border border-gray-700 p-4 sm:flex-row sm:items-center sm:justify-between">
+		<li className="flex flex-col gap-3 rounded-lg bg-card border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
 			<div className="min-w-0 space-y-1">
-				<div className="flex items-center gap-2 text-white">
-					<Monitor size={16} className="text-cyan-400 shrink-0" />
+				<div className="flex items-center gap-2 text-foreground">
+					<Monitor size={16} className="text-link shrink-0" />
 					{/* device_hash is an opaque SHA-256 of the user-agent, not a
 					    human-readable device name -- show a truncated fingerprint. */}
 					<span
@@ -76,9 +69,9 @@ function SessionRow({
 						{session.device_hash.slice(0, 12)}…
 					</span>
 				</div>
-				<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-400">
+				<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
 					<span className="flex items-center gap-1.5">
-						<MapPin size={12} className="text-gray-500" />
+						<MapPin size={12} className="text-muted-foreground" />
 						{session.ip}
 					</span>
 					<span title={formatDateTime(session.created_at)}>
@@ -93,7 +86,7 @@ function SessionRow({
 				variant="outline"
 				onClick={() => onRevoke(session.id)}
 				disabled={revoking}
-				className="shrink-0 border-gray-600 text-gray-300 hover:bg-red-600/20 hover:text-red-400 hover:border-red-500/40"
+				className="shrink-0 border-border text-foreground hover:bg-danger/10 hover:text-danger hover:border-danger/40"
 			>
 				{revoking ? <RefreshCw size={16} className="animate-spin" /> : "Revoke"}
 			</Button>
@@ -103,7 +96,7 @@ function SessionRow({
 
 export function ProfilePage() {
 	const { user, isAuthenticated, logout, refresh } = useAuth();
-	const navigate = useNavigate();
+	usePageTitle("Profile");
 	const queryClient = useQueryClient();
 
 	const {
@@ -122,11 +115,6 @@ export function ProfilePage() {
 		},
 		enabled: isAuthenticated,
 	});
-
-	const handleLogout = async () => {
-		await logout();
-		navigate({ to: "/login" });
-	};
 
 	const handleRevoke = async (id: string) => {
 		try {
@@ -168,7 +156,6 @@ export function ProfilePage() {
 			// clears the cookie, so route through the local logout flow to clear
 			// auth state and land on /login.
 			await logout();
-			navigate({ to: "/login" });
 		} catch (err) {
 			toast.error(
 				`Failed to sign out of all sessions: ${err instanceof Error ? err.message : "unknown error"}`,
@@ -180,33 +167,33 @@ export function ProfilePage() {
 
 	return (
 		<div className="container mx-auto max-w-2xl py-12 px-4">
-			<div className="rounded-xl bg-gray-800 p-8 shadow-2xl border border-gray-700">
+			<div className="rounded-xl bg-muted p-8 shadow-2xl border border-border">
 				<div className="flex items-center space-x-4 mb-8">
-					<div className="h-16 w-16 rounded-full bg-cyan-600 flex items-center justify-center">
-						<UserIcon size={32} className="text-white" />
+					<div className="h-16 w-16 rounded-full bg-primary flex items-center justify-center">
+						<UserIcon size={32} className="text-foreground" />
 					</div>
 					<div>
-						<h1 className="text-2xl font-bold text-white">
+						<h1 className="text-2xl font-bold text-foreground">
 							{user?.display_name}
 						</h1>
-						<p className="text-gray-400">{user?.email}</p>
+						<p className="text-muted-foreground">{user?.email}</p>
 					</div>
 				</div>
 
 				<div className="space-y-6">
 					<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-						<div className="p-4 rounded-lg bg-gray-900 border border-gray-700">
-							<p className="text-sm text-gray-400 mb-1">User ID</p>
-							<p className="font-mono text-sm text-white truncate">
+						<div className="p-4 rounded-lg bg-card border border-border">
+							<p className="text-sm text-muted-foreground mb-1">User ID</p>
+							<p className="font-mono text-sm text-foreground truncate">
 								{user?.id}
 							</p>
 						</div>
 					</div>
 
-					<div className="pt-6 border-t border-gray-700">
+					<div className="pt-6 border-t border-border">
 						<Button
 							variant="destructive"
-							onClick={handleLogout}
+							onClick={() => logout()}
 							className="w-full sm:w-auto"
 						>
 							<LogOut size={18} className="mr-2" />
@@ -217,51 +204,51 @@ export function ProfilePage() {
 			</div>
 
 			{/* Playback languages */}
-			<div className="mt-8 rounded-xl bg-gray-800 p-8 shadow-2xl border border-gray-700">
-				<h2 className="mb-2 text-xl font-bold text-white">
+			<div className="mt-8 rounded-xl bg-muted p-8 shadow-2xl border border-border">
+				<h2 className="mb-2 text-xl font-bold text-foreground">
 					Playback languages
 				</h2>
-				<p className="mb-6 text-sm text-gray-400">
+				<p className="mb-6 text-sm text-muted-foreground">
 					The audio and subtitles every title starts on, on every device.
 				</p>
 				<LanguagePreferencesForm />
 			</div>
 
 			{/* Active sessions */}
-			<div className="mt-8 rounded-xl bg-gray-800 p-8 shadow-2xl border border-gray-700">
+			<div className="mt-8 rounded-xl bg-muted p-8 shadow-2xl border border-border">
 				<div className="flex items-center justify-between mb-2">
-					<h2 className="text-xl font-bold text-white">Active sessions</h2>
+					<h2 className="text-xl font-bold text-foreground">Active sessions</h2>
 					<Button
 						onClick={() => refetchSessions()}
 						variant="outline"
-						className="border-gray-700 text-gray-300 hover:bg-gray-700 hover:text-white"
+						className="border-border text-foreground hover:bg-accent hover:text-foreground"
 					>
 						<RefreshCw size={16} className="mr-2" />
 						Refresh
 					</Button>
 				</div>
-				<p className="text-sm text-gray-400 mb-6">
+				<p className="text-sm text-muted-foreground mb-6">
 					Devices currently signed in to your account.
 				</p>
 
 				{sessionsLoading ? (
-					<div className="flex items-center gap-3 text-gray-400 py-8">
+					<div className="flex items-center gap-3 text-muted-foreground py-8">
 						<RefreshCw className="animate-spin" size={18} />
 						<span>Loading sessions...</span>
 					</div>
 				) : sessionsError ? (
 					<div className="space-y-4 py-4">
-						<p className="text-red-400">Error: {sessionsError.message}</p>
+						<p className="text-danger">Error: {sessionsError.message}</p>
 						<Button
 							onClick={() => refetchSessions()}
 							variant="outline"
-							className="border-gray-600 text-gray-300 hover:bg-gray-700"
+							className="border-border text-foreground hover:bg-accent"
 						>
 							Retry
 						</Button>
 					</div>
 				) : sessions.length === 0 ? (
-					<p className="text-gray-500 py-4">No active sessions.</p>
+					<p className="text-muted-foreground py-4">No active sessions.</p>
 				) : (
 					<>
 						<ul className="space-y-3">
@@ -274,7 +261,7 @@ export function ProfilePage() {
 								/>
 							))}
 						</ul>
-						<div className="pt-6 mt-6 border-t border-gray-700">
+						<div className="pt-6 mt-6 border-t border-border">
 							<Button
 								variant="destructive"
 								onClick={handleSignOutAll}
@@ -283,7 +270,7 @@ export function ProfilePage() {
 								<ShieldOff size={18} className="mr-2" />
 								Sign out all sessions
 							</Button>
-							<p className="text-xs text-gray-500 mt-2">
+							<p className="text-xs text-muted-foreground mt-2">
 								Signs out every device, including this one.
 							</p>
 						</div>
