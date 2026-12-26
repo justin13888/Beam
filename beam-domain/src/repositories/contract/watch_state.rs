@@ -724,5 +724,80 @@ macro_rules! watch_state_repository_contract {
             assert_eq!(last.len(), 1, "{last:?}");
             assert!(repo.last_played_at(Vec::new()).await.unwrap().is_empty());
         }
+
+        /// Each show answers with the file it was last played from, whoever
+        /// played it; a movie never does.
+        #[tokio::test]
+        async fn a_show_being_watched_answers_with_the_file_anyone_last_played() {
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let clock = fixture.clock();
+            let (alice, bob) = (fixture.new_user().await, fixture.new_user().await);
+            let show = fixture.new_show().await;
+            let (e1, e2) = (
+                fixture.new_episode(show).await,
+                fixture.new_episode(show).await,
+            );
+            let (f1, f2) = (fixture.new_file().await, fixture.new_file().await);
+            let (movie, film) = (fixture.new_movie().await, fixture.new_file().await);
+
+            repo.record_progress(report(alice, e2, f2, 10.0))
+                .await
+                .unwrap();
+            clock.advance(Duration::from_secs(60));
+            let latest = repo
+                .record_progress(report(bob, e1, f1, 10.0))
+                .await
+                .unwrap();
+            repo.record_progress(report(bob, movie, film, 10.0))
+                .await
+                .unwrap();
+
+            let watched = repo.files_of_shows_being_watched().await.unwrap();
+            assert_eq!(watched.get(&f1), Some(&latest.last_played_at));
+            assert_eq!(watched.get(&f2), None, "alice's play is older");
+            assert_eq!(watched.get(&film), None, "a movie is no show");
+        }
+
+        /// A show its viewer dismissed is not being watched by them until
+        /// they play it again; another viewer's plays still count. An episode
+        /// marked played without being played names no file.
+        #[tokio::test]
+        async fn a_dismissed_show_is_not_being_watched_until_played_again() {
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let clock = fixture.clock();
+            let (alice, bob) = (fixture.new_user().await, fixture.new_user().await);
+            let show = fixture.new_show().await;
+            let (e1, e2, e3) = (
+                fixture.new_episode(show).await,
+                fixture.new_episode(show).await,
+                fixture.new_episode(show).await,
+            );
+            let (f1, f2) = (fixture.new_file().await, fixture.new_file().await);
+
+            repo.record_progress(report(bob, e1, f1, 10.0))
+                .await
+                .unwrap();
+            clock.advance(Duration::from_secs(60));
+            repo.record_progress(report(alice, e2, f2, 10.0))
+                .await
+                .unwrap();
+            clock.advance(Duration::from_secs(60));
+            repo.dismiss(alice, TitleRef::Show(show)).await.unwrap();
+            repo.mark_played(bob, &[e3]).await.unwrap();
+
+            let watched = repo.files_of_shows_being_watched().await.unwrap();
+            assert!(watched.contains_key(&f1), "bob is still watching");
+            assert!(!watched.contains_key(&f2), "alice dismissed it");
+
+            clock.advance(Duration::from_secs(60));
+            repo.record_progress(report(alice, e2, f2, 20.0))
+                .await
+                .unwrap();
+            let watched = repo.files_of_shows_being_watched().await.unwrap();
+            assert!(watched.contains_key(&f2), "she took it up again");
+            assert!(!watched.contains_key(&f1), "and is the latest to play it");
+        }
     };
 }

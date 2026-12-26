@@ -281,3 +281,23 @@ async fn last_played_at_asks_nothing_of_no_files() {
 
     assert!(statements(db).is_empty());
 }
+
+#[tokio::test]
+async fn shows_being_watched_read_only_undismissed_episode_rows_that_name_a_file() {
+    let db = connection(empty_mock());
+    let repo = SqlWatchStateRepository::new(db.clone());
+    let _ = repo.files_of_shows_being_watched().await;
+    drop(repo);
+
+    let sql = statements(db);
+    assert_eq!(sql.len(), 1);
+    assert_contains(&sql[0], "OVER (PARTITION BY show_id)");
+    assert_contains(
+        &sql[0],
+        "WHERE show_id IS NOT NULL AND last_file_id IS NOT NULL",
+    );
+    assert_contains(
+        &sql[0],
+        "(dismissed_at IS NULL OR last_played_at > dismissed_at)",
+    );
+}
