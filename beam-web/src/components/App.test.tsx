@@ -164,6 +164,8 @@ describe("someone already signed in", () => {
 	it.each([
 		["/login?redirect=%2Fhistory", "/history"],
 		["/login", "/"],
+		// Sent back to this page, they must still be taken off it.
+		["/login?redirect=%2Flogin", "/"],
 		// A link anyone could have written must not lead out of the app.
 		["/login?redirect=https%3A%2F%2Fevil.test%2F", "/"],
 		["/login?redirect=%2F%2Fevil.test%2F", "/"],
