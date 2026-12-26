@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getContext } from "@/integrations/tanstack-query/root-provider";
+import { FakeEventSource, stubEventSource } from "@/test/eventSource";
 import * as factory from "@/test/factories";
 import {
 	BASE_URL,
@@ -59,6 +60,8 @@ describe("a visitor who is not signed in", () => {
 });
 
 describe("a session that ends while the app is open", () => {
+	stubEventSource();
+
 	it("takes the viewer to sign in, and back to the page they were on", async () => {
 		const { getLocation, queryClient } = renderHistory();
 		await screen.findByText("Arrival");
@@ -71,11 +74,30 @@ describe("a session that ends while the app is open", () => {
 		expect(screen.queryByText("Arrival")).not.toBeInTheDocument();
 		// Nothing read for them is left for whoever signs in next.
 		expect(queryClient.getQueryCache().getAll()).toEqual([]);
+		// Other open tabs hear of it from this going.
+		expect(localStorage.getItem("beam:signed-in-user")).toBeNull();
 
 		server.resetHandlers();
 		otherTabSigns("user-1");
 		await screen.findByRole("heading", { name: "Watch History" });
 		expect(getLocation()).toBe("/history");
+	});
+
+	it("is noticed when the admin event stream is refused", async () => {
+		server.use(meAdminHandler);
+		const { queryClient } = getContext();
+		const { getLocation } = renderRoute("/admin?tab=logs", { queryClient });
+		await screen.findByText("Connecting…");
+		// Nothing but the stream is left to find out.
+		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+		endSession();
+		FakeEventSource.current().refuse();
+
+		await signInButton();
+		const url = new URL(getLocation(), BASE_URL);
+		expect(url.pathname).toBe("/login");
+		expect(url.searchParams.get("redirect")).toBe("/admin?tab=logs");
 	});
 
 	it("is not retried by a query, which would only delay saying so", async () => {

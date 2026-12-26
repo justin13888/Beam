@@ -283,7 +283,8 @@ page was fetched after (`src/lib/cursorPages.ts`), since those lists take only `
   (`lib/routeGuards.ts`) as its guard and names the browser tab with `hooks/usePageTitle.ts`.
 - **Admin events:** `hooks/useAdminEventStream.ts` holds the SSE stream open, reopens it with a
   growing wait where the browser gives up (any answer but a `200`), and has its reader re-read state
-  whenever it opens, since the server replays nothing. Three things read it: the event feed over
+  whenever it opens, since the server replays nothing. The browser hides which answer it was, so a
+  refused stream asks `GET /v1/me`, whose 401 ends the session like any other. Three things read it: the event feed over
   `GET /v1/admin/events`, the metadata tab, and `components/admin/libraryScans.ts`, which keeps each
   library's latest scan job current from `scan_progress` events. The kept events never include a
   scan's reports, so the feed reads the job of a scan it last saw running when the stream opens or

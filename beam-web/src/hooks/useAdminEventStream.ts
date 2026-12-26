@@ -87,7 +87,9 @@ function parseAdminEvent(data: string): AdminEvent | null {
  *
  * A browser reopens a stream that drops, but gives up for good on one that is
  * answered with anything but a 200 -- a proxy's 502 while the server restarts,
- * say. That one is reopened here.
+ * say. That one is reopened here. The browser does not say what the answer was,
+ * and it may have been that the session ended, so the server is asked: a 401
+ * ends the session as any other does (`onSessionRefused`).
  */
 export function useAdminEvents({
 	enabled,
@@ -122,6 +124,9 @@ export function useAdminEvents({
 			source.onerror = () => {
 				setConnected(false);
 				if (source.readyState !== EventSource.CLOSED) return;
+				// Only a 401 matters, and `apiClient` reports it. A server that
+				// cannot answer is the retry's to wait for.
+				apiClient.GET("/v1/me", { credentials: "include" }).catch(() => {});
 				retry = setTimeout(open, retryMs);
 				retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
 			};
