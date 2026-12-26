@@ -75,6 +75,19 @@ struct AuthModelTests {
         #expect(isInWebView(model, trusting: ["AA:BB"]))
     }
 
+    @Test("a certificate that could not be stored stops with the reason")
+    func unstoredCertificateIsReported() async {
+        servers.present(Self.certificate)
+        servers.failTrusting(with: BeamFailure(message: "The keychain is locked"))
+        let model = await connected()
+
+        await model.acceptPendingCertificate()
+
+        // Going on regardless would only ask about the same certificate again.
+        #expect(failure(of: model) == "The keychain is locked")
+        #expect(model.pendingTrust == nil)
+    }
+
     @Test("a pinned server that changed its certificate asks again")
     func changedCertificateAsksAgain() async throws {
         let server = try await servers.addServer(baseURL: "beam.example.com", displayName: nil)

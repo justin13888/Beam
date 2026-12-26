@@ -44,6 +44,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         var signsInThroughBrowser = false
         var awaitingBrowser: String?
         var presented: CertificateDetails?
+        var trustFailure: BeamFailure?
 
         /// Refuse a server whose certificate nobody has trusted, as a real
         /// handshake does.
@@ -110,6 +111,14 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         state.withLock { $0.presented = certificate }
     }
 
+    /// Make only storing a trusted certificate fail, or `nil` to stop failing.
+    ///
+    /// Apart from `fail(with:)`, whose failure would also stop the sign-in that
+    /// follows, and so hide a caller that ignored this one.
+    public func failTrusting(with failure: BeamFailure?) {
+        state.withLock { $0.trustFailure = failure }
+    }
+
     /// The cookie `completeLogin` was handed, if any.
     public func capturedCookie(serverId: String) -> String? {
         state.withLock { $0.completedCookies[serverId] }
@@ -127,22 +136,40 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         }
     }
 
+    /// Add a server under its origin, as the core does: `beam.example.com` is
+    /// stored as `https://beam.example.com`, so a caller cannot find it again
+    /// by the address that was typed.
     public func addServer(baseURL: String, displayName: String?) async throws -> ServerSummary {
-        try state.withLock { state in
+        let origin = try Self.origin(of: baseURL)
+        return try state.withLock { state in
             try state.check()
-            if let existing = state.servers.first(where: { $0.baseUrl == baseURL }) {
+            if let existing = state.servers.first(where: { $0.baseUrl == origin }) {
                 return existing
             }
             let summary = ServerSummary(
                 id: "server-\(state.servers.count + 1)",
-                displayName: displayName ?? baseURL,
-                baseUrl: baseURL,
+                displayName: displayName ?? origin,
+                baseUrl: origin,
                 state: .loggedOut,
                 isActive: state.servers.isEmpty
             )
             state.servers.append(summary)
             return summary
         }
+    }
+
+    private static func origin(of address: String) throws -> String {
+        let candidate = address.contains("://") ? address : "https://\(address)"
+        guard var components = URLComponents(string: candidate) else {
+            throw BeamFailure(message: "That does not look like an address")
+        }
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        guard let origin = components.string else {
+            throw BeamFailure(message: "That does not look like an address")
+        }
+        return origin
     }
 
     public func selectServer(id serverId: String) async throws {
@@ -243,6 +270,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
     public func trustCertificate(serverId: String, fingerprint: String) async throws {
         try state.withLock { state in
             try state.check()
+            if let failure = state.trustFailure { throw failure }
             state.trusted[serverId, default: []].insert(fingerprint)
         }
     }
