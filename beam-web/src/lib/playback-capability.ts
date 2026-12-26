@@ -448,3 +448,77 @@ export function chooseSource(
 		quality: (chosen && qualities.get(chosen.file_id)) ?? null,
 	};
 }
+
+/**
+ * The source to step down to after sustained rebuffering, or null when no
+ * lighter one plays here: the core's `select_downgrade`.
+ *
+ * The candidates are every source that demands less of the connection than
+ * the one playing. They are ranked as the core's `QualityPolicy::MatchScreen`
+ * ranks them: those this browser decodes efficiently before the rest, then
+ * the best picture that fits the screen, else the smallest of those that do
+ * not. The result is the *best* lighter source rather than the lightest, so a
+ * step costs as little picture as it can.
+ *
+ * `currentFileId` may name any part of the source playing.
+ */
+export function selectDowngrade(
+	sources: readonly MediaSource[],
+	currentFileId: string,
+	canPlay: MediaTypeSupport,
+	qualities: ReadonlyMap<string, DecodingQuality>,
+	screenHeight: number,
+): MediaSource | null {
+	const current = sources.find((s) => sourceHoldsFile(s, currentFileId));
+	if (!current) return null;
+	const playable = sources.filter(
+		(s) => demandsLessThan(s, current) && judgeSource(s, canPlay).playable,
+	);
+	const efficient = playable.filter((s) => {
+		const quality = qualities.get(s.file_id);
+		return quality !== undefined && decodesEfficiently(quality);
+	});
+	const pool = [...(efficient.length > 0 ? efficient : playable)].sort(
+		comparePicture,
+	);
+	const fitting = pool.filter(
+		(s) => (s.video_tracks[0]?.height ?? 0) <= screenHeight,
+	);
+	return fitting.at(-1) ?? pool[0] ?? null;
+}
+
+/** Whether `candidate` needs less bandwidth than `current`: by video bit rate
+ * where both declare one, by size otherwise. */
+function demandsLessThan(candidate: MediaSource, current: MediaSource) {
+	const candidateRate = candidate.video_tracks[0]?.bit_rate;
+	const currentRate = current.video_tracks[0]?.bit_rate;
+	return candidateRate != null && currentRate != null
+		? candidateRate < currentRate
+		: candidate.size_bytes < current.size_bytes;
+}
+
+/** Order by picture: pixels, then bit rate, then size, smallest first. */
+function comparePicture(a: MediaSource, b: MediaSource): number {
+	const key = (s: MediaSource) => {
+		const video = s.video_tracks[0];
+		return [
+			(video?.width ?? 0) * (video?.height ?? 0),
+			video?.bit_rate ?? 0,
+			s.size_bytes,
+		];
+	};
+	const [left, right] = [key(a), key(b)];
+	for (const [i, value] of left.entries()) {
+		if (value !== right[i]) return value - right[i];
+	}
+	return 0;
+}
+
+/** What to tell the viewer about a downgrade, worded as the native clients
+ * word the core's `SelectionReason::Downgraded`. */
+export function downgradeMessage(source: MediaSource): string {
+	const height = source.video_tracks[0]?.height;
+	return height
+		? `Switched to ${height}p because playback kept stalling`
+		: "Switched to a smaller version because playback kept stalling";
+}

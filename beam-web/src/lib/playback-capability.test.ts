@@ -8,8 +8,10 @@ import {
 	type DecodingQuality,
 	decodingConfiguration,
 	decodingQualities,
+	downgradeMessage,
 	judgeSource,
 	type MediaTypeSupport,
+	selectDowngrade,
 	softwareDecodeDetail,
 } from "./playback-capability";
 
@@ -615,6 +617,137 @@ describe("softwareDecodeDetail", () => {
 	it("names the video codec, as the core's Software detail does", () => {
 		expect(softwareDecodeDetail("hevc")).toBe(
 			"HEVC decodes in software here and may stutter",
+		);
+	});
+});
+
+// The core's own `select_downgrade` cases (`capability/select.rs`), over a
+// browser that decodes H.264 and HEVC but not AV1, on a 1080p screen.
+describe("selectDowngrade", () => {
+	const phone = browser(["video/mp4"], ["avc1", "hvc1", "mp4a"]).canPlay;
+	const uhd = src("uhd", {
+		video: "hevc",
+		height: 2160,
+		bitRate: 60_000_000,
+		size_bytes: 40_000_000_000,
+	});
+	const hd = src("hd", { bitRate: 8_000_000, size_bytes: 4_000_000_000 });
+	const sd = src("sd", {
+		height: 480,
+		bitRate: 1_500_000,
+		size_bytes: 700_000_000,
+	});
+	const hdAv1 = src("hd-av1", {
+		video: "av1",
+		bitRate: 3_000_000,
+		size_bytes: 1_500_000_000,
+	});
+
+	function downgrade(
+		sources: MediaSource[],
+		from: string,
+		{
+			canPlay = phone,
+			qualities = new Map<string, DecodingQuality>(),
+			screen = 1080,
+		} = {},
+	) {
+		return (
+			selectDowngrade(sources, from, canPlay, qualities, screen)?.file_id ??
+			null
+		);
+	}
+
+	it("steps to the best lighter source, not the lightest", () => {
+		expect(downgrade([uhd, hd, sd], "uhd")).toBe("hd");
+	});
+
+	it("finds the source a later part belongs to", () => {
+		const part = (file_id: string) => ({
+			file_id,
+			part_number: null,
+			size_bytes: 1,
+			duration_secs: 3600,
+			subtitle_tracks: [],
+			stream_url: "",
+			download_url: "",
+		});
+		const split = { ...uhd, parts: [part("uhd"), part("uhd-cd2")] };
+		expect(downgrade([split, hd], "uhd-cd2")).toBe("hd");
+	});
+
+	it("steps down again from the source it stepped to", () => {
+		expect(downgrade([uhd, hd, sd], "hd")).toBe("sd");
+	});
+
+	it("has nowhere to go from the lightest source", () => {
+		expect(downgrade([uhd, hd, sd], "sd")).toBeNull();
+	});
+
+	it("never falls back to a source this browser cannot decode", () => {
+		expect(downgrade([hd, hdAv1], "hd")).toBeNull();
+		expect(downgrade([hd, hdAv1, sd], "hd")).toBe("sd");
+	});
+
+	it("compares bit rate where both declare one", () => {
+		const long = src("extended", {
+			height: 720,
+			bitRate: 2_000_000,
+			size_bytes: 9_000_000_000,
+		});
+		expect(downgrade([hd, long], "hd")).toBe("extended");
+	});
+
+	it("compares size where a bit rate is missing", () => {
+		const unprobed = src("unprobed", {
+			height: 720,
+			size_bytes: 1_000_000_000,
+		});
+		expect(downgrade([hd, unprobed], "hd")).toBe("unprobed");
+	});
+
+	it("does not call an equally heavy source a downgrade", () => {
+		const twin = src("twin", {
+			height: 720,
+			bitRate: 8_000_000,
+			size_bytes: 1_000_000_000,
+		});
+		expect(downgrade([hd, twin], "hd")).toBeNull();
+		const unprobedTwin = src("unprobed", { size_bytes: 4_000_000_000 });
+		expect(downgrade([hd, unprobedTwin], "hd")).toBeNull();
+	});
+
+	it("has no answer for a file that is not among the sources", () => {
+		expect(downgrade([uhd, hd], "elsewhere")).toBeNull();
+	});
+
+	it("prefers a lighter source that decodes efficiently", () => {
+		const small = src("hd-small", {
+			bitRate: 2_000_000,
+			size_bytes: 1_000_000_000,
+		});
+		expect(
+			downgrade([uhd, hdAv1, small], "uhd", {
+				canPlay: () => true,
+				qualities: new Map([
+					["hd-av1", { smooth: true, powerEfficient: false }],
+					["hd-small", { smooth: true, powerEfficient: true }],
+				]),
+			}),
+		).toBe("hd-small");
+	});
+
+	it("takes the best that fits the screen, else the smallest above it", () => {
+		expect(downgrade([uhd, hd, sd], "uhd", { screen: 720 })).toBe("sd");
+		expect(downgrade([uhd, hd, sd], "uhd", { screen: 240 })).toBe("sd");
+	});
+
+	it("says which picture it switched to, where that is known", () => {
+		expect(downgradeMessage(sd)).toBe(
+			"Switched to 480p because playback kept stalling",
+		);
+		expect(downgradeMessage(src("audio", { video: null }))).toBe(
+			"Switched to a smaller version because playback kept stalling",
 		);
 	});
 });
