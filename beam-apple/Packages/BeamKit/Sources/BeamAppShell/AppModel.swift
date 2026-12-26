@@ -33,12 +33,16 @@ public final class AppModel {
     public let downloads: DownloadCoordinator
 
     /// Build the shell over a service graph.
-    public init(services: ServiceContainer) {
+    ///
+    /// - Parameter downloads: another coordinator, for tests.
+    public init(services: ServiceContainer, downloads: DownloadCoordinator? = nil) {
         self.services = services
-        self.downloads = DownloadCoordinator(
-            playback: services.playback,
-            allowsCellular: services.currentPreferences.allowCellularDownloads
-        )
+        self.downloads =
+            downloads
+            ?? DownloadCoordinator(
+                playback: services.playback,
+                allowsCellular: services.currentPreferences.allowCellularDownloads
+            )
     }
 
     /// Restore the registry and tell the core what this device can decode.
@@ -50,6 +54,9 @@ public final class AppModel {
         let servers = (try? await services.servers.restore()) ?? []
         isSignedIn = servers.contains { server in
             server.isActive && Self.isAuthenticated(server.state)
+        }
+        if servers.count == 1, let only = servers.first {
+            downloads.attributeUnclaimedDownloads(toServerAt: only.baseUrl)
         }
         services.playback.setDeviceProfile(
             DeviceProfileFactory.make(
@@ -75,6 +82,17 @@ public final class AppModel {
     /// Note that sign-in has completed.
     public func signedIn() {
         isSignedIn = true
+    }
+
+    /// Forget a server on this device: its session, the certificates accepted
+    /// for it and its downloads.
+    ///
+    /// The downloads go even when the rest could not be erased from storage.
+    /// The core forgets the server before it writes anything, so keeping them
+    /// could leave them behind under a server nothing lists.
+    public func remove(_ server: ServerSummary) async throws {
+        defer { downloads.removeDownloads(fromServerAt: server.baseUrl) }
+        try await services.servers.removeServer(id: server.id)
     }
 
     /// Note that the session has ended, and clear navigation.

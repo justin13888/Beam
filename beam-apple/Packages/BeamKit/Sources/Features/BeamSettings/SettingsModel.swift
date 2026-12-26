@@ -26,18 +26,24 @@ public final class SettingsModel {
 
     @ObservationIgnored private let servers: any ServerRepository
     @ObservationIgnored private let sessionsRepository: any SessionRepository
+    @ObservationIgnored private let removeServer: @MainActor (ServerSummary) async throws -> Void
     @ObservationIgnored private let onPreferencesChanged: (UserPreferences) -> Void
 
     /// Build a model over the settings seams.
+    ///
+    /// - Parameter removeServer: forgets a server and everything this device
+    ///   keeps for it, its downloads among them.
     public init(
         preferences: UserPreferences,
         servers: any ServerRepository,
         sessions: any SessionRepository,
+        removeServer: @escaping @MainActor (ServerSummary) async throws -> Void,
         onPreferencesChanged: @escaping (UserPreferences) -> Void
     ) {
         self.preferences = preferences
         self.servers = servers
         self.sessionsRepository = sessions
+        self.removeServer = removeServer
         self.onPreferencesChanged = onPreferencesChanged
     }
 
@@ -83,6 +89,22 @@ public final class SettingsModel {
             try await servers.logout(serverId: activeServer.id)
         } catch {
             actionMessage = BeamFailure.from(error).message
+        }
+    }
+
+    /// Forget the active server, and everything this device keeps for it.
+    ///
+    /// - Returns: whether it is gone. If not, `actionMessage` says why.
+    public func removeActiveServer() async -> Bool {
+        guard let server = activeServer else { return false }
+        do {
+            try await removeServer(server)
+            activeServer = nil
+            trustedFingerprints = []
+            return true
+        } catch {
+            actionMessage = BeamFailure.from(error).message
+            return false
         }
     }
 

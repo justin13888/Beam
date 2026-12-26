@@ -46,7 +46,10 @@ public struct BeamRootView: View {
                 signedIn
             } else {
                 AuthScreen(
-                    model: AuthModel(servers: model.services.servers),
+                    model: AuthModel(
+                        servers: model.services.servers,
+                        removeServer: { try await model.remove($0) }
+                    ),
                     onSignedIn: { model.signedIn() }
                 )
             }
@@ -149,6 +152,7 @@ public struct BeamRootView: View {
                     preferences: model.services.currentPreferences,
                     servers: model.services.servers,
                     sessions: model.services.sessions,
+                    removeServer: { try await model.remove($0) },
                     onPreferencesChanged: { model.update(preferences: $0) }
                 ),
                 onSignedOut: { model.signedOut() },

@@ -8,6 +8,7 @@ import SwiftUI
 /// Preferences, account and trust.
 public struct SettingsScreen: View {
     @State private var model: SettingsModel
+    @State private var isConfirmingRemoval = false
     private let onSignedOut: () -> Void
     private let onOpenAdmin: () -> Void
     private let onOpenHistory: () -> Void
@@ -112,7 +113,32 @@ public struct SettingsScreen: View {
                     onSignedOut()
                 }
             }
+            if let server = model.activeServer {
+                removeButton(for: server)
+            }
         }
+    }
+
+    private func removeButton(for server: ServerSummary) -> some View {
+        Button("Remove this server", role: .destructive) { isConfirmingRemoval = true }
+            .confirmationDialog(
+                "Remove this server?",
+                isPresented: $isConfirmingRemoval,
+                titleVisibility: .visible
+            ) {
+                Button("Remove \(server.displayName)", role: .destructive) {
+                    Task {
+                        if await model.removeActiveServer() { onSignedOut() }
+                    }
+                }
+            } message: {
+                Text(
+                    """
+                    This device forgets its sign-in and any certificate you \
+                    accepted for it, and deletes its downloads.
+                    """
+                )
+            }
     }
 
     @ViewBuilder

@@ -43,12 +43,20 @@ public final class AuthModel {
     public var address = ""
 
     @ObservationIgnored private let registry: any ServerRepository
+    @ObservationIgnored private let removeServer: @MainActor (ServerSummary) async throws -> Void
     /// The server being signed in to, which is the one a certificate is for.
     @ObservationIgnored private var pendingServerId: String?
 
     /// Build a model over the server seam.
-    public init(servers: any ServerRepository) {
+    ///
+    /// - Parameter removeServer: forgets a server and everything this device
+    ///   keeps for it, its downloads among them.
+    public init(
+        servers: any ServerRepository,
+        removeServer: @escaping @MainActor (ServerSummary) async throws -> Void
+    ) {
         self.registry = servers
+        self.removeServer = removeServer
     }
 
     /// Whether a server is being reached, so another must not be chosen yet.
@@ -69,6 +77,19 @@ public final class AuthModel {
     /// Sign in to a server already in the registry.
     public func signIn(to server: ServerSummary) async {
         await beginSignIn(serverId: server.id)
+    }
+
+    /// Forget a server, and everything this device keeps for it.
+    public func remove(_ server: ServerSummary) async {
+        do {
+            try await removeServer(server)
+            phase = .idle
+        } catch {
+            handle(error)
+        }
+        // What is still stored, so a server that could not be erased is listed
+        // and can be tried again.
+        await load()
     }
 
     /// Accept the certificate currently awaiting a decision, and retry.

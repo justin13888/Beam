@@ -10,6 +10,7 @@ import SwiftUI
 public struct AuthScreen: View {
     @State private var model: AuthModel
     @State private var browserTask: Task<Void, Never>?
+    @State private var serverToRemove: ServerSummary?
     @Environment(\.webAuthenticationSession) private var systemBrowser
     private let onSignedIn: () -> Void
 
@@ -154,26 +155,59 @@ public struct AuthScreen: View {
             Text("Known servers")
                 .font(BeamTheme.Typography.sectionTitle)
             ForEach(model.servers, id: \.id) { server in
-                Button {
-                    Task { await model.signIn(to: server) }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(server.displayName).font(.headline)
-                            Text(server.baseUrl)
-                                .font(.caption)
-                                .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote)
+                HStack(spacing: BeamTheme.Spacing.small) {
+                    signInButton(for: server)
+                    Button(role: .destructive) {
+                        serverToRemove = server
+                    } label: {
+                        Image(systemName: "trash")
                     }
-                    .beamGlassPadding()
-                    .beamGlassPanel(interactive: true)
+                    .buttonStyle(.glass)
+                    .accessibilityLabel("Remove \(server.displayName)")
                 }
-                .buttonStyle(.plain)
                 .disabled(model.isConnecting)
             }
         }
         .frame(maxWidth: 420)
+        .confirmationDialog(
+            "Remove this server?",
+            isPresented: Binding(
+                get: { serverToRemove != nil },
+                set: { if !$0 { serverToRemove = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: serverToRemove
+        ) { server in
+            Button("Remove \(server.displayName)", role: .destructive) {
+                Task { await model.remove(server) }
+            }
+        } message: { _ in
+            Text(
+                """
+                This device forgets its sign-in and any certificate you \
+                accepted for it, and deletes its downloads.
+                """
+            )
+        }
+    }
+
+    private func signInButton(for server: ServerSummary) -> some View {
+        Button {
+            Task { await model.signIn(to: server) }
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(server.displayName).font(.headline)
+                    Text(server.baseUrl)
+                        .font(.caption)
+                        .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote)
+            }
+            .beamGlassPadding()
+            .beamGlassPanel(interactive: true)
+        }
+        .buttonStyle(.plain)
     }
 }

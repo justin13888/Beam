@@ -24,6 +24,8 @@ public final class DownloadCoordinator: NSObject {
 
     private let playback: any PlaybackRepository
     private let directory: URL
+    private let sessionConfiguration: URLSessionConfiguration
+    private let trust = DownloadTrust()
     private var session: URLSession?
     private var tasksByFile: [String: URLSessionDownloadTask] = [:]
     private var metadata: [String: DownloadMetadata] = [:]
@@ -32,15 +34,22 @@ public final class DownloadCoordinator: NSObject {
 
     /// A coordinator writing under Application Support.
     ///
-    /// - Parameter directory: injected so a test writes into a temporary
-    ///   directory rather than into whatever the simulator is holding.
+    /// - Parameters:
+    ///   - directory: injected so a test writes into a temporary directory
+    ///     rather than into whatever the simulator is holding.
+    ///   - sessionConfiguration: injected so a test's transfers reach no
+    ///     network. The app's own survives its suspension.
     public init(
         playback: any PlaybackRepository,
         allowsCellular: Bool = false,
-        directory: URL? = nil
+        directory: URL? = nil,
+        sessionConfiguration: URLSessionConfiguration = .background(
+            withIdentifier: "net.justinchung.beam.downloads"
+        )
     ) {
         self.playback = playback
         self.allowsCellular = allowsCellular
+        self.sessionConfiguration = sessionConfiguration
         let base =
             directory
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -69,11 +78,13 @@ public final class DownloadCoordinator: NSObject {
     /// Start downloading `fileId`.
     public func enqueue(fileId: String, title: String, subtitle: String?, sizeBytes: UInt64?) {
         guard tasksByFile[fileId] == nil, !isDownloaded(fileId: fileId) else { return }
-        guard let config = try? playback.playbackConfig(fileId: fileId),
+        guard let server = try? playback.serverHTTPConfig(),
+            let config = try? playback.playbackConfig(fileId: fileId),
             let url = downloadURL(from: config)
         else {
             return
         }
+        trust.accept(server)
 
         var request = URLRequest(url: url)
         for (name, value) in config.headers {
@@ -92,7 +103,8 @@ public final class DownloadCoordinator: NSObject {
             title: title,
             subtitle: subtitle,
             totalBytes: sizeBytes,
-            fileName: url.lastPathComponent
+            fileName: url.lastPathComponent,
+            serverURL: server.baseUrl
         )
         saveMetadata()
         rebuildRecords(overriding: [fileId: .queued])
@@ -101,14 +113,28 @@ public final class DownloadCoordinator: NSObject {
 
     /// Stop and forget a download, deleting any bytes already written.
     public func remove(fileId: String) {
-        tasksByFile.removeValue(forKey: fileId)?.cancel()
-        if let url = localURL(for: fileId) {
-            try? FileManager.default.removeItem(at: url)
+        remove(fileIds: [fileId])
+    }
+
+    /// Stop and forget every download from the server at `serverURL`, and stop
+    /// accepting the certificates the viewer accepted for it.
+    public func removeDownloads(fromServerAt serverURL: String) {
+        trust.forget(serverURL: serverURL)
+        remove(fileIds: Set(metadata.values.filter { $0.serverURL == serverURL }.map(\.fileId)))
+    }
+
+    /// Record `serverURL` as the source of the downloads that name none, which
+    /// were made before downloads recorded it.
+    ///
+    /// Only right while that is the one server this device knows.
+    public func attributeUnclaimedDownloads(toServerAt serverURL: String) {
+        let unclaimed = metadata.values.filter { $0.serverURL == nil }
+        guard !unclaimed.isEmpty else { return }
+        for var entry in unclaimed {
+            entry.serverURL = serverURL
+            metadata[entry.fileId] = entry
         }
-        metadata.removeValue(forKey: fileId)
-        receivedBytes.removeValue(forKey: fileId)
         saveMetadata()
-        rebuildRecords()
     }
 
     /// Pause a transfer, keeping what has been written.
@@ -148,33 +174,50 @@ public final class DownloadCoordinator: NSObject {
 
     // MARK: - Internals
 
+    private func remove(fileIds: Set<String>) {
+        guard !fileIds.isEmpty else { return }
+        // A transfer begun before the app was relaunched is still running, but
+        // only the session knows its task.
+        let untracked = fileIds.filter { tasksByFile[$0] == nil && !isDownloaded(fileId: $0) }
+        for fileId in fileIds {
+            tasksByFile.removeValue(forKey: fileId)?.cancel()
+            if let url = localURL(for: fileId) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            metadata.removeValue(forKey: fileId)
+            receivedBytes.removeValue(forKey: fileId)
+        }
+        saveMetadata()
+        rebuildRecords()
+
+        guard !untracked.isEmpty else { return }
+        let session = backgroundSession()
+        Task {
+            for task in await session.allTasks {
+                // Unless it was asked for again in the meantime.
+                guard let fileId = task.taskDescription, untracked.contains(fileId),
+                    tasksByFile[fileId]?.taskIdentifier != task.taskIdentifier
+                else { continue }
+                task.cancel()
+            }
+        }
+    }
+
     /// The one background session every download runs on.
     ///
-    /// Built from `serverHTTPConfig()` rather than from any one file's
-    /// `playbackConfig`. The credential and the trust decision are properties
-    /// of the *server* -- the core says so, and only the URL is per-file -- and
-    /// a session is created once and reused, so seeding its trust from
-    /// whichever file happened to be downloaded first would apply that file's
-    /// server's fingerprints to every later download. With one server that is
-    /// invisible; with two it is a download that fails to validate a
-    /// certificate the user has already accepted.
+    /// Created once and reused, because the system allows one per identifier.
+    /// Its trust is therefore not fixed here but looked up as each certificate
+    /// is presented: servers come and go while it lives.
     private func backgroundSession() -> URLSession {
         if let session { return session }
-        let configuration = URLSessionConfiguration.background(
-            withIdentifier: "net.justinchung.beam.downloads"
-        )
+        let configuration = sessionConfiguration
         configuration.allowsCellularAccess = allowsCellular
         configuration.isDiscretionary = false
         configuration.sessionSendsLaunchEvents = true
 
-        let serverConfig = try? playback.serverHTTPConfig()
         let created = URLSession(
             configuration: configuration,
-            delegate: DownloadDelegate(
-                coordinator: self,
-                trustedFingerprints: serverConfig?.trustedFingerprints ?? [],
-                pinnedHost: serverConfig?.host ?? ""
-            ),
+            delegate: DownloadDelegate(coordinator: self, trust: trust),
             delegateQueue: nil
         )
         session = created
@@ -191,7 +234,11 @@ public final class DownloadCoordinator: NSObject {
     }
 
     fileprivate func finished(fileId: String, movedFrom location: URL) {
-        guard let entry = metadata[fileId] else { return }
+        guard let entry = metadata[fileId] else {
+            // Removed as it finished: its bytes must not outlive it.
+            try? FileManager.default.removeItem(at: location)
+            return
+        }
         let destination = directory.appendingPathComponent(entry.storedName)
         try? FileManager.default.removeItem(at: destination)
         do {
@@ -275,6 +322,9 @@ private struct DownloadMetadata: Codable {
     let subtitle: String?
     let totalBytes: UInt64?
     let fileName: String
+    /// The origin of the server it came from. Missing from a download made
+    /// before this was recorded.
+    var serverURL: String?
 
     /// The name on disk.
     ///
@@ -287,19 +337,44 @@ private struct DownloadMetadata: Codable {
     }
 }
 
+/// The certificates the viewer accepted, for each server downloaded from.
+private final class DownloadTrust: Sendable {
+    private let evaluators = OSAllocatedUnfairLock(
+        initialState: [String: CertificateTrustEvaluator]()
+    )
+
+    /// Accept what the viewer now accepts for `server`, and nothing older.
+    func accept(_ server: ServerHttpConfig) {
+        let evaluator = CertificateTrustEvaluator(
+            trustedFingerprints: server.trustedFingerprints,
+            pinnedHost: server.host
+        )
+        evaluators.withLock { $0[server.baseUrl] = evaluator }
+    }
+
+    /// Accept nothing for the server at `serverURL` any more.
+    func forget(serverURL: String) {
+        evaluators.withLock { _ = $0.removeValue(forKey: serverURL) }
+    }
+
+    /// The credential to answer with, where the device or the viewer accepts
+    /// the certificate for the server that presented it.
+    func evaluate(_ challenge: URLAuthenticationChallenge) -> URLCredential? {
+        for evaluator in evaluators.withLock({ Array($0.values) }) {
+            if let credential = evaluator.evaluate(challenge) { return credential }
+        }
+        return nil
+    }
+}
+
 /// Bridges `URLSession`'s callbacks back to the coordinator.
 private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private weak var coordinator: DownloadCoordinator?
-    private let trust: TrustingSessionDelegate
+    private let trust: DownloadTrust
 
-    init(coordinator: DownloadCoordinator, trustedFingerprints: [String], pinnedHost: String) {
+    init(coordinator: DownloadCoordinator, trust: DownloadTrust) {
         self.coordinator = coordinator
-        self.trust = TrustingSessionDelegate(
-            evaluator: CertificateTrustEvaluator(
-                trustedFingerprints: trustedFingerprints,
-                pinnedHost: pinnedHost
-            )
-        )
+        self.trust = trust
     }
 
     func urlSession(
@@ -354,6 +429,10 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        trust.urlSession(session, didReceive: challenge, completionHandler: completionHandler)
+        guard let credential = trust.evaluate(challenge) else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, credential)
     }
 }

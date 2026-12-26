@@ -45,6 +45,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         var awaitingBrowser: String?
         var presented: CertificateDetails?
         var trustFailure: BeamFailure?
+        var removalFailure: BeamFailure?
 
         /// Refuse a server whose certificate nobody has trusted, as a real
         /// handshake does.
@@ -119,6 +120,12 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         state.withLock { $0.trustFailure = failure }
     }
 
+    /// Make only removing a server fail, or `nil` to stop failing. The server
+    /// then stays, as one that could not be erased from storage does.
+    public func failRemoving(with failure: BeamFailure?) {
+        state.withLock { $0.removalFailure = failure }
+    }
+
     /// The cookie `completeLogin` was handed, if any.
     public func capturedCookie(serverId: String) -> String? {
         state.withLock { $0.completedCookies[serverId] }
@@ -190,6 +197,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
     public func removeServer(id serverId: String) async throws {
         try state.withLock { state in
             try state.check()
+            if let failure = state.removalFailure { throw failure }
             state.servers.removeAll { $0.id == serverId }
             state.trusted.removeValue(forKey: serverId)
         }
@@ -409,6 +417,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var history: [HistoryEntry] = []
         var reports: [(fileId: String, position: Double, forced: Bool)] = []
         var profile: DeviceProfile?
+        var serverURL = "https://beam.invalid"
         var failure: BeamFailure?
     }
 
@@ -426,6 +435,11 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
     /// Make every call fail.
     public func fail(with failure: BeamFailure?) {
         state.withLock { $0.failure = failure }
+    }
+
+    /// Make the server at `url`, an origin, the one being played from.
+    public func setServer(url: String) {
+        state.withLock { $0.serverURL = url }
     }
 
     /// Provide the sources returned for `mediaId`.
@@ -493,10 +507,10 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         try state.withLock { state in
             try state.check()
             return ServerHttpConfig(
-                baseUrl: "https://beam.invalid",
+                baseUrl: state.serverURL,
                 headers: ["Cookie": "beam_session=opaque"],
                 trustedFingerprints: [],
-                host: "beam.invalid"
+                host: URL(string: state.serverURL)?.host() ?? ""
             )
         }
     }

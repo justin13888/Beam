@@ -27,10 +27,17 @@ struct AuthModelTests {
         isExpired: false
     )
 
+    private func makeModel() -> AuthModel {
+        AuthModel(
+            servers: servers,
+            removeServer: { [servers] in try await servers.removeServer(id: $0.id) }
+        )
+    }
+
     /// A model that has been told to connect to a server typed without a scheme.
     private func connected(signsInThroughBrowser: Bool = true) async -> AuthModel {
         servers.setSignsInThroughBrowser(signsInThroughBrowser)
-        let model = AuthModel(servers: servers)
+        let model = makeModel()
         model.address = "beam.example.com"
         await model.connect()
         return model
@@ -175,5 +182,36 @@ struct AuthModelTests {
             Issue.record("an abandoned sign-in was finished")
             return
         }
+    }
+
+    // MARK: - Removing a server
+
+    @Test("a pinned server that was removed signs in through the system browser")
+    func removedServerStartsAfresh() async throws {
+        servers.present(Self.certificate)
+        let model = await connected()
+        await model.acceptPendingCertificate()
+        model.cancelSignIn()
+
+        await model.remove(try #require(model.servers.first))
+        #expect(model.servers.isEmpty)
+
+        // The server has since been given a certificate the device trusts.
+        servers.present(nil)
+        await model.connect()
+        #expect(model.phase == .inSystemBrowser(url: browserURL))
+    }
+
+    @Test("a server that could not be removed stays listed, with the reason")
+    func unremovedServerIsReported() async throws {
+        servers.failRemoving(with: BeamFailure(message: "The keychain is locked"))
+        let model = await connected()
+        model.cancelSignIn()
+        let server = try #require(model.servers.first)
+
+        await model.remove(server)
+
+        #expect(failure(of: model) == "The keychain is locked")
+        #expect(model.servers.map(\.id) == [server.id])
     }
 }
