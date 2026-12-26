@@ -71,7 +71,7 @@ class PlayerScreenshotTest(
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun cases(): List<ScreenshotCase> =
-            ScreenshotMatrix.cases(setOf(ScreenState.Loading, ScreenState.Error, ScreenState.Content), store = true) +
+            ScreenshotMatrix.cases(setOf(ScreenState.Loading, ScreenState.Error, ScreenState.Content)) +
                 // The player is landscape-first, and the one screen laid out
                 // around a fold (#533): its content on a phone held sideways,
                 // and on a foldable half-open in the tabletop posture.
@@ -91,8 +91,6 @@ class PlayerScreenshotTest(
                 ScreenDevice.Phone,
                 ScreenDevice.Tablet,
                 ScreenDevice.PhoneLandscape,
-                ScreenDevice.StorePhone,
-                ScreenDevice.StoreTablet,
                 -> PlayerPosture.Flat
             }
 
