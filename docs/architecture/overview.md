@@ -138,6 +138,11 @@ on none of `beam-domain`, `beam-index`, or `beam-server` — see
 [ADR-0012](decisions/ADR-0012-native-client-rust-core.md). Not linked into `beam-server`; it is
 built for the clients only.
 
+**beam-demux** (library crate)
+The Matroska demuxer, and the writer that repackages its samples as fragmented MP4. No networking,
+clock or files, so it also builds as the WebAssembly module `beam-web` runs. `beam-client-core` links
+it for the native clients. See [ADR-0025](decisions/ADR-0025-browser-matroska-playback.md).
+
 **beam-android**
 Kotlin/Compose client for Android phones and tablets, built on `beam-client-core`. Playback is
 Media3. Its `core:ffi` module owns the generated bindings and loads the native library; the
