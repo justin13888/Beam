@@ -24,6 +24,7 @@ import {
 } from "@/lib/playbackFailure";
 import {
 	carryPosition,
+	linkedPoint,
 	type PartPosition,
 	partsOf,
 	type ResumeState,
@@ -99,12 +100,14 @@ interface Session {
 	/** Raised by a retry, which needs a new media element: the same `src` is
 	 * not loaded twice. */
 	attempt: number;
-	/** Where playback was put; null until it begins, so that a better source
-	 * or resume point can still be chosen. */
+	/** Where playback was put; null until it begins there, so that a better
+	 * source or resume point can still be chosen. */
 	placement: Placement | null;
-	/** The source playback began in, even before its resume point is known: a
-	 * refined choice must not swap the file out from under the viewer. */
+	/** The source playback began in, or was moved to, before its resume point
+	 * was known: a refined choice must not swap the file out from under the
+	 * viewer, and the resume point still applies to it when it arrives. */
 	heldSourceId: string | null;
+	/** Whether a source put in the player plays by itself. */
 	autoPlay: boolean;
 	/** The viewer chose the version, so stalls do not change it. */
 	isPinned: boolean;
@@ -192,12 +195,12 @@ export function TitlePlayer({
 	/** Seconds into the part playing; null until the player has said. */
 	const position = useRef<number | null>(null);
 	const isPlaying = useRef(false);
+	/** Whether playback has begun since it was last put somewhere. */
 	const hasStarted = useRef(false);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: these describe the title before, whichever it was.
 	useEffect(() => {
 		position.current = null;
 		isPlaying.current = false;
-		hasStarted.current = false;
 	}, [titleId]);
 
 	const {
@@ -267,21 +270,18 @@ export function TitlePlayer({
 	);
 	const source = choice.chosen;
 	const parts = source ? partsOf(source) : [];
-	const resume = source && sources ? resumePoint(sources, source, saved) : null;
-	const resumeSecs = resume ? resume.offsetMs / 1000 : null;
-	// With nothing to resume, a title never played starts at the part a link
-	// named; one that was starts again from its beginning.
-	const linkedPart = saved?.last_file_id
-		? 0
-		: parts.findIndex((part) => part.file_id === requestedFileId);
+	const opening = source && openingIn(source);
+	const openingSecs = opening && opening.at.offsetMs / 1000;
 	const placement: Placement | null =
 		session.placement ??
-		(source && {
-			sourceId: source.file_id,
-			partIndex: resume?.index ?? Math.max(0, linkedPart),
-			startSecs: isStateSettled ? (resumeSecs ?? 0) : null,
-			resumedFromSecs: isStateSettled ? resumeSecs : null,
-		});
+		(source &&
+			opening && {
+				sourceId: source.file_id,
+				partIndex: opening.at.index,
+				startSecs: isStateSettled ? openingSecs : null,
+				resumedFromSecs:
+					isStateSettled && opening.isResuming ? openingSecs : null,
+			});
 	const partIndex = placement?.partIndex ?? 0;
 	const part = parts[partIndex] ?? null;
 	const sourceId = source?.file_id ?? null;
@@ -338,16 +338,34 @@ export function TitlePlayer({
 	const currentLoad = useRef(load);
 	useEffect(() => {
 		currentLoad.current = load;
+		hasStarted.current = false;
 	}, [load]);
 
 	function patch(changes: Partial<Session>) {
 		setSession((current) => ({ ...current, ...changes }));
 	}
 
-	/** Where the viewer is in the source playing. */
-	function here(): PartPosition {
-		const secs = position.current ?? placement?.startSecs ?? 0;
-		return { index: partIndex, offsetMs: secs * 1000 };
+	/** Where a version starts when the viewer has not moved: where they
+	 * stopped, else the part a link named, unless the title was played before
+	 * and so starts again from its beginning. */
+	function openingIn(version: MediaSource): {
+		at: PartPosition;
+		isResuming: boolean;
+	} {
+		const resume = resumePoint(sources ?? [], version, saved);
+		if (resume) return { at: resume, isResuming: true };
+		const linkedFileId = saved?.last_file_id ? null : requestedFileId;
+		return {
+			at: linkedPoint(sources ?? [], version, linkedFileId),
+			isResuming: false,
+		};
+	}
+
+	/** Where the viewer is in the source playing; null while where they stopped
+	 * is still being asked. */
+	function here(): PartPosition | null {
+		const secs = position.current ?? placement?.startSecs ?? null;
+		return secs === null ? null : { index: partIndex, offsetMs: secs * 1000 };
 	}
 
 	/** Whether the viewer has it playing, or asked for it and is waiting. */
@@ -355,22 +373,24 @@ export function TitlePlayer({
 		return isPlaying.current || (session.autoPlay && !hasStarted.current);
 	}
 
-	/** Put playback somewhere else. */
+	/** Put playback somewhere else; at null, wherever the title turns out to
+	 * have been left. */
 	function jump(
 		to: MediaSource,
-		{ index, offsetMs }: PartPosition,
+		at: PartPosition | null,
 		changes: Partial<Session> & Pick<Session, "autoPlay">,
 	) {
 		position.current = null;
 		hasStarted.current = false;
 		patch({
 			startKey: session.startKey + 1,
-			placement: {
+			placement: at && {
 				sourceId: to.file_id,
-				partIndex: index,
-				startSecs: offsetMs / 1000,
+				partIndex: at.index,
+				startSecs: at.offsetMs / 1000,
 				resumedFromSecs: null,
 			},
+			heldSourceId: to.file_id,
 			failure: null,
 			isOfferingNext: false,
 			...changes,
@@ -385,9 +405,11 @@ export function TitlePlayer({
 	) {
 		if (!source || !fileId || to.file_id === source.file_id) return;
 		flush();
-		const position = carryPosition(source, here(), to);
-		telemetry.switched(fileId, partsOf(to)[position.index].file_id, trigger);
-		jump(to, position, { autoPlay: wantsPlay(), downgrade: null, ...changes });
+		const from = here();
+		const at = from && carryPosition(source, from, to);
+		const { index } = at ?? openingIn(to).at;
+		telemetry.switched(fileId, partsOf(to)[index].file_id, trigger);
+		jump(to, at, { autoPlay: wantsPlay(), downgrade: null, ...changes });
 	}
 
 	function pickVersion(sourceId: string) {
@@ -421,6 +443,9 @@ export function TitlePlayer({
 		telemetry.started(audioTrackIndex);
 		patch({
 			heldSourceId: sourceId,
+			// A resume point that arrives late can move the viewer to another
+			// part, which must play too.
+			autoPlay: true,
 			failure: null,
 			isOfferingNext: false,
 		});
@@ -593,12 +618,7 @@ export function TitlePlayer({
 				preferences={preferences}
 				startKey={session.startKey}
 				startTime={placement.startSecs}
-				// A resume point that arrives late can move a viewer who has already
-				// pressed play to another part, which must play too.
-				autoPlay={
-					session.autoPlay ||
-					(session.placement === null && session.heldSourceId !== null)
-				}
+				autoPlay={session.autoPlay}
 				onStarted={handleStarted}
 				onPlayingChange={handlePlayingChange}
 				onPosition={handlePosition}

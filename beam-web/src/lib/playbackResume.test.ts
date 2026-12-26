@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as factory from "@/test/factories";
 import {
 	carryPosition,
+	linkedPoint,
 	NEAR_END_FRACTION,
 	partAbsoluteMs,
 	partLocate,
@@ -185,5 +186,33 @@ describe("resumePoint", () => {
 	it("resumes nothing for a title never started, or with no state", () => {
 		expect(resumePoint(sources, whole, state(0, 180, null))).toBeNull();
 		expect(resumePoint(sources, whole, null)).toBeNull();
+	});
+});
+
+describe("linkedPoint", () => {
+	const part = (file_id: string, duration_secs: number) => ({
+		file_id,
+		duration_secs,
+		size_bytes: 1,
+		subtitle_tracks: [],
+		stream_url: `/v1/files/${file_id}/stream`,
+		download_url: `/v1/files/${file_id}/download`,
+	});
+	const whole = factory.mediaSource({ file_id: "whole", parts: [] });
+	const split = factory.mediaSource({
+		file_id: "cd1",
+		parts: [part("cd1", 500), part("cd2", 700)],
+	});
+
+	it.each([
+		["the part itself, in the version that has it", split, "cd2", 1, 0],
+		["the same moment, in another version", whole, "cd2", 0, 500_000],
+		["the beginning, for a file no version has", split, "gone", 0, 0],
+		["the beginning, when no file is named", split, null, 0, 0],
+	])("is %s", (_, chosen, fileId, index, offsetMs) => {
+		expect(linkedPoint([whole, split], chosen, fileId)).toEqual({
+			index,
+			offsetMs,
+		});
 	});
 });

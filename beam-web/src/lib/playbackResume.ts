@@ -123,6 +123,22 @@ export function carryPosition(
 	);
 }
 
+/** Where the file a link names falls in `chosen`: the start of that part, even
+ * where `chosen` is another version. The beginning when no source holds it. */
+export function linkedPoint(
+	sources: readonly MediaSource[],
+	chosen: MediaSource,
+	fileId: string | null,
+): PartPosition {
+	const linked = fileId
+		? sources.find((source) => sourceHoldsFile(source, fileId))
+		: undefined;
+	if (!linked) return { index: 0, offsetMs: 0 };
+	const index = partsOf(linked).findIndex((part) => part.file_id === fileId);
+	const start = { index: Math.max(0, index), offsetMs: 0 };
+	return linked === chosen ? start : carryPosition(linked, start, chosen);
+}
+
 /** The part of the server's per-title state a resume point is read from. */
 export type ResumeState = Pick<
 	UserTitleState,

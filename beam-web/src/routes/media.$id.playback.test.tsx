@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
 import type { VideoPlayerProps } from "@/components/VideoPlayer";
+import type { PlayerController } from "@/lib/playerController";
 import * as factory from "@/test/factories";
 import { BASE_URL, meUnauthenticatedHandler } from "@/test/handlers";
 import { renderRoute } from "@/test/harness";
@@ -16,25 +17,48 @@ import { server } from "@/test/server";
 // what it does when playback stalls, fails or ends. Vidstack needs a real
 // media element, which jsdom lacks, so a stand-in hands these tests the props
 // the page gave the player and they raise the player's events themselves. What
-// turns the element's own events into these is `lib/playerController.ts`.
+// turns the element's own events into these is `lib/playerController.ts`: the
+// stand-in runs a real one over `stage.element`, for the tests of the two
+// together.
 const stage = vi.hoisted(() => ({
 	props: null as VideoPlayerProps | null,
+	controller: null as PlayerController | null,
+	element: { currentTime: 0, duration: 1_000 },
 	mounts: 0,
 }));
 
 vi.mock("@/components/VideoPlayer", async () => {
-	const { useEffect } = await import("react");
+	const { useEffect, useState } = await import("react");
+	const { PlayerController } = await import("@/lib/playerController");
 	return {
 		VideoPlayer: (props: VideoPlayerProps) => {
+			const { src, startKey, startTime } = props;
+			const [controller] = useState(
+				() =>
+					new PlayerController(
+						() => stage.element,
+						() => ({
+							...stage.props,
+							onStarted: () => stage.props?.onStarted?.(null),
+						}),
+						() => performance.now(),
+					),
+			);
 			useEffect(() => {
 				stage.props = props;
+				stage.controller = controller;
 			});
+			useEffect(() => {
+				controller.load({ src, startKey, startTime });
+			}, [controller, src, startKey, startTime]);
 			useEffect(() => {
 				stage.mounts += 1;
 				return () => {
+					controller.stop();
 					stage.props = null;
+					stage.controller = null;
 				};
-			}, []);
+			}, [controller]);
 			return <div data-testid="video-player">{props.children}</div>;
 		},
 	};
@@ -46,6 +70,7 @@ type UserTitleState = Schemas["UserTitleState"];
 
 beforeEach(() => {
 	stage.mounts = 0;
+	stage.element = { currentTime: 0, duration: 1_000 };
 	vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue(
 		"probably",
 	);
@@ -72,6 +97,48 @@ async function playTo(secs: number, durationSecs = 1_000) {
 	await raise((p) => p.onStarted?.(null));
 	await raise((p) => p.onPlayingChange?.(true));
 	await raise((p) => p.onPosition?.(secs, durationSecs, false));
+}
+
+/** Raise the media element's own events, through the controller. */
+async function element(events: (controller: PlayerController) => void) {
+	await act(async () => {
+		if (!stage.controller) throw new Error("no player is on the page");
+		events(stage.controller);
+	});
+}
+
+/** The viewer presses play, and the element plays up to `secs`. */
+async function elementPlaysTo(secs: number) {
+	await element((controller) => {
+		controller.canPlay();
+		controller.play();
+		controller.playing();
+		controller.seeked();
+		stage.element.currentTime = secs;
+		controller.timeUpdate();
+	});
+}
+
+/** Hold back the server's answer about movie-1, over a cached position. */
+function holdStoredPosition(cachedSecs: number) {
+	const queryClient = new QueryClient();
+	queryClient.setQueryData(["media", "movie-1"], {
+		media_type: "movie",
+		...factory.movie({
+			id: "movie-1",
+			user_state: stoppedAt(cachedSecs, "hd"),
+		}),
+	});
+	let answer = () => {};
+	const answered = new Promise<void>((resolve) => {
+		answer = resolve;
+	});
+	server.use(
+		http.get(`${BASE_URL}/v1/media/movie-1`, async () => {
+			await answered;
+		}),
+	);
+	return { queryClient, answer: () => answer() };
 }
 
 /** Wait for the player to be given a file and somewhere to start it. */
@@ -258,26 +325,69 @@ describe("resuming", () => {
 
 	it("waits for the server's answer before trusting a cached position", async () => {
 		serveMovie([source("hd", 1080)], stoppedAt(300, "hd"));
-		const queryClient = new QueryClient();
-		queryClient.setQueryData(["media", "movie-1"], {
-			media_type: "movie",
-			...factory.movie({ id: "movie-1", user_state: stoppedAt(20, "hd") }),
-		});
-		let answer = () => {};
-		const answered = new Promise<void>((resolve) => {
-			answer = resolve;
-		});
-		server.use(
-			http.get(`${BASE_URL}/v1/media/movie-1`, async () => {
-				await answered;
-			}),
-		);
+		const { queryClient, answer } = holdStoredPosition(20);
 		renderRoute("/media/movie-1", { queryClient });
 
 		await waitFor(() => expect(player().startTime).toBeNull());
 		answer();
 		await starts("hd", 300);
 	});
+
+	it("resumes in a version picked before the server has answered", async () => {
+		serveMovie([source("hd", 1080), source("sd", 480)], stoppedAt(300, "hd"));
+		const positions = recordPositions();
+		const { queryClient, answer } = holdStoredPosition(20);
+		const user = userEvent.setup();
+		renderRoute("/media/movie-1", { queryClient });
+		await waitFor(() => expect(player().startTime).toBeNull());
+
+		await user.selectOptions(screen.getByRole("combobox"), "sd");
+		expect(player().src).toContain("/sd/");
+		expect(player().startTime).toBeNull();
+		expect(player().autoPlay).toBe(false);
+		await element((controller) => controller.canPlay());
+		answer();
+		await starts("sd", 300);
+		expect(stage.element.currentTime).toBe(300);
+		expect(positions()).toEqual([]);
+	});
+
+	it.each([
+		[
+			"a retry",
+			"hd",
+			async () => {
+				server.use(
+					http.head(`${BASE_URL}/v1/files/:id/stream`, () =>
+						HttpResponse.error(),
+					),
+				);
+				await raise((p) => p.onError?.(2));
+				await userEvent.click(
+					await screen.findByRole("button", { name: "Try again" }),
+				);
+			},
+		],
+		["a step down", "sd", () => raise((p) => p.onSustainedStall?.())],
+	])(
+		"resumes after %s before the server has answered",
+		async (_, fileId, act) => {
+			serveMovie([source("hd", 1080), source("sd", 480)], stoppedAt(300, "hd"));
+			const { queryClient, answer } = holdStoredPosition(20);
+			renderRoute("/media/movie-1", { queryClient });
+			await waitFor(() => expect(player().startTime).toBeNull());
+			await elementPlaysTo(4);
+			const { startKey } = player();
+
+			await act();
+			await waitFor(() => expect(player().startKey).not.toBe(startKey));
+			expect(player().src).toContain(`/${fileId}/`);
+			expect(player().startTime).toBeNull();
+			expect(player().autoPlay).toBe(true);
+			answer();
+			await starts(fileId, 300);
+		},
+	);
 
 	it("starts over from the first part, without reporting where it was", async () => {
 		const positions = recordPositions();
@@ -342,6 +452,22 @@ describe("changing version", () => {
 				],
 			}),
 		);
+	});
+
+	it("stays paused after starting the same file over", async () => {
+		serveMovie([source("hd", 1080), source("sd", 480)], stoppedAt(300, "hd"));
+		const user = userEvent.setup();
+		renderRoute("/media/movie-1");
+		await starts("hd", 300);
+		await elementPlaysTo(310);
+		await user.click(screen.getByRole("button", { name: "Start over" }));
+		await starts("hd", 0);
+		await elementPlaysTo(5);
+		await element((controller) => controller.pause());
+
+		await user.selectOptions(screen.getByRole("combobox"), "sd");
+		await starts("sd", 5);
+		expect(player().autoPlay).toBe(false);
 	});
 
 	it("finds the moment in a version split into parts, and back", async () => {
@@ -639,6 +765,53 @@ describe("the next episode", () => {
 		expect(player().autoPlay).toBe(true);
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
+
+	it("stops offering it when the ended episode is played again", async () => {
+		serveShow();
+		const user = userEvent.setup();
+		renderRoute("/media/show-1?episodeId=ep-1");
+		await starts("file-ep-1", 0);
+		await user.click(
+			screen.getByRole("checkbox", { name: "Autoplay next episode" }),
+		);
+		await elementPlaysTo(1_000);
+		await element((controller) => controller.ended());
+		expect(await screen.findByRole("status")).toHaveTextContent("Up next");
+		await elementPlaysTo(1);
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		[
+			"a version change",
+			() =>
+				userEvent.selectOptions(screen.getByRole("combobox"), "file-ep-2-sd"),
+		],
+		["a step down", () => raise((p) => p.onSustainedStall?.())],
+	])(
+		"goes on playing through %s when it was picked mid-play",
+		async (_, change) => {
+			serveShow();
+			renderRoute("/media/show-1?episodeId=ep-1");
+			await starts("file-ep-1", 0);
+			// Its versions are known already, so the same player goes on to it.
+			await userEvent.click(screen.getByRole("button", { name: /Second/ }));
+			await starts("file-ep-2", 0);
+			await userEvent.click(screen.getByRole("button", { name: /Pilot/ }));
+			await starts("file-ep-1", 0);
+			const { mounts } = stage;
+			await elementPlaysTo(50);
+			await userEvent.click(screen.getByRole("button", { name: /Second/ }));
+			await starts("file-ep-2", 0);
+			expect(stage.mounts).toBe(mounts);
+			stage.element.currentTime = 0;
+			await elementPlaysTo(30);
+
+			await change();
+			await starts("file-ep-2-sd", 30);
+			expect(player().autoPlay).toBe(true);
+		},
+	);
 
 	it("does not play by itself an episode the viewer only selected, and keeps the place in the one left", async () => {
 		const positions = recordPositions();

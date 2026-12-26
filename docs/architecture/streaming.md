@@ -57,7 +57,8 @@ the core's, each tested against the core module's own cases
   document, names the file and position; from 95% of a file that ends the title, Play starts it
   again. A cached document is asked for again, and the player waits for the answer before trusting
   or reporting any position. Changing version keeps the moment, converted through both versions'
-  parts laid end to end.
+  parts laid end to end; one changed, or tried again, before the answer resumes where the answer
+  says.
 - **Reporting** (`progressQueue.ts`, `progressReporter.ts`). A position goes out every fifteen
   seconds of playback, at once on a pause, a seek or the end, and with `keepalive` when the page is
   hidden or closed. Each is held in the browser's storage under the user's id until the server

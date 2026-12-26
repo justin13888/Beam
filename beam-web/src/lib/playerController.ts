@@ -34,7 +34,8 @@ export interface PlaybackListener {
 	): void;
 	/** The source played to its end. */
 	onEnded?(durationSecs: number): void;
-	/** The source is playing, for the first time since it was loaded. */
+	/** Playback began: told once for each start, whether of a new source, of
+	 * the same one put somewhere else, or again after it ended. */
 	onStarted?(): void;
 	/** A mid-play stall ended. */
 	onStall?(durationMs: number): void;
@@ -82,7 +83,10 @@ export class PlayerController {
 	/** Where the last seek landed. */
 	#landedAt: number | null = null;
 	#hasSought = false;
+	/** The source has played since it was loaded. */
 	#hasStarted = false;
+	/** `onStarted` was told of this start. */
+	#hasToldStarted = false;
 	#wantsPlay = false;
 	#isFilling = true;
 	#stalledSinceMs: number | null = null;
@@ -108,6 +112,8 @@ export class PlayerController {
 			this.#dropStall();
 			this.#detector.reset();
 			this.#hasToldSustained = false;
+			// The element stops for a new source without saying `pause`.
+			this.#setWantsPlay(false);
 			this.#request(startKey, false);
 		} else if (startKey !== this.#startKey) {
 			this.#request(startKey, true);
@@ -138,10 +144,8 @@ export class PlayerController {
 		this.#setWantsPlay(true);
 		this.#isFilling = false;
 		this.#endStall();
-		if (!this.#hasStarted) {
-			this.#hasStarted = true;
-			this.listener().onStarted?.();
-		}
+		this.#hasStarted = true;
+		this.#tellStarted();
 	}
 
 	pause(): void {
@@ -183,6 +187,7 @@ export class PlayerController {
 			// Time moving on from where a seek landed is playback, whether or not
 			// `playing` said so: a seek inside the buffer produces no such event.
 			this.#isFilling = false;
+			this.#tellStarted();
 			const moved = (this.player()?.currentTime ?? 0) - this.#stalledAtSecs;
 			if (moved >= RESUMED_AFTER_SECS) this.#endStall();
 		}
@@ -211,6 +216,7 @@ export class PlayerController {
 	ended(): void {
 		this.#endStall();
 		this.#setWantsPlay(false);
+		this.#hasToldStarted = false;
 		this.listener().onEnded?.(this.player()?.duration ?? 0);
 	}
 
@@ -224,6 +230,7 @@ export class PlayerController {
 		this.#isStartApplied = false;
 		this.#isRestart = isRestart;
 		this.#hasSought = false;
+		this.#hasToldStarted = false;
 		this.#isFilling = true;
 	}
 
@@ -258,6 +265,12 @@ export class PlayerController {
 			Number.isFinite(duration) && duration > 0 ? duration : null,
 			force,
 		);
+	}
+
+	#tellStarted(): void {
+		if (this.#hasToldStarted) return;
+		this.#hasToldStarted = true;
+		this.listener().onStarted?.();
 	}
 
 	#setWantsPlay(wantsPlay: boolean): void {

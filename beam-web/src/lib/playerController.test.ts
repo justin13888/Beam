@@ -201,6 +201,59 @@ describe("which positions are the viewer's", () => {
 		playing({ src: "b", startKey: 2 });
 		expect(heard.onStarted).toHaveBeenCalledTimes(2);
 	});
+
+	it("tells of a restart of the same source once it plays on, though nothing says playing", () => {
+		playing({ startTime: 42 });
+		controller.load(start({ startKey: 2, startTime: 0 }));
+		controller.seeking();
+		controller.seeked();
+		controller.timeUpdate();
+		expect(heard.onStarted).toHaveBeenCalledTimes(1);
+		advance(1);
+		advance(1);
+		expect(heard.onStarted).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not tell of a restart while paused until it is played", () => {
+		playing({ startTime: 42 });
+		controller.pause();
+		controller.load(start({ startKey: 2, startTime: 0 }));
+		controller.seeking();
+		controller.seeked();
+		controller.timeUpdate();
+		expect(heard.onStarted).toHaveBeenCalledTimes(1);
+		controller.play();
+		controller.playing();
+		expect(heard.onStarted).toHaveBeenCalledTimes(2);
+	});
+
+	it("tells of a replay after the end", () => {
+		playing();
+		controller.ended();
+		seek(0);
+		expect(heard.onStarted).toHaveBeenCalledTimes(1);
+		controller.play();
+		controller.playing();
+		expect(heard.onStarted).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("whether it is playing", () => {
+	it("stops with the source that was playing, and starts with the next", () => {
+		playing();
+		controller.load(start({ src: "b", startKey: 2 }));
+		expect(heard.onPlayingChange.mock.calls).toEqual([[true], [false]]);
+		controller.canPlay();
+		controller.play();
+		expect(heard.onPlayingChange).toHaveBeenLastCalledWith(true);
+		expect(heard.onPlayingChange).toHaveBeenCalledTimes(3);
+	});
+
+	it("goes on when the same source is put somewhere else", () => {
+		playing();
+		controller.load(start({ startKey: 2, startTime: 500 }));
+		expect(heard.onPlayingChange).toHaveBeenCalledExactlyOnceWith(true);
+	});
 });
 
 describe("what a stall is", () => {
