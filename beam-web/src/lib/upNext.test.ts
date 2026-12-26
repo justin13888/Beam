@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { nextPlayableEpisode, type UpNextSeason } from "./upNext";
+import {
+	linkedEpisode,
+	nextPlayableEpisode,
+	type UpNextSeason,
+} from "./upNext";
 
 function ep(id: string, episodeNumber: number, fileId: string | null) {
 	return { id, episode_number: episodeNumber, file_id: fileId };
@@ -17,7 +21,51 @@ const seasons: UpNextSeason[] = [
 	},
 ];
 
+describe("linkedEpisode", () => {
+	const played = (id: string, file: string | null, last: string | null) => ({
+		...ep(id, 1, file),
+		user_state: { last_file_id: last },
+	});
+	// One file holds e1 and e2; the viewer was watching it as e2.
+	const show = [
+		{
+			season_number: 1,
+			episodes: [
+				played("e1", "double", null),
+				played("e2", "double", "double"),
+				played("e3", "f3", "f3-sd"),
+			],
+		},
+	];
+
+	it.each([
+		["the episode it names", { episodeId: "e1", fileId: "double" }, "e1"],
+		["the episode last played as its file", { fileId: "double" }, "e2"],
+		["the episode last played in another version", { fileId: "f3-sd" }, "e3"],
+		["the episode whose own file it is", { fileId: "f3" }, "e3"],
+		[
+			"the file's, when the episode is gone",
+			{ episodeId: "x", fileId: "f3" },
+			"e3",
+		],
+		["none for a file in no episode", { fileId: "x" }, undefined],
+		["none when it names nothing", {}, undefined],
+	])("opens %s", (_, link, id) => {
+		expect(linkedEpisode(show, link)?.id).toBe(id);
+	});
+});
+
 describe("nextPlayableEpisode", () => {
+	it("passes over an episode in the file that has just been played", () => {
+		const double: UpNextSeason[] = [
+			{
+				season_number: 1,
+				episodes: [ep("e1", 1, "f"), ep("e2", 2, "f"), ep("e3", 3, "g")],
+			},
+		];
+		expect(nextPlayableEpisode(double, "e1")?.id).toBe("e3");
+	});
+
 	it("returns the next episode in the same season", () => {
 		expect(nextPlayableEpisode(seasons, "e1")?.id).toBe("e2");
 	});

@@ -12,6 +12,34 @@ export interface UpNextEpisode {
 	file_id?: string | null;
 }
 
+/** An episode with the file the viewer last played of it, which need not be
+ * its primary one. */
+export interface PlayedEpisode extends UpNextEpisode {
+	user_state: { last_file_id?: string | null };
+}
+
+/**
+ * The episode a link opens: the one it names, else the one its file belongs
+ * to. A link from continue-watching or history names both; an older one names
+ * only the file, which is matched against the version the viewer last played
+ * and then each episode's primary version. Null when neither is in the show.
+ */
+export function linkedEpisode<E extends PlayedEpisode>(
+	seasons: readonly UpNextSeason<E>[],
+	link: { episodeId?: string; fileId?: string },
+): E | null {
+	const episodes = seasons.flatMap((season) => season.episodes);
+	const { episodeId, fileId } = link;
+	return (
+		episodes.find((e) => e.id === episodeId) ??
+		(fileId === undefined
+			? null
+			: (episodes.find((e) => e.user_state.last_file_id === fileId) ??
+				episodes.find((e) => e.file_id === fileId))) ??
+		null
+	);
+}
+
 export interface UpNextSeason<E extends UpNextEpisode = UpNextEpisode> {
 	season_number: number;
 	episodes: readonly E[];
@@ -20,7 +48,8 @@ export interface UpNextSeason<E extends UpNextEpisode = UpNextEpisode> {
 /**
  * Resolve the episode to auto-advance to once `currentEpisodeId` finishes:
  * the next episode in season/episode order that has a playable file,
- * crossing season boundaries and skipping file-less episodes.
+ * crossing season boundaries and skipping file-less episodes, and those the
+ * current one's file also holds (`S01E01-E03`), which have just been played.
  *
  * Returns `null` when there is nothing to advance to: the current episode
  * is the last one, every later episode is file-less, or the current episode
@@ -42,10 +71,13 @@ export function nextPlayableEpisode<E extends UpNextEpisode>(
 
 	const currentIndex = ordered.findIndex((e) => e.id === currentEpisodeId);
 	if (currentIndex === -1) return null;
+	const currentFileId = ordered[currentIndex].file_id;
 
 	for (let i = currentIndex + 1; i < ordered.length; i++) {
 		const candidate = ordered[i];
-		if (candidate?.file_id) return candidate;
+		if (candidate.file_id && candidate.file_id !== currentFileId) {
+			return candidate;
+		}
 	}
 	return null;
 }

@@ -15,66 +15,22 @@ import {
 	DefaultVideoLayout,
 	defaultLayoutIcons,
 } from "@vidstack/react/player/layouts/default";
-import { useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type PlaybackListener,
+	PlayerController,
+} from "@/lib/playerController";
+import {
+	type CaptionPick,
+	type PlayerPreferences,
+	startCaption,
+} from "@/lib/playerPreferences";
 import {
 	type AudioTrackListLike,
 	enableAudioTrack,
+	enabledAudioTrack,
 	type SidecarTextTrack,
 } from "@/lib/startTracks";
-
-/** The slice of Vidstack's player instance this wrapper's callbacks read. */
-export interface PlayerLike {
-	currentTime: number;
-	duration: number;
-}
-
-/**
- * The wrapper's own behaviour, separated from the JSX that wires it up.
- *
- * Vidstack's `<MediaPlayer>` cannot be driven in jsdom -- it needs a real
- * media element -- so inline callbacks on it are untestable by construction.
- * Pulled out here they are ordinary functions over a `{currentTime, duration}`
- * pair, which is all they ever touched.
- */
-export function playerHandlers({
-	startTime = 0,
-	defaultAudioTrackIndex,
-	onProgress,
-	onEnded,
-}: {
-	startTime?: number;
-	defaultAudioTrackIndex?: number | null;
-	onProgress?: (currentTime: number, duration: number) => void;
-	onEnded?: (duration: number) => void;
-}) {
-	return {
-		/** Start on the audio track the server named for the viewer (issue
-		 * #329), once the element knows the file's tracks -- where the browser
-		 * exposes them at all. */
-		loadedMetadata(media: { audioTracks?: AudioTrackListLike } | null) {
-			enableAudioTrack(media?.audioTracks, defaultAudioTrackIndex);
-		},
-		/** Seek to the resume position once the source can play. A zero or
-		 * negative `startTime` means "from the beginning" and must not seek --
-		 * assigning `currentTime = 0` on some providers restarts a stream that
-		 * had already begun buffering elsewhere. */
-		canPlay(player: PlayerLike | null) {
-			if (startTime > 0 && player) {
-				player.currentTime = startTime;
-			}
-		},
-		/** Report progress. Skipped entirely when there is no player yet. */
-		timeUpdate(player: PlayerLike | null) {
-			if (player) {
-				onProgress?.(player.currentTime, player.duration);
-			}
-		},
-		/** Report completion, defaulting to 0 when the duration never resolved. */
-		ended(player: PlayerLike | null) {
-			onEnded?.(player?.duration ?? 0);
-		},
-	};
-}
 
 /**
  * The type to hand Vidstack for a file the capability check already judged
@@ -91,66 +47,124 @@ export function providerType(type: string | undefined): string {
 	return type && VIDEO_TYPES.has(type) ? type : "video/mp4";
 }
 
-export interface VideoPlayerProps {
+/** What a request from the captions menu, its button or its shortcut says the
+ * viewer wants, given the track it names. */
+export function captionPick(
+	mode: TextTrackMode,
+	track: { label: string; language: string } | null | undefined,
+): CaptionPick {
+	if (mode !== "showing" || !track) return { kind: "off" };
+	return {
+		kind: "track",
+		label: track.label,
+		language: track.language || undefined,
+	};
+}
+
+export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
 	title: string;
 	src: string;
 	/** The file's container MIME type, as the capability check accepted it. */
 	type?: string;
 	poster?: string | null;
-	/** Playback position (seconds) to seek to once the player can play --
-	 * used to resume a previously in-progress file. */
-	startTime?: number;
-	/** Start playback as soon as the source can play -- used by up-next
-	 * auto-advance so the next episode keeps playing without a click. */
+	/** Identifies one request to start somewhere: a new one restarts the same
+	 * `src` at `startTime`. */
+	startKey: number;
+	/** Where to start, in seconds; null while that is still being asked. */
+	startTime: number | null;
+	/** Start playback as soon as the source can play. */
 	autoPlay?: boolean;
-	/** Fired on every `timeupdate` with the player's current position and
-	 * (once known) total duration -- used to drive progress beacons. */
-	onProgress?: (currentTime: number, duration: number) => void;
-	/** Fired when playback reaches the end, with the final duration. */
-	onEnded?: (duration: number) => void;
-	onError?: () => void;
-	/** The subtitle files beside the file, the one marked default shown from
-	 * the start (`lib/startTracks.ts`). */
+	/** Playback began, on this audio track where the browser says which. */
+	onStarted?: (audioTrackIndex: number | null) => void;
+	/** The source failed, with `MediaError`'s code where there is one. */
+	onError?: (mediaErrorCode: number | undefined) => void;
+	/** The subtitle files beside the file (`lib/startTracks.ts`). */
 	textTracks?: SidecarTextTrack[];
 	/** Which of the file's audio tracks to start on, as the server named it. */
 	defaultAudioTrackIndex?: number | null;
+	/** Speed, volume and captions, kept from one source to the next. */
+	preferences: PlayerPreferences;
 	className?: string;
+	/** Drawn over the picture, and so seen in fullscreen too. */
+	children?: ReactNode;
 }
 
 /** Thin wrapper around Vidstack's `<MediaPlayer>` with the default video
  * layout (keyboard shortcuts, buffering states, fullscreen/PiP) -- see
  * ADR-0005 (player) and F5 in the engineering plan. Never live-transcodes:
  * `src` always points straight at a pre-existing file's direct-play stream
- * endpoint (see ADR-0004). */
+ * endpoint (see ADR-0004).
+ *
+ * One player plays every source in turn: a new `src` is loaded into the same
+ * element rather than mounting another, which is what keeps fullscreen. What
+ * its events mean is `PlayerController`'s. */
 export function VideoPlayer({
 	title,
 	src,
 	type,
 	poster,
-	startTime = 0,
+	startKey,
+	startTime,
 	autoPlay = false,
-	onProgress,
-	onEnded,
+	onStarted,
 	onError,
 	textTracks = [],
 	defaultAudioTrackIndex,
+	preferences,
 	className,
+	children,
+	...listener
 }: VideoPlayerProps) {
 	const player = useRef<MediaPlayerInstance>(null);
-	const handlers = playerHandlers({
-		startTime,
-		defaultAudioTrackIndex,
-		onProgress,
-		onEnded,
+	const audioTracks = () => {
+		const provider = player.current?.provider;
+		return isVideoProvider(provider)
+			? (provider.video as { audioTracks?: AudioTrackListLike }).audioTracks
+			: undefined;
+	};
+
+	const latest = useRef<PlaybackListener>({});
+	const [controller] = useState(
+		() =>
+			new PlayerController(
+				() => player.current,
+				() => latest.current,
+				() => performance.now(),
+			),
+	);
+	useEffect(() => {
+		latest.current = {
+			...listener,
+			onStarted: () => onStarted?.(enabledAudioTrack(audioTracks())),
+		};
 	});
+	useEffect(() => {
+		controller.load({ src, startKey, startTime });
+	}, [controller, src, startKey, startTime]);
+	useEffect(() => () => controller.stop(), [controller]);
+
+	// Vidstack is told which subtitle to show rather than handed a `default`:
+	// it keeps the first default it sees across sources.
+	const caption = startCaption(textTracks, preferences.captionPick)?.id;
+	useEffect(() => {
+		const list = player.current?.textTracks;
+		if (!list || caption === undefined) return;
+		const show = () => {
+			const track = list.getById(caption);
+			if (track && track.mode !== "showing") track.mode = "showing";
+		};
+		show();
+		list.addEventListener("add", show);
+		return () => list.removeEventListener("add", show);
+	}, [caption]);
 
 	return (
 		<MediaPlayer
-			key={src}
 			ref={player}
 			title={title}
 			src={{ src, type: providerType(type) } as PlayerSrc}
 			autoPlay={autoPlay}
+			storage={preferences}
 			// The subtitle files are session-authenticated, and Vidstack fetches
 			// a `<Track>` with `credentials: "include"` only under
 			// `use-credentials`; with no `crossOrigin` it sends them only to its
@@ -162,18 +176,28 @@ export function VideoPlayer({
 			crossOrigin="use-credentials"
 			playsInline
 			className={className}
-			onLoadedMetadata={() => {
-				const provider = player.current?.provider;
-				handlers.loadedMetadata(
-					isVideoProvider(provider)
-						? (provider.video as { audioTracks?: AudioTrackListLike })
-						: null,
+			onLoadedMetadata={() =>
+				enableAudioTrack(audioTracks(), defaultAudioTrackIndex)
+			}
+			onMediaTextTrackChangeRequest={({ index, mode }) => {
+				preferences.captionPick = captionPick(
+					mode,
+					player.current?.textTracks[index],
 				);
 			}}
-			onCanPlay={() => handlers.canPlay(player.current)}
-			onTimeUpdate={() => handlers.timeUpdate(player.current)}
-			onEnded={() => handlers.ended(player.current)}
-			onError={onError}
+			onCanPlay={() => controller.canPlay()}
+			onPlay={() => controller.play()}
+			onPlaying={() => controller.playing()}
+			onPause={() => controller.pause()}
+			onSeeking={() => controller.seeking()}
+			onSeeked={() => controller.seeked()}
+			onWaiting={() => controller.waiting()}
+			onTimeUpdate={() => controller.timeUpdate()}
+			onEnded={() => controller.ended()}
+			onError={(detail) => {
+				controller.stop();
+				onError?.(detail.code);
+			}}
 		>
 			<MediaProvider>
 				{poster && <Poster className="vds-poster" src={poster} alt={title} />}
@@ -186,11 +210,11 @@ export function VideoPlayer({
 						kind="subtitles"
 						label={track.label}
 						language={track.language}
-						default={track.isDefault}
 					/>
 				))}
 			</MediaProvider>
 			<DefaultVideoLayout icons={defaultLayoutIcons} />
+			{children}
 		</MediaPlayer>
 	);
 }

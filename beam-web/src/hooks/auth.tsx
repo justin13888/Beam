@@ -9,6 +9,11 @@ import {
 import type { components } from "@/api.gen";
 import { env } from "@/env";
 import { apiClient } from "@/lib/apiClient";
+import {
+	closeProgressReporter,
+	openProgressReporter,
+	progressReporterFor,
+} from "@/lib/progressReporter";
 
 export type User = components["schemas"]["CurrentUser"];
 
@@ -27,7 +32,27 @@ export interface AuthContextType {
 	refresh: () => Promise<void>;
 }
 
+/** Who is signed in, shared so every tab learns of a sign-out or a sign-in in
+ * another: they share one session cookie. */
+const SIGNED_IN_USER_KEY = "beam:signed-in-user";
+
+/** How long a sign-out waits for a position still being sent. */
+const SIGN_OUT_GRACE_MS = 2_000;
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+/** Dispatched on `window` as a sign-out begins, while the session still
+ * holds: the last moment to report anything for the user. */
+export const BEFORE_SIGN_OUT_EVENT = "beam:before-sign-out";
+
+function publishSignedInUser(userId: string | null): void {
+	try {
+		if (userId) localStorage.setItem(SIGNED_IN_USER_KEY, userId);
+		else localStorage.removeItem(SIGNED_IN_USER_KEY);
+	} catch {
+		// Storage is disabled: other tabs find out from the server instead.
+	}
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
 	const [user, setUser] = useState<User | null>(null);
@@ -37,12 +62,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 		const { data, response } = await apiClient.GET("/v1/me", {
 			credentials: "include",
 		});
-		setUser(response.ok && data ? data : null);
+		const signedIn = response.ok && data ? data : null;
+		// Playback positions are reported for whoever is signed in, and for
+		// nobody else: the server files a report under the cookie it comes with.
+		if (signedIn) openProgressReporter(signedIn.id);
+		else closeProgressReporter();
+		setUser(signedIn);
+		// A server that failed to answer says nothing about who is signed in.
+		if (signedIn || response.status === 401) {
+			publishSignedInUser(signedIn?.id ?? null);
+		}
 	}, []);
 
 	useEffect(() => {
 		refresh().finally(() => setIsLoading(false));
 	}, [refresh]);
+
+	const userId = user?.id ?? null;
+	useEffect(() => {
+		const retry = () => progressReporterFor(userId)?.retryNow();
+		const onStorage = (event: StorageEvent) => {
+			if (event.key !== SIGNED_IN_USER_KEY || event.newValue === userId) return;
+			// The cookie is someone else's now, or nobody's.
+			closeProgressReporter();
+			refresh().catch(() => setUser(null));
+		};
+		window.addEventListener("online", retry);
+		window.addEventListener("storage", onStorage);
+		return () => {
+			window.removeEventListener("online", retry);
+			window.removeEventListener("storage", onStorage);
+		};
+	}, [userId, refresh]);
+
+	useEffect(() => closeProgressReporter, []);
 
 	const login = (redirectTo?: string) => {
 		const target =
@@ -53,10 +106,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	};
 
 	const logout = async () => {
+		if (user) {
+			// Let the position just reported land while the session is still
+			// theirs, then send nothing more for them.
+			window.dispatchEvent(new Event(BEFORE_SIGN_OUT_EVENT));
+			await progressReporterFor(user.id)?.settle(SIGN_OUT_GRACE_MS);
+			closeProgressReporter();
+		}
 		await apiClient
 			.POST("/v1/logout", { credentials: "include" })
 			.catch(console.error);
 		setUser(null);
+		publishSignedInUser(null);
 	};
 
 	return (

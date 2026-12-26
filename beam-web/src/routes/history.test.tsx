@@ -166,6 +166,19 @@ describe("/history", () => {
 		expect(resume).toHaveAttribute("href", "/media/movie-1?fileId=file-1");
 	});
 
+	it("links an episode's Resume and Start over to the episode", async () => {
+		serveHistory([showEpisode], 1);
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/history");
+
+		const href = "/media/show-1?fileId=file-3&episodeId=ep-1";
+		expect(
+			await screen.findByRole("link", { name: /resume/i }),
+		).toHaveAttribute("href", href);
+		await user.click(screen.getByRole("button", { name: /start over/i }));
+		await waitFor(() => expect(getLocation()).toBe(href));
+	});
+
 	it("Start over zeroes progress for the right file then navigates to it", async () => {
 		const requests = recordRequests();
 		serveHistory([movieInProgress], 1);

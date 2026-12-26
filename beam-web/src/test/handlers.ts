@@ -88,6 +88,10 @@ export const handlers = [
 	http.put(`${BASE_URL}/v1/files/:file_id/progress`, () =>
 		HttpResponse.json<Schemas["UserTitleState"]>(factory.userTitleState()),
 	),
+	http.post(
+		`${BASE_URL}/v1/telemetry/playback`,
+		() => new HttpResponse(null, { status: 204 }),
+	),
 
 	// ── admin ────────────────────────────────────────────────────────────
 	http.get(`${BASE_URL}/v1/admin/users`, () =>

@@ -1,0 +1,807 @@
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Download, RefreshCw } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { components } from "@/api.gen";
+import { VideoPlayer } from "@/components/VideoPlayer";
+import { env } from "@/env";
+import { useAuth } from "@/hooks/auth";
+import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
+import { apiClient } from "@/lib/apiClient";
+import {
+	browserTypeSupport,
+	chooseSource,
+	decodesEfficiently,
+	decodingQualities,
+	downgradeMessage,
+	type SourceVerdict,
+	selectDowngrade,
+	softwareDecodeDetail,
+} from "@/lib/playback-capability";
+import {
+	diagnosePlaybackFailure,
+	type PlaybackFailure,
+} from "@/lib/playbackFailure";
+import {
+	carryPosition,
+	type PartPosition,
+	partsOf,
+	type ResumeState,
+	resumePoint,
+} from "@/lib/playbackResume";
+import {
+	createTelemetryRecorder,
+	type SwitchTrigger,
+} from "@/lib/playbackTelemetry";
+import {
+	PlayerPreferences,
+	readAutoplayNext,
+	writeAutoplayNext,
+} from "@/lib/playerPreferences";
+import { apiError } from "@/lib/problem";
+import { isSuperseded } from "@/lib/progressQueue";
+import { progressReporterFor } from "@/lib/progressReporter";
+import { sidecarTextTracks } from "@/lib/startTracks";
+import { formatDuration } from "@/lib/utils";
+
+type EpisodeMetadata = components["schemas"]["EpisodeMetadata"];
+type MediaSource = components["schemas"]["MediaSource"];
+type UserTitleState = components["schemas"]["UserTitleState"];
+
+/** A title's playable versions. `titleId` is a movie's or an episode's: media
+ * can have several pre-existing files, and one is picked rather than
+ * transcoded (ADR-0004). */
+export const sourcesQueryOptions = (titleId: string) =>
+	queryOptions({
+		queryKey: ["media", titleId, "sources"],
+		queryFn: async (): Promise<MediaSource[]> => {
+			const { data, error, response } = await apiClient.GET(
+				"/v1/media/{id}/sources",
+				{
+					params: { path: { id: titleId } },
+					credentials: "include",
+				},
+			);
+			if (response.status === 404 || response.status === 400) return [];
+			if (error) throw apiError(error, "Failed to load media sources");
+			return data.items;
+		},
+		// Long enough that the sources fetched just before an episode is played
+		// are not fetched again as it starts.
+		staleTime: 30_000,
+	});
+
+function absoluteUrl(path: string): string {
+	return path.startsWith("http") ? path : `${env.C_STREAM_SERVER_URL}${path}`;
+}
+
+/** A short human label for a quality/edition option in the source picker. */
+function sourceLabel(source: MediaSource): string {
+	const video = source.video_tracks[0];
+	return video ? `${video.height}p · ${video.codec}` : "Original";
+}
+
+/** Where in which source playback was put, by the resume point or since. */
+interface Placement {
+	sourceId: string;
+	partIndex: number;
+	/** Seconds into the part; null while the resume point is being asked. */
+	startSecs: number | null;
+	/** The resume point it came from, for the notice that says so. */
+	resumedFromSecs: number | null;
+}
+
+/** What has happened since a title was opened. */
+interface Session {
+	titleId: string;
+	/** Raised by every request to start somewhere, across titles. */
+	startKey: number;
+	/** Raised by a retry, which needs a new media element: the same `src` is
+	 * not loaded twice. */
+	attempt: number;
+	/** Where playback was put; null until it begins, so that a better source
+	 * or resume point can still be chosen. */
+	placement: Placement | null;
+	/** The source playback began in, even before its resume point is known: a
+	 * refined choice must not swap the file out from under the viewer. */
+	heldSourceId: string | null;
+	autoPlay: boolean;
+	/** The viewer chose the version, so stalls do not change it. */
+	isPinned: boolean;
+	/** The switch to a lighter version that can still be undone. */
+	downgrade: { fromSourceId: string; message: string } | null;
+	/** Sources already stepped down from once. */
+	downgradedFrom: readonly string[];
+	failure: PlaybackFailure | null;
+	failedSourceIds: readonly string[];
+	/** The title ended and the next episode waits to be asked for. */
+	isOfferingNext: boolean;
+}
+
+function openSession(
+	titleId: string,
+	autoPlay: boolean,
+	previous?: Session,
+): Session {
+	return {
+		titleId,
+		startKey: (previous?.startKey ?? 0) + 1,
+		attempt: previous?.attempt ?? 0,
+		placement: null,
+		heldSourceId: null,
+		autoPlay,
+		isPinned: false,
+		downgrade: null,
+		downgradedFrom: [],
+		failure: null,
+		failedSourceIds: [],
+		isOfferingNext: false,
+	};
+}
+
+export interface TitlePlayerProps {
+	/** The movie or episode to play. */
+	titleId: string;
+	/** The movie or show whose page this is. */
+	mediaId: string;
+	title: string;
+	posterUrl: string | null;
+	/** What the server holds of the viewer's place in the title. */
+	state: UserTitleState | null;
+	/** Whether `state` is current, rather than cached while it is asked again. */
+	isStateSettled: boolean;
+	/** The file a link named, if any. It may be a later part of a source. */
+	requestedFileId: string | null;
+	/** Whether the title was opened to play at once. */
+	autoPlay: boolean;
+	/** Whether the title is an episode. */
+	isEpisode: boolean;
+	next: Pick<EpisodeMetadata, "episode_number" | "title"> | null;
+	onPlayNext: () => void;
+}
+
+/**
+ * Plays one title, and the next one after it: it stays mounted across a
+ * show's episodes, with the one player inside it, so speed, captions and
+ * fullscreen carry over.
+ */
+export function TitlePlayer({
+	titleId,
+	mediaId,
+	title,
+	posterUrl,
+	state,
+	isStateSettled,
+	requestedFileId,
+	autoPlay,
+	isEpisode,
+	next,
+	onPlayNext,
+}: TitlePlayerProps) {
+	const { user } = useAuth();
+	const userId = user?.id ?? null;
+	const [preferences] = useState(() => new PlayerPreferences());
+	const [telemetry] = useState(createTelemetryRecorder);
+	const [autoplaysNext, setAutoplaysNext] = useState(readAutoplayNext);
+
+	const [session, setSession] = useState(() => openSession(titleId, autoPlay));
+	if (session.titleId !== titleId) {
+		setSession(openSession(titleId, autoPlay, session));
+	}
+
+	/** Seconds into the part playing; null until the player has said. */
+	const position = useRef<number | null>(null);
+	const isPlaying = useRef(false);
+	const hasStarted = useRef(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: these describe the title before, whichever it was.
+	useEffect(() => {
+		position.current = null;
+		isPlaying.current = false;
+		hasStarted.current = false;
+	}, [titleId]);
+
+	const {
+		data: sources,
+		error: sourcesError,
+		refetch: refetchSources,
+		isFetching: sourcesFetching,
+	} = useQuery(sourcesQueryOptions(titleId));
+
+	const canPlay = useMemo(() => browserTypeSupport(), []);
+	// How smoothly and power-efficiently this browser decodes each playable
+	// source. The answer is asynchronous, so the choice is made from the
+	// synchronous verdicts first and refined once it arrives; where
+	// `navigator.mediaCapabilities` does not exist it is an empty map.
+	const verdicts = useMemo(
+		() => chooseSource(sources ?? [], canPlay, null).verdicts,
+		[sources, canPlay],
+	);
+	const { data: qualities } = useQuery({
+		queryKey: [
+			"media",
+			titleId,
+			"decoding-quality",
+			sources?.map((s) => s.file_id),
+		],
+		queryFn: () => decodingQualities(sources ?? [], verdicts),
+		enabled: !!sources && sources.length > 0,
+		// A property of this browser and these files, which does not change
+		// while the page is open.
+		staleTime: Number.POSITIVE_INFINITY,
+	});
+
+	// Where the viewer stopped: the position this browser has yet to deliver,
+	// unless the server has heard of the title since, else the server's own.
+	const saved = useMemo((): ResumeState | null => {
+		const unsent = progressReporterFor(userId)?.pending(titleId);
+		if (!unsent || isSuperseded(unsent, state?.last_played_at)) return state;
+		return {
+			position_secs: unsent.positionSecs,
+			duration_secs: unsent.durationSecs,
+			last_file_id: unsent.fileId,
+		};
+	}, [userId, titleId, state]);
+
+	const choice = useMemo(
+		() =>
+			chooseSource(
+				sources ?? [],
+				canPlay,
+				session.placement?.sourceId ??
+					session.heldSourceId ??
+					requestedFileId ??
+					(saved && saved.position_secs > 0
+						? (saved.last_file_id ?? null)
+						: null),
+				qualities,
+			),
+		[
+			sources,
+			canPlay,
+			session.placement,
+			session.heldSourceId,
+			requestedFileId,
+			saved,
+			qualities,
+		],
+	);
+	const source = choice.chosen;
+	const parts = source ? partsOf(source) : [];
+	const resume = source && sources ? resumePoint(sources, source, saved) : null;
+	const resumeSecs = resume ? resume.offsetMs / 1000 : null;
+	// With nothing to resume, a title never played starts at the part a link
+	// named; one that was starts again from its beginning.
+	const linkedPart = saved?.last_file_id
+		? 0
+		: parts.findIndex((part) => part.file_id === requestedFileId);
+	const placement: Placement | null =
+		session.placement ??
+		(source && {
+			sourceId: source.file_id,
+			partIndex: resume?.index ?? Math.max(0, linkedPart),
+			startSecs: isStateSettled ? (resumeSecs ?? 0) : null,
+			resumedFromSecs: isStateSettled ? resumeSecs : null,
+		});
+	const partIndex = placement?.partIndex ?? 0;
+	const part = parts[partIndex] ?? null;
+	const sourceId = source?.file_id ?? null;
+	const fileId = part?.file_id ?? null;
+	const streamUrl = part ? absoluteUrl(part.stream_url) : null;
+
+	const { report, flush, discard } = usePlaybackBeacon(userId);
+
+	useEffect(() => {
+		const leaving = () => void telemetry.flush({ keepalive: true });
+		const hidden = () => {
+			if (document.visibilityState === "hidden") leaving();
+		};
+		window.addEventListener("pagehide", leaving);
+		document.addEventListener("visibilitychange", hidden);
+		return () => {
+			window.removeEventListener("pagehide", leaving);
+			document.removeEventListener("visibilitychange", hidden);
+			void telemetry.flush();
+		};
+	}, [telemetry]);
+
+	const begun = useRef<{ titleId: string; sourceId: string } | null>(null);
+	useEffect(() => {
+		if (!sourceId || !fileId) return;
+		const before = begun.current;
+		if (before?.titleId === titleId && before.sourceId === sourceId) {
+			telemetry.partChanged(fileId);
+		} else {
+			telemetry.begin(fileId);
+		}
+		begun.current = { titleId, sourceId };
+	}, [telemetry, titleId, sourceId, fileId]);
+
+	// Sources came back and not one of them plays in this browser.
+	const nothingPlayable = !!sources && sources.length > 0 && source === null;
+	const rejectedTitle = useRef<string | null>(null);
+	useEffect(() => {
+		if (!nothingPlayable || rejectedTitle.current === titleId) return;
+		rejectedTitle.current = titleId;
+		const primary = primarySource(sources);
+		const verdict = primary && verdicts.get(primary.file_id);
+		if (!verdict || verdict.playable) return;
+		telemetry.rejected(primary.file_id, verdict.reason);
+		void telemetry.flush();
+	}, [nothingPlayable, telemetry, titleId, sources, verdicts]);
+
+	/** Which load a failure belongs to: by the time it has been looked into,
+	 * the viewer may have moved on. */
+	const load = `${session.startKey}/${session.attempt}/${fileId}`;
+	const currentLoad = useRef(load);
+	useEffect(() => {
+		currentLoad.current = load;
+	}, [load]);
+
+	function patch(changes: Partial<Session>) {
+		setSession((current) => ({ ...current, ...changes }));
+	}
+
+	/** Where the viewer is in the source playing. */
+	function here(): PartPosition {
+		const secs = position.current ?? placement?.startSecs ?? 0;
+		return { index: partIndex, offsetMs: secs * 1000 };
+	}
+
+	/** Whether the viewer has it playing, or asked for it and is waiting. */
+	function wantsPlay(): boolean {
+		return isPlaying.current || (session.autoPlay && !hasStarted.current);
+	}
+
+	/** Put playback somewhere else. */
+	function jump(
+		to: MediaSource,
+		{ index, offsetMs }: PartPosition,
+		changes: Partial<Session> & Pick<Session, "autoPlay">,
+	) {
+		position.current = null;
+		hasStarted.current = false;
+		patch({
+			startKey: session.startKey + 1,
+			placement: {
+				sourceId: to.file_id,
+				partIndex: index,
+				startSecs: offsetMs / 1000,
+				resumedFromSecs: null,
+			},
+			failure: null,
+			isOfferingNext: false,
+			...changes,
+		});
+	}
+
+	/** Play another version from the same moment. */
+	function switchTo(
+		to: MediaSource,
+		trigger: SwitchTrigger,
+		changes: Partial<Session> = {},
+	) {
+		if (!source || !fileId || to.file_id === source.file_id) return;
+		flush();
+		const position = carryPosition(source, here(), to);
+		telemetry.switched(fileId, partsOf(to)[position.index].file_id, trigger);
+		jump(to, position, { autoPlay: wantsPlay(), downgrade: null, ...changes });
+	}
+
+	function pickVersion(sourceId: string) {
+		const picked = sources?.find((s) => s.file_id === sourceId);
+		if (picked) switchTo(picked, "manual", { isPinned: true });
+	}
+
+	function handlePosition(
+		positionSecs: number,
+		durationSecs: number | null,
+		force: boolean,
+	) {
+		if (!fileId) return;
+		position.current = positionSecs;
+		if (session.placement === null && placement) patch({ placement });
+		report(
+			{
+				titleId,
+				mediaId,
+				fileId,
+				positionSecs,
+				durationSecs,
+				serverPlayedAt: state?.last_played_at ?? null,
+			},
+			force,
+		);
+	}
+
+	function handleStarted(audioTrackIndex: number | null) {
+		hasStarted.current = true;
+		telemetry.started(audioTrackIndex);
+		patch({
+			heldSourceId: sourceId,
+			failure: null,
+			isOfferingNext: false,
+		});
+	}
+
+	function handlePlayingChange(playing: boolean) {
+		isPlaying.current = playing;
+		if (!playing) void telemetry.flush();
+	}
+
+	function handleEnded(durationSecs: number) {
+		// A multi-part source plays its parts as a playlist (issue #233): the
+		// end of any part but the last moves on to the next one. Nothing is
+		// reported for the part that ended -- only the last part can mark the
+		// title played, and the next part's first report records the position.
+		if (source && partIndex < parts.length - 1) {
+			jump(source, { index: partIndex + 1, offsetMs: 0 }, { autoPlay: true });
+			return;
+		}
+		const end = durationSecs > 0 ? durationSecs : part?.duration_secs;
+		if (end) handlePosition(end, end, true);
+		void telemetry.flush();
+		if (!next) return;
+		if (autoplaysNext) onPlayNext();
+		else patch({ isOfferingNext: true });
+	}
+
+	function handleSustainedStall() {
+		if (!sources || !source || session.isPinned) return;
+		if (session.downgradedFrom.includes(source.file_id)) return;
+		const lighter = selectDowngrade(
+			sources,
+			source.file_id,
+			canPlay,
+			qualities ?? new Map(),
+			window.screen.height * window.devicePixelRatio,
+		);
+		const downgradedFrom = [...session.downgradedFrom, source.file_id];
+		if (!lighter) {
+			patch({ downgradedFrom });
+			return;
+		}
+		switchTo(lighter, "auto", {
+			downgradedFrom,
+			downgrade: {
+				fromSourceId: source.file_id,
+				message: downgradeMessage(lighter),
+			},
+		});
+	}
+
+	function undoDowngrade() {
+		const from = sources?.find(
+			(s) => s.file_id === session.downgrade?.fromSourceId,
+		);
+		if (from) switchTo(from, "manual", { isPinned: true });
+	}
+
+	async function handleError(mediaErrorCode: number | undefined) {
+		if (!streamUrl || !sourceId) return;
+		const failure = await diagnosePlaybackFailure(streamUrl, mediaErrorCode);
+		if (currentLoad.current !== load) return;
+		telemetry.failed(failure.kind === "network");
+		void telemetry.flush();
+		setSession((current) => ({
+			...current,
+			failure,
+			failedSourceIds: [...current.failedSourceIds, sourceId],
+		}));
+	}
+
+	function retry() {
+		if (!source) return;
+		telemetry.retried();
+		jump(source, here(), { autoPlay: true, attempt: session.attempt + 1 });
+	}
+
+	function startOver() {
+		if (!source) return;
+		discard();
+		jump(source, { index: 0, offsetMs: 0 }, { autoPlay: wantsPlay() });
+	}
+
+	/** This page as it is now, for coming back to after signing in. */
+	function currentPage(): string {
+		const search = new URLSearchParams(fileId ? { fileId } : {});
+		if (isEpisode) search.set("episodeId", titleId);
+		return `/media/${mediaId}?${search}`;
+	}
+
+	if (!sources) {
+		// Loading renders nothing; a failed load says so and offers a retry,
+		// rather than leaving an empty page.
+		return sourcesError ? (
+			<div className="mb-6 flex items-center gap-3">
+				<p className="text-red-500">{sourcesError.message}</p>
+				<button
+					type="button"
+					onClick={() => refetchSources()}
+					disabled={sourcesFetching}
+					className="inline-flex items-center gap-1.5 rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800 hover:text-white disabled:opacity-50"
+				>
+					<RefreshCw
+						size={14}
+						className={sourcesFetching ? "animate-spin" : ""}
+					/>
+					Retry
+				</button>
+			</div>
+		) : null;
+	}
+	if (nothingPlayable) {
+		return <UnplayableSources sources={sources} verdicts={verdicts} />;
+	}
+	if (!source || !part || !placement || !streamUrl) {
+		return <p className="mb-6 text-gray-500">No streamable file.</p>;
+	}
+
+	const verdict = choice.verdicts.get(source.file_id);
+	// The pick plays, but this browser decodes it in software: the core's
+	// `Playability::Software` case, which is said rather than hidden.
+	// A quality is reported only for a source with a first video track (the
+	// decoding query is built from it), so `video` is present whenever
+	// `choice.quality` is.
+	const video = source.video_tracks[0];
+	const softwareDecodeNotice =
+		video && choice.quality && !decodesEfficiently(choice.quality)
+			? softwareDecodeDetail(video.codec)
+			: null;
+	const { failure, downgrade } = session;
+	const anotherVersion = failure?.suggestsAnotherVersion
+		? sources.find(
+				(s) =>
+					s.file_id !== source.file_id &&
+					verdicts.get(s.file_id)?.playable === true &&
+					!session.failedSourceIds.includes(s.file_id),
+			)
+		: undefined;
+
+	return (
+		<>
+			{placement.resumedFromSecs !== null && (
+				<div className="mb-4 flex items-center gap-3 rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300">
+					<span>Resuming from {formatDuration(placement.resumedFromSecs)}</span>
+					<button
+						type="button"
+						className="text-cyan-400 hover:underline"
+						onClick={startOver}
+					>
+						Start over
+					</button>
+				</div>
+			)}
+
+			<VideoPlayer
+				key={session.attempt}
+				title={title}
+				src={streamUrl}
+				type={verdict?.playable ? verdict.mimeType : undefined}
+				poster={posterUrl}
+				// The subtitle files beside the part, and the tracks the server
+				// named for this viewer to start on (issue #329), until they pick
+				// their own in the player's menus.
+				textTracks={sidecarTextTracks(
+					part.subtitle_tracks,
+					part.default_subtitle_track_index,
+					absoluteUrl,
+				)}
+				defaultAudioTrackIndex={source.default_audio_track_index ?? null}
+				preferences={preferences}
+				startKey={session.startKey}
+				startTime={placement.startSecs}
+				// A resume point that arrives late can move a viewer who has already
+				// pressed play to another part, which must play too.
+				autoPlay={
+					session.autoPlay ||
+					(session.placement === null && session.heldSourceId !== null)
+				}
+				onStarted={handleStarted}
+				onPlayingChange={handlePlayingChange}
+				onPosition={handlePosition}
+				onEnded={handleEnded}
+				onStall={(durationMs) => telemetry.stalled(durationMs)}
+				onSustainedStall={handleSustainedStall}
+				onError={handleError}
+				className="mb-4 w-full max-w-4xl"
+			>
+				<div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col items-center gap-2 p-4">
+					{failure && (
+						<Notice role="alert" message={failure.message}>
+							{failure.canRetry && (
+								<NoticeButton onClick={retry}>Try again</NoticeButton>
+							)}
+							{failure.kind === "session" && (
+								<Link
+									to="/login"
+									search={{ redirect: currentPage() }}
+									className="font-medium text-cyan-400 hover:underline"
+								>
+									Sign in
+								</Link>
+							)}
+							{anotherVersion && (
+								<NoticeButton
+									onClick={() =>
+										switchTo(anotherVersion, "manual", { autoPlay: true })
+									}
+								>
+									Play {sourceLabel(anotherVersion)} instead
+								</NoticeButton>
+							)}
+						</Notice>
+					)}
+					{downgrade && (
+						<Notice role="status" message={downgrade.message}>
+							<NoticeButton onClick={undoDowngrade}>Undo</NoticeButton>
+							<NoticeButton onClick={() => patch({ downgrade: null })}>
+								Dismiss
+							</NoticeButton>
+						</Notice>
+					)}
+					{session.isOfferingNext && next && (
+						<Notice
+							role="status"
+							message={`Up next: ${next.episode_number}. ${next.title}`}
+						>
+							<NoticeButton onClick={onPlayNext}>Play next</NoticeButton>
+							<NoticeButton onClick={() => patch({ isOfferingNext: false })}>
+								Dismiss
+							</NoticeButton>
+						</Notice>
+					)}
+				</div>
+			</VideoPlayer>
+
+			{softwareDecodeNotice && (
+				<p className="mb-4 text-sm text-amber-400">{softwareDecodeNotice}</p>
+			)}
+
+			<div className="mb-6 flex flex-wrap items-center gap-3">
+				{sources.length > 1 && (
+					<select
+						aria-label="Version"
+						value={source.file_id}
+						onChange={(e) => pickVersion(e.target.value)}
+						className="rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-white"
+					>
+						{sources.map((s) => {
+							// An unplayable source is listed with its reason, not
+							// hidden: it is a property of the file worth knowing.
+							const verdict = verdicts.get(s.file_id);
+							const unplayable = verdict && !verdict.playable ? verdict : null;
+							const quality = qualities?.get(s.file_id);
+							const software =
+								quality !== undefined && !decodesEfficiently(quality);
+							return (
+								<option
+									key={s.file_id}
+									value={s.file_id}
+									disabled={!!unplayable}
+								>
+									{unplayable
+										? `${sourceLabel(s)} — ${unplayable.detail}`
+										: software
+											? `${sourceLabel(s)} — decodes in software here`
+											: sourceLabel(s)}
+								</option>
+							);
+						})}
+					</select>
+				)}
+				{parts.length > 1 && (
+					<span className="text-sm text-gray-500">
+						Part {partIndex + 1} of {parts.length}
+					</span>
+				)}
+				{next && (
+					<span className="text-sm text-gray-500">
+						Up next: {next.episode_number}. {next.title}
+					</span>
+				)}
+				{isEpisode && (
+					<label className="inline-flex items-center gap-2 text-sm text-gray-300">
+						<input
+							type="checkbox"
+							checked={autoplaysNext}
+							onChange={(e) => {
+								setAutoplaysNext(e.target.checked);
+								writeAutoplayNext(e.target.checked);
+							}}
+						/>
+						Autoplay next episode
+					</label>
+				)}
+				<a
+					href={absoluteUrl(part.download_url)}
+					className="inline-flex items-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800 hover:text-white"
+				>
+					<Download size={16} />
+					Download
+				</a>
+			</div>
+		</>
+	);
+}
+
+/** Something to tell the viewer over the picture, with what they can do. */
+function Notice({
+	role,
+	message,
+	children,
+}: {
+	role: "alert" | "status";
+	message: string;
+	children: ReactNode;
+}) {
+	return (
+		<div
+			role={role}
+			className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-md bg-gray-900/95 px-4 py-2 text-sm text-white shadow-lg"
+		>
+			<span>{message}</span>
+			{children}
+		</div>
+	);
+}
+
+function NoticeButton({
+	onClick,
+	children,
+}: {
+	onClick: () => void;
+	children: ReactNode;
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			className="font-medium text-cyan-400 hover:underline"
+		>
+			{children}
+		</button>
+	);
+}
+
+function primarySource(sources: readonly MediaSource[]) {
+	return sources.find((s) => s.is_primary) ?? sources[0];
+}
+
+/** The title is in the library, but not in a form this browser can play: each
+ * source with its reason, and the primary's download, which still works. */
+function UnplayableSources({
+	sources,
+	verdicts,
+}: {
+	sources: MediaSource[];
+	verdicts: Map<string, SourceVerdict>;
+}) {
+	const primary = primarySource(sources);
+	return (
+		<section className="mb-6 max-w-4xl rounded-md border border-gray-700 bg-gray-800 p-4">
+			<h2 className="mb-2 text-lg font-semibold">
+				This title can't play in this browser
+			</h2>
+			<ul className="mb-3 space-y-1 text-sm text-gray-300">
+				{sources.map((s) => {
+					const verdict = verdicts.get(s.file_id);
+					return (
+						<li key={s.file_id}>
+							<span className="font-medium">{sourceLabel(s)}</span>
+							{verdict && !verdict.playable && `: ${verdict.detail}`}
+						</li>
+					);
+				})}
+			</ul>
+			{primary && (
+				<a
+					href={absoluteUrl(primary.download_url)}
+					className="inline-flex items-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700 hover:text-white"
+				>
+					<Download size={16} />
+					Download to play it in a desktop player
+				</a>
+			)}
+		</section>
+	);
+}

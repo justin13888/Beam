@@ -94,6 +94,16 @@ export interface AudioTrackListLike {
 	[index: number]: { enabled: boolean };
 }
 
+/** Which audio track is playing, where the browser says. */
+export function enabledAudioTrack(
+	tracks: AudioTrackListLike | undefined,
+): number | null {
+	for (let i = 0; i < (tracks?.length ?? 0); i++) {
+		if (tracks?.[i].enabled) return i;
+	}
+	return null;
+}
+
 /**
  * Start on the audio track the server named, where the browser exposes the
  * file's audio tracks (`HTMLMediaElement.audioTracks`, which only some

@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import { server } from "./server";
 
 // `renderRoute` mounts a real router: a page is not on screen until the auth
@@ -89,9 +89,7 @@ if (!("ResizeObserver" in globalThis)) {
 // twenty suites never ran. It went unnoticed because `ts:test` has been
 // switched off since #146.
 //
-// This is the environment, not a double for anything beam-web owns: auth is
-// cookie-only and nothing here writes web storage. A per-test reset is still
-// unnecessary for that reason.
+// This is the environment, not a double for anything beam-web owns.
 //
 // Installed per storage rather than behind one condition, and by assignment
 // rather than `vi.stubGlobal`. The single `localStorage === undefined` guard
@@ -138,10 +136,9 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
 }
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
-// No localStorage/sessionStorage reset here: auth is cookie-only and nothing
-// in beam-web writes web storage. (On Node >= 26 the bare `localStorage`
-// global is Node's own experimental, undefined-without-a-flag one -- jsdom's
-// gets shadowed -- so touching it here also breaks every test.)
+// The player keeps unsent positions and preferences in localStorage, which one
+// test must not hand to the next.
+beforeEach(() => localStorage.clear());
 afterEach(() => {
 	server.resetHandlers();
 });

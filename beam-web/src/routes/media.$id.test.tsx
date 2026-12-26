@@ -36,7 +36,7 @@ vi.mock("@/components/VideoPlayer", () => ({
 			<button
 				type="button"
 				onClick={() =>
-					(props.onProgress as (time: number, duration: number) => void)(5, 100)
+					(props.onStarted as (audioTrackIndex: number | null) => void)(null)
 				}
 			>
 				Advance playback
@@ -167,12 +167,7 @@ function currentStreamSrc(): string | null {
 describe("EpisodeList", () => {
 	it("renders a file-less episode as a disabled row labelled 'No file'", () => {
 		render(
-			<EpisodeList
-				show={show}
-				activeEpisodeId={null}
-				activeFileId={null}
-				onSelect={vi.fn()}
-			/>,
+			<EpisodeList show={show} activeEpisodeId={null} onSelect={vi.fn()} />,
 		);
 
 		const row = screen.getByRole("button", { name: /Lost Media/ });
@@ -184,12 +179,7 @@ describe("EpisodeList", () => {
 		const onSelect = vi.fn();
 		const user = userEvent.setup();
 		render(
-			<EpisodeList
-				show={show}
-				activeEpisodeId={null}
-				activeFileId={null}
-				onSelect={onSelect}
-			/>,
+			<EpisodeList show={show} activeEpisodeId={null} onSelect={onSelect} />,
 		);
 
 		const row = screen.getByRole("button", { name: /Pilot/ });
@@ -203,12 +193,7 @@ describe("EpisodeList", () => {
 
 	it("highlights the active episode by id", () => {
 		render(
-			<EpisodeList
-				show={show}
-				activeEpisodeId="ep-1"
-				activeFileId={null}
-				onSelect={vi.fn()}
-			/>,
+			<EpisodeList show={show} activeEpisodeId="ep-1" onSelect={vi.fn()} />,
 		);
 
 		expect(screen.getByRole("button", { name: /Pilot/ })).toHaveClass(
@@ -445,15 +430,17 @@ describe("/media/$id (multi-part)", () => {
 	});
 
 	it("resumes the part that was playing, at its position", async () => {
-		serveMedia({ media_type: "movie", ...movie }, [twoParts]);
-		server.use(
-			http.get(`${BASE_URL}/v1/continue-watching`, () =>
-				HttpResponse.json<components["schemas"]["ContinueWatchingConnection"]>(
-					factory.connection([
-						factory.continueWatchingItem({ file_id: "cd2", position_secs: 42 }),
-					]),
-				),
-			),
+		serveMedia(
+			{
+				media_type: "movie",
+				...movie,
+				user_state: factory.userTitleState({
+					position_secs: 42,
+					last_file_id: "cd2",
+					last_played_at: "2026-01-01T00:00:00Z",
+				}),
+			},
+			[twoParts],
 		);
 		renderRoute("/media/movie-1");
 
@@ -466,13 +453,6 @@ describe("/media/$id (multi-part)", () => {
 
 	it("starts at the part a deep link names when no saved progress names one", async () => {
 		serveMedia({ media_type: "movie", ...movie }, [twoParts]);
-		server.use(
-			http.get(`${BASE_URL}/v1/continue-watching`, () =>
-				HttpResponse.json<components["schemas"]["ContinueWatchingConnection"]>(
-					factory.connection([]),
-				),
-			),
-		);
 		renderRoute("/media/movie-1?fileId=cd2");
 
 		await waitFor(() => expect(currentStreamSrc()).toContain("/cd2/stream"));
@@ -483,17 +463,23 @@ describe("/media/$id (multi-part)", () => {
 		expect(screen.getByText("Part 2 of 2")).toBeInTheDocument();
 	});
 
-	it("starts at the deep-linked part when the progress lookup fails", async () => {
-		serveMedia({ media_type: "movie", ...movie }, [twoParts]);
-		server.use(
-			http.get(`${BASE_URL}/v1/continue-watching`, () =>
-				problem(500, "boom", "#internal"),
-			),
+	it("starts a title that was finished at its first part, whichever a link names", async () => {
+		serveMedia(
+			{
+				media_type: "movie",
+				...movie,
+				user_state: factory.userTitleState({
+					played: true,
+					last_file_id: "cd2",
+					last_played_at: "2026-01-01T00:00:00Z",
+				}),
+			},
+			[twoParts],
 		);
 		renderRoute("/media/movie-1?fileId=cd2");
 
-		await waitFor(() => expect(currentStreamSrc()).toContain("/cd2/stream"));
-		expect(screen.getByText("Part 2 of 2")).toBeInTheDocument();
+		await waitFor(() => expect(currentStreamSrc()).toContain("/cd1/stream"));
+		expect(screen.getByText("Part 1 of 2")).toBeInTheDocument();
 	});
 });
 

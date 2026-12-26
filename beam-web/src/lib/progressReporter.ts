@@ -69,10 +69,6 @@ export class ProgressReporter {
 		this.#schedule();
 	}
 
-	get isClosed(): boolean {
-		return this.#closed;
-	}
-
 	/** Report a position. `keepalive` is for a page that is going away: it
 	 * overtakes a request in flight, which may not outlive the page. */
 	report(
@@ -263,6 +259,26 @@ export function titleStateIn(
 	);
 }
 
+/** The document with one of its titles' state replaced. */
+export function withTitleState(
+	media: components["schemas"]["MediaMetadata"],
+	titleId: string,
+	state: UserTitleState,
+): components["schemas"]["MediaMetadata"] {
+	if (media.media_type === "movie") {
+		return media.id === titleId ? { ...media, user_state: state } : media;
+	}
+	return {
+		...media,
+		seasons: media.seasons.map((season) => ({
+			...season,
+			episodes: season.episodes.map((episode) =>
+				episode.id === titleId ? { ...episode, user_state: state } : episode,
+			),
+		})),
+	};
+}
+
 /** The real requests, as `userId`. */
 export function apiTransport(userId: string): ProgressTransport {
 	return {
@@ -323,28 +339,44 @@ export function apiTransport(userId: string): ProgressTransport {
 
 let current: ProgressReporter | null = null;
 
-/** The signed-in user's reporter. Once closed it stays closed, reporting
- * nothing, until `openProgressReporter` says who is signed in. */
-export function progressReporterFor(userId: string): ProgressReporter {
-	if (current?.userId !== userId) {
-		current?.close();
-		current = new ProgressReporter(
-			userId,
-			apiTransport(userId),
-			localStorage,
-			() => Date.now() / 1000,
-		);
-	}
-	return current;
+/** Listeners that outlive any one reporter: a session check opens and closes
+ * them under a page that stays mounted. */
+const acceptedListeners = new Set<AcceptedListener>();
+
+/** `userId` is signed in: report for them, and retry what they left unsent.
+ * Only the session (`hooks/auth.tsx`) opens one, so nothing else can report
+ * for a user who has gone. */
+export function openProgressReporter(userId: string): void {
+	if (current?.userId === userId) return;
+	closeProgressReporter();
+	current = new ProgressReporter(
+		userId,
+		apiTransport(userId),
+		localStorage,
+		() => Date.now() / 1000,
+	);
+	current.subscribe((sample, state) => {
+		for (const listener of acceptedListeners) listener(sample, state);
+	});
 }
 
-/** `userId` is signed in: report for them, and retry what they left unsent. */
-export function openProgressReporter(userId: string): ProgressReporter {
-	if (current?.isClosed) current = null;
-	return progressReporterFor(userId);
+/** The reporter for `userId`, or null once they are not who is signed in. */
+export function progressReporterFor(
+	userId: string | null | undefined,
+): ProgressReporter | null {
+	return current !== null && current.userId === userId ? current : null;
 }
 
 /** Nobody is signed in, or it is no longer known who is. */
 export function closeProgressReporter(): void {
 	current?.close();
+	current = null;
+}
+
+/** Hear what the server holds after it accepts any position. */
+export function onProgressAccepted(listener: AcceptedListener): () => void {
+	acceptedListeners.add(listener);
+	return () => {
+		acceptedListeners.delete(listener);
+	};
 }

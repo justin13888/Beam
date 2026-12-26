@@ -205,6 +205,12 @@ export class TelemetryRecorder {
 		});
 	}
 
+	/** The viewer asked for the same file again after it failed: another
+	 * attempt to start, unless it had already played. */
+	retried(): void {
+		this.#hasFailed = false;
+	}
+
 	/** The capability check found nothing to play, before anything loaded. */
 	rejected(fileId: string, reason: RejectionReason): void {
 		this.#record({

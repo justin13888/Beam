@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { progressReporterFor } from "@/lib/progressReporter";
 import * as factory from "@/test/factories";
 import { meUnauthenticatedHandler } from "@/test/handlers";
 import { recordRequests } from "@/test/requests";
@@ -67,6 +68,83 @@ describe("useAuth", () => {
 		expect(requests.matching("POST", "/v1/logout")).toHaveLength(1);
 		expect(result.current.user).toBeNull();
 		expect(result.current.isAuthenticated).toBe(false);
+	});
+
+	describe("playback positions", () => {
+		const sample = {
+			titleId: "title",
+			mediaId: "title",
+			fileId: "file",
+			positionSecs: 10,
+			durationSecs: 100,
+			serverPlayedAt: null,
+		};
+
+		async function signedIn() {
+			const { result } = renderHook(() => useAuth(), { wrapper });
+			await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+			return result;
+		}
+
+		it("reach the server before the session ends, and stop with it", async () => {
+			const requests = recordRequests();
+			const result = await signedIn();
+			const reporter = progressReporterFor(mockUser.id);
+			reporter?.report(sample);
+			await act(async () => {
+				await result.current.logout();
+			});
+			reporter?.report({ ...sample, positionSecs: 20 });
+
+			expect(
+				requests
+					.all()
+					.filter((r) => r.method !== "GET")
+					.map((r) => `${r.method} ${r.path}`),
+			).toEqual(["PUT /v1/files/file/progress", "POST /v1/logout"]);
+			expect(progressReporterFor(mockUser.id)).toBeNull();
+		});
+
+		it("stop when another tab signs someone else in", async () => {
+			const result = await signedIn();
+			const other = factory.user({ id: "user-2" });
+			server.use(
+				http.get("http://localhost:8000/v1/me", () => HttpResponse.json(other)),
+			);
+			act(() => {
+				window.dispatchEvent(
+					new StorageEvent("storage", {
+						key: "beam:signed-in-user",
+						newValue: "user-2",
+					}),
+				);
+			});
+			expect(progressReporterFor(mockUser.id)).toBeNull();
+			await waitFor(() => expect(result.current.user).toEqual(other));
+			expect(progressReporterFor("user-2")).not.toBeNull();
+		});
+
+		it("are retried when the connection comes back", async () => {
+			const requests = recordRequests();
+			let isDown = true;
+			server.use(
+				http.put("http://localhost:8000/v1/files/file/progress", () =>
+					isDown
+						? HttpResponse.error()
+						: HttpResponse.json(factory.userTitleState()),
+				),
+			);
+			await signedIn();
+			const reporter = progressReporterFor(mockUser.id);
+			reporter?.report(sample);
+			await waitFor(() => expect(reporter?.pending("title")?.attempts).toBe(1));
+			isDown = false;
+			window.dispatchEvent(new Event("online"));
+			await waitFor(() => expect(reporter?.pending("title")).toBeNull());
+			expect(requests.matching("PUT", "/v1/files/file/progress")).toHaveLength(
+				2,
+			);
+		});
 	});
 
 	it("clears the user even when the logout request fails", async () => {
