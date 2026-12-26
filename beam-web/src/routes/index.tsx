@@ -19,7 +19,8 @@ export const Route = createFileRoute("/")({
 });
 
 function DashboardPage() {
-	const { isAuthenticated } = useAuth();
+	const { isAuthenticated, user } = useAuth();
+	const isAdmin = user?.is_admin ?? false;
 	const { data, isLoading: loading } = useQuery({
 		queryKey: ["libraries"],
 		queryFn: async () => {
@@ -53,7 +54,9 @@ function DashboardPage() {
 
 				{/* Quick Stats */}
 				{!loading && (
-					<div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-12">
+					<div
+						className={`grid grid-cols-1 gap-4 mb-12 ${isAdmin ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}
+					>
 						<div className="rounded-xl bg-gray-800/40 backdrop-blur-sm border border-gray-700/50 p-5 text-center">
 							<Library className="mx-auto text-cyan-400 mb-2" size={28} />
 							<div className="text-3xl font-bold text-white">
@@ -66,13 +69,15 @@ function DashboardPage() {
 							<div className="text-3xl font-bold text-white">{totalFiles}</div>
 							<div className="text-sm text-gray-400 mt-1">Total Files</div>
 						</div>
-						<div className="rounded-xl bg-gray-800/40 backdrop-blur-sm border border-gray-700/50 p-5 text-center">
-							<Scan className="mx-auto text-emerald-400 mb-2" size={28} />
-							<div className="text-3xl font-bold text-white">
-								{libraries.filter((l) => l.last_scan_finished_at).length}
+						{isAdmin && (
+							<div className="rounded-xl bg-gray-800/40 backdrop-blur-sm border border-gray-700/50 p-5 text-center">
+								<Scan className="mx-auto text-emerald-400 mb-2" size={28} />
+								<div className="text-3xl font-bold text-white">
+									{libraries.filter((l) => l.last_scan_finished_at).length}
+								</div>
+								<div className="text-sm text-gray-400 mt-1">Scanned</div>
 							</div>
-							<div className="text-sm text-gray-400 mt-1">Scanned</div>
-						</div>
+						)}
 					</div>
 				)}
 
@@ -91,10 +96,12 @@ function DashboardPage() {
 								<div>
 									<h3 className="text-lg font-semibold text-white flex items-center gap-2">
 										<Library size={20} className="text-cyan-400" />
-										Manage Libraries
+										{isAdmin ? "Manage Libraries" : "Browse Libraries"}
 									</h3>
 									<p className="text-sm text-gray-400 mt-1">
-										View, create, scan, and manage your media libraries
+										{isAdmin
+											? "View, create, scan, and manage your media libraries"
+											: "View your media libraries and what is in them"}
 									</p>
 								</div>
 								<ChevronRight

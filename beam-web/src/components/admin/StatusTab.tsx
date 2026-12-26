@@ -1,7 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, RefreshCw } from "lucide-react";
 import type { components } from "@/api.gen";
-import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/apiClient";
 import { apiError } from "@/lib/problem";
 import {
@@ -9,6 +7,9 @@ import {
 	formatTimeAgo,
 	formatTimestamp,
 	LevelBadge,
+	LoadFailure,
+	RefreshButton,
+	StaleNotice,
 	StatBlock,
 } from "./shared";
 
@@ -49,13 +50,7 @@ function RecentScanRow({ scan }: { scan: RecentScan }) {
 }
 
 export function StatusTab() {
-	const {
-		data,
-		isLoading: loading,
-		error,
-		refetch,
-		isFetching,
-	} = useQuery({
+	const { data, dataUpdatedAt, error, refetch, isFetching } = useQuery({
 		queryKey: ["admin", "status"],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/v1/admin/status", {
@@ -67,18 +62,14 @@ export function StatusTab() {
 		refetchInterval: 30_000,
 	});
 
-	if (error) {
-		return (
-			<div className={`${cardClass} text-center`}>
-				<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
-				<p className="text-red-400 font-medium">Failed to load system status</p>
-				<p className="text-gray-500 text-sm mt-1">{error.message}</p>
-			</div>
-		);
-	}
-
-	if (loading || !data) {
-		return (
+	if (!data) {
+		return error ? (
+			<LoadFailure
+				title="Failed to load system status"
+				error={error}
+				onRetry={refetch}
+			/>
+		) : (
 			<div className="px-6 py-12 text-center text-gray-500">
 				Loading system status...
 			</div>
@@ -90,20 +81,9 @@ export function StatusTab() {
 	return (
 		<div className="space-y-8">
 			<div className="flex items-center justify-end">
-				<Button
-					variant="outline"
-					size="sm"
-					onClick={() => refetch()}
-					disabled={isFetching}
-					className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
-				>
-					<RefreshCw
-						size={14}
-						className={`mr-2 ${isFetching ? "animate-spin" : ""}`}
-					/>
-					Refresh
-				</Button>
+				<RefreshButton onClick={refetch} isFetching={isFetching} />
 			</div>
+			{error && <StaleNotice error={error} updatedAt={dataUpdatedAt} />}
 
 			<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 				<div className={cardClass}>

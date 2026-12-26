@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
 	AlertTriangle,
@@ -21,6 +21,13 @@ import {
 import { useMemo, useState } from "react";
 import type { components } from "@/api.gen";
 import {
+	isUnderWay,
+	useLibraryScans,
+	useStartScan,
+} from "@/components/admin/libraryScans";
+import { ScanBadge, ScanReport } from "@/components/admin/ScanStatus";
+import { formatTimeAgo } from "@/components/admin/shared";
+import {
 	parseTitleSearch,
 	TitleBrowser,
 	type TitleNavigate,
@@ -36,9 +43,6 @@ import { RouteError } from "../components/RouteError";
 type LibraryFile = components["schemas"]["LibraryFile"];
 type FileIndexStatus = components["schemas"]["FileIndexStatus"];
 type FileContentType = components["schemas"]["FileContentType"];
-
-/** The problem type of a 409 to a scan of a library already being scanned. */
-const SCAN_IN_PROGRESS = "#library-scan-in-progress";
 
 export const Route = createFileRoute("/libraries/$id")({
 	validateSearch: parseTitleSearch,
@@ -67,23 +71,6 @@ function formatFileSize(bytes: number): string {
 	const sizes = ["B", "KB", "MB", "GB", "TB"];
 	const i = Math.floor(Math.log(bytes) / Math.log(k));
 	return `${Number.parseFloat((bytes / k ** i).toFixed(1))} ${sizes[i]}`;
-}
-
-function formatTimeAgo(dateStr: unknown): string {
-	if (!dateStr) return "Never";
-	const date = new Date(dateStr as string);
-	const now = new Date();
-	const diffMs = now.getTime() - date.getTime();
-	const diffSecs = Math.floor(diffMs / 1000);
-	const diffMins = Math.floor(diffSecs / 60);
-	const diffHrs = Math.floor(diffMins / 60);
-	const diffDays = Math.floor(diffHrs / 24);
-
-	if (diffSecs < 60) return "Just now";
-	if (diffMins < 60) return `${diffMins}m ago`;
-	if (diffHrs < 24) return `${diffHrs}h ago`;
-	if (diffDays < 30) return `${diffDays}d ago`;
-	return date.toLocaleDateString();
 }
 
 type SortField = "path" | "sizeBytes" | "status" | "contentType" | "updatedAt";
@@ -190,8 +177,8 @@ function LibraryDetailPage({
 	search: TitleSearch;
 	navigate: TitleNavigate;
 }) {
-	const { isAuthenticated } = useAuth();
-	const queryClient = useQueryClient();
+	const { isAuthenticated, user } = useAuth();
+	const isAdmin = user?.is_admin ?? false;
 
 	const {
 		data: library,
@@ -249,24 +236,9 @@ function LibraryDetailPage({
 		refetchFiles();
 	};
 
-	const scanLibraryMutation = useMutation({
-		mutationFn: async () => {
-			const { error } = await apiClient.POST("/v1/admin/libraries/{id}/scan", {
-				params: { path: { id } },
-				credentials: "include",
-			});
-			if (!error) return "started";
-			const failure = apiError(error, "Failed to scan library");
-			// Creating a library scans it at once, so this is an ordinary answer:
-			// the scan being asked for is already under way.
-			if (failure.code.endsWith(SCAN_IN_PROGRESS)) return "already-running";
-			throw failure;
-		},
-		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: ["library", id] });
-			queryClient.invalidateQueries({ queryKey: ["media", "search", id] });
-		},
-	});
+	const scanLibraryMutation = useStartScan();
+	const scan = useLibraryScans([id]).get(id);
+	const isScanning = isUnderWay(scan);
 
 	const [scanning, setScanning] = useState(false);
 	const [scanError, setScanError] = useState<string | null>(null);
@@ -283,9 +255,8 @@ function LibraryDetailPage({
 		setAlreadyScanning(false);
 		setScanning(true);
 		try {
-			const outcome = await scanLibraryMutation.mutateAsync();
+			const outcome = await scanLibraryMutation.mutateAsync(id);
 			setAlreadyScanning(outcome === "already-running");
-			refetch();
 		} catch (err) {
 			setScanError(err instanceof Error ? err.message : "Scan failed");
 		} finally {
@@ -395,23 +366,29 @@ function LibraryDetailPage({
 									<RefreshCw size={16} className="mr-2" />
 									Refresh
 								</Button>
-								<Button
-									onClick={handleScan}
-									disabled={scanning || loading || !!error || !library}
-									className="bg-cyan-600 hover:bg-cyan-700 text-white"
-								>
-									{scanning ? (
-										<RefreshCw size={16} className="animate-spin mr-2" />
-									) : (
-										<Scan size={16} className="mr-2" />
-									)}
-									{scanning ? "Scanning..." : "Scan Library"}
-								</Button>
+								{isAdmin && (
+									<Button
+										onClick={handleScan}
+										disabled={
+											scanning || isScanning || loading || !!error || !library
+										}
+										className="bg-cyan-600 hover:bg-cyan-700 text-white"
+									>
+										{scanning || isScanning ? (
+											<RefreshCw size={16} className="animate-spin mr-2" />
+										) : (
+											<Scan size={16} className="mr-2" />
+										)}
+										{scanning || isScanning ? "Scanning..." : "Scan Library"}
+									</Button>
+								)}
 							</div>
 							{scanError && (
-								<p className="text-red-400 text-sm">Scan failed: {scanError}</p>
+								<p className="text-red-400 text-sm">
+									Could not start a scan: {scanError}
+								</p>
 							)}
-							{alreadyScanning && (
+							{alreadyScanning && (isScanning || !scan) && (
 								<output className="text-gray-400 text-sm">
 									This library is already being scanned.
 								</output>
@@ -430,7 +407,11 @@ function LibraryDetailPage({
 							search={search}
 							navigate={navigate}
 							libraryId={id}
-							emptyMessage="No titles in this library yet. Scan it to index its files."
+							emptyMessage={
+								isAdmin
+									? "No titles in this library yet. Scan it to index its files."
+									: "No titles in this library yet."
+							}
 						/>
 					</section>
 				)}
@@ -525,7 +506,13 @@ function LibraryDetailPage({
 						</div>
 
 						{/* Scan Info */}
-						{library.last_scan_finished_at && (
+						{isAdmin && (
+							<div className="mb-4 max-w-xl space-y-2 px-1">
+								<ScanBadge library={library} scan={scan} />
+								{scan && <ScanReport scan={scan} />}
+							</div>
+						)}
+						{isAdmin && library.last_scan_finished_at && (
 							<div className="flex items-center gap-4 text-sm text-gray-400 mb-6 px-1">
 								<span className="flex items-center gap-1.5">
 									<Clock size={14} />
@@ -592,9 +579,11 @@ function LibraryDetailPage({
 										: "No files match your filters"}
 								</h3>
 								<p className="text-gray-500">
-									{files.length === 0
-										? "Run a scan to index files in this library."
-										: "Try adjusting your search or filter criteria."}
+									{files.length > 0
+										? "Try adjusting your search or filter criteria."
+										: isAdmin
+											? "Run a scan to index files in this library."
+											: "Nothing has been added to this library yet."}
 								</p>
 							</div>
 						) : (

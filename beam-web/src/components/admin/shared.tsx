@@ -1,4 +1,4 @@
-import { AlertCircle, AlertTriangle, Info } from "lucide-react";
+import { AlertCircle, AlertTriangle, Info, RefreshCw } from "lucide-react";
 import type { components } from "@/api.gen";
 import { Button } from "@/components/ui/button";
 import type { CursorPages } from "@/lib/cursorPages";
@@ -32,15 +32,22 @@ export function LevelBadge({ level }: { level: LogLevel }) {
 	);
 }
 
-export function CategoryBadge({ category }: { category: string }) {
-	const labels: Record<string, string> = {
-		library_scan: "Library Scan",
-		system: "System",
-		auth: "Auth",
-	};
+type Category =
+	| components["schemas"]["AdminLogCategory"]
+	| components["schemas"]["AdminEventCategory"];
+
+const CATEGORY_LABELS: Record<Category, string> = {
+	library_scan: "Library Scan",
+	scan_progress: "Scan Progress",
+	enrichment: "Metadata",
+	system: "System",
+	auth: "Auth",
+};
+
+export function CategoryBadge({ category }: { category: Category }) {
 	return (
 		<span className="inline-block px-2 py-0.5 rounded text-xs text-gray-400 bg-gray-700/50 border border-gray-600/30">
-			{labels[category] ?? category}
+			{CATEGORY_LABELS[category]}
 		</span>
 	);
 }
@@ -86,6 +93,80 @@ export function StatBlock({
 			<div className="text-3xl font-bold text-white">{value}</div>
 			<div className="text-sm text-gray-400 mt-1">{label}</div>
 		</div>
+	);
+}
+
+export function RefreshButton({
+	onClick,
+	isFetching,
+}: {
+	onClick: () => void;
+	isFetching: boolean;
+}) {
+	return (
+		<Button
+			variant="outline"
+			size="sm"
+			onClick={() => onClick()}
+			disabled={isFetching}
+			className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
+		>
+			<RefreshCw
+				size={14}
+				className={`mr-2 ${isFetching ? "animate-spin" : ""}`}
+			/>
+			Refresh
+		</Button>
+	);
+}
+
+/** In place of a page that could not be loaded at all. */
+export function LoadFailure({
+	title,
+	error,
+	onRetry,
+}: {
+	title: string;
+	error: Error;
+	onRetry: () => void;
+}) {
+	return (
+		<div className={`${cardClass} text-center`}>
+			<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
+			<p className="text-red-400 font-medium">{title}</p>
+			{error.message !== title && (
+				<p className="text-gray-500 text-sm mt-1">{error.message}</p>
+			)}
+			<Button
+				variant="outline"
+				size="sm"
+				onClick={() => onRetry()}
+				className="mt-4 border-gray-600 text-gray-300 hover:bg-gray-700"
+			>
+				Retry
+			</Button>
+		</div>
+	);
+}
+
+/** Over data that is still shown although reading it again failed. */
+export function StaleNotice({
+	error,
+	updatedAt,
+}: {
+	error: Error;
+	/** When the data shown was read, in epoch milliseconds. */
+	updatedAt: number;
+}) {
+	return (
+		<p
+			role="alert"
+			className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300"
+		>
+			<AlertTriangle size={16} className="shrink-0" />
+			Out of date: last updated{" "}
+			{formatTimestamp(new Date(updatedAt).toISOString())}. {error.message}.
+		</p>
 	);
 }
 

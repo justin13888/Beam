@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Info, RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { AlertCircle, Info } from "lucide-react";
 import { useAuth } from "@/hooks/auth";
 import { apiClient } from "@/lib/apiClient";
 import { useCursorPages } from "@/lib/cursorPages";
@@ -12,6 +11,7 @@ import {
 	LevelBadge,
 	PAGE_SIZE,
 	Pager,
+	RefreshButton,
 } from "./shared";
 
 export function LogsTab() {
@@ -78,19 +78,7 @@ export function LogsTab() {
 						<span className="text-sm text-gray-500">
 							Page {pages.page + 1} of {totalPages} ({totalCount} total)
 						</span>
-						<Button
-							variant="outline"
-							size="sm"
-							onClick={() => refetch()}
-							disabled={isFetching}
-							className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
-						>
-							<RefreshCw
-								size={14}
-								className={`mr-2 ${isFetching ? "animate-spin" : ""}`}
-							/>
-							Refresh
-						</Button>
+						<RefreshButton onClick={refetch} isFetching={isFetching} />
 					</div>
 				</div>
 
