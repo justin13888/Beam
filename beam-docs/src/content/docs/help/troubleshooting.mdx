@@ -38,9 +38,10 @@ Almost always the session cookie not surviving the round trip.
 1. Update Beam's server and the app. Older versions sign in through a browser inside the app, where
    passkeys do not work.
 2. If you told the app to trust the server's certificate by its fingerprint, it still uses that
-   browser. Give the server a certificate from a public authority or, on Android, install your own
-   authority in Android's settings. Then remove the server from the app and add it again. The app for
-   iPhone, iPad and Mac cannot remove a server yet, so there it keeps using that browser.
+   browser. Give the server a certificate from a public authority, or
+   [install your own authority](/operate/identity-and-access/#sign-in-in-the-android-and-apple-apps)
+   on the device. Then remove the server from the app and add it again. Removing it also deletes its
+   downloads from that device.
 3. Check the server's address opens in the device's browser.
 4. On Android, if your provider offers it, choose **Sign in with a code** and approve on another
    device.

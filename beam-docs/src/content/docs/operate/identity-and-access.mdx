@@ -76,10 +76,17 @@ On a phone, tablet or Mac the app opens your provider in the device's own browse
 saved passwords and an existing sign-in at your provider all work. Beam then asks **Sign in to the Beam app?** and
 returns you to the app. Nothing needs to be set up for this, in Beam or at your provider.
 
-The device's browser has to reach both Beam and your provider, and trust their certificates. On
-Android, install a private certificate authority in Android's settings for that, and a client
-certificate too if your server asks for one; the browser asks which to use. The app for iPhone, iPad
-and Mac uses neither yet: there, Beam needs a certificate from a public authority.
+The device's browser has to reach both Beam and your provider, and trust their certificates. If a
+private certificate authority signed them, install that authority on the device:
+
+- **Android** -- [in Android's settings](/using/android-certificates/). Install a client certificate
+  there too if your server asks for one; the browser asks which to use.
+- **iPhone and iPad** -- install its profile, then turn on full trust for it under **Settings >
+  General > About > Certificate Trust Settings**.
+- **Mac** -- add it in Keychain Access and set it to **Always Trust**.
+
+Apple's devices refuse a server certificate valid for more than 825 days, whoever signed it. The app
+for iPhone, iPad and Mac cannot send a client certificate yet.
 
 If you instead told the app to trust a certificate by its fingerprint, the app signs in through a
 browser of its own, where passkeys do not work.
