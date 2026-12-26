@@ -50,9 +50,11 @@ it would become. The worker and the module are downloaded when such a file is op
   `SharedArrayBuffer`, which needs cross-origin isolation headers; an asynchronous parser, a rewrite
   of the one the native clients rely on.
 - **D641-4 -- the MP4 is written here** (`beam-demux/src/fmp4`), for H.264, HEVC, VP9, AV1, AAC,
-  Opus, FLAC, MP3, AC-3 and E-AC-3. Matroska stores only presentation times. Decode times are those
-  times in ascending order, shifted so that no frame is shown before it is decoded. Where a track has
-  a hole, the last frame before it is held, since a gap in a buffer stops playback.
+  Opus, FLAC, MP3, AC-3 and E-AC-3. Matroska stores only presentation times, which are written
+  unchanged. Decode times are the same times in ascending order, so composition offsets can be
+  negative, as CMAF's `cmf2` allows. FFmpeg shows such a file late by the largest of them; a browser
+  does not. Where a track has a hole, the last frame before it is held, since a gap in a buffer stops
+  playback.
 - **D641-5 -- one stretch is buffered, thirty seconds each way.** A seek outside it empties the
   buffers and starts at the keyframe before. This is what bounds memory on a long film.
 - **D641-6 -- the file's index is trusted only where it checks out.** A seek goes to the keyframe the

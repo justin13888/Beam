@@ -164,6 +164,8 @@ test("an H.264 and AAC film plays through the page's own demuxer", async () => {
 	expect(state.src).toMatch(/^blob:/);
 	expect(state.width).toBe(640);
 	expect(state.duration).toBeCloseTo(60, 0);
+	// Its reordered frames are shown when the file says, not two frames later.
+	expect(state.buffered[0][0]).toBeLessThan(0.03);
 	expect(requested.some((url) => url.endsWith(".wasm"))).toBe(true);
 	expect(Math.abs((await pitch()) - 440)).toBeLessThan(30);
 });
