@@ -328,12 +328,14 @@ describe("judgeSource for a file the browser could be given repackaged", () => {
 
 	it("lists every audio track, each refused one with its reason", () => {
 		const choices = audioChoices(
-			src("a", { container: mkv, audioCodecs: ["truehd", "aac"] }),
+			src("a", { container: mkv, audioCodecs: ["truehd", "aac", "aac"] }),
 			canPlay,
+			new Map([[2, "its frames are stored encrypted"]]),
 		);
 		expect(choices.map(({ problem }) => problem)).toEqual([
 			"this browser cannot decode TRUEHD",
 			null,
+			"its frames are stored encrypted",
 		]);
 	});
 });

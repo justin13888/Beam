@@ -1,5 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { TextTrackList } from "@vidstack/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
@@ -95,6 +96,7 @@ describe("/media/$id (player element)", () => {
 		/** What the page sent the demuxer's worker, which jsdom cannot run. */
 		let sent: { id: number; call: string; args: unknown[] }[];
 		let opened: EventTarget[];
+		let answer: (response: { id: number; result: unknown }) => void;
 
 		beforeEach(() => {
 			sent = [];
@@ -107,6 +109,7 @@ describe("/media/$id (player element)", () => {
 				class extends EventTarget {
 					static isTypeSupported = (type: string) =>
 						/^(video|audio)\/mp4/.test(type) && !/ac-3/.test(type);
+					addSourceBuffer = () => ({ buffered: { length: 0 } });
 					constructor() {
 						super();
 						opened.push(this);
@@ -116,6 +119,11 @@ describe("/media/$id (player element)", () => {
 			vi.stubGlobal(
 				"Worker",
 				class {
+					onmessage: ((event: MessageEvent) => void) | null = null;
+					constructor() {
+						answer = (data) =>
+							this.onmessage?.(new MessageEvent("message", { data }));
+					}
 					postMessage(request: (typeof sent)[number]) {
 						sent.push(request);
 					}
@@ -146,6 +154,20 @@ describe("/media/$id (player element)", () => {
 					{ ...track, index: 3, codec: "aac", language: "jpn" },
 				],
 				default_audio_track_index: 0,
+				subtitle_tracks: ["eng", "ger"].map((language, index) => ({
+					origin: "embedded" as const,
+					index: index + 4,
+					sidecar_id: null,
+					codec: "subrip",
+					language,
+					title: null,
+					is_default: false,
+					is_forced: false,
+					is_hearing_impaired: false,
+					is_text: true,
+					url: null,
+					webvtt_url: null,
+				})),
 			});
 		});
 
@@ -184,6 +206,63 @@ describe("/media/$id (player element)", () => {
 					},
 				],
 			});
+		});
+
+		it("stops offering the tracks the demuxer cannot read, and says why", async () => {
+			const listed = new Set<string>();
+			const { add, remove } = TextTrackList.prototype;
+			vi.spyOn(TextTrackList.prototype, "add").mockImplementation(function (
+				this: TextTrackList,
+				track,
+			) {
+				listed.add(track.label ?? "");
+				return add.call(this, track);
+			});
+			vi.spyOn(TextTrackList.prototype, "remove").mockImplementation(function (
+				this: TextTrackList,
+				track,
+			) {
+				listed.delete(track.label);
+				return remove.call(this, track);
+			});
+			renderRoute("/media/movie-1");
+			await waitFor(() => expect(opened.length).toBeGreaterThan(0));
+			await waitFor(() => expect([...listed]).toEqual(["English", "German"]));
+			opened.at(-1)?.dispatchEvent(new Event("sourceopen"));
+			await waitFor(() => expect(sent).toHaveLength(1));
+
+			answer({
+				id: sent[0].id,
+				result: {
+					duration: 60,
+					tracks: [
+						{ number: 1, kind: "video", codec: "avc1.64001F" },
+						{ number: 2, kind: "audio", problem: "A_DTS is not supported" },
+						{ number: 3, kind: "audio", codec: "mp4a.40.2" },
+						{
+							number: 4,
+							kind: "audio",
+							problem: "its frames are stored encrypted",
+						},
+						{
+							number: 5,
+							kind: "subtitle",
+							problem: "its frames are stored compressed",
+						},
+						{ number: 6, kind: "subtitle", text: "subrip" },
+					],
+				},
+			});
+
+			expect(
+				await screen.findByText(/^Subtitles in this file that can't be read:/),
+			).toHaveTextContent("English (its frames are stored compressed)");
+			expect([...listed]).toEqual(["German"]);
+			expect(
+				screen.getByRole("option", {
+					name: "Japanese (AAC stereo) — its frames are stored encrypted",
+				}),
+			).toBeDisabled();
 		});
 	});
 });

@@ -84,12 +84,15 @@ const EMBEDDED_TEXT = new Set(["subrip", "srt", "ssa", "ass", "webvtt"]);
  * The text subtitles inside a Matroska file that is repackaged for the browser.
  *
  * The file's own streams are matched by their order: the server lists them by
- * stream index, which is the order the file declares its tracks in.
+ * stream index, which is the order the file declares its tracks in. `refused`
+ * holds the ones the demuxer found it cannot read, by that order: listed, they
+ * would show nothing (`refusedSubtitles` names them instead).
  */
 export function embeddedTextTracks(
 	tracks: SubtitleTrack[],
 	defaultIndex: number | null | undefined,
 	fileId: string,
+	refused: ReadonlyMap<number, string>,
 ): EmbeddedTextTrack[] {
 	return tracks
 		.map((track, index) => ({ track, isDefault: index === defaultIndex }))
@@ -105,7 +108,25 @@ export function embeddedTextTracks(
 			},
 		}))
 		.filter(({ track }) => EMBEDDED_TEXT.has(track.codec.toLowerCase()))
-		.map(({ option }) => option);
+		.map(({ option }) => option)
+		.filter(({ subtitleIndex }) => !refused.has(subtitleIndex));
+}
+
+/** The text subtitles inside a file that the demuxer cannot read, each by name
+ * and with why, for the viewer to be told. */
+export function refusedSubtitles(
+	tracks: SubtitleTrack[],
+	refused: ReadonlyMap<number, string>,
+): string[] {
+	return tracks
+		.filter((track) => track.origin === "embedded")
+		.flatMap((track, subtitleIndex) => {
+			const problem = refused.get(subtitleIndex);
+			// The pictures are refused too, and `imageSubtitles` names those.
+			return problem !== undefined && track.is_text
+				? [`${subtitleLabel(track)} (${problem})`]
+				: [];
+		});
 }
 
 /** What the image formats are called on the discs they come from. */

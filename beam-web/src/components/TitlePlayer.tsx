@@ -7,6 +7,7 @@ import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
+import type { RefusedTracks } from "@/lib/matroska/playback";
 import { sourceDetails, sourceLabel } from "@/lib/mediaLabels";
 import {
 	type AudioChoice,
@@ -50,6 +51,7 @@ import {
 	embeddedTextTracks,
 	imageSubtitles,
 	languageName,
+	refusedSubtitles,
 	sidecarTextTracks,
 } from "@/lib/startTracks";
 import { formatDuration } from "@/lib/utils";
@@ -145,6 +147,8 @@ function openSession(
 	};
 }
 
+const NONE_REFUSED: RefusedTracks = { audio: new Map(), subtitles: new Map() };
+
 export interface TitlePlayerProps {
 	/** The movie or episode to play. */
 	titleId: string;
@@ -197,6 +201,11 @@ export function TitlePlayer({
 		fileId: string;
 		index: number | null;
 	} | null>(null);
+
+	/** What the demuxer cannot read, and in which file. */
+	const [refusedTracks, setRefusedTracks] = useState<
+		(RefusedTracks & { fileId: string }) | null
+	>(null);
 
 	const [session, setSession] = useState(() => openSession(titleId, autoPlay));
 	if (session.titleId !== titleId) {
@@ -570,12 +579,22 @@ export function TitlePlayer({
 
 	const verdict = choice.verdicts.get(source.file_id);
 	const isRepackaged = verdict?.playable === true && !!verdict.isRepackaged;
-	const audio = isRepackaged ? audioChoices(source, canPlay) : [];
+	const refused =
+		isRepackaged && refusedTracks?.fileId === part.file_id
+			? refusedTracks
+			: NONE_REFUSED;
+	const audio = isRepackaged
+		? audioChoices(source, canPlay, refused.audio)
+		: [];
 	const audioIndex =
 		audioPlayed?.fileId === part.file_id
 			? audioPlayed.index
 			: startAudio(audio, source.default_audio_track_index, audioPick);
 	const imageSubtitleNames = imageSubtitles(part.subtitle_tracks);
+	const refusedSubtitleNames = refusedSubtitles(
+		part.subtitle_tracks,
+		refused.subtitles,
+	);
 	// The pick plays, but this browser decodes it in software: the core's
 	// `Playability::Software` case, which is said rather than hidden.
 	// A quality is reported only for a source with a first video track (the
@@ -626,6 +645,7 @@ export function TitlePlayer({
 								part.subtitle_tracks,
 								part.default_subtitle_track_index,
 								part.file_id,
+								refused.subtitles,
 							)
 						: []),
 					...sidecarTextTracks(
@@ -645,6 +665,9 @@ export function TitlePlayer({
 				audioIndex={audioIndex}
 				onAudioIndexChange={(index) =>
 					setAudioPlayed({ fileId: part.file_id, index })
+				}
+				onRefusedTracks={(refused) =>
+					setRefusedTracks({ ...refused, fileId: part.file_id })
 				}
 				defaultAudioTrackIndex={source.default_audio_track_index ?? null}
 				preferences={preferences}
@@ -707,6 +730,13 @@ export function TitlePlayer({
 				<p className="mb-4 text-sm text-muted-foreground">
 					Subtitles stored as pictures can't be shown in a browser:{" "}
 					{imageSubtitleNames.join(", ")}
+				</p>
+			)}
+
+			{refusedSubtitleNames.length > 0 && (
+				<p className="mb-4 text-sm text-muted-foreground">
+					Subtitles in this file that can't be read:{" "}
+					{refusedSubtitleNames.join(", ")}
 				</p>
 			)}
 

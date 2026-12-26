@@ -184,8 +184,12 @@ file. The viewer also gets what a browser does not offer by itself:
   (`default_audio_track_index`), or on the nearest that plays: the same language, then any.
 - **Subtitles inside the file.** SubRip, WebVTT and ASS, in the captions menu. ASS keeps its text and
   loses its styling. PGS and VobSub are pictures; the page names them as not shown.
+- **Tracks the demuxer cannot read**, such as ones stored compressed or encrypted. The server lists
+  them by codec alone, so this is known once the file is open: the subtitles leave the captions menu
+  and are named under the player, and the audio is disabled in its menu, each with the reason.
 
-A read that fails is tried again five times over sixteen seconds, and a `4xx` is not. The viewer is
+A read that fails is tried again five times over sixteen seconds, and a `4xx` is not. So is a worker
+whose script does not load, each time as a new worker. The viewer is
 told once what was already read has played, so a damaged file plays up to the damage. A truncated one
 whose index was at its end, where most writers put it, is refused at once.
 

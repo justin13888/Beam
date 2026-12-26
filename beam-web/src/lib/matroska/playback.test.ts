@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DemuxError, type MatroskaOutput, type MatroskaTrack } from "./demuxer";
 import { MatroskaPlayback, type MatroskaPlaybackEvents } from "./playback";
-import type { RemoteDemuxer } from "./protocol";
+import { type RemoteDemuxer, remoteDemuxer } from "./protocol";
 
 // jsdom has no Media Source Extensions. The fakes below keep only what the
 // specification makes this depend on -- which times a buffer holds, that work on
@@ -115,7 +115,7 @@ class FakeFilm {
 	#at = 0;
 	#queue: MatroskaOutput[] = [];
 
-	readonly demuxer = (): RemoteDemuxer => ({
+	demuxer = (): RemoteDemuxer => ({
 		open: async () => {
 			this.#mayFail();
 			return { duration: this.lengthSecs, tracks: this.tracks };
@@ -198,6 +198,7 @@ let film: FakeFilm;
 let media: FakeMedia;
 let playback: MatroskaPlayback;
 const events = {
+	onRefusedTracks: vi.fn<MatroskaPlaybackEvents["onRefusedTracks"]>(),
 	onCaption: vi.fn<MatroskaPlaybackEvents["onCaption"]>(),
 	onAudioTrack: vi.fn<MatroskaPlaybackEvents["onAudioTrack"]>(),
 	onError: vi.fn<MatroskaPlaybackEvents["onError"]>(),
@@ -322,6 +323,44 @@ describe("MatroskaPlayback", () => {
 		await settle();
 		expect(film.selected).toEqual([VIDEO.number, OPUS.number]);
 		expect(events.onAudioTrack).toHaveBeenLastCalledWith(1);
+	});
+
+	it("says which tracks the demuxer refuses, by their place among their kind", async () => {
+		const problem = "its frames are stored compressed";
+		film.tracks = [
+			VIDEO,
+			{ number: 5, kind: "audio", problem },
+			AAC,
+			TEXT,
+			{ number: 6, kind: "subtitle", problem },
+		];
+		await open(0);
+		expect(events.onRefusedTracks.mock.calls).toEqual([
+			[{ audio: new Map([[0, problem]]), subtitles: new Map([[1, problem]]) }],
+		]);
+		expect(events.onAudioTrack).toHaveBeenLastCalledWith(1);
+	});
+
+	it("fails once a demuxer whose script never loads has been tried enough", async () => {
+		let launched = 0;
+		const deadWorker = () => {
+			launched += 1;
+			const worker = {
+				onmessage: null,
+				onerror: null as ((event: ErrorEvent) => void) | null,
+				postMessage: () => {},
+				terminate: () => {},
+			};
+			// A browser says so once for each worker, and never answers.
+			setTimeout(() => worker.onerror?.(new ErrorEvent("error")), 0);
+			return worker;
+		};
+		film.demuxer = () => remoteDemuxer(deadWorker);
+		await open();
+		expect(events.onError).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(launched).toBe(6);
+		expect(events.onError.mock.calls).toEqual([[2]]);
 	});
 
 	it("refuses a film whose picture the browser cannot decode", async () => {

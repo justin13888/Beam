@@ -16,7 +16,11 @@ import {
 	defaultLayoutIcons,
 } from "@vidstack/react/player/layouts/default";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { type Caption, MatroskaPlayback } from "@/lib/matroska/playback";
+import {
+	type Caption,
+	MatroskaPlayback,
+	type RefusedTracks,
+} from "@/lib/matroska/playback";
 import type { MatroskaFile } from "@/lib/matroska/protocol";
 import { MEDIA_ERR_SRC_NOT_SUPPORTED } from "@/lib/playbackFailure";
 import {
@@ -77,6 +81,8 @@ export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
 	audioIndex?: number | null;
 	/** The browser refused that one, and plays this one. */
 	onAudioIndexChange?: (audioIndex: number | null) => void;
+	/** The demuxer cannot read these tracks of a repackaged file. */
+	onRefusedTracks?: (refused: RefusedTracks) => void;
 	poster?: string | null;
 	/** Identifies one request to start somewhere: a new one restarts the same
 	 * `src` at `startTime`. */
@@ -119,6 +125,7 @@ export function VideoPlayer({
 	matroska = null,
 	audioIndex = null,
 	onAudioIndexChange,
+	onRefusedTracks,
 	poster,
 	startKey,
 	startTime,
@@ -197,7 +204,9 @@ export function VideoPlayer({
 	const captions = useRef<Caption[]>([]);
 	const showCaption = useRef<(caption: Caption) => void>(() => {});
 	const playedAudio = useRef<(audioIndex: number | null) => void>(() => {});
+	const refusedTracks = useRef<(refused: RefusedTracks) => void>(() => {});
 	useEffect(() => {
+		refusedTracks.current = (refused) => onRefusedTracks?.(refused);
 		playedAudio.current = (played) => {
 			if (played !== audioIndex) onAudioIndexChange?.(played);
 		};
@@ -235,6 +244,7 @@ export function VideoPlayer({
 					captions.current.push(caption);
 					showCaption.current(caption);
 				},
+				onRefusedTracks: (refused) => refusedTracks.current(refused),
 				onAudioTrack: (played) => playedAudio.current(played),
 				onError: (code) => failed.current(code),
 			},

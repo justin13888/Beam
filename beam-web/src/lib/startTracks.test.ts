@@ -5,6 +5,7 @@ import {
 	enableAudioTrack,
 	enabledAudioTrack,
 	imageSubtitles,
+	refusedSubtitles,
 	sidecarTextTracks,
 	subtitleLabel,
 } from "./startTracks";
@@ -106,7 +107,7 @@ describe("subtitles inside the file", () => {
 	];
 
 	it("offers the text ones by their place among all the file's own", () => {
-		expect(embeddedTextTracks(tracks, 3, "file")).toEqual([
+		expect(embeddedTextTracks(tracks, 3, "file", new Map())).toEqual([
 			{
 				id: "file/1",
 				label: "Signs",
@@ -121,6 +122,19 @@ describe("subtitles inside the file", () => {
 				isDefault: true,
 				subtitleIndex: 2,
 			},
+		]);
+	});
+
+	it("names the text ones the demuxer refuses, in place of offering them", () => {
+		const refused = new Map([
+			[0, "its subtitles are pictures, not text"],
+			[2, "its frames are stored compressed"],
+		]);
+		expect(
+			embeddedTextTracks(tracks, 3, "file", refused).map(({ id }) => id),
+		).toEqual(["file/1"]);
+		expect(refusedSubtitles(tracks, refused)).toEqual([
+			"Deutsch (its frames are stored compressed)",
 		]);
 	});
 

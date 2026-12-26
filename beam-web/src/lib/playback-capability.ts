@@ -262,16 +262,18 @@ export interface AudioChoice {
 	problem: string | null;
 }
 
-/** Every audio track of a repackaged source, in the server's order. */
+/** Every audio track of a repackaged source, in the server's order. `refused`
+ * holds why the demuxer cannot read the ones it cannot, by that order. */
 export function audioChoices(
 	source: MediaSource,
 	canPlay: MediaTypeSupport,
+	refused: ReadonlyMap<number, string>,
 ): AudioChoice[] {
-	return source.audio_tracks.map((track) => ({
+	return source.audio_tracks.map((track, index) => ({
 		track,
 		problem:
 			canPlay.repackaged && repackagedAudio(track, canPlay.repackaged)
-				? null
+				? (refused.get(index) ?? null)
 				: `this browser cannot decode ${track.codec.toUpperCase()}`,
 	}));
 }

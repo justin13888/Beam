@@ -52,7 +52,17 @@ export interface Caption {
 	text: string;
 }
 
+/** The tracks the demuxer cannot read out of a file, each with why, by its
+ * place among the file's tracks of that kind, counting from 0. */
+export interface RefusedTracks {
+	audio: ReadonlyMap<number, string>;
+	subtitles: ReadonlyMap<number, string>;
+}
+
 export interface MatroskaPlaybackEvents {
+	/** What the server could not know from the codecs alone: told once, when the
+	 * file has been read. */
+	onRefusedTracks(refused: RefusedTracks): void;
 	/** A subtitle was read. The same one comes again when the viewer goes back
 	 * over it. */
 	onCaption(caption: Caption): void;
@@ -275,6 +285,10 @@ export class MatroskaPlayback {
 				buffer: this.#mediaSource.addSourceBuffer(mimeType(track)),
 				described: null,
 			}));
+		this.#events.onRefusedTracks({
+			audio: refusedTracks(description, "audio"),
+			subtitles: refusedTracks(description, "subtitle"),
+		});
 		this.#events.onAudioTrack(this.#audioIndex);
 	}
 
@@ -490,6 +504,19 @@ const HAVE_CURRENT_DATA = 2;
 
 /** The file has no video this browser decodes. */
 class UnsupportedError extends Error {}
+
+function refusedTracks(
+	{ tracks }: MatroskaDescription,
+	kind: MatroskaTrack["kind"],
+): ReadonlyMap<number, string> {
+	return new Map(
+		tracks
+			.filter((track) => track.kind === kind)
+			.flatMap(({ problem }, index) =>
+				problem === undefined ? [] : [[index, problem] as const],
+			),
+	);
+}
 
 function mimeType(track: MatroskaTrack): string {
 	return `${track.kind}/mp4; codecs="${track.codec}"`;
