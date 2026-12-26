@@ -187,7 +187,7 @@ Install it from the registry:
 <!-- x-release-please-start-version -->
 
 ```sh
-helm install beam oci://ghcr.io/justin13888/charts/beam --version 0.2.0-rc.1 \
+helm install beam oci://ghcr.io/justin13888/charts/beam --version 0.2.0-rc.2 \
   --namespace beam --create-namespace --values beam-values.yaml
 ```
 
@@ -633,7 +633,7 @@ spec:
   chart:
     spec:
       chart: beam
-      version: "0.2.0-rc.1"
+      version: "0.2.0-rc.2"
       sourceRef:
         kind: HelmRepository
         name: beam
@@ -642,7 +642,7 @@ spec:
   timeout: 10m
   values:
     image:
-      tag: v0.2.0-rc.1
+      tag: v0.2.0-rc.2
     server:
       publicUrl: https://beam.example.com
     database:
