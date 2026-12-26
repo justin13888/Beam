@@ -25,24 +25,35 @@ import Foundation
 /// `DownloadCoordinator` records for its background session, and it is rebuilt
 /// when the active server changes rather than captured once at launch.
 ///
+/// The headers are not part of the session: they are read for every image. The
+/// session cookie changes whenever the viewer signs in again, on a server that
+/// is otherwise the same one.
+///
 /// There is no cache here on purpose. Beam answers artwork with
 /// `Cache-Control: private, max-age=86400` and a strong `ETag`. `private` keeps
 /// shared caches out but not this client's own, so `URLCache` stores and
 /// revalidates it correctly without a second cache to keep in step.
 public final class AuthenticatedArtworkLoader: ArtworkLoading, @unchecked Sendable {
     private let configure: @Sendable () -> ServerHttpConfig?
+    private let sessionConfiguration: URLSessionConfiguration
     private let lock = NSLock()
     private var session: URLSession?
-    private var headers: [String: String] = [:]
     private var builtFor: String?
 
     /// Load artwork for whichever server `playback` currently reports.
-    public init(playback: any PlaybackRepository) {
+    ///
+    /// - Parameter sessionConfiguration: injected so a test's requests reach no
+    ///   network.
+    public init(
+        playback: any PlaybackRepository,
+        sessionConfiguration: URLSessionConfiguration = .default
+    ) {
         // Captured strongly: `PlaybackRepository` is `Sendable` rather than
         // class-bound, so it cannot be captured weakly, and the repository does
         // not hold the loader, so there is no cycle to break. This mirrors
         // `DownloadCoordinator`, which reads the same config the same way.
         self.configure = { try? playback.serverHTTPConfig() }
+        self.sessionConfiguration = sessionConfiguration
     }
 
     public func data(for url: URL) async -> Data? {
@@ -62,7 +73,8 @@ public final class AuthenticatedArtworkLoader: ArtworkLoading, @unchecked Sendab
         return data
     }
 
-    /// The session for the active server, rebuilt if that server changed.
+    /// The session for the active server, rebuilt if that server changed, and
+    /// the headers that server wants now.
     private func currentSession() -> (URLSession, [String: String])? {
         lock.lock()
         defer { lock.unlock() }
@@ -74,10 +86,10 @@ public final class AuthenticatedArtworkLoader: ArtworkLoading, @unchecked Sendab
         let identity = config.host + "|" + fingerprints
 
         if let session, builtFor == identity {
-            return (session, headers)
+            return (session, config.headers)
         }
 
-        let configuration = URLSessionConfiguration.default
+        let configuration = sessionConfiguration
         configuration.httpShouldSetCookies = false
         configuration.urlCache = URLCache(
             memoryCapacity: 32 * 1024 * 1024,
@@ -99,7 +111,6 @@ public final class AuthenticatedArtworkLoader: ArtworkLoading, @unchecked Sendab
 
         session?.finishTasksAndInvalidate()
         session = created
-        headers = config.headers
         builtFor = identity
         return (created, config.headers)
     }
