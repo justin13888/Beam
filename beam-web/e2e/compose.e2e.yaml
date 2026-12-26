@@ -13,7 +13,7 @@ services:
     # rather than building the service again.
     image: ${BEAM_E2E_SERVER_IMAGE:?set by mise run ts:e2e}
 
-  # Writes the suite's one fixture into the library volume, then exits. It is
+  # Writes the suite's fixtures into the library volume, then exits. It is
   # run with `compose run` before the server starts, never by `up`, which is
   # what the profile guarantees.
   #
@@ -35,20 +35,35 @@ services:
     volumes:
       - server_videos:/fixtures
     entrypoint: ["sh", "-euc"]
-    # Ten seconds of H.264/AAC in an MP4 with the index up front: the format a
-    # browser direct-plays (ADR-0004), small enough to generate in a second.
-    # The title and year are what beam-web/e2e/core-loop.e2e.ts searches for.
+    # H.264/AAC in an MP4 with the index up front: the format a browser
+    # direct-plays (ADR-0004), small enough to generate in a second or two.
+    # The titles, lengths and pictures are what the specs beside this name:
+    # core-loop.e2e.ts searches for the first, and playback.e2e.ts plays a
+    # movie in two versions and two episodes with a subtitle file each.
     command:
       - |
-        dir="/fixtures/Beam E2E Fixture (2026)"
-        mkdir -p "$$dir"
-        ffmpeg -nostdin -hide_banner -loglevel error -y \
-          -f lavfi -i testsrc2=size=640x360:rate=24:duration=10 \
-          -f lavfi -i sine=frequency=440:sample_rate=48000:duration=10 \
-          -c:v libx264 -pix_fmt yuv420p -profile:v main \
-          -c:a aac -b:a 96k \
-          -movflags +faststart -shortest \
-          "$$dir/Beam E2E Fixture (2026).mp4"
+        render() { # file, size, seconds
+          mkdir -p "$$(dirname "$$1")"
+          ffmpeg -nostdin -hide_banner -loglevel error -y \
+            -f lavfi -i "testsrc2=size=$$2:rate=24:duration=$$3" \
+            -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=$$3" \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+            -c:a aac -b:a 96k \
+            -movflags +faststart -shortest \
+            "$$1"
+        }
+        render "/fixtures/Beam E2E Fixture (2026)/Beam E2E Fixture (2026).mp4" 640x360 10
+
+        movie="/fixtures/Two Versions (2025)/Two Versions (2025)"
+        render "$$movie - 360p.mp4" 640x360 60
+        render "$$movie - 240p.mp4" 426x240 60
+
+        for episode in 1 2; do
+          file="/fixtures/Short Series (2024)/Season 01/Short Series (2024) - S01E0$$episode"
+          render "$$file.mp4" 640x360 30
+          printf '1\n00:00:00,000 --> 00:00:30,000\nCaption of episode %s\n' \
+            "$$episode" > "$$file.en.srt"
+        done
         chmod -R a+rX /fixtures
 
 volumes:

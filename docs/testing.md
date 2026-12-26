@@ -376,8 +376,14 @@ loop, serially, against the composed Postgres, Dex and beam-server stack:
 
 All four steps run (`beam-web/e2e/core-loop.e2e.ts`).
 
-The fixture is generated per run, not committed: ten seconds of H.264/AAC in an MP4, written into
-the library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
+`beam-web/e2e/playback.e2e.ts` then asks what jsdom, having no media element, cannot: that a movie
+resumes where it was paused, that changing version goes on from the same moment, that a position
+survives leaving the page, and that a series opened from Continue Watching plays into its next
+episode with its speed, captions and fullscreen, or waits to be asked when autoplay is off.
+
+The fixtures are generated per run, not committed: short H.264/AAC MP4s -- one title for the core
+loop, a movie in two versions, and two episodes with a subtitle file each -- written into the
+library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
 own image, since that image already carries the FFmpeg CLI. The server still mounts the library
 read-only (FR-202).
 
