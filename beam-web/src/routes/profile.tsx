@@ -170,7 +170,11 @@ export function ProfilePage() {
 			<div className="rounded-xl bg-muted p-8 shadow-2xl border border-border">
 				<div className="flex items-center space-x-4 mb-8">
 					<div className="h-16 w-16 rounded-full bg-primary flex items-center justify-center">
-						<UserIcon size={32} className="text-foreground" />
+						<UserIcon
+							size={32}
+							className="text-primary-foreground"
+							aria-hidden
+						/>
 					</div>
 					<div>
 						<h1 className="text-2xl font-bold text-foreground">

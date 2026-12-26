@@ -79,7 +79,7 @@ export function MetadataTab({
 	}
 	return (
 		<div className="space-y-6">
-			<div className="flex overflow-hidden rounded-lg border border-border w-fit">
+			<div className="flex w-fit max-w-full flex-wrap overflow-hidden rounded-lg border border-border">
 				{ENRICHMENT_FILTERS.map((value) => (
 					<button
 						key={value}
