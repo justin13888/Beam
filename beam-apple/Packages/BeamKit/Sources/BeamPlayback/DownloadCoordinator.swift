@@ -2,7 +2,6 @@ import BeamCore
 import BeamFFI
 import BeamModel
 import Foundation
-import os
 
 /// Offline downloads, over `URLSession`'s background configuration.
 ///
@@ -25,7 +24,7 @@ public final class DownloadCoordinator: NSObject {
     private let playback: any PlaybackRepository
     private let directory: URL
     private let sessionConfiguration: URLSessionConfiguration
-    private let trust = DownloadTrust()
+    let trust: DownloadTrust
     private var session: URLSession?
     private var tasksByFile: [String: URLSessionDownloadTask] = [:]
     private var metadata: [String: DownloadMetadata] = [:]
@@ -35,12 +34,14 @@ public final class DownloadCoordinator: NSObject {
     /// A coordinator writing under Application Support.
     ///
     /// - Parameters:
+    ///   - servers: the registry whose accepted certificates transfers accept.
     ///   - directory: injected so a test writes into a temporary directory
     ///     rather than into whatever the simulator is holding.
     ///   - sessionConfiguration: injected so a test's transfers reach no
     ///     network. The app's own survives its suspension.
     public init(
         playback: any PlaybackRepository,
+        servers: any ServerRepository,
         allowsCellular: Bool = false,
         directory: URL? = nil,
         sessionConfiguration: URLSessionConfiguration = .background(
@@ -48,6 +49,7 @@ public final class DownloadCoordinator: NSObject {
         )
     ) {
         self.playback = playback
+        self.trust = DownloadTrust(servers: servers)
         self.allowsCellular = allowsCellular
         self.sessionConfiguration = sessionConfiguration
         let base =
@@ -84,7 +86,6 @@ public final class DownloadCoordinator: NSObject {
         else {
             return
         }
-        trust.accept(server)
 
         var request = URLRequest(url: url)
         for (name, value) in config.headers {
@@ -116,22 +117,28 @@ public final class DownloadCoordinator: NSObject {
         remove(fileIds: [fileId])
     }
 
-    /// Stop and forget every download from the server at `serverURL`, and stop
-    /// accepting the certificates the viewer accepted for it.
+    /// Stop and forget every download from the server at `serverURL`.
     public func removeDownloads(fromServerAt serverURL: String) {
-        trust.forget(serverURL: serverURL)
         remove(fileIds: Set(metadata.values.filter { $0.serverURL == serverURL }.map(\.fileId)))
     }
 
-    /// Record `serverURL` as the source of the downloads that name none, which
+    /// Settle, once, where the downloads that name no server came from. They
     /// were made before downloads recorded it.
     ///
-    /// Only right while that is the one server this device knows.
-    public func attributeUnclaimedDownloads(toServerAt serverURL: String) {
-        let unclaimed = metadata.values.filter { $0.serverURL == nil }
+    /// They came from the only server known, where `serverURLs` holds just one.
+    /// Otherwise nobody can say, and that is recorded too: a later launch can
+    /// find one server left because the one they came from was removed.
+    public func attributeUnclaimedDownloads(amongServersAt serverURLs: [String]) {
+        let unclaimed = metadata.values.filter {
+            $0.serverURL == nil && $0.isSourceUnknown != true
+        }
         guard !unclaimed.isEmpty else { return }
         for var entry in unclaimed {
-            entry.serverURL = serverURL
+            if serverURLs.count == 1 {
+                entry.serverURL = serverURLs[0]
+            } else {
+                entry.isSourceUnknown = true
+            }
             metadata[entry.fileId] = entry
         }
         saveMetadata()
@@ -207,7 +214,8 @@ public final class DownloadCoordinator: NSObject {
     ///
     /// Created once and reused, because the system allows one per identifier.
     /// Its trust is therefore not fixed here but looked up as each certificate
-    /// is presented: servers come and go while it lives.
+    /// is presented: servers come and go while it lives, and after a relaunch it
+    /// takes up transfers this process never started.
     private func backgroundSession() -> URLSession {
         if let session { return session }
         let configuration = sessionConfiguration
@@ -325,6 +333,8 @@ private struct DownloadMetadata: Codable {
     /// The origin of the server it came from. Missing from a download made
     /// before this was recorded.
     var serverURL: String?
+    /// Whether it was settled that nobody can say which server that was.
+    var isSourceUnknown: Bool?
 
     /// The name on disk.
     ///
@@ -337,33 +347,34 @@ private struct DownloadMetadata: Codable {
     }
 }
 
-/// The certificates the viewer accepted, for each server downloaded from.
-private final class DownloadTrust: Sendable {
-    private let evaluators = OSAllocatedUnfairLock(
-        initialState: [String: CertificateTrustEvaluator]()
-    )
+/// The certificates a transfer accepts: those the viewer accepts now, for any
+/// server this device knows.
+///
+/// Read from the registry each time and never copied, so it covers a transfer
+/// begun before a relaunch, and a removed server's certificates stop counting.
+struct DownloadTrust: Sendable {
+    let servers: any ServerRepository
 
-    /// Accept what the viewer now accepts for `server`, and nothing older.
-    func accept(_ server: ServerHttpConfig) {
-        let evaluator = CertificateTrustEvaluator(
-            trustedFingerprints: server.trustedFingerprints,
-            pinnedHost: server.host
-        )
-        evaluators.withLock { $0[server.baseUrl] = evaluator }
-    }
-
-    /// Accept nothing for the server at `serverURL` any more.
-    func forget(serverURL: String) {
-        evaluators.withLock { _ = $0.removeValue(forKey: serverURL) }
+    /// The fingerprints the viewer accepted for the servers at `host`.
+    func fingerprints(acceptedFor host: String) -> [String] {
+        let known = (try? servers.listServers()) ?? []
+        let atHost = known.filter { server in
+            URL(string: server.baseUrl)?.host()?.lowercased() == host.lowercased()
+        }
+        return atHost.flatMap { server in
+            (try? servers.trustedCertificates(serverId: server.id)) ?? []
+        }
     }
 
     /// The credential to answer with, where the device or the viewer accepts
     /// the certificate for the server that presented it.
     func evaluate(_ challenge: URLAuthenticationChallenge) -> URLCredential? {
-        for evaluator in evaluators.withLock({ Array($0.values) }) {
-            if let credential = evaluator.evaluate(challenge) { return credential }
-        }
-        return nil
+        let host = challenge.protectionSpace.host
+        let evaluator = CertificateTrustEvaluator(
+            trustedFingerprints: fingerprints(acceptedFor: host),
+            pinnedHost: host
+        )
+        return evaluator.evaluate(challenge)
     }
 }
 

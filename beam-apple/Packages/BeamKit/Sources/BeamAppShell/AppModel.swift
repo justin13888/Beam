@@ -41,6 +41,7 @@ public final class AppModel {
             downloads
             ?? DownloadCoordinator(
                 playback: services.playback,
+                servers: services.servers,
                 allowsCellular: services.currentPreferences.allowCellularDownloads
             )
     }
@@ -55,9 +56,7 @@ public final class AppModel {
         isSignedIn = servers.contains { server in
             server.isActive && Self.isAuthenticated(server.state)
         }
-        if servers.count == 1, let only = servers.first {
-            downloads.attributeUnclaimedDownloads(toServerAt: only.baseUrl)
-        }
+        downloads.attributeUnclaimedDownloads(amongServersAt: servers.map(\.baseUrl))
         services.playback.setDeviceProfile(
             DeviceProfileFactory.make(
                 allowSoftwareDecode: services.currentPreferences.allowSoftwareDecode

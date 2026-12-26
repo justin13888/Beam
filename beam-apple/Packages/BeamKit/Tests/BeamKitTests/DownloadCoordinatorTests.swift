@@ -7,7 +7,8 @@ import Testing
 @testable import BeamAppShell
 @testable import BeamPlayback
 
-/// Whose downloads go when a server is removed.
+/// Whose downloads go when a server is removed, and which certificates the rest
+/// still accept.
 @MainActor
 @Suite("Download coordinator")
 struct DownloadCoordinatorTests {
@@ -31,6 +32,7 @@ struct DownloadCoordinatorTests {
         configuration.protocolClasses = [StalledURLProtocol.self]
         return DownloadCoordinator(
             playback: playback,
+            servers: servers,
             directory: directory,
             sessionConfiguration: configuration
         )
@@ -116,31 +118,76 @@ struct DownloadCoordinatorTests {
         }
     }
 
-    @Test(
-        "a download that names no server belongs to the only one there is",
-        arguments: [1, 2]
-    )
-    func olderDownloads(serversKnown: Int) async throws {
+    @Test("after a relaunch, transfers accept what the viewer accepts for each server left")
+    func trustFollowsTheRegistry() async throws {
         try await withDirectory { directory in
-            // As written before a download recorded its server.
-            let older = #"{"film-1":{"fileId":"film-1","title":"Film","fileName":"download"}}"#
-            try FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true
-            )
-            try Data(older.utf8).write(to: directory.appending(path: "downloads.json"))
-            try Data("film".utf8).write(to: directory.appending(path: "film-1"))
-            for url in [Self.home, Self.cabin].prefix(serversKnown) {
-                _ = try await servers.addServer(baseURL: url, displayName: nil)
+            let home = try await servers.addServer(baseURL: Self.home, displayName: nil)
+            let cabin = try await servers.addServer(baseURL: Self.cabin, displayName: nil)
+            try await servers.trustCertificate(serverId: home.id, fingerprint: "AA")
+            try await servers.trustCertificate(serverId: cabin.id, fingerprint: "BB")
+            let before = makeCoordinator(in: directory)
+            for (fileId, server) in [("film-1", Self.home), ("film-2", Self.cabin)] {
+                playback.setServer(url: server)
+                before.enqueue(fileId: fileId, title: fileId, subtitle: nil, sizeBytes: nil)
             }
+
+            // Relaunched, and nothing downloaded since.
             let downloads = makeCoordinator(in: directory)
             let app = makeApp(downloads: downloads)
             await app.start()
+            #expect(downloads.trust.fingerprints(acceptedFor: "home.invalid") == ["AA"])
+            try await app.remove(home)
 
-            try await app.remove(try #require(try servers.listServers().first))
+            #expect(downloads.records.map(\.fileId) == ["film-2"])
+            #expect(downloads.trust.fingerprints(acceptedFor: "cabin.invalid") == ["BB"])
+            #expect(downloads.trust.fingerprints(acceptedFor: "home.invalid").isEmpty)
+        }
+    }
 
-            // With two servers nobody can say whose it is, so it is kept.
-            #expect(downloads.records.isEmpty == (serversKnown == 1))
+    /// Leave a finished download as one was before it recorded its server.
+    private func writeOlderDownload(in directory: URL) throws {
+        let older = #"{"film-1":{"fileId":"film-1","title":"Film","fileName":"download"}}"#
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(older.utf8).write(to: directory.appending(path: "downloads.json"))
+        try Data("film".utf8).write(to: directory.appending(path: "film-1"))
+    }
+
+    @Test("a download that names no server belongs to the only one there is")
+    func olderDownloadGoesWithTheOnlyServer() async throws {
+        try await withDirectory { directory in
+            try writeOlderDownload(in: directory)
+            let home = try await servers.addServer(baseURL: Self.home, displayName: nil)
+            await makeApp(downloads: makeCoordinator(in: directory)).start()
+
+            // That launch settled it, so a server added since changes nothing.
+            _ = try await servers.addServer(baseURL: Self.cabin, displayName: nil)
+            let downloads = makeCoordinator(in: directory)
+            let app = makeApp(downloads: downloads)
+            await app.start()
+            try await app.remove(home)
+
+            #expect(downloads.records.isEmpty)
+        }
+    }
+
+    @Test("a download that could be either server's outlives both")
+    func olderDownloadOfUnknownSourceStays() async throws {
+        try await withDirectory { directory in
+            try writeOlderDownload(in: directory)
+            let home = try await servers.addServer(baseURL: Self.home, displayName: nil)
+            let cabin = try await servers.addServer(baseURL: Self.cabin, displayName: nil)
+            let before = makeApp(downloads: makeCoordinator(in: directory))
+            await before.start()
+            try await before.remove(home)
+
+            // Relaunched with one server left, which it need not have come from.
+            let downloads = makeCoordinator(in: directory)
+            let app = makeApp(downloads: downloads)
+            await app.start()
+            try await app.remove(cabin)
+
+            #expect(downloads.records.map(\.fileId) == ["film-1"])
+            #expect(downloads.localURL(for: "film-1") != nil)
         }
     }
 }
