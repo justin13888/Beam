@@ -420,6 +420,22 @@ strength. Each requirement is independently testable. See `product.md` for narra
   kind of disc, and MUST name none when a set's discs differ (a DVD and a Blu-ray), so a client that checks
   what it can play lists the source as not directly playable, with its reason (ADR-0014), as the
   web player and the Android app do ([#138](https://github.com/justin13888/beam/issues/138)).
+- **FR-223**: A scan MUST index the files not yet indexed in the order someone would browse the
+  library, not the order the filesystem lists them, so a library is useful long before its first
+  scan ends. It works in rounds. The first round is every film and the first episode of every show;
+  each later one is at most one more episode of each show, a show being watched before the others
+  and from the episode after its viewer's, and of the rest, a show an earlier scan got further into
+  waiting for the others to catch up. Season 0 comes after a show's numbered seasons. Where a film
+  or an episode has several versions, only the highest quality -- by the resolution their names
+  state when they all state one, then by size -- takes part until every title has had its turn, and
+  the lower ones follow in rounds of their own; the files of one split film (FR-205, FR-222) are one
+  turn. Titles are read from paths alone, and a file no rule can classify takes its turn with the
+  others in its folder. A show is being watched while anyone's latest play of it is later than their
+  dismissal of it from continue-watching; where several people watch one show, the latest play is
+  the one followed. Where viewers are MUST be read again before each round, and a failure to read it
+  MUST NOT fail the scan. Every file MUST be visited exactly once, and files already indexed as they
+  are come first. Each library is ordered on its own. A scan MUST NOT hash a new file ahead of
+  indexing it unless its size is that of a row whose content may have left its path (FR-221).
 
 ## FR-3xx — Metadata Enrichment
 

@@ -2757,13 +2757,16 @@ impl LocalIndexService {
 }
 
 impl LocalIndexService {
-    /// Hash every walked path whose content may have moved to or from it --
-    /// a new path, or an indexed one its row no longer records as it is
-    /// ([`FileStat::is_recorded_by`]) -- when some row's content may have
-    /// left its path: a row the walk did not see, or one whose path
-    /// changed. With neither, nothing moved, and
-    /// each file is hashed, if at all, when it is reconciled; with both, the
-    /// hash taken here is the one reconciling it reuses. `walked_stats` is
+    /// Hash every walked path whose content may have moved to or from it,
+    /// when some row's content may have left its path: a row the walk did not
+    /// see, or one whose path changed. That is every indexed path its row no
+    /// longer records as it is ([`FileStat::is_recorded_by`]), and every new
+    /// path of exactly the size such a row recorded. A new path of any other
+    /// size cannot hold a row's content, so it is hashed only when it is
+    /// indexed: nothing is indexed until this returns, and an interrupted
+    /// first scan would otherwise hash all it had left before adding any of
+    /// it (issue #653). A hash taken here is the one reconciling the file
+    /// reuses. `walked_stats` is
     /// each walked file's stat as [`stat_walked`] read it; a file with none is
     /// not hashed here, and each is hashed on the filesystem its stat was.
     async fn fingerprint_walk(
@@ -2775,29 +2778,41 @@ impl LocalIndexService {
         is_shielded: &impl Fn(&Path) -> bool,
         ticket: &ScanTicket,
     ) -> Result<HashMap<PathBuf, Fingerprint>, IndexError> {
-        let mut changed = 0usize;
+        let walked: std::collections::HashSet<&Path> =
+            walked_files.iter().map(PathBuf::as_path).collect();
+        // The sizes of the content that may be at another path now.
+        let mut left_sizes: std::collections::HashSet<u64> = rows
+            .values()
+            .filter(|row| {
+                row.hash != 0 && !walked.contains(row.path.as_path()) && !is_shielded(&row.path)
+            })
+            .map(|row| row.size_bytes)
+            .collect();
         let mut to_hash: Vec<(&PathBuf, Inodes)> = Vec::new();
+        let mut new_files: Vec<(&PathBuf, &FileStat)> = Vec::new();
         for path in walked_files {
-            let row = rows.get(path);
             let Some(stat) = walked_stats.get(path) else {
                 continue;
             };
-            match row {
-                Some(row) if stat.is_recorded_by(row) => continue,
-                Some(_) => changed += 1,
-                None => {}
+            match rows.get(path) {
+                Some(row) if stat.is_recorded_by(row) => {}
+                Some(row) => {
+                    // A row never hashed cannot be followed.
+                    if row.hash != 0 {
+                        left_sizes.insert(row.size_bytes);
+                    }
+                    to_hash.push((path, stat.inodes));
+                }
+                None => new_files.push((path, stat)),
             }
-            to_hash.push((path, stat.inodes));
         }
-        let walked: std::collections::HashSet<&Path> =
-            walked_files.iter().map(PathBuf::as_path).collect();
-        let gone = rows.values().any(|row| {
-            row.hash != 0 && !walked.contains(row.path.as_path()) && !is_shielded(&row.path)
-        });
+        to_hash.extend(
+            new_files
+                .into_iter()
+                .filter(|(_, stat)| left_sizes.contains(&stat.size))
+                .map(|(path, stat)| (path, stat.inodes)),
+        );
         let mut fingerprints = HashMap::new();
-        if !(gone || changed > 0) {
-            return Ok(fingerprints);
-        }
         for (path, inodes) in to_hash {
             if ticket.is_cancelled() {
                 info!("Scan cancelled");
@@ -3016,9 +3031,31 @@ impl LocalIndexService {
             }
         }
 
-        // Phase 3b: Compare with DB, add new files
+        // Phase 3b: Compare with DB, add new files -- what is already indexed
+        // first, then the rest in the order someone would browse the library
+        // (issue #653).
         let mut stats = LibraryStats::new(&library.root_path, inodes);
-        for path in &walked_files {
+        let mut queue = BrowseQueue::new(
+            library,
+            walked_files
+                .into_iter()
+                .map(|path| {
+                    let stat = walked_stats.get(&path);
+                    let settled = relinked_to.contains(&path)
+                        || existing_map
+                            .get(&path)
+                            .zip(stat)
+                            .is_some_and(|(row, stat)| stat.is_recorded_by(row));
+                    OrderedFile {
+                        size: stat.map_or(0, |stat| stat.size),
+                        settled,
+                        path,
+                    }
+                })
+                .collect(),
+        );
+        while let Some(path) = queue.next(self).await {
+            let path = &path;
             if ticket.is_cancelled() {
                 info!(library_id = %lib_uuid, "Scan cancelled");
                 return Err(IndexError::Cancelled);
@@ -3311,6 +3348,9 @@ mod hints;
 #[path = "index_walk.rs"]
 mod walk;
 
+#[path = "index_order.rs"]
+mod order;
+
 #[path = "index_relink.rs"]
 mod relink;
 
@@ -3322,6 +3362,7 @@ mod divergence;
 
 use divergence::*;
 use identity::*;
+use order::*;
 use relink::*;
 use walk::*;
 
@@ -3383,3 +3424,7 @@ mod divergence_tests;
 #[cfg(test)]
 #[path = "index_enrichment_wake_tests.rs"]
 mod enrichment_wake_tests;
+
+#[cfg(test)]
+#[path = "index_order_tests.rs"]
+mod order_tests;
