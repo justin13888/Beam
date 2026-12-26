@@ -5,6 +5,35 @@ Conventional Commit messages on `master`. Do not edit it by hand — write a goo
 instead, and `convco` will hold you to the grammar. See
 [ADR-0009](docs/architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
+## [0.2.0-rc.2](https://github.com/justin13888/Beam/compare/v0.2.0-rc.1...v0.2.0-rc.2) (2026-12-26)
+
+
+### Features
+
+* **android:** publish the Play listing's images taken from the running app ([#637](https://github.com/justin13888/Beam/issues/637)) ([ff878a7](https://github.com/justin13888/Beam/commit/ff878a7a5e1885da022cdfe77192407f3b7af3d6))
+* **android:** take the Play listing's images from the running app ([#635](https://github.com/justin13888/Beam/issues/635)) ([33383f1](https://github.com/justin13888/Beam/commit/33383f130e05f557cfeac627a68c1107ea3e53b6))
+* **android:** try the app on sample data, with no server or network ([#622](https://github.com/justin13888/Beam/issues/622)) ([cc7d1d2](https://github.com/justin13888/Beam/commit/cc7d1d279e7344008cfcf66f0282492c336cebf2))
+* **apple:** remove a server, and trust authorities installed on the device ([#634](https://github.com/justin13888/Beam/issues/634)) ([41091aa](https://github.com/justin13888/Beam/commit/41091aa6fa3152277962f31c891fb08d3bec7472))
+* **apple:** sign in through the system browser, so passkeys work ([#632](https://github.com/justin13888/Beam/issues/632)) ([f60659c](https://github.com/justin13888/Beam/commit/f60659c2bd03ca14d154ea0776ea02e75c51218c))
+* **client-core:** offer post-quantum key exchange (X25519MLKEM768) ([#621](https://github.com/justin13888/Beam/issues/621)) ([6842848](https://github.com/justin13888/Beam/commit/6842848086a6ed57b152333e0376f05af0e27e27))
+* sign in through the system browser, so providers that take only passkeys work ([#626](https://github.com/justin13888/Beam/issues/626)) ([69cd9a3](https://github.com/justin13888/Beam/commit/69cd9a3a9b805bf07f73c5d24f1cc84f2832c838))
+
+
+### Bug Fixes
+
+* **apple:** request artwork with the current session's cookie ([#636](https://github.com/justin13888/Beam/issues/636)) ([84f6668](https://github.com/justin13888/Beam/commit/84f66680cbd65663d77a7b116d59a05188138f2f)), refs [#633](https://github.com/justin13888/Beam/issues/633)
+* **docs:** build the site straight into dist, so preview and deploy work ([#625](https://github.com/justin13888/Beam/issues/625)) ([532f62c](https://github.com/justin13888/Beam/commit/532f62cef70682cdd859a0366340bfa41846fbb2))
+
+
+### Documentation
+
+* **android:** name Compose's shadow cache as withheld by the trim guard ([#617](https://github.com/justin13888/Beam/issues/617)) ([98e8b15](https://github.com/justin13888/Beam/commit/98e8b1557a3415041b6f2f349b562a7e958bc632))
+
+
+### Continuous Integration
+
+* **release:** warn when the docs deploy is skipped, and check the live privacy page ([#619](https://github.com/justin13888/Beam/issues/619)) ([3683c5a](https://github.com/justin13888/Beam/commit/3683c5acd78397bc0cbabe2a9bdde9b97ccdeb5f))
+
 ## [0.2.0-rc.1](https://github.com/justin13888/Beam/compare/v0.1.0...v0.2.0-rc.1) (2026-12-25)
 
 
