@@ -40,6 +40,18 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         try await mapping { try await client.removeServer(serverId: serverId) }
     }
 
+    public func probe(serverId: String) async throws {
+        try await mapping { try await client.probeServer(serverId: serverId) }
+    }
+
+    public func startBrowserLogin(serverId: String) async throws -> String? {
+        try await mapping { try await client.startBrowserLogin(serverId: serverId) }
+    }
+
+    public func completeBrowserLogin(link: String) async throws -> BrowserSignIn? {
+        try await mapping { try await client.completeBrowserLogin(link: link) }
+    }
+
     public func loginURL(serverId: String) throws -> String {
         try mappingSync { try client.loginUrl(serverId: serverId) }
     }

@@ -22,7 +22,17 @@ public protocol ServerRepository: Sendable {
     func selectServer(id serverId: String) async throws
     /// Forget a server, its session and its trusted certificates.
     func removeServer(id serverId: String) async throws
-    /// The URL to open in a web view to begin signing in.
+    /// Ask the server whether it can be reached, so that a certificate it is
+    /// not trusted for is reported before a web view, which cannot, meets it.
+    func probe(serverId: String) async throws
+    /// Begin signing in through the system browser: the URL to open in it, or
+    /// `nil` when the server is too old for that.
+    func startBrowserLogin(serverId: String) async throws -> String?
+    /// Finish with the link the system browser came back with, or `nil` when
+    /// there is nothing to finish.
+    func completeBrowserLogin(link: String) async throws -> BrowserSignIn?
+    /// The URL to open in a web view to begin signing in, where the system
+    /// browser cannot be used.
     func loginURL(serverId: String) throws -> String
     /// Hand the cookie lifted from the web view to the core, which verifies it.
     func completeLogin(serverId: String, sessionCookie: String) async throws -> UserSummary

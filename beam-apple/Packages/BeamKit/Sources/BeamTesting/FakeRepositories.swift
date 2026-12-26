@@ -41,7 +41,51 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         var trusted: [String: Set<String>] = [:]
         var failure: BeamFailure?
         var completedCookies: [String: String] = [:]
+        var signsInThroughBrowser = false
+        var awaitingBrowser: String?
+        var presented: CertificateDetails?
+        var trustFailure: BeamFailure?
+
+        /// Refuse a server whose certificate nobody has trusted, as a real
+        /// handshake does.
+        func handshake(serverId: String) throws {
+            guard let presented,
+                trusted[serverId]?.contains(presented.sha256Fingerprint) != true
+            else { return }
+            throw BeamFailure(
+                message: "untrusted certificate",
+                untrustedCertificate: presented,
+                untrustedHost: "beam.example.com"
+            )
+        }
+
+        /// Record `serverId` as signed in.
+        mutating func signIn(serverId: String) -> UserSummary {
+            let user = UserSummary(
+                id: "user-1",
+                displayName: "Viewer",
+                email: "viewer@example.invalid",
+                isAdmin: false,
+                avatarUrl: nil
+            )
+            servers = servers.map { server in
+                guard server.id == serverId else { return server }
+                return ServerSummary(
+                    id: server.id,
+                    displayName: server.displayName,
+                    baseUrl: server.baseUrl,
+                    state: .authenticated(user: user),
+                    isActive: server.isActive
+                )
+            }
+            return user
+        }
     }
+
+    /// What the system browser is opened with.
+    public static let browserURL = "https://beam.example.com/v1/auth/login?app_challenge=c"
+    /// The one link that finishes the sign-in it began.
+    public static let browserLink = "net.justinchung.beam://sign-in?code=right"
 
     /// An empty registry.
     public init(servers: [ServerSummary] = []) {
@@ -55,6 +99,24 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
     /// than only from a broken network (NFR-205).
     public func fail(with failure: BeamFailure?) {
         state.withLock { $0.failure = failure }
+    }
+
+    /// Whether the server is new enough to sign in through the system browser.
+    public func setSignsInThroughBrowser(_ value: Bool) {
+        state.withLock { $0.signsInThroughBrowser = value }
+    }
+
+    /// Present `certificate`, which the device does not trust, on every server.
+    public func present(_ certificate: CertificateDetails?) {
+        state.withLock { $0.presented = certificate }
+    }
+
+    /// Make only storing a trusted certificate fail, or `nil` to stop failing.
+    ///
+    /// Apart from `fail(with:)`, whose failure would also stop the sign-in that
+    /// follows, and so hide a caller that ignored this one.
+    public func failTrusting(with failure: BeamFailure?) {
+        state.withLock { $0.trustFailure = failure }
     }
 
     /// The cookie `completeLogin` was handed, if any.
@@ -74,22 +136,40 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         }
     }
 
+    /// Add a server under its origin, as the core does: `beam.example.com` is
+    /// stored as `https://beam.example.com`, so a caller cannot find it again
+    /// by the address that was typed.
     public func addServer(baseURL: String, displayName: String?) async throws -> ServerSummary {
-        try state.withLock { state in
+        let origin = try Self.origin(of: baseURL)
+        return try state.withLock { state in
             try state.check()
-            if let existing = state.servers.first(where: { $0.baseUrl == baseURL }) {
+            if let existing = state.servers.first(where: { $0.baseUrl == origin }) {
                 return existing
             }
             let summary = ServerSummary(
                 id: "server-\(state.servers.count + 1)",
-                displayName: displayName ?? baseURL,
-                baseUrl: baseURL,
+                displayName: displayName ?? origin,
+                baseUrl: origin,
                 state: .loggedOut,
                 isActive: state.servers.isEmpty
             )
             state.servers.append(summary)
             return summary
         }
+    }
+
+    private static func origin(of address: String) throws -> String {
+        let candidate = address.contains("://") ? address : "https://\(address)"
+        guard var components = URLComponents(string: candidate) else {
+            throw BeamFailure(message: "That does not look like an address")
+        }
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        guard let origin = components.string else {
+            throw BeamFailure(message: "That does not look like an address")
+        }
+        return origin
     }
 
     public func selectServer(id serverId: String) async throws {
@@ -115,6 +195,37 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         }
     }
 
+    public func probe(serverId: String) async throws {
+        try state.withLock { state in
+            try state.check()
+            try state.handshake(serverId: serverId)
+        }
+    }
+
+    public func startBrowserLogin(serverId: String) async throws -> String? {
+        try state.withLock { state in
+            try state.check()
+            try state.handshake(serverId: serverId)
+            guard state.signsInThroughBrowser else { return nil }
+            state.awaitingBrowser = serverId
+            return Self.browserURL
+        }
+    }
+
+    public func completeBrowserLogin(link: String) async throws -> BrowserSignIn? {
+        try state.withLock { state in
+            try state.check()
+            guard link.hasPrefix("net.justinchung.beam://sign-in?code="),
+                let serverId = state.awaitingBrowser
+            else { return nil }
+            guard link == Self.browserLink else {
+                throw BeamFailure(message: "Unknown, already-used, or expired sign-in")
+            }
+            state.awaitingBrowser = nil
+            return BrowserSignIn(serverId: serverId, user: state.signIn(serverId: serverId))
+        }
+    }
+
     public func loginURL(serverId: String) throws -> String {
         try state.withLock { state in
             try state.check()
@@ -129,24 +240,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         try state.withLock { state in
             try state.check()
             state.completedCookies[serverId] = sessionCookie
-            let user = UserSummary(
-                id: "user-1",
-                displayName: "Viewer",
-                email: "viewer@example.invalid",
-                isAdmin: false,
-                avatarUrl: nil
-            )
-            state.servers = state.servers.map { server in
-                guard server.id == serverId else { return server }
-                return ServerSummary(
-                    id: server.id,
-                    displayName: server.displayName,
-                    baseUrl: server.baseUrl,
-                    state: .authenticated(user: user),
-                    isActive: server.isActive
-                )
-            }
-            return user
+            return state.signIn(serverId: serverId)
         }
     }
 
@@ -176,6 +270,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
     public func trustCertificate(serverId: String, fingerprint: String) async throws {
         try state.withLock { state in
             try state.check()
+            if let failure = state.trustFailure { throw failure }
             state.trusted[serverId, default: []].insert(fingerprint)
         }
     }

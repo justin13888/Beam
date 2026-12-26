@@ -75,7 +75,8 @@ mint now exists -- the OAuth 2.0 device authorization grant,
 `start_device_login`/`poll_device_login`, sharing `adopt_session` with `complete_login`. On
 Android a phone keeps its WebView sign-in as the default and offers device sign-in as a secondary "Sign in with a code" action; device sign-in is the default only where there is no usable browser (a TV, or no WebView).
 [ADR-0024](ADR-0024-system-browser-sign-in.md) later made the system browser the default on an
-Android phone, with the WebView kept for servers it cannot be used with.
+Android phone, and on an iPhone, an iPad and a Mac, with the web view kept for servers it cannot be
+used with.
 
 **Trust is decided by the user, once, per certificate.** Self-hosted servers on a LAN routinely
 present a self-signed certificate, so "the platform trust store said no" cannot be the end of the
