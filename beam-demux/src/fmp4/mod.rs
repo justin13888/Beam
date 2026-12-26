@@ -14,6 +14,7 @@ mod bits;
 mod boxes;
 mod codec;
 mod segment;
+mod silence;
 mod timing;
 
 pub use codec::MediaFormat;
@@ -21,6 +22,7 @@ pub use codec::MediaFormat;
 use crate::byte_source::ByteSource;
 use crate::error::ExtractorError;
 use crate::mkv::{EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind};
+use silence::Silence;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use timing::{DecodeTimeline, Sample, TIMESCALE, TimedSample};
@@ -38,6 +40,13 @@ const LAG_TICKS: u64 = 5 * TIMESCALE as u64;
 /// How late sound may start after the keyframe reading began on before the wait
 /// is covered. A browser bridges a frame or two itself.
 const LEADING_GAP_TICKS: u64 = TIMESCALE as u64 / 25;
+
+/// How long a hole in sound may be before it is filled. Less is a muxer's
+/// rounding, or a frame lost.
+const SOUND_GAP_TICKS: u64 = TIMESCALE as u64 / 10;
+
+/// The most silence written at once, whatever times a damaged file states.
+const MAX_SILENCE_TICKS: u64 = 600 * TIMESCALE as u64;
 
 /// How much of a file is read looking for each track's first frame, which some
 /// codecs are described by.
@@ -101,8 +110,8 @@ pub struct Remuxer {
     extractor: Arc<MatroskaExtractor>,
     tracks: Vec<RemuxTrack>,
     duration_seconds: Option<f64>,
-    /// Each audio track's first frame, to fill a hole with.
-    first_frames: HashMap<u64, EncodedSample>,
+    /// What fills a hole in each audio track.
+    silences: HashMap<u64, Silence>,
     lanes: Vec<Lane>,
     sequence: u32,
     ready: VecDeque<Output>,
@@ -120,14 +129,20 @@ struct Lane {
     reached: Option<u64>,
     /// Whether a sample has been read since then.
     has_samples: bool,
-    /// The last sample was made to last to the end of the file.
+    /// The last picture was made to last to the end of the file.
     is_stretched: bool,
+    /// What fills a hole in this track's sound.
+    silence: Option<Silence>,
+    /// When the sound read so far ends.
+    sound_ends: u64,
+    /// Where the silence being written began, and its frames so far.
+    silent: Option<(u64, u64)>,
     /// When the keyframe a video lane started on is shown.
     first_keyframe: Option<u64>,
 }
 
 impl Lane {
-    fn new(track: u64, is_video: bool) -> Self {
+    fn new(track: u64, is_video: bool, silence: Option<Silence>) -> Self {
         Self {
             track,
             is_video,
@@ -140,6 +155,9 @@ impl Lane {
             reached: None,
             has_samples: false,
             is_stretched: false,
+            silence,
+            sound_ends: 0,
+            silent: None,
             first_keyframe: None,
         }
     }
@@ -147,9 +165,8 @@ impl Lane {
     /// Add a sample, unless no decoder could use it: video before the keyframe
     /// reading began on, in either order, refers to frames never read.
     ///
-    /// Sound that starts late is made to start with the picture, its first
-    /// frame standing in for the wait, for the reason
-    /// [`Remuxer::fill_hole`] gives.
+    /// Sound that starts late, or comes back after a hole, has silence put
+    /// before it, for the reason [`Remuxer::fill_hole`] gives.
     fn push(&mut self, sample: Sample) {
         if self.is_video {
             if self.first_keyframe.is_none() && sample.is_keyframe {
@@ -162,20 +179,56 @@ impl Lane {
                 return;
             }
         }
-        if !self.has_samples
-            && !self.is_video
-            && let Some(from) = self.reached
-            && sample.presented_at > from + LEADING_GAP_TICKS
-        {
-            self.timeline.push(Sample {
-                presented_at: from,
-                ..sample.clone()
-            });
+        if !self.is_video {
+            let ends = match self.reached {
+                Some(from) if !self.has_samples => from + LEADING_GAP_TICKS,
+                _ => self.sound_ends + SOUND_GAP_TICKS,
+            };
+            if sample.presented_at > ends && self.reached.is_some() {
+                self.fill_silence(sample.presented_at);
+            }
+            let frame = self.silence.as_ref().map_or(0, |silence| silence.ticks(1));
+            // Several frames may share a block, and with it one time.
+            let is_laced = self.has_samples && self.reached == Some(sample.presented_at);
+            let starts = if is_laced {
+                self.sound_ends
+            } else {
+                sample.presented_at
+            };
+            self.sound_ends = starts + frame;
+            self.silent = None;
         }
         self.reached = self.reached.max(Some(sample.presented_at));
         self.has_samples = true;
         self.is_stretched = false;
         self.timeline.push(sample);
+    }
+
+    /// Write silence from where the sound ends up to `until`.
+    fn fill_silence(&mut self, until: u64) {
+        let Some(silence) = &self.silence else {
+            return;
+        };
+        let from = match self.reached {
+            Some(from) if !self.has_samples => from,
+            _ => self.sound_ends,
+        };
+        let until = until.min(from.saturating_add(MAX_SILENCE_TICKS));
+        let (began, mut frames) = self.silent.unwrap_or((from, 0));
+        while began + silence.ticks(frames + 1) <= until {
+            self.timeline.push(Sample {
+                data: silence.frame.clone(),
+                presented_at: began + silence.ticks(frames),
+                is_keyframe: true,
+            });
+            self.reached = Some(began + silence.ticks(frames));
+            self.has_samples = true;
+            frames += 1;
+        }
+        if frames > 0 {
+            self.sound_ends = began + silence.ticks(frames);
+            self.silent = Some((began, frames));
+        }
     }
 
     /// Whether the segment being filled is as large as one gets.
@@ -209,7 +262,7 @@ impl Remuxer {
             .or(fallback_duration)
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0);
         let described = extractor.tracks();
-        let mut first_frames = probe_first_frames(&extractor, &described)?;
+        let first_frames = probe_first_frames(&extractor, &described)?;
         extractor.seek(0.0)?;
 
         let tracks: Vec<_> = described
@@ -220,17 +273,20 @@ impl Remuxer {
                 RemuxTrack { track, output }
             })
             .collect();
-        for RemuxTrack { track, .. } in &tracks {
-            if track.kind == TrackKind::Video {
-                first_frames.remove(&track.number);
-            }
-        }
+        let silences = tracks
+            .iter()
+            .filter_map(|RemuxTrack { track, .. }| {
+                let first_frame = first_frames.get(&track.number);
+                let first_frame = first_frame.map(|sample| sample.data.as_slice());
+                Some((track.number, Silence::of(track, first_frame)?))
+            })
+            .collect();
 
         Ok(Self {
             extractor,
             tracks,
             duration_seconds,
-            first_frames,
+            silences,
             lanes: Vec::new(),
             sequence: 0,
             ready: VecDeque::new(),
@@ -259,7 +315,8 @@ impl Remuxer {
             match output {
                 TrackOutput::Media(_) if tracks.contains(&track.number) => {
                     let is_video = track.kind == TrackKind::Video;
-                    self.lanes.push(Lane::new(track.number, is_video));
+                    let silence = self.silences.get(&track.number).cloned();
+                    self.lanes.push(Lane::new(track.number, is_video, silence));
                     selected.push(track.number);
                 }
                 TrackOutput::Text(_) => selected.push(track.number),
@@ -288,7 +345,7 @@ impl Remuxer {
         self.is_finished = false;
         let landed = self.extractor.seek(seconds)?;
         for lane in &mut self.lanes {
-            *lane = Lane::new(lane.track, lane.is_video);
+            *lane = Lane::new(lane.track, lane.is_video, lane.silence.take());
             lane.reached = Some(ticks(landed));
         }
         Ok(landed)
@@ -342,33 +399,30 @@ impl Remuxer {
     ///
     /// A browser plays only where every source buffer has something, so a
     /// commentary that ends before the film, or a file whose sound starts late,
-    /// would stop playback for good. The last sample is made to last to the end
-    /// of the file instead, which a decoder renders as silence or a still
-    /// picture; samples that do come later replace what they overlap.
+    /// would stop playback for good. Sound is followed by silence, a little
+    /// behind the other track in case more of it is still to come. The last
+    /// picture is made to last to the end of the file; pictures that do come
+    /// later replace what they overlap.
     fn fill_hole(&mut self, index: usize, reached: Option<u64>) {
         let lane = &mut self.lanes[index];
-        let is_behind = lane
-            .reached
-            .zip(reached)
-            .is_some_and(|(behind, ahead)| ahead > behind + LAG_TICKS);
-        let Some(end) = self.duration_seconds.map(ticks) else {
+        let Some((behind, ahead)) = lane.reached.zip(reached) else {
             return;
         };
-        if !is_behind || lane.is_stretched {
+        if ahead <= behind + LAG_TICKS {
             return;
         }
-        if !lane.has_samples
-            && let (Some(first), Some(from)) = (self.first_frames.get(&lane.track), lane.reached)
+        if !lane.is_video {
+            lane.fill_silence(ahead - LAG_TICKS);
+        } else if let Some(end) = self.duration_seconds.map(ticks)
+            && !lane.is_stretched
         {
-            lane.push(Sample {
-                presented_at: from,
-                ..to_ticks(first.clone())
-            });
+            lane.is_stretched = true;
+            lane.timeline.flush(Some(end));
+            self.fill_segment(index);
+            self.cut_segment(index);
+            return;
         }
-        lane.is_stretched = true;
-        lane.timeline.flush(Some(end));
         self.fill_segment(index);
-        self.cut_segment(index);
     }
 
     /// Move every settled sample into the lane's segment, handing the segment
@@ -401,6 +455,12 @@ impl Remuxer {
 
     fn finish(&mut self) {
         self.is_finished = true;
+        let reached = self.lanes.iter().filter_map(|lane| lane.reached).max();
+        for lane in self.lanes.iter_mut().filter(|lane| !lane.is_video) {
+            if let Some(reached) = reached.filter(|&at| at > lane.sound_ends + SOUND_GAP_TICKS) {
+                lane.fill_silence(reached);
+            }
+        }
         for index in 0..self.lanes.len() {
             self.lanes[index].timeline.flush(None);
             self.fill_segment(index);

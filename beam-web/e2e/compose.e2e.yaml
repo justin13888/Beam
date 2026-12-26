@@ -87,18 +87,28 @@ services:
         ff -f lavfi -i "$$(picture 320x180 30)" -f lavfi -i "$$(tone 440 30)" \
           -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 48 \
           -pix_fmt yuv420p -c:a libopus "$$(folder 'Nines Film (2022)')"
+        # Its picture is over long before its sound.
+        ff -f lavfi -i "$$(picture 320x180 4)" -f lavfi -i "$$(tone 440 24)" \
+          -c:v libx264 -preset veryfast -g 48 -pix_fmt yuv420p -c:a aac \
+          "$$(folder 'Still Film (2019)')"
         # Eight minutes at a high enough rate to fill a browser's buffer.
         long="$$(folder 'Long Film (2021)')"
         ff -f lavfi -i "$$(picture 640x360 30),noise=alls=40:allf=t" \
           -f lavfi -i "$$(tone 440 30)" -c:v libx264 -preset ultrafast -g 48 \
           -b:v 8M -pix_fmt yuv420p -c:a aac /tmp/reel.mkv
         ff -stream_loop 15 -i /tmp/reel.mkv -c copy "$$long"
-        # The first third of a film: a copy that stopped.
-        ff -f lavfi -i "$$(picture 640x360 30)" -f lavfi -i "$$(tone 440 30)" \
-          -c:v libx264 -preset veryfast -g 48 -pix_fmt yuv420p -c:a aac \
-          /tmp/whole.mkv
-        head -c $$(($$(stat -c %s /tmp/whole.mkv) / 3)) /tmp/whole.mkv \
-          > "$$(folder 'Broken Film (2020)')"
+        # The first third of two films: copies that stopped. The first has its
+        # index in front, and the second had it at the end, which is gone.
+        cut() {
+          title="$$1"; shift
+          ff -f lavfi -i "$$(picture 640x360 30)" -f lavfi -i "$$(tone 440 30)" \
+            -c:v libx264 -preset veryfast -g 48 -pix_fmt yuv420p -c:a aac \
+            "$$@" /tmp/whole.mkv
+          head -c $$(($$(stat -c %s /tmp/whole.mkv) / 3)) /tmp/whole.mkv \
+            > "$$(folder "$$title")"
+        }
+        cut 'Broken Film (2020)' -reserve_index_space 65536
+        cut 'Headless Film (2018)'
         chmod -R a+rX /fixtures
 
 volumes:

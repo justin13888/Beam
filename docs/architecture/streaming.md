@@ -186,7 +186,8 @@ file. The viewer also gets what a browser does not offer by itself:
   loses its styling. PGS and VobSub are pictures; the page names them as not shown.
 
 A read that fails is tried again five times over sixteen seconds, and a `4xx` is not. The viewer is
-told once what was already read has played: a truncated or damaged file plays up to the damage.
+told once what was already read has played, so a damaged file plays up to the damage. A truncated one
+whose index was at its end, where most writers put it, is refused at once.
 
 ## Range requests and caching
 

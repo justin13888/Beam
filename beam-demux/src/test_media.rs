@@ -132,6 +132,7 @@ pub(crate) fn display_size(width: u64, height: u64) -> Vec<u8> {
 }
 
 /// One block of a written file.
+#[derive(Clone)]
 pub(crate) struct Block {
     pub(crate) track: u8,
     pub(crate) at_ms: u64,

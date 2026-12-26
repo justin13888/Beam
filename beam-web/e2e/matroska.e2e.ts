@@ -16,8 +16,10 @@ const ADMIN = { email: "admin@beam.localhost", password: "password" };
 /** Rendered by `e2e-fixtures` in compose.e2e.yaml. */
 const FILM = "Matroska Film";
 const VP9_FILM = "Nines Film";
+const STILL_FILM = "Still Film";
 const LONG_FILM = "Long Film";
 const BROKEN_FILM = "Broken Film";
+const HEADLESS_FILM = "Headless Film";
 
 test.describe.configure({ mode: "serial" });
 
@@ -121,6 +123,7 @@ async function press(key: string) {
 function pitch() {
 	return page.locator("video").evaluate(async (el: HTMLVideoElement) => {
 		const context = new AudioContext();
+		const { sampleRate } = context;
 		const stream = (
 			el as HTMLVideoElement & { captureStream(): MediaStream }
 		).captureStream();
@@ -134,7 +137,7 @@ function pitch() {
 		const peak = levels.indexOf(Math.max(...levels));
 		const isSilent = levels[peak] < 100;
 		await context.close();
-		return isSilent ? 0 : (peak * 48_000) / analyser.fftSize;
+		return isSilent ? 0 : (peak * sampleRate) / analyser.fftSize;
 	});
 }
 
@@ -186,10 +189,12 @@ test("a subtitle inside the file is shown, and follows a seek", async () => {
 	await press("c");
 	const player = page.locator("[data-media-player]");
 	await expect(player.getByText(/^Line at (0|10)$/)).toBeVisible();
-	await seekTo(42);
-	await expect(player.getByText("Line at 40")).toBeVisible();
+	// Just before a line: one already under way at the keyframe a seek lands on
+	// is not read, which is a limit ADR-0025 records.
+	await seekTo(48);
+	await expect(player.getByText("Line at 50")).toBeVisible();
 	await press("c");
-	await expect(player.getByText("Line at 40")).toBeHidden();
+	await expect(player.getByText("Line at 50")).toBeHidden();
 });
 
 test("another audio track takes over where the film is", async () => {
@@ -234,6 +239,15 @@ test("a VP9 and Opus film plays, and seeks", async () => {
 	expect(Math.abs((await pitch()) - 440)).toBeLessThan(30);
 });
 
+test("a film whose picture ends first plays its sound to the end", async () => {
+	await openTitle(STILL_FILM);
+	await press("k");
+	await expectPlaying(1);
+	await seekTo(3);
+	await expectPlaying(10);
+	expect(Math.abs((await pitch()) - 440)).toBeLessThan(30);
+});
+
 test("what is buffered does not grow with the film", async () => {
 	test.setTimeout(120_000);
 	await openTitle(LONG_FILM);
@@ -262,6 +276,10 @@ test("a film cut short plays what there is, then says it failed", async () => {
 	await expect(notice).toContainText("This browser cannot play this file.", {
 		timeout: 40_000,
 	});
+
+	// Without its index a film is refused at once.
+	await openTitle(HEADLESS_FILM);
+	await expect(notice).toContainText("This browser cannot play this file.");
 
 	// The page still works: another film opens and plays.
 	await openTitle(VP9_FILM);

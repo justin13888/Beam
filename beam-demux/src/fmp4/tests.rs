@@ -243,99 +243,105 @@ fn interleave(mut blocks: Vec<Block>) -> Vec<Block> {
     blocks
 }
 
-/// Whether `samples` cover every moment from `from` to `to`, in ms.
-fn covers(samples: &[Written], from: u64, to: u64) -> bool {
-    let mut reached = from;
-    for sample in samples {
-        if millis(sample.presented_at) > reached {
-            return false;
-        }
-        reached = reached.max(millis(sample.presented_at + sample.duration));
+/// Whether a decoder has sound for every moment of `samples` from `from_ms` to
+/// `to_ms`. An AAC frame decodes to 1024 samples however long it is said to
+/// last, so one made to last longer leaves a player waiting; it may only be
+/// late by less than another frame.
+fn is_heard(samples: &[Written], from_ms: u64, to_ms: u64) -> bool {
+    const FRAME_TICKS: u64 = 1024 * TIMESCALE as u64 / 48_000;
+    let ends = |sample: &Written| sample.presented_at + sample.duration;
+    millis(samples[0].presented_at) <= from_ms
+        && samples.windows(2).all(|pair| {
+            ends(&pair[0]) == pair[1].presented_at && pair[0].duration < 2 * FRAME_TICKS
+        })
+        && millis(ends(&samples[samples.len() - 1])) + 2 * millis(FRAME_TICKS) >= to_ms
+}
+
+/// A film of `film_ms` with two pictures a second, and sound at these times.
+fn film(film_ms: u64, sound_ms: &[(u64, u64)]) -> Remuxer {
+    let mut blocks = frames(1, 500, 0..film_ms / 500);
+    for (from, to) in sound_ms {
+        blocks.extend(frames(2, 20, from / 20..to / 20));
     }
-    reached >= to
+    let tracks = [TrackSpec::h264(1), TrackSpec::aac(2)];
+    let mut remuxer = remuxer(&matroska(
+        Some(film_ms as u32),
+        &tracks,
+        &interleave(blocks),
+    ));
+    remuxer.select(&[1, 2]);
+    remuxer.seek(0.0).expect("seeks");
+    remuxer
+}
+
+fn from_file(samples: &[Written]) -> usize {
+    samples
+        .iter()
+        .filter(|sample| sample.data == b"frame")
+        .count()
 }
 
 /// A browser plays only where both source buffers have something, so sound
 /// that stops before the picture would stop the picture too.
 #[test]
-fn a_track_that_ends_early_is_held_to_the_end_of_the_film() {
-    const FILM_MS: u64 = 60_000;
-    let blocks = interleave(
-        [frames(1, 500, 0..120), frames(2, 500, 0..20)]
-            .into_iter()
-            .flatten()
-            .collect(),
-    );
-    let file = matroska(
-        Some(FILM_MS as u32),
-        &[TrackSpec::h264(1), TrackSpec::aac(2)],
-        &blocks,
-    );
-    let mut remuxer = remuxer(&file);
-    remuxer.select(&[1, 2]);
+fn sound_that_ends_early_is_followed_by_silence() {
+    let mut remuxer = film(60_000, &[(0, 10_000)]);
 
-    // The hole is covered as soon as the picture is well past it, not at the
-    // end of the file: by then playback would have stalled.
+    // As the picture goes on, not at the end of the file: by then playback
+    // would have stalled.
     let mut outputs = Vec::new();
-    while samples_of(&outputs, 1).len() < 40 {
+    while samples_of(&outputs, 1).len() < 60 {
         outputs.push(remuxer.next_output().expect("reads"));
     }
-    assert!(covers(&samples_of(&outputs, 2), 0, FILM_MS));
+    assert!(is_heard(&samples_of(&outputs, 2), 0, 22_000));
+    outputs.extend(drain(&mut remuxer));
+    let sound = samples_of(&outputs, 2);
+    assert!(is_heard(&sound, 0, 59_500));
+    assert_eq!(from_file(&sound), 500);
 
-    // Reading that begins past the end of the sound has no sample to hold, and
-    // is covered with the track's first.
+    // Reading may also begin where there is no more sound.
     remuxer.seek(30.0).expect("seeks");
-    let outputs = drain(&mut remuxer);
-    assert!(covers(&samples_of(&outputs, 2), 30_000, FILM_MS));
-    assert_eq!(samples_of(&outputs, 2).len(), 1);
+    let sound = samples_of(&drain(&mut remuxer), 2);
+    assert!(is_heard(&sound, 30_000, 59_500));
+    assert_eq!(from_file(&sound), 0);
 }
 
 #[test]
 fn sound_that_starts_late_does_not_hold_the_picture_back() {
-    let blocks = interleave(
-        [frames(1, 500, 0..12), frames(2, 500, 4..12)]
-            .into_iter()
-            .flatten()
-            .collect(),
-    );
-    let file = matroska(
-        Some(6000),
-        &[TrackSpec::h264(1), TrackSpec::aac(2)],
-        &blocks,
-    );
-    let mut remuxer = remuxer(&file);
-    remuxer.select(&[1, 2]);
-    remuxer.seek(0.0).expect("seeks");
-
-    let audio = samples_of(&drain(&mut remuxer), 2);
-    assert!(covers(&audio, 0, 6000));
-    assert_eq!(audio.len(), 9);
+    for starts in [100, 2_000, 9_000] {
+        let sound = samples_of(&drain(&mut film(12_000, &[(starts, 12_000)])), 2);
+        assert!(is_heard(&sound, 0, 12_000), "from {starts}");
+        assert_eq!(from_file(&sound) as u64, (12_000 - starts) / 20);
+    }
 }
 
 #[test]
-fn sound_that_comes_back_after_a_hole_is_kept() {
-    let blocks = interleave(
-        [
-            frames(1, 500, 0..60),
-            frames(2, 500, 0..4),
-            frames(2, 500, 40..60),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+fn sound_that_comes_back_after_a_hole_keeps_its_time() {
+    let sound = samples_of(
+        &drain(&mut film(30_000, &[(0, 2_000), (20_000, 30_000)])),
+        2,
     );
-    let file = matroska(
-        Some(30_000),
-        &[TrackSpec::h264(1), TrackSpec::aac(2)],
-        &blocks,
-    );
-    let mut remuxer = remuxer(&file);
-    remuxer.select(&[1, 2]);
+    assert!(is_heard(&sound, 0, 30_000));
+    assert_eq!(from_file(&sound), 600);
+    let returns = sound
+        .iter()
+        .skip(100)
+        .find(|sample| sample.data == b"frame")
+        .expect("sound after the hole");
+    assert_eq!(millis(returns.presented_at), 20_000);
+}
 
-    let audio = samples_of(&drain(&mut remuxer), 2);
-    assert_eq!(audio.len(), 24);
-    assert!(covers(&audio, 0, 30_000));
-    assert_eq!(millis(audio[4].presented_at), 20_000);
+/// The last picture is shown for as long as the sound goes on.
+#[test]
+fn a_picture_that_ends_early_is_held() {
+    let blocks = interleave([frames(1, 500, 0..4), frames(2, 20, 0..1000)].concat());
+    let tracks = [TrackSpec::h264(1), TrackSpec::aac(2)];
+    let mut remuxer = remuxer(&matroska(Some(20_000), &tracks, &blocks));
+    remuxer.select(&[1, 2]);
+    let pictures = samples_of(&drain(&mut remuxer), 1);
+    let last = &pictures[3];
+    assert_eq!(pictures.len(), 4);
+    assert_eq!(millis(last.presented_at + last.duration), 20_000);
 }
 
 #[test]

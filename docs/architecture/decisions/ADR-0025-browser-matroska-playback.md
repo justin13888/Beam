@@ -53,8 +53,7 @@ it would become. The worker and the module are downloaded when such a file is op
   Opus, FLAC, MP3, AC-3 and E-AC-3. Matroska stores only presentation times, which are written
   unchanged. Decode times are the same times in ascending order, so composition offsets can be
   negative, as CMAF's `cmf2` allows. FFmpeg shows such a file late by the largest of them; a browser
-  does not. Where a track has a hole, the last frame before it is held, since a gap in a buffer stops
-  playback.
+  does not.
 - **D641-5 -- one stretch is buffered, thirty seconds each way.** A seek outside it empties the
   buffers and starts at the keyframe before. This is what bounds memory on a long film.
 - **D641-6 -- the file's index is trusted only where it checks out.** A seek goes to the keyframe the
@@ -72,6 +71,12 @@ it would become. The worker and the module are downloaded when such a file is op
   the source tree, gitignored, as `openapi.json` is supplied. The image needs no Rust toolchain.
 - **D641-10 -- no software decoders.** DTS, TrueHD, and AC-3 where the browser lacks it stay
   unplayable, and are reported so. Decoders would be a larger download and raise a licensing question.
+- **D641-11 -- a hole in a track is filled.** A gap in one buffer stops playback, so a commentary that
+  ends before the film would stop the film. Sound is followed by silent frames in its own codec, one
+  after another: a decoder gives only as much sound as a frame holds, so one frame said to last longer
+  leaves the browser waiting. AC-3, E-AC-3 and AAC with a channel map of its own have no simple silent
+  frame and repeat the track's first, which is audible where the track does not begin silent. A picture
+  is held by making its last frame last.
 
 ## Consequences
 
