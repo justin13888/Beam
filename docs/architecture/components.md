@@ -268,16 +268,19 @@ the server's OpenAPI document via `openapi-typescript` into `src/api.gen.ts` and
 codegen:openapi` exports `beam-web/openapi.json` from the Rust types, and CI and the Containerfile
 regenerate the typed client from it (`mise run codegen:openapi:web` does only that step, from the
 committed document). Every `/v1` list is read as the `{ items, page_info }` connection the server
-sends; the pages that step through one keep the cursor each visited page was fetched after
-(`src/lib/cursorPages.ts`), since those lists take only `first` and `after`.
+sends. Titles and history grow by a page at a time (`components/ListStatus.tsx`), keeping what they
+loaded when a page fails; the admin tables step through theirs, and keep the cursor each visited
+page was fetched after (`src/lib/cursorPages.ts`), since those lists take only `first` and `after`.
 
-- **Routes** (`src/routes/`, file-based via `createFileRoute`): `index.tsx` (home /
-  continue-watching), `libraries.index.tsx` / `libraries.$id.tsx` (browsing for everyone; adding,
+- **Routes** (`src/routes/`, file-based via `createFileRoute`): `index.tsx` (home:
+  continue watching, recently added, top rated, libraries), `history.tsx`, `libraries.index.tsx` / `libraries.$id.tsx` (browsing for everyone; adding,
   scanning and deleting a library, and every mention of it, for administrators alone),
-  `media.$id.tsx` (detail + player), `explore.tsx` (search), `admin.tsx` (the shell of the admin
+  `media.$id.tsx` (detail, watched marks, one season's episodes at a time, player), `explore.tsx`
+  (search), `admin.tsx` (the shell of the admin
   tabs, each a component in `components/admin/`: users, status, metadata correction, playback
   telemetry, the library report preview, logs), `profile.tsx`, `login.tsx` (a sign-in button that
-  redirects to the server's OIDC start endpoint).
+  redirects to the server's OIDC start endpoint). Every page but `/login` has `requireSignIn`
+  (`lib/routeGuards.ts`) as its guard and names the browser tab with `hooks/usePageTitle.ts`.
 - **Admin events:** `hooks/useAdminEventStream.ts` holds the SSE stream open, reopens it with a
   growing wait where the browser gives up (any answer but a `200`), and has its reader re-read state
   whenever it opens, since the server replays nothing. Three things read it: the event feed over
@@ -289,7 +292,18 @@ sends; the pages that step through one keep the cursor each visited page was fet
   finish just as a running one does.
 - **Auth:** `hooks/auth.tsx` is a thin context that calls `GET /v1/me` on mount and relies
   entirely on the httpOnly session cookie — client-side JS never reads, stores, or sends any
-  token, and nothing auth-related touches `localStorage`.
+  token. `localStorage` holds only the signed-in user's id, by which open tabs hear of each other's
+  sign-ins and sign-outs. `lib/apiClient.ts` reports every 401 there, which ends the session in the
+  app at once.
+- **One viewer at a time:** `components/App.tsx` mounts no page until `GET /v1/me` has answered, and
+  shows a server that cannot answer as unreachable rather than as signed out. When the viewer
+  changes it unmounts every page, clears the query cache, and gives the next one a new router over
+  the same browser history, whose guards send a signed-out visitor to `/login?redirect=…` and back.
+- **Themes:** `styles.css` declares one set of colour tokens for light and dark, and components use
+  nothing else; `theme.test.ts` holds both sets to WCAG AA and rejects a palette colour in a
+  component. `lib/theme.ts` applies the choice made in the navigation drawer, or the device's. The
+  published image's CSP allows no inline script, so the device's theme is applied by a media query
+  until the app has started.
 - **Player:** built on Vidstack (`components/VideoPlayer.tsx`) with a source-quality picker across
   a title's file versions, resume-from-position, and periodic progress beacons
   (`usePlaybackBeacon`). Transport is plain HTTP Range requests against the streaming route — no
