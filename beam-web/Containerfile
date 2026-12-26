@@ -1,11 +1,13 @@
 # ----------------------------------------------------
 # Build: Build the application using Bun
 #
-# beam-web/openapi.json must exist in the build context. It is gitignored and
-# generated from the Rust types by `mise run codegen:openapi`; CI and the
-# release workflow run that task before building this image. Generating it
-# inside the image would mean compiling FFmpeg and the entire Rust workspace
-# just to emit a JSON file.
+# beam-web/openapi.json must exist in the build context. It is generated from
+# the Rust types by `mise run codegen:openapi`; CI and the release workflow run
+# that task before building this image. Generating it inside the image would
+# mean compiling FFmpeg and the entire Rust workspace just to emit a JSON file.
+#
+# So must beam-web/src/lib/matroska/beam_demux.wasm, which `mise run demux:wasm`
+# builds and which is gitignored.
 # ----------------------------------------------------
 FROM docker.io/oven/bun:1.4.0-debian AS builder
 
@@ -31,6 +33,12 @@ COPY beam-web ./beam-web
 WORKDIR /app/beam-web
 RUN test -f openapi.json || { \
     echo "beam-web/openapi.json is missing; run 'mise run codegen:openapi' first" >&2; \
+    exit 1; \
+    }
+
+# beam-demux is built from Rust, for the same reason outside this image.
+RUN test -f src/lib/matroska/beam_demux.wasm || { \
+    echo "beam_demux.wasm is missing; run 'mise run demux:wasm' first" >&2; \
     exit 1; \
     }
 
@@ -89,12 +97,18 @@ COPY <<EOF /etc/caddy/Caddyfile
         # Defense in depth against XSS. @API_ORIGIN@ is replaced at build
         # time with the origin of C_STREAM_SERVER_URL, or nothing (see below).
         # - script-src 'self': the Vite build emits no inline script.
+        #   'wasm-unsafe-eval' lets the Matroska demuxer compile (ADR-0025). It
+        #   admits WebAssembly alone: eval and inline script stay refused.
         # - style-src 'unsafe-inline': React, Radix and the player set
         #   inline style attributes.
         # - connect-src: the API, including the admin EventSource.
         # - img-src: artwork is served by the API (/v1/artwork/...).
-        # - media-src: direct-play <video> streams from the API.
-        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'@API_ORIGIN@; media-src 'self'@API_ORIGIN@; connect-src 'self'@API_ORIGIN@; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        # - media-src: direct-play <video> streams from the API. blob: is a
+        #   Media Source the page feeds, which is how a repackaged file plays;
+        #   only the page's own script can make one.
+        # `mise run ts:e2e` serves the app under this very line, which
+        # beam-web/vite.config.ts reads from here.
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'@API_ORIGIN@; media-src 'self' blob:@API_ORIGIN@; connect-src 'self'@API_ORIGIN@; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     }
 
     # Cache static assets

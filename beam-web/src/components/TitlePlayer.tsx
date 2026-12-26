@@ -9,6 +9,9 @@ import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
 import { sourceDetails, sourceLabel } from "@/lib/mediaLabels";
 import {
+	type AudioChoice,
+	type AudioPick,
+	audioChoices,
 	browserTypeSupport,
 	chooseSource,
 	decodesEfficiently,
@@ -17,6 +20,7 @@ import {
 	type SourceVerdict,
 	selectDowngrade,
 	softwareDecodeDetail,
+	startAudio,
 } from "@/lib/playback-capability";
 import {
 	diagnosePlaybackFailure,
@@ -42,7 +46,12 @@ import {
 import { apiError } from "@/lib/problem";
 import { isSuperseded } from "@/lib/progressQueue";
 import { progressReporterFor } from "@/lib/progressReporter";
-import { sidecarTextTracks } from "@/lib/startTracks";
+import {
+	embeddedTextTracks,
+	imageSubtitles,
+	languageName,
+	sidecarTextTracks,
+} from "@/lib/startTracks";
 import { formatDuration } from "@/lib/utils";
 
 type EpisodeMetadata = components["schemas"]["EpisodeMetadata"];
@@ -180,6 +189,14 @@ export function TitlePlayer({
 	const [preferences] = useState(() => new PlayerPreferences());
 	const [telemetry] = useState(createTelemetryRecorder);
 	const [autoplaysNext, setAutoplaysNext] = useState(readAutoplayNext);
+
+	/** What the viewer picked in the audio menu, kept across episodes. */
+	const [audioPick, setAudioPick] = useState<AudioPick | null>(null);
+	/** The audio track the player had to play instead, and in which file. */
+	const [audioPlayed, setAudioPlayed] = useState<{
+		fileId: string;
+		index: number | null;
+	} | null>(null);
 
 	const [session, setSession] = useState(() => openSession(titleId, autoPlay));
 	if (session.titleId !== titleId) {
@@ -552,6 +569,13 @@ export function TitlePlayer({
 	}
 
 	const verdict = choice.verdicts.get(source.file_id);
+	const isRepackaged = verdict?.playable === true && !!verdict.isRepackaged;
+	const audio = isRepackaged ? audioChoices(source, canPlay) : [];
+	const audioIndex =
+		audioPlayed?.fileId === part.file_id
+			? audioPlayed.index
+			: startAudio(audio, source.default_audio_track_index, audioPick);
+	const imageSubtitleNames = imageSubtitles(part.subtitle_tracks);
 	// The pick plays, but this browser decodes it in software: the core's
 	// `Playability::Software` case, which is said rather than hidden.
 	// A quality is reported only for a source with a first video track (the
@@ -596,11 +620,32 @@ export function TitlePlayer({
 				// The subtitle files beside the part, and the tracks the server
 				// named for this viewer to start on (issue #329), until they pick
 				// their own in the player's menus.
-				textTracks={sidecarTextTracks(
-					part.subtitle_tracks,
-					part.default_subtitle_track_index,
-					absoluteUrl,
-				)}
+				textTracks={[
+					...(isRepackaged
+						? embeddedTextTracks(
+								part.subtitle_tracks,
+								part.default_subtitle_track_index,
+								part.file_id,
+							)
+						: []),
+					...sidecarTextTracks(
+						part.subtitle_tracks,
+						part.default_subtitle_track_index,
+						absoluteUrl,
+					),
+				]}
+				matroska={
+					isRepackaged
+						? {
+								sizeBytes: part.size_bytes,
+								durationSecs: part.duration_secs ?? null,
+							}
+						: null
+				}
+				audioIndex={audioIndex}
+				onAudioIndexChange={(index) =>
+					setAudioPlayed({ fileId: part.file_id, index })
+				}
 				defaultAudioTrackIndex={source.default_audio_track_index ?? null}
 				preferences={preferences}
 				startKey={session.startKey}
@@ -658,6 +703,13 @@ export function TitlePlayer({
 				<p className="mb-4 text-sm text-warning">{softwareDecodeNotice}</p>
 			)}
 
+			{imageSubtitleNames.length > 0 && (
+				<p className="mb-4 text-sm text-muted-foreground">
+					Subtitles stored as pictures can't be shown in a browser:{" "}
+					{imageSubtitleNames.join(", ")}
+				</p>
+			)}
+
 			<div className="mb-6 flex flex-wrap items-center gap-3">
 				{sources.length > 1 && (
 					<select
@@ -688,6 +740,27 @@ export function TitlePlayer({
 								</option>
 							);
 						})}
+					</select>
+				)}
+				{audio.length > 1 && (
+					<select
+						aria-label="Audio"
+						value={audioIndex ?? undefined}
+						onChange={(e) => {
+							setAudioPlayed(null);
+							setAudioPick(audio[Number(e.target.value)].track);
+						}}
+						className="max-w-full rounded-md border border-border bg-muted px-3 py-1.5 text-sm text-foreground"
+					>
+						{audio.map((choice, index) => (
+							<option
+								key={choice.track.index}
+								value={index}
+								disabled={choice.problem !== null}
+							>
+								{audioLabel(choice)}
+							</option>
+						))}
 					</select>
 				)}
 				{parts.length > 1 && (
@@ -723,6 +796,15 @@ export function TitlePlayer({
 			</div>
 		</>
 	);
+}
+
+/** An audio track as the menu names it, with why it is not on offer. */
+function audioLabel({ track, problem }: AudioChoice): string {
+	const name =
+		track.title?.trim() || languageName(track.language) || "Unknown language";
+	const channels = track.channel_layout ?? `${track.channels} ch`;
+	const label = `${name} (${track.codec.toUpperCase()} ${channels})`;
+	return problem ? `${label} — ${problem}` : label;
 }
 
 /** Something to tell the viewer over the picture, with what they can do. */

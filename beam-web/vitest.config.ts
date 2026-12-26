@@ -1,7 +1,7 @@
 import { fileURLToPath, URL } from "node:url";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import viteReact from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
 	// The router plugin regenerates `routeTree.gen.ts` from the files in
@@ -22,6 +22,12 @@ export default defineConfig({
 		globals: true,
 		setupFiles: ["./src/test/setup.ts"],
 		passWithNoTests: true,
+		// These drive the WebAssembly module `mise run demux:wasm` builds, which
+		// needs a Rust toolchain; `mise run check:demux-wasm` runs them.
+		exclude: [
+			...configDefaults.exclude,
+			...(process.env.BEAM_DEMUX_WASM ? [] : ["**/*.wasm.test.ts"]),
+		],
 		// `src/test/setup.ts` gives each Testing Library wait 15s, because a
 		// `renderRoute` test is not on screen until the auth check and the
 		// page's own query have both round-tripped through MSW, and under
@@ -52,6 +58,9 @@ export default defineConfig({
 				"src/routeTree.gen.ts",
 				"src/main.tsx",
 				"src/test/**",
+				// Runs only in a real worker, around the module above;
+				// e2e/matroska.e2e.ts covers it.
+				"src/lib/matroska/worker.ts",
 			],
 			// Calibrated against a measured baseline of ~82.6% lines / ~73.9%
 			// branches / ~75.4% functions / ~79.1% statements, taken once the

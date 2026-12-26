@@ -3,7 +3,7 @@
  * move to the next part, episode or version does not undo it.
  */
 import type { MediaStorage } from "@vidstack/react";
-import type { SidecarTextTrack } from "@/lib/startTracks";
+import type { PlayerTextTrack } from "@/lib/startTracks";
 
 /** The viewer's own choice in the captions menu. */
 export type CaptionPick =
@@ -11,17 +11,17 @@ export type CaptionPick =
 	| { kind: "track"; language: string | undefined; label: string };
 
 /**
- * The subtitle file to show from the start: the viewer's pick carried over,
+ * The subtitles to show from the start: the viewer's pick carried over,
  * or, until they make one, the one the server named.
  *
  * A pick is carried by its label within the same language, then by language
  * alone, as each file has its own tracks. Where the new file has neither,
  * nothing is shown: the viewer has said the server's choice is not theirs.
  */
-export function startCaption(
-	tracks: readonly SidecarTextTrack[],
+export function startCaption<T extends PlayerTextTrack>(
+	tracks: readonly T[],
 	pick: CaptionPick | null,
-): SidecarTextTrack | null {
+): T | null {
 	if (pick === null) return tracks.find((track) => track.isDefault) ?? null;
 	if (pick.kind === "off") return null;
 	const sameLanguage = tracks.filter(
