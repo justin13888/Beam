@@ -1,6 +1,6 @@
 import { VIDEO_TYPES } from "@vidstack/react";
-import { describe, expect, it, vi } from "vitest";
-import { type PlayerLike, playerHandlers, providerType } from "./VideoPlayer";
+import { describe, expect, it } from "vitest";
+import { captionPick, providerType } from "./VideoPlayer";
 
 describe("providerType", () => {
 	it("passes on a type Vidstack routes to its video provider", () => {
@@ -17,85 +17,25 @@ describe("providerType", () => {
 	});
 });
 
-function player(currentTime = 0, duration = 100): PlayerLike {
-	return { currentTime, duration };
-}
+describe("captionPick", () => {
+	const spanish = { label: "Spanish (SDH)", language: "spa" };
 
-describe("playerHandlers", () => {
-	describe("canPlay", () => {
-		it("seeks to the resume position", () => {
-			const p = player();
-			playerHandlers({ startTime: 42 }).canPlay(p);
-			expect(p.currentTime).toBe(42);
+	it("remembers the track shown by its label and language", () => {
+		expect(captionPick("showing", spanish)).toEqual({
+			kind: "track",
+			label: "Spanish (SDH)",
+			language: "spa",
 		});
-
-		it("does not seek when starting from the beginning", () => {
-			const p = player(7);
-			playerHandlers({ startTime: 0 }).canPlay(p);
-			expect(p.currentTime).toBe(7);
-		});
-
-		it("does not seek for a negative resume position", () => {
-			const p = player(7);
-			playerHandlers({ startTime: -5 }).canPlay(p);
-			expect(p.currentTime).toBe(7);
-		});
-
-		it("is a no-op before the player instance exists", () => {
-			expect(() =>
-				playerHandlers({ startTime: 42 }).canPlay(null),
-			).not.toThrow();
-		});
+		expect(
+			captionPick("showing", { label: "Subtitles", language: "" }),
+		).toEqual({ kind: "track", label: "Subtitles", language: undefined });
 	});
 
-	describe("timeUpdate", () => {
-		it("reports the current position and duration", () => {
-			const onProgress = vi.fn();
-			playerHandlers({ onProgress }).timeUpdate(player(12.5, 3600));
-			expect(onProgress).toHaveBeenCalledWith(12.5, 3600);
-		});
-
-		it("reports nothing when there is no player yet", () => {
-			const onProgress = vi.fn();
-			playerHandlers({ onProgress }).timeUpdate(null);
-			expect(onProgress).not.toHaveBeenCalled();
-		});
-
-		it("is safe with no progress listener attached", () => {
-			expect(() => playerHandlers({}).timeUpdate(player())).not.toThrow();
-		});
-	});
-
-	describe("ended", () => {
-		it("reports the final duration", () => {
-			const onEnded = vi.fn();
-			playerHandlers({ onEnded }).ended(player(3600, 3600));
-			expect(onEnded).toHaveBeenCalledWith(3600);
-		});
-
-		it("reports zero when the duration never resolved", () => {
-			const onEnded = vi.fn();
-			playerHandlers({ onEnded }).ended(null);
-			expect(onEnded).toHaveBeenCalledWith(0);
-		});
-	});
-
-	describe("loadedMetadata", () => {
-		it("starts on the audio track the server named", () => {
-			const audioTracks = [{ enabled: true }, { enabled: false }];
-			playerHandlers({ defaultAudioTrackIndex: 1 }).loadedMetadata({
-				audioTracks,
-			});
-			expect(audioTracks.map((t) => t.enabled)).toEqual([false, true]);
-		});
-
-		it("is a no-op where the browser exposes no audio tracks", () => {
-			expect(() =>
-				playerHandlers({ defaultAudioTrackIndex: 1 }).loadedMetadata({}),
-			).not.toThrow();
-			expect(() =>
-				playerHandlers({ defaultAudioTrackIndex: 1 }).loadedMetadata(null),
-			).not.toThrow();
-		});
+	it.each([
+		["disabled", spanish],
+		["hidden", spanish],
+		["showing", undefined],
+	] as const)("reads %s as captions off", (mode, track) => {
+		expect(captionPick(mode, track)).toEqual({ kind: "off" });
 	});
 });

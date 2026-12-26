@@ -49,6 +49,28 @@ was playing at the position within that part. A report's position is held to the
 own duration, and only its last part can mark the movie played: 95% of an earlier part records the
 position and marks nothing, since that part's end is only where the next one starts.
 
+A browser cannot link `beam-client-core`, so the web player's rules are TypeScript counterparts of
+the core's, each tested against the core module's own cases
+([#638](https://github.com/justin13888/beam/issues/638)). They live in `beam-web/src/lib`:
+
+- **Where playback starts** (`playbackResume.ts`). The title's stored state, from the title's own
+  document, names the file and position; from 95% of a file that ends the title, Play starts it
+  again. A cached document is asked for again, and the player waits for the answer before trusting
+  or reporting any position. Changing version keeps the moment, converted through both versions'
+  parts laid end to end; one changed, or tried again, before the answer resumes where the answer
+  says.
+- **Reporting** (`progressQueue.ts`, `progressReporter.ts`). A position goes out every fifteen
+  seconds of playback, at once on a pause, a seek or the end, and with `keepalive` when the page is
+  hidden or closed. Each is held in the browser's storage under the user's id until the server
+  answers, and retried with the core's backoff and limits. The queue holds one position per
+  *title*, not per file as the core's does, because the server does: an unsent position in part 1
+  must not be retried over the one since sent for part 2. Before a retry the client checks that the
+  session is still that user's and that the server's `last_played_at` for the title has not moved
+  on, and drops the position if it has. A sign-out sends the last position, then stops.
+- **Failures** (`playbackFailure.ts`). The media element reports a lost connection, an expired
+  session, a missing file and an unsupported one much alike, so the client asks for the stream's
+  headers and judges by the answer first.
+
 A DVD or Blu-ray folder rip ([#234](https://github.com/justin13888/beam/issues/234), FR-222) is a
 source of its film the same way: its `parts` are the stream files the disc's main title plays --
 the main title set's VOBs, or the main playlist's `.m2ts` clips -- and its `disc_structure` is `dvd`
@@ -91,10 +113,11 @@ attaches to the existing row as another source rather than failing the scan -- c
 decision. The existing episode is never written on that path: its title and runtime stay those the
 first file (or enrichment) set.
 
-The Android app is the client that switches on observed network conditions
-([#141](https://github.com/justin13888/beam/issues/141)); `beam-web` does not; it chooses a
-source once, by what the browser can decode ([#138](https://github.com/justin13888/beam/issues/138)). `beam-client-core`
-decides both halves so another native client inherits the same rule:
+The Android app ([#141](https://github.com/justin13888/beam/issues/141)) and the web player
+([#638](https://github.com/justin13888/beam/issues/638)) switch on observed network conditions.
+`beam-client-core` decides both halves so another native client inherits the same rule, and the web
+player mirrors them (`beam-web/src/lib/rebuffer.ts`, and `selectDowngrade` in
+`playback-capability.ts`):
 
 - **When.** `RebufferDetector` (`capability/rebuffer.rs`) judges rebuffering *sustained* at three
   mid-playback stalls starting within a minute, or fifteen seconds stalled within one, whether in
@@ -113,10 +136,11 @@ decides both halves so another native client inherits the same rule:
   happened ("Switched to 720p because playback kept stalling") with an Undo. The switch is visible
   by design: a silent one would be pretending to be ABR. Undo returns to the original file and
   pins it, and a source the viewer switches to in the player is pinned too: a pinned source is
-  never downgraded. The next episode starts unpinned. A file picked on the detail screen before
-  playback is not yet carried into the player as a pin
+  never downgraded. The next episode starts unpinned. On Android, a file picked on the detail
+  screen before playback is not yet carried into the player as a pin
   ([#291](https://github.com/justin13888/beam/issues/291)), so until then it is downgraded like a
-  default, and its Undo pins it.
+  default, and its Undo pins it. On the web the picker is the player's own, so a pick always pins;
+  a file named only by a link does not.
 
 "Observed network conditions" in (c) are now something a server can count. With playback telemetry
 enabled (FR-511, [ADR-0019](decisions/ADR-0019-telemetry-posture.md)), clients report mid-stream
@@ -129,7 +153,10 @@ or compatibility behaviour is judged insufficient. The server half landed with
 [#143](https://github.com/justin13888/beam/issues/143); the emitter is `beam-client-core`'s
 `telemetry` module ([#222](https://github.com/justin13888/beam/issues/222)), which batches at most 50
 events to a request, stops for the session on `409`, and drops a batch the server refuses. The
-Android player reports through it today; the Apple players and the web player do not yet.
+Android player reports through it today, and the web player through a counterpart with the same rules
+(`beam-web/src/lib/playbackTelemetry.ts`), which flushes on a pause, at the end and as the page is
+hidden or closed; the Apple players do not yet. A title whose every source the browser refuses is
+reported once, as a preflight failure of its primary source.
 
 Both endpoints authenticate via the session cookie like every other request; no tokens in URLs (see
 `security.md`).

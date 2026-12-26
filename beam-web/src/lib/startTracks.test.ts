@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { components } from "@/api.gen";
 import {
 	enableAudioTrack,
+	enabledAudioTrack,
 	sidecarTextTracks,
 	subtitleLabel,
 } from "./startTracks";
@@ -100,6 +101,14 @@ describe("subtitleLabel", () => {
 		expect(
 			subtitleLabel(track({ title: null, language: null, is_forced: true })),
 		).toBe("Forced");
+	});
+});
+
+describe("enabledAudioTrack", () => {
+	it("names the track playing, where the browser says", () => {
+		expect(enabledAudioTrack([{ enabled: false }, { enabled: true }])).toBe(1);
+		expect(enabledAudioTrack([{ enabled: false }])).toBeNull();
+		expect(enabledAudioTrack(undefined)).toBeNull();
 	});
 });
 

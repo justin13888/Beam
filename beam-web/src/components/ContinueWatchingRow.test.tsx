@@ -76,6 +76,27 @@ describe("ContinueWatchingRow", () => {
 		expect(screen.getByText("15:00 left")).toBeInTheDocument();
 	});
 
+	it("links a show's card to the episode as well as its file", async () => {
+		serveContinueWatching(
+			[
+				factory.continueWatchingItem({
+					file_id: "file-3",
+					media_id: "show-3",
+					media_type: "show",
+					episode_id: "ep-3",
+				}),
+			],
+			{
+				"show-3": { media_type: "show", ...factory.show({ id: "show-3" }) },
+			},
+		);
+		renderRoute("/");
+
+		expect(
+			await screen.findByRole("link", { name: /Severance/ }),
+		).toHaveAttribute("href", "/media/show-3?fileId=file-3&episodeId=ep-3");
+	});
+
 	it("drops an item whose media document 404s rather than rendering a blank card", async () => {
 		serveContinueWatching(
 			[

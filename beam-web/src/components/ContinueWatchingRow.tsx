@@ -86,7 +86,10 @@ export function ContinueWatchingRow() {
 							key={item.file_id}
 							to="/media/$id"
 							params={{ id: metadata.id }}
-							search={{ fileId: item.file_id }}
+							search={{
+								fileId: item.file_id,
+								episodeId: item.episode_id ?? undefined,
+							}}
 							className="group w-40 shrink-0"
 						>
 							<div className="relative aspect-2/3 w-full overflow-hidden rounded-md bg-gray-800">
