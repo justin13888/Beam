@@ -67,8 +67,10 @@ it would become. The worker and the module are downloaded when such a file is op
   WebAssembly and nothing else: `eval` and inline script stay refused. `media-src blob:` admits a
   Media Source, which only the page's own script can make. `vite preview` serves the image's policy,
   read from `beam-web/Containerfile`, so the browser tests run under the one that ships.
-- **D641-9 -- the module is built before the image, not in it.** `mise run demux:wasm` writes it into
-  the source tree, gitignored, as `openapi.json` is supplied. The image needs no Rust toolchain.
+- **D641-9 -- the image builds the module itself**, in a Rust stage that runs the script
+  `mise run demux:wasm` runs. The module is gitignored, and `compose up` on a fresh clone has to work
+  with only a container runtime. Rejected: taking it from the build context, which would add mise and
+  a Rust toolchain to the install steps; committing the module, a binary no review can read.
 - **D641-10 -- no software decoders.** DTS, TrueHD, and AC-3 where the browser lacks it stay
   unplayable, and are reported so. Decoders would be a larger download and raise a licensing question.
 - **D641-11 -- a hole in a track is filled.** A gap in one buffer stops playback, so a commentary that
@@ -84,7 +86,8 @@ it would become. The worker and the module are downloaded when such a file is op
   tracks and text subtitles.
 - `beam-demux` has to keep building for `wasm32-unknown-unknown`: `mise run check:demux-wasm`, in
   `ci` and in CI's `demux-wasm` job.
-- Building `beam-web` needs the Rust toolchain, with the target `rust-toolchain.toml` names.
+- Building `beam-web` outside its image needs the Rust toolchain, with the target
+  `rust-toolchain.toml` names. Building the image takes longer by one small crate.
 - ASS subtitles lose their styling and position: only the text, italics, bold and underline
   survive into WebVTT. A subtitle that began before the keyframe a seek lands on is not shown.
 - Verified in Chromium on Linux only. Safari, Firefox and HEVC are unverified (`docs/testing.md`).

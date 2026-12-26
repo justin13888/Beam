@@ -1,13 +1,28 @@
 # ----------------------------------------------------
+# Demuxer: Build beam-demux as WebAssembly (ADR-0025)
+#
+# Built here rather than taken from the build context because the module is
+# gitignored: a fresh clone has none, and `compose up` has to work on one with
+# only a container runtime installed.
+# ----------------------------------------------------
+FROM docker.io/rust:1-slim-trixie AS demuxer
+# The image's own toolchain, not the one rust-toolchain.toml names, which would
+# download a second compiler and every Android and Apple target. See
+# beam-server/Containerfile.
+ENV RUSTUP_TOOLCHAIN=${RUST_VERSION}
+RUN rustup target add wasm32-unknown-unknown
+WORKDIR /app
+# All of it: cargo reads every workspace member's manifest before it builds one.
+COPY . .
+RUN scripts/build-demux-wasm.sh
+
+# ----------------------------------------------------
 # Build: Build the application using Bun
 #
-# beam-web/openapi.json must exist in the build context. It is generated from
-# the Rust types by `mise run codegen:openapi`; CI and the release workflow run
-# that task before building this image. Generating it inside the image would
-# mean compiling FFmpeg and the entire Rust workspace just to emit a JSON file.
-#
-# So must beam-web/src/lib/matroska/beam_demux.wasm, which `mise run demux:wasm`
-# builds and which is gitignored.
+# beam-web/openapi.json must exist in the build context. It is committed, and
+# generated from the Rust types by `mise run codegen:openapi`. Generating it
+# inside the image would mean compiling FFmpeg and the entire Rust workspace
+# just to emit a JSON file.
 # ----------------------------------------------------
 FROM docker.io/oven/bun:1.4.0-debian AS builder
 
@@ -36,11 +51,8 @@ RUN test -f openapi.json || { \
     exit 1; \
     }
 
-# beam-demux is built from Rust, for the same reason outside this image.
-RUN test -f src/lib/matroska/beam_demux.wasm || { \
-    echo "beam_demux.wasm is missing; run 'mise run demux:wasm' first" >&2; \
-    exit 1; \
-    }
+# After the source, so that it replaces a module the host built earlier.
+COPY --from=demuxer /app/beam-web/src/lib/matroska/beam_demux.wasm ./src/lib/matroska/
 
 # Generate TypeScript types from the OpenAPI spec (src/api.gen.ts is gitignored)
 RUN bun run codegen:openapi
@@ -76,7 +88,8 @@ FROM docker.io/caddy:2.11.4-alpine
 # Copy built assets from builder stage (bun run build outputs to /app/beam-web/dist)
 COPY --from=builder /app/beam-web/dist /srv
 
-# Copy Caddyfile
+# Copy Caddyfile. Podman reads quotes even in its comments, so one apostrophe alone
+# fails the build.
 COPY <<EOF /etc/caddy/Caddyfile
 {
     auto_https off
@@ -105,7 +118,7 @@ COPY <<EOF /etc/caddy/Caddyfile
         # - img-src: artwork is served by the API (/v1/artwork/...).
         # - media-src: direct-play <video> streams from the API. blob: is a
         #   Media Source the page feeds, which is how a repackaged file plays;
-        #   only the page's own script can make one.
+        #   only a script of the page can make one.
         # `mise run ts:e2e` serves the app under this very line, which
         # beam-web/vite.config.ts reads from here.
         Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'@API_ORIGIN@; media-src 'self' blob:@API_ORIGIN@; connect-src 'self'@API_ORIGIN@; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"

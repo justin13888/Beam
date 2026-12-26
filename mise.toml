@@ -1155,19 +1155,11 @@ exec bun x --no-install vitest related --run --passWithNoTests $related
 # crate the native clients link, built as a WebAssembly module. beam-web imports
 # the result by URL, so it is fetched only when a file needs it. Gitignored, and
 # rebuilt by every task that bundles the SPA; cargo makes that a no-op when
-# nothing changed.
-#
-# The library type is named here and not in Cargo.toml, where it would apply to
-# every target beam-client-core is built for as well.
+# nothing changed. beam-web/Containerfile runs the same script, so building the
+# image needs neither this task nor a toolchain on the host.
 [tasks."demux:wasm"]
 description = "Build the Matroska demuxer beam-web loads as WebAssembly"
-run = '''
-set -eu
-cargo rustc --quiet --locked --package beam-demux --lib --crate-type cdylib \
-    --target wasm32-unknown-unknown --profile wasm
-cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm/beam_demux.wasm" \
-    beam-web/src/lib/matroska/beam_demux.wasm
-'''
+run = "scripts/build-demux-wasm.sh"
 
 # beam-demux has to keep building for wasm, which `cargo test` cannot see: a
 # dependency that wants a clock, a socket or a file compiles for every target the
