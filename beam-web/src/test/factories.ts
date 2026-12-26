@@ -33,6 +33,10 @@ export type SeasonMetadata = Schemas["SeasonMetadata"];
 export type EpisodeMetadata = Schemas["EpisodeMetadata"];
 export type UserTitleState = Schemas["UserTitleState"];
 export type ScanJob = Schemas["ScanJob"];
+export type ScanProgress = Schemas["ScanProgress"];
+export type MediaEnrichment = Schemas["MediaEnrichment"];
+export type MatchCandidate = Schemas["MatchCandidate"];
+export type LibraryTelemetryPreview = Schemas["LibraryTelemetryPreview"];
 
 /**
  * A `/v1` list response: the items as one page, the whole list unless
@@ -288,6 +292,26 @@ export function adminStatus(overrides: Partial<AdminStatus> = {}): AdminStatus {
 	};
 }
 
+/** A scan that has handled nothing yet, its walk still counting files. */
+export function scanProgress(
+	overrides: Partial<ScanProgress> = {},
+): ScanProgress {
+	return {
+		total_count: null,
+		processed_count: 0,
+		added_count: 0,
+		changed_count: 0,
+		unchanged_count: 0,
+		deferred_count: 0,
+		failed_count: 0,
+		marked_missing_count: 0,
+		restored_count: 0,
+		relinked_count: 0,
+		purged_count: 0,
+		...overrides,
+	};
+}
+
 /** A manual scan the server has just queued. */
 export function scanJob(overrides: Partial<ScanJob> = {}): ScanJob {
 	return {
@@ -298,20 +322,115 @@ export function scanJob(overrides: Partial<ScanJob> = {}): ScanJob {
 		queued_at: "2026-01-01T00:00:00Z",
 		started_at: null,
 		finished_at: null,
-		progress: {
-			total_count: null,
-			processed_count: 0,
-			added_count: 0,
-			changed_count: 0,
-			unchanged_count: 0,
-			deferred_count: 0,
-			failed_count: 0,
-			marked_missing_count: 0,
-			restored_count: 0,
-			relinked_count: 0,
-			purged_count: 0,
-		},
+		progress: scanProgress(),
 		failure: null,
+		...overrides,
+	};
+}
+
+export function adminEvent(overrides: Partial<AdminEvent> = {}): AdminEvent {
+	return {
+		id: "event-1",
+		occurred_at: "2026-01-01T00:00:00Z",
+		level: "info",
+		category: "system",
+		message: "Server started",
+		library_id: null,
+		library_name: null,
+		scan: null,
+		enrichment: null,
+		...overrides,
+	};
+}
+
+/** What the stream sends at `phase` of `job`, dated by the event's own id. */
+export function scanEvent(
+	job: Pick<ScanJob, "id" | "library_id">,
+	phase: Schemas["ScanPhase"],
+	progress: Partial<ScanProgress> = {},
+	overrides: Partial<AdminEvent> = {},
+): AdminEvent {
+	return adminEvent({
+		id: `${job.id}-${phase}-${progress.processed_count ?? 0}`,
+		level: phase === "failed" ? "error" : "info",
+		category: "scan_progress",
+		message: `Scan ${phase}`,
+		library_id: job.library_id,
+		library_name: "Movies",
+		scan: { job_id: job.id, phase, progress: scanProgress(progress) },
+		...overrides,
+	});
+}
+
+/** A title enrichment searched for and matched to nothing. */
+export function mediaEnrichment(
+	overrides: Partial<MediaEnrichment> = {},
+): MediaEnrichment {
+	return {
+		media_id: "22222222-2222-2222-2222-222222222222",
+		kind: "movie",
+		title: "Arival",
+		year: 2016,
+		status: "unmatched",
+		attempt_count: 0,
+		matched_ref: null,
+		match_confidence: null,
+		pinned_ref: null,
+		pin_source: null,
+		locked_fields: [],
+		last_error: null,
+		next_attempt_at: null,
+		enriched_at: null,
+		updated_at: "2026-01-01T00:00:00Z",
+		...overrides,
+	};
+}
+
+export function matchCandidate(
+	overrides: Partial<MatchCandidate> = {},
+): MatchCandidate {
+	return {
+		external_ref: "tmdb:329865",
+		title: "Arrival",
+		original_title: null,
+		year: 2016,
+		score: 0.92,
+		...overrides,
+	};
+}
+
+export function libraryTelemetryPreview(
+	overrides: Partial<LibraryTelemetryPreview> = {},
+): LibraryTelemetryPreview {
+	return {
+		destination_configured: false,
+		destination_origin: null,
+		last_sent_at: null,
+		next_send_at: null,
+		report: {
+			schema_version: 1,
+			server_version: "0.1.0",
+			generated_on: "2026-01-01",
+			libraries: "from_1_to_9",
+			titles: { movies: "from_100_to_999", shows: "from_10_to_99" },
+			seasons: "from_10_to_99",
+			episodes: "from_1000_to_9999",
+			files: {
+				movie: "from_100_to_999",
+				episode: "from_1000_to_9999",
+				unclassified: "none",
+			},
+			containers: [{ name: "matroska", count: "from_1000_to_9999" }],
+			codecs: {
+				video: [{ name: "hevc", count: "from_100_to_999" }],
+				audio: [{ name: "eac3", count: "from_100_to_999" }],
+				subtitle: [],
+			},
+			file_sizes: [{ bucket: "from_1_to_4_gib", count: "at_least_10000" }],
+			total_size: "from_10_to_50_tib",
+		},
+		content_type: "application/json",
+		payload: '{"resourceMetrics":[]}',
 		...overrides,
 	};
 }

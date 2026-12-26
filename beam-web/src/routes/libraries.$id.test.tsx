@@ -1,10 +1,11 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { components } from "@/api.gen";
+import { FakeEventSource, stubEventSource } from "@/test/eventSource";
 import * as factory from "@/test/factories";
-import { BASE_URL } from "@/test/handlers";
+import { BASE_URL, meAdminHandler } from "@/test/handlers";
 import { renderRoute } from "@/test/harness";
 import { problem } from "@/test/problem";
 import { recordRequests } from "@/test/requests";
@@ -87,7 +88,92 @@ function filenameOrder(): string[] {
 		.map((el) => el.textContent ?? "");
 }
 
+describe("/libraries/$id for a viewer who is not an administrator", () => {
+	it("shows the titles and files with no word of scanning", async () => {
+		const requests = recordRequests();
+		serveLibrary();
+		server.use(
+			http.get(`${BASE_URL}/v1/libraries/:id`, () =>
+				HttpResponse.json({
+					...testLibrary,
+					last_scan_finished_at: "2026-01-01T00:00:00Z",
+				}),
+			),
+		);
+		renderPage();
+
+		expect(await screen.findByText("Alpha.mkv")).toBeInTheDocument();
+		await screen.findByText(/No titles in this library yet/);
+		expect(document.body).not.toHaveTextContent(/manage|scan/i);
+		expect(
+			requests.all().filter(({ path }) => path.startsWith("/v1/admin")),
+		).toEqual([]);
+	});
+
+	it("does not tell them to scan an empty library", async () => {
+		serveLibrary();
+		server.use(
+			http.get(`${BASE_URL}/v1/libraries/:id/files`, () =>
+				HttpResponse.json(factory.connection([])),
+			),
+		);
+		renderPage();
+
+		expect(await screen.findByText("No files indexed")).toBeInTheDocument();
+		expect(document.body).not.toHaveTextContent(/scan/i);
+	});
+});
+
 describe("/libraries/$id", () => {
+	stubEventSource();
+	beforeEach(() => server.use(meAdminHandler));
+
+	it("follows a scan live and reads the files again when it ends", async () => {
+		const requests = recordRequests();
+		const job = factory.scanJob({ id: "job-1", library_id: "lib-1" });
+		serveLibrary();
+		renderPage();
+		await screen.findByText("Alpha.mkv");
+		const stream = FakeEventSource.current();
+		await screen.findByText("Not scanned");
+
+		stream.send(
+			factory.scanEvent(job, "progress", {
+				total_count: 4,
+				processed_count: 1,
+			}),
+		);
+		expect(
+			await screen.findByText("Scanning 1 of 4 files"),
+		).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Scanning..." })).toBeDisabled();
+
+		// Another library's scan is not this one's.
+		stream.send(
+			factory.scanEvent({ id: "job-2", library_id: "lib-2" }, "progress", {
+				total_count: 9,
+				processed_count: 9,
+			}),
+		);
+		expect(screen.getByText("Scanning 1 of 4 files")).toBeInTheDocument();
+
+		const reads = requests.matching("GET", "/v1/libraries/lib-1/files").length;
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/libraries/:id/scan`, () =>
+				HttpResponse.json({ ...job, state: "succeeded" }),
+			),
+		);
+		stream.send(factory.scanEvent(job, "completed"));
+		expect(
+			await screen.findByRole("button", { name: "Scan Library" }),
+		).toBeEnabled();
+		await waitFor(() =>
+			expect(
+				requests.matching("GET", "/v1/libraries/lib-1/files").length,
+			).toBeGreaterThan(reads),
+		);
+	});
+
 	it("renders the library name and a row per file with size and status", async () => {
 		serveLibrary();
 		renderPage();
@@ -333,7 +419,7 @@ describe("/libraries/$id", () => {
 		await user.click(screen.getByRole("button", { name: "Scan Library" }));
 
 		expect(
-			await screen.findByText("Scan failed: No such library"),
+			await screen.findByText("Could not start a scan: No such library"),
 		).toBeInTheDocument();
 		expect(
 			screen.queryByText("This library is already being scanned."),

@@ -5,7 +5,11 @@ import { describe, expect, it } from "vitest";
 import type { components } from "@/api.gen";
 import { env } from "@/env";
 import * as factory from "@/test/factories";
-import { BASE_URL, meUnauthenticatedHandler } from "@/test/handlers";
+import {
+	BASE_URL,
+	meAdminHandler,
+	meUnauthenticatedHandler,
+} from "@/test/handlers";
 import { renderRoute, waitForRouter } from "@/test/harness";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
@@ -266,11 +270,20 @@ describe("/explore", () => {
 		await waitFor(() => expect(getLocation()).toBe("/explore?mediaType=show"));
 	});
 
-	it("shows the empty state when nothing is indexed", async () => {
+	it("tells an administrator alone how to fill an empty server", async () => {
 		serveExplore();
-		renderRoute("/explore");
+		const { unmount } = renderRoute("/explore");
+		expect(
+			await screen.findByText("No media indexed yet."),
+		).toBeInTheDocument();
+		expect(document.body).not.toHaveTextContent(/scan|create/i);
+		unmount();
 
-		expect(await screen.findByText(/No media indexed yet/)).toBeInTheDocument();
+		server.use(meAdminHandler);
+		renderRoute("/explore");
+		expect(
+			await screen.findByText(/Create a library and scan it/),
+		).toBeInTheDocument();
 	});
 
 	it("uses the first season that has a poster for show cards", async () => {
