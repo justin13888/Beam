@@ -434,8 +434,9 @@ strength. Each requirement is independently testable. See `product.md` for narra
   dismissal of it from continue-watching; where several people watch one show, the latest play is
   the one followed. Where viewers are MUST be read again before each round, and a failure to read it
   MUST NOT fail the scan. Every file MUST be visited exactly once, and files already indexed as they
-  are come first. Each library is ordered on its own. A scan MUST NOT hash a new file ahead of
-  indexing it unless its size is that of a row whose content may have left its path (FR-221).
+  are come first; one whose hash or probe is still missing takes its turn with the new ones. Each
+  library is ordered on its own. A scan MUST NOT hash a new file ahead of indexing it unless its
+  size is that of a row whose content may have left its path (FR-221).
 
 ## FR-3xx — Metadata Enrichment
 

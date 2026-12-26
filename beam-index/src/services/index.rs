@@ -126,6 +126,13 @@ impl FileStat {
         self.agrees_with(row.size_bytes, row.mtime, row.identity)
     }
 
+    /// Whether `row` leaves nothing to index of the file this stat
+    /// describes: it records the file as it is, hashed and probed. Any other
+    /// row's file is opened when it is visited.
+    fn is_fully_indexed_by(&self, row: &MediaFile) -> bool {
+        self.is_recorded_by(row) && row.duration.is_some() && row.hash != 0
+    }
+
     /// Whether `earlier`, another stat of the same path, found the file as
     /// this one does: it did not change in between.
     fn is_same_as(&self, earlier: &FileStat) -> bool {
@@ -1536,7 +1543,7 @@ impl LocalIndexService {
         // opens the file. An unhashed row is one an older build stored so, or
         // one whose probe's streams or chapters could not be stored (issue
         // #438): rehashed, it reads as changed and is probed again.
-        if listed.is_recorded_by(existing) && !unprobed && existing.hash != 0 {
+        if listed.is_fully_indexed_by(existing) {
             let FileStat {
                 size: _,
                 mtime: _,
@@ -3045,7 +3052,7 @@ impl LocalIndexService {
                         || existing_map
                             .get(&path)
                             .zip(stat)
-                            .is_some_and(|(row, stat)| stat.is_recorded_by(row));
+                            .is_some_and(|(row, stat)| stat.is_fully_indexed_by(row));
                     OrderedFile {
                         size: stat.map_or(0, |stat| stat.size),
                         settled,

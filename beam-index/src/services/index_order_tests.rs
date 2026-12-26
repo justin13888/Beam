@@ -593,6 +593,98 @@ async fn a_rescan_continues_from_an_earlier_play_in_its_own_library_only() {
     assert_eq!(h.scan().await, [episode("Lost", 2), episode("Andor", 2)]);
 }
 
+/// What is already indexed is visited before anything new, as the walk
+/// listed it: each such file costs only a stat.
+#[tokio::test]
+async fn files_already_indexed_are_visited_before_the_new_ones() {
+    let h = Scanned::new(None).await;
+    let rels = [
+        ("Zodiac (2007).mkv", true),
+        ("Andor/Season 01/Andor S01E01.mkv", false),
+        ("Lost/Season 01/Lost S01E02.mkv", true),
+        ("Heat (1995).mkv", false),
+        ("Lost/Season 01/Lost S01E01.mkv", true),
+    ];
+    let files = rels
+        .iter()
+        .map(|(rel, settled)| OrderedFile {
+            path: h.dir.path().join(rel),
+            size: 1,
+            settled: *settled,
+        })
+        .collect();
+    let mut queue = BrowseQueue::new(&h.library, files);
+    let mut visited = Vec::new();
+    while let Some(path) = queue.next(&h.service).await {
+        visited.push(
+            relative_to(h.dir.path(), &path)
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+
+    assert_eq!(
+        visited,
+        [
+            "Zodiac (2007).mkv",
+            "Lost/Season 01/Lost S01E02.mkv",
+            "Lost/Season 01/Lost S01E01.mkv",
+            "Andor/Season 01/Andor S01E01.mkv",
+            "Heat (1995).mkv",
+        ]
+    );
+}
+
+/// A row never hashed, or whose probe never succeeded, has its file read
+/// again, so it waits its turn among the new files and does not hold them up.
+#[tokio::test]
+async fn a_row_still_to_hash_or_probe_takes_its_turn_with_the_new_files() {
+    for (case, hash, probe) in [
+        ("unhashed", Some(0), ProbeUpdate::Keep),
+        ("unprobed", None, ProbeUpdate::Clear),
+    ] {
+        let h = Scanned::new(None).await;
+        for e in 1..=2 {
+            h.write(&episode("Andor", e), e as usize);
+        }
+        h.scan().await;
+        for e in 1..=2 {
+            let row = h
+                .stores
+                .file_repo
+                .find_by_path(&h.dir.path().join(episode("Andor", e)))
+                .await
+                .unwrap()
+                .expect("indexed by the first scan");
+            h.stores
+                .file_repo
+                .update(UpdateMediaFile {
+                    id: row.id,
+                    hash,
+                    size_bytes: None,
+                    mtime: None,
+                    identity: None,
+                    probe: probe.clone(),
+                    content: None,
+                    status: None,
+                })
+                .await
+                .unwrap();
+        }
+        h.write("Heat (1995).mkv", 20);
+
+        assert_eq!(
+            h.scan().await,
+            [
+                episode("Andor", 1),
+                "Heat (1995).mkv".to_string(),
+                episode("Andor", 2),
+            ],
+            "{case}"
+        );
+    }
+}
+
 /// Not knowing where the viewers are costs the scan its order, nothing else.
 #[tokio::test]
 async fn a_scan_that_cannot_read_watch_state_still_indexes_everything() {
