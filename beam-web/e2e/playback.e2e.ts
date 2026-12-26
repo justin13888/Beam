@@ -111,7 +111,9 @@ async function openTitle(title: string) {
 		await expect(link).toBeVisible({ timeout: 2_000 });
 	}).toPass({ timeout: 60_000 });
 	await link.click();
-	await expect(page.getByRole("heading", { name: title })).toBeVisible();
+	await expect(
+		page.getByRole("heading", { name: title, level: 1 }),
+	).toBeVisible();
 }
 
 test("a movie resumes where it was paused", async () => {

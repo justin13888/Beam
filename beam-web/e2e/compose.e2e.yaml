@@ -55,8 +55,8 @@ services:
         render "/fixtures/Beam E2E Fixture (2026)/Beam E2E Fixture (2026).mp4" 640x360 10
 
         movie="/fixtures/Two Versions (2025)/Two Versions (2025)"
-        render "$$movie - 360p.mp4" 640x360 60
-        render "$$movie - 240p.mp4" 426x240 60
+        render "$$movie 640x360.mp4" 640x360 60
+        render "$$movie 426x240.mp4" 426x240 60
 
         for episode in 1 2; do
           file="/fixtures/Short Series (2024)/Season 01/Short Series (2024) - S01E0$$episode"
