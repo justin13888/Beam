@@ -105,6 +105,18 @@ tasks.register<PlayScreenshotsTask>("playScreenshots") {
     images.set(rootProject.layout.projectDirectory.dir("fastlane/metadata/android/en-US/images"))
 }
 
+// Play's icon, feature graphic and screenshots, from what the emulator run
+// behind `mise run android:play:assets` captured: checked against Play's rules,
+// re-encoded, and put in place of the last set with a manifest naming the
+// commit they are of. scripts/play-assets.sh passes the properties.
+tasks.register<PlayAssetsTask>("playAssets") {
+    captures.set(layout.buildDirectory.dir("outputs/play-captures"))
+    commit.set(providers.gradleProperty("beamPlayCommit"))
+    systemImage.set(providers.gradleProperty("beamPlaySystemImage"))
+    productVersion.set(checkNotNull(android.defaultConfig.versionName))
+    images.set(rootProject.layout.projectDirectory.dir(providers.gradleProperty("beamPlayImages")))
+}
+
 // What `android:publish:internal` sends Play besides the bundle (#555): the
 // listing text, the store screenshots and this version's "What's new", taken
 // from the fastlane metadata. That tree stays the one source -- F-Droid reads

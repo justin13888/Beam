@@ -79,6 +79,13 @@
 # alive for BEAM_ANDROID_BACKGROUND_SECONDS (default 200) in the background
 # after each kind of sign-in (#606). `mise run android:release:background`
 # installs that build first.
+#
+# A first argument of `--store` takes Play's screenshots, for
+# `mise run android:play:assets`, which is scripts/play-assets.sh. Server A
+# then holds the Blender open movies scripts/play-media.sh fetches instead of
+# rendered test patterns, so it needs no FFmpeg; its artwork comes from the
+# private Dex, as server C's does; and servers B and C are not started. The
+# captures are left in beam-android/app/build/outputs/play-captures/.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -90,15 +97,19 @@ case "${1:-}" in
     --profile) mode=profile; shift ;;
     --benchmark) mode=benchmark; shift ;;
     --background) mode=background; shift ;;
+    --store) mode=store; shift ;;
 esac
 filter=${1:-}
 # Whether to run server C, which takes a client certificate.
 private_server=false
 case "$mode" in journeys | background) private_server=true ;; esac
+# Whether to run server C's Dex, which is also what serves artwork over TLS.
+private_dex=$private_server
+[ "$mode" != store ] || private_dex=true
 # The titles rendered for the grid to scroll: several phone screens of
 # posters, so three flings down never reach its end.
 catalogue=0
-[ "$private_server" = true ] || catalogue=${BEAM_ANDROID_BENCHMARK_TITLES:-60}
+[ "$private_dex" = true ] || catalogue=${BEAM_ANDROID_BENCHMARK_TITLES:-60}
 work="$root/beam-android/app/build/e2e-stack"
 screens_out="$root/beam-android/app/build/outputs/e2e-screens"
 # Where the tests write their screenshots on the device: a directory the
@@ -150,7 +161,7 @@ teardown() {
 }
 
 rm -rf "$work"
-mkdir -p "$work/tls" "$work/private"
+mkdir -p "$work/tls" "$work/private/artwork"
 # Read by every compose command below, the first `down` among them.
 export POSTGRES_HOST_PORT="$pg_port"
 export BEAM_ANDROID_E2E_TLS_DIR="$work/tls"
@@ -178,6 +189,9 @@ render() {
         -shortest -movflags +faststart \
         "$1/$2/$2.mp4"
 }
+if [ "$mode" = store ]; then
+    scripts/play-media.sh "$work/videos-a" "$work/private/artwork"
+else
 # Long enough that two 30-second skips land well short of the end, which the
 # resume journey relies on. The titles are what the journeys look for
 # (beam-android/app/src/androidTest/.../E2eStack.kt).
@@ -193,6 +207,7 @@ while [ "$n" -le "$catalogue" ]; do
     render "$work/videos-a/Films" "$title" 1
     n=$((n + 1))
 done
+fi
 
 # The certificate a LAN server would present: self-signed, for the address the
 # emulator dials. The core admits a pinned certificate only for a host it
@@ -221,7 +236,7 @@ sign() {
     openssl x509 -in "$private/$name.pem" -outform DER -out "$private/$name.crt.der"
     openssl pkcs8 -topk8 -nocrypt -in "$private/$name.key" -outform DER -out "$private/$name.key.der"
 }
-if [ "$private_server" = true ]; then
+if [ "$private_dex" = true ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Beam journey authority" \
         -addext "keyUsage=critical,keyCertSign,cRLSign" \
         -keyout "$private/ca.key" -out "$private/ca.pem" 2>/dev/null
@@ -239,8 +254,12 @@ extendedKeyUsage=serverAuth" rsa:2048
     # Server C's title has a poster, which needs a provider to come from: its
     # Dex's own logo, replaced with a frame of the test pattern
     # (compose.e2e.yaml), is one address over TLS that is already there.
-    ffmpeg -nostdin -hide_banner -loglevel error -y \
-        -f lavfi -i "testsrc2=size=500x750" -frames:v 1 "$private/poster.png"
+    if [ "$private_server" = true ]; then
+        ffmpeg -nostdin -hide_banner -loglevel error -y \
+            -f lavfi -i "testsrc2=size=500x750" -frames:v 1 "$private/poster.png"
+    else
+        : >"$private/poster.png"
+    fi
     # Read from the image's directory rather than from inside the binary.
     printf '\nfrontend:\n  dir: /srv/dex/web\n' >>"$private/dex.yaml"
     chmod -R a+rX "$private"
@@ -250,7 +269,7 @@ fi
 
 stack up -d --wait postgres dex
 stack up -d e2e-tls
-[ "$private_server" != true ] || stack up -d e2e-private-dex e2e-private-tls
+[ "$private_dex" != true ] || stack up -d e2e-private-dex e2e-private-tls
 stack exec -T postgres createdb -U beam beam_b
 [ "$private_server" != true ] || stack exec -T postgres createdb -U beam beam_c
 
@@ -281,7 +300,7 @@ serve() {
         BEAM_DB_MAX_CONNECTIONS=5 \
         BEAM_VIDEO_DIR="$5" \
         BEAM_DATA_DIR="$work/data-$1" \
-        BEAM_LIBRARIES='[{"name":"Films","path":"Films"}]' \
+        BEAM_LIBRARIES="$libraries" \
         BEAM_OIDC_ISSUER="$6" \
         BEAM_OIDC_CLIENT_ID=beam \
         BEAM_OIDC_CLIENT_SECRET=beam-dev-secret \
@@ -295,8 +314,14 @@ serve() {
         "$server_binary" >"$work/server-$1.log" 2>&1 &
     server_pids="$server_pids $!"
 }
-serve a 8000 https://10.0.2.2:8443 beam "$work/videos-a" "$issuer"
-serve b 8001 https://10.0.2.2:8444 beam_b "$work/videos-b" "$issuer"
+libraries='[{"name":"Films","path":"Films"}]'
+if [ "$mode" = store ]; then
+    libraries='[{"name":"Films","path":"Films"},{"name":"Series","path":"Series"}]'
+    serve a 8000 https://10.0.2.2:8443 beam "$work/videos-a" "$issuer" "$private/ca.pem"
+else
+    serve a 8000 https://10.0.2.2:8443 beam "$work/videos-a" "$issuer"
+    serve b 8001 https://10.0.2.2:8444 beam_b "$work/videos-b" "$issuer"
+fi
 
 # until SECONDS WHAT COMMAND...: run COMMAND once a second until it succeeds,
 # failing with WHAT after SECONDS.
@@ -314,9 +339,11 @@ until_ok() {
 }
 # Started once its Dex answers, because it reads the provider's keys as it
 # starts and finds none from a Dex still coming up.
-if [ "$private_server" = true ]; then
+if [ "$private_dex" = true ]; then
     until_ok 60 "server C's Dex to answer through TLS" \
         curl -fs --cacert "$private/ca.pem" "$private_issuer/healthz"
+fi
+if [ "$private_server" = true ]; then
     serve c 8002 https://10.0.2.2:8445 beam_c "$work/videos-c" "$private_issuer" "$private/ca.pem"
 fi
 # indexed DATABASE FILES: whether that server has indexed at least FILES files.
@@ -326,10 +353,18 @@ indexed() {
     [ "${count:-0}" -ge "$2" ]
 }
 until_ok 180 "server A to answer through TLS" curl -fsk https://127.0.0.1:8443/v1/health
-until_ok 180 "server B to answer through TLS" curl -fsk https://127.0.0.1:8444/v1/health
+[ "$mode" = store ] || until_ok 180 "server B to answer through TLS" curl -fsk https://127.0.0.1:8444/v1/health
 until_ok 30 "Dex to answer through TLS" curl -fsk https://127.0.0.1:5558/dex/healthz
-until_ok 180 "server A to index its library" indexed beam $((1 + catalogue))
-until_ok 180 "server B to index its library" indexed beam_b 1
+if [ "$mode" = store ]; then
+    films=$(find "$work/videos-a" -name '*.mp4' | wc -l)
+    # Hashing and probing a few hundred megabytes, not test patterns.
+    until_ok 600 "server A to index the open movies" indexed beam "$films"
+    stack exec -T postgres psql -U beam -d beam --quiet --no-psqlrc \
+        -v artwork="$private_issuer/theme/artwork" <beam-android/e2e/store/catalog.sql
+else
+    until_ok 180 "server A to index its library" indexed beam $((1 + catalogue))
+    until_ok 180 "server B to index its library" indexed beam_b 1
+fi
 if [ "$private_server" = true ]; then
     until_ok 180 "server C to answer a client with a certificate" \
         curl -fs --cacert "$private/ca.pem" --cert "$private/client-ec.pem" --key "$private/client-ec.key" \
@@ -369,7 +404,7 @@ export ANDROID_SERIAL="$serial"
 # profile and the benchmarks put them back: a fling whose animation is scaled
 # to nothing draws a frame or two, not the scroll a viewer sees.
 animation_scale=0
-[ "$private_server" = true ] || animation_scale=1
+case "$mode" in profile | benchmark) animation_scale=1 ;; esac
 for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
     "$adb" shell settings put global "$setting" "$animation_scale"
 done
@@ -415,7 +450,14 @@ case "$mode" in
         case "$filter" in
             dev.beam.android.testing.certificates.*) task=:testing:certificates:connectedDebugAndroidTest ;;
             ?*) task=:app:connectedDebugAndroidTest ;;
+            # Play's screenshots are taken over a library only `--store` has.
+            *) set -- "$@" "-Pandroid.testInstrumentationRunnerArguments.notPackage=dev.beam.android.e2e.store" ;;
         esac
+        ;;
+    store)
+        set -- "$@" "-Pandroid.testInstrumentationRunnerArguments.package=dev.beam.android.e2e.store"
+        task=:app:connectedDebugAndroidTest
+        screens_out="$root/beam-android/app/build/outputs/play-captures"
         ;;
     profile)
         # Runs `:baselineprofile`'s generators on this device and copies the
@@ -454,12 +496,20 @@ esac
 tests=0
 # shellcheck disable=SC2086 # $task is one or more words
 (cd beam-android && ./gradlew --max-workers="$BEAM_GRADLE_WORKERS" $task "$@") || tests=$?
-[ "$mode" = journeys ] || exit "$tests"
+case "$mode" in journeys | store) ;; *) exit "$tests" ;; esac
+
+# Which step failed and why, here rather than only in Gradle's HTML report:
+# the runner logs each failure under this tag.
+if [ "$tests" -ne 0 ]; then
+    echo "android:e2e: the failures $serial logged follow" >&2
+    "$adb" logcat -d -v raw -s TestRunner:E | grep -v '^--------- ' | head -n 60 >&2 || true
+fi
 
 # Pulled whether the journeys passed or not: a failing step's screen is the
 # first thing to look at.
 rm -rf "$screens_out"
 mkdir -p "$screens_out"
 "$adb" pull "$screens_device/." "$screens_out" >/dev/null 2>&1 || true
+[ "$mode" != store ] || "$adb" shell getprop ro.build.fingerprint | tr -d '\r' >"$screens_out/system-image.txt"
 echo "android:e2e: screenshots in ${screens_out#"$root"/}"
 exit "$tests"

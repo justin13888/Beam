@@ -22,3 +22,5 @@ Free software
 Beam is free software, licensed under the GNU AGPL 3.0. The source code, the issue tracker and the documentation are on GitHub at github.com/justin13888/beam.
 
 Beam is pre-alpha. Expect rough edges and breaking changes between releases.
+
+The films in the screenshots are open movies by the Blender Foundation (studio.blender.org), licensed CC BY. They are not included with the app.

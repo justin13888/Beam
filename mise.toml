@@ -4081,6 +4081,18 @@ depends = ["android:sdk"]
 # store screenshot differs from its reference.
 run = "cd beam-android && exec ./gradlew --max-workers=$BEAM_GRADLE_WORKERS :app:playScreenshots"
 
+[tasks."android:play:assets"]
+description = "Opt-in tier: take every image Play's listing needs on an emulator, pinned to the commit they show (needs KVM and a container runtime)"
+# The icon, the feature graphic and the phone, foldable, 7-inch and 10-inch
+# screenshots, of the real app over the real server, into
+# fastlane/metadata/android/en-US/images with a manifest of the source commit.
+# scripts/play-assets.sh says how, and what it refuses. It runs `android:avd`
+# and `android:stack:server` itself rather than depending on them, so a tree it
+# would refuse is refused before gigabytes are fetched and built.
+#
+# Outside `ci` for every reason `android:e2e` is. Commit what it writes.
+run = "exec scripts/play-assets.sh"
+
 [tasks."android:release:smoke"]
 description = "Sign the release bundle with a throwaway key, install it on a running device and launch it"
 depends = ["android:sdk"]

@@ -841,6 +841,18 @@ metadata, and `PlayStoreScreenshotsTest` fails while a store screenshot differs 
 or breaks one of Play's size, ratio or count rules -- so re-recording a screen means running that
 task too.
 
+`mise run android:play:assets` takes the whole listing's images from the running app instead: the
+icon, the feature graphic, and phone, 7-inch, 10-inch and foldable screenshots. It drives the app on
+the emulator over the stack `android:e2e` uses, with a library of Blender's open movies
+(`beam-android/e2e/store`) in place of the generated fixtures, and one emulator resized for each kind
+of device. The images go to the fastlane metadata with `play-assets.json`, which names the commit
+they were taken of and each file's hash. So it refuses to run unless the working tree is clean and
+`HEAD` is on `origin/master`; `BEAM_PLAY_ASSETS_PREVIEW=1` lifts that and writes to
+`beam-android/app/build/outputs/play-assets/`. An emulator has no hardware decoder, so the run
+reports its decoders as hardware ones, as a phone's are; otherwise every title page would carry the
+software-decoding warning. Like `android:e2e` it is outside `ci`, and it asserts nothing about the
+app. Neither fastlane nor Gradle Play Publisher has a foldable type, so those are uploaded by hand.
+
 Run locally with `mise run rust:coverage`, `mise run ts:coverage`, `mise run android:test` and
 `mise run android:screenshot`. Both use the same commands CI
 does, and the Rust one vendors FFmpeg by default on hosts without the system development libraries

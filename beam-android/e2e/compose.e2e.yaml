@@ -77,3 +77,6 @@ services:
       - ${BEAM_ANDROID_E2E_PRIVATE_DIR:?set by scripts/android-e2e.sh}/dex.yaml:/etc/dex/config.yaml:ro,z
       # Served at /dex/theme/logo.png: the poster of the server's one title.
       - ${BEAM_ANDROID_E2E_PRIVATE_DIR:?set by scripts/android-e2e.sh}/poster.png:/srv/dex/web/themes/light/logo.png:ro,z
+      # Served under /dex/theme/artwork: the posters and stills of the films
+      # Play's screenshots show, and empty for every other run.
+      - ${BEAM_ANDROID_E2E_PRIVATE_DIR:?set by scripts/android-e2e.sh}/artwork:/srv/dex/web/themes/light/artwork:ro,z

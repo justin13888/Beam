@@ -1,0 +1,48 @@
+# What the Play screenshots' library holds: where each file goes, where it is
+# published and its SHA-256, separated by tabs. scripts/play-media.sh fetches it.
+# A path under art/ is served as artwork; the rest is the server's video
+# directory. CREDITS.md says who made them and under which licence.
+Films/Spring (2019)/Spring (2019).mp4	https://video.blender.org/download/web-videos/3d95fb3d-c866-42c8-9db1-fe82f48ccb95-804.mp4	9d11691b30a9fd192205224e9b0b59f918f33043ae600a791c9c6c1909d42309
+Films/Sprite Fright (2021)/Sprite Fright (2021).mp4	https://video.blender.org/download/web-videos/a69d68a5-a0e0-4a80-9d66-49f093c97aaf-720.mp4	7cfc8b8c6eeb19685048a289aca208a01356f5082b470fb9f4d933fe4b2087ef
+Films/Charge (2022)/Charge (2022).mp4	https://video.blender.org/download/web-videos/04da454b-9893-4184-98f3-248d00625efe-720.mp4	57c42242d24294858ad10c07f6c90388696df1c9bb05ac38e3096b22e5970ac6
+Films/Wing It! (2023)/Wing It! (2023).mp4	https://video.blender.org/download/web-videos/bd0084a5-1d26-4816-ab5e-1bad9e2fb990-480.mp4	8c23aae165447a26d88e356849b0ea4fd84edaee1be9ccd63f981ed7b08b750c
+Films/Coffee Run (2020)/Coffee Run (2020).mp4	https://video.blender.org/download/web-videos/ff8fe61b-026f-4f07-b66b-2a790d6f6ab1-720.mp4	f0d4d30bda8eb9f568803a3e2deca0769a0abea3ff8bd6e9150fc59fbbb3339a
+Films/Agent 327 Operation Barbershop (2017)/Agent 327 Operation Barbershop (2017).mp4	https://video.blender.org/download/web-videos/264ff760-803e-430e-8d81-15648e904183-720.mp4	99ad0849a5d71d0dfda2193574d5b8c5015353d5ff80ed0bffafea574faaa2e7
+Films/Cosmos Laundromat (2015)/Cosmos Laundromat (2015).mp4	https://video.blender.org/download/web-videos/f507dfdc-e73e-45a4-9778-d758cbe1ce96-240.mp4	b68be6286c7aafe84bcab85296ba2a821e8094396e77a27160f9e17c30ef76f8
+Films/Hero (2018)/Hero (2018).mp4	https://video.blender.org/download/web-videos/3eb93cab-79a2-4fd5-a636-d42e5c59ddea-536.mp4	80b5120047b6c42dd82ddfe9115172e2b0498cd119cdec60480b4c42508de485
+Films/Tears of Steel (2012)/Tears of Steel (2012).mp4	https://video.blender.org/download/web-videos/8533ea43-4271-4a57-9694-e9d0b35e1aa1-240.mp4	833bfb205d456a65b14d70dc9332643139b7c9f144ca8d32aee69e9d883312c4
+Films/Glass Half (2015)/Glass Half (2015).mp4	https://video.blender.org/download/web-videos/64222c8a-c4c7-4b3b-9850-7fb2078edcf6-480.mp4	490aee765bc601e588912dbc2f13e683f13353282e7c0a321938e001e024d865
+Films/Sintel (2010)/Sintel (2010).mp4	https://video.blender.org/download/web-videos/0eb052d0-fd51-43e6-aa33-ecdbf77a5d40-240.mp4	0a94eb6f2cf96b5d5da2dad6c4b8429ad8f04ef0f5edf152ac35e4b199b6daa7
+Films/Big Buck Bunny (2008)/Big Buck Bunny (2008).mp4	https://video.blender.org/download/web-videos/bf1f3fb5-b119-4f9f-9930-8e20e892b898-240.mp4	c20a287733a24e83d53afc3fc671b0851222b143cea62fd09c0c2979f1786883
+Films/Elephants Dream (2006)/Elephants Dream (2006).mp4	https://video.blender.org/download/web-videos/cccc3e60-0291-4ecc-aa56-39b2e2c7d0d5-240.mp4	f3dc23592aa22b182a6890422aa81dd8142e1cc809db95c8017acd522194e2c9
+Series/Caminandes/Season 01/Caminandes - S01E02 - Gran Dillama.mp4	https://video.blender.org/download/web-videos/fb70d459-48d2-4db5-adba-813c84f9200a-720.mp4	9603822180459078ff7ba243c53861a118570d5f16301527e045794f0eec53cd
+Series/Caminandes/Season 01/Caminandes - S01E03 - Llamigos.mp4	https://video.blender.org/download/web-videos/23f3ef79-15dc-44c5-aa45-cf92e78a4509-720.mp4	dd0475d345cbc608a1192b1eeaf94fa22bab6a25c7a7a438bcc347ac99d0c2ea
+art/spring-poster.webp	https://studio.blender.org/files/public/thumbnail/b8/49/b84972d44b98524e033df9f2cb031c9d_m.webp	f0e84f61521cadd1164e1983e5ef029d6b8158b327b13d5a3cc8328a6786789b
+art/spring-still.webp	https://studio.blender.org/files/public/thumbnail/ea/65/ea65feaacf95911f39844e2ea97e68b5_m.webp	7fa5ebeef3994e9ccffe9c359a00ae4d1cf8d5a83dcaac8ab6a2b6c31d26a3be
+art/sprite-fright-poster.webp	https://studio.blender.org/files/public/thumbnail/0e/ba/0ebafd023db8012c9cf45729aae3f0a3_m.webp	50e96c6f684bda77cc64b890bd1a641c9e57b5ef811956411e77d693355c85a5
+art/sprite-fright-still.webp	https://studio.blender.org/files/public/thumbnail/ce/83/ce833b1d7d5862f1c6e64f7d5b8b0fc9_m.webp	c399f3faa85a385c5078043a882a98d922984d9e957aa2efdc659fdda0259df8
+art/charge-poster.webp	https://studio.blender.org/files/public/thumbnail/b5/70/b570f74834b1285d3c7d3b0d2931312f_m.webp	beca820eeae00971f32ab05071a0b2badb3f97a897143de9d619e4bacad8e70c
+art/charge-still.webp	https://studio.blender.org/files/public/thumbnail/ae/13/ae134adfbfa91160947451873ab09c6d_m.webp	55e0602647b73ecd9f68c50a6d8b659aa4f3d84df43d0122ada97d03245d86e3
+art/wing-it-poster.webp	https://studio.blender.org/files/public/thumbnail/5a/7f/5a7f8d34e775b6697359b0b346768b00_m.webp	91c3cab6050008c5f24e33b489ec97bb7e17af64041ae00eb078eb75f1b1692d
+art/wing-it-still.webp	https://studio.blender.org/files/public/thumbnail/c2/6d/c26d3b56aeb6bc9bf1ba6ee8e27b7ccd_m.webp	7ba346517e6198b6b94f28196c6b3cf13398e9b3faf7bf2a21f3c31c2006fdf1
+art/coffee-run-poster.webp	https://studio.blender.org/files/public/thumbnail/e1/61/e16126cd776e07cb2df9984884302271_m.webp	93094797647ee02373ecda366342064e2eb68533776e7b2d4374c64d6960cc66
+art/coffee-run-still.webp	https://studio.blender.org/files/public/thumbnail/7a/43/7a43fa6b0bc44e62f1cbb21473800e07_m.webp	e23e92c44ea15bb0f39e385c6d93aa1bd13f8ebcbf7990763b4d05851b907aa5
+art/agent-327-poster.webp	https://studio.blender.org/files/public/thumbnail/9c/6c/9c6c0e494cc2603ec7c67c5ef8cf3e24_m.webp	4eb9181c5c385f065f25f127dd00abe8a5fc25bc1bd176523671bbf5b55887e8
+art/agent-327-still.webp	https://studio.blender.org/files/public/thumbnail/37/cd/37cdbd9f849e917fcb4c7269cba43343_m.webp	784f4be09b2e14b9a76dc26f23ddd71d30eef73ebdf6cff76d50db64ba5dbc26
+art/cosmos-laundromat-poster.webp	https://studio.blender.org/files/public/thumbnail/94/55/94559f6e2562bfc8498072adcfa56dfa_m.webp	ceed629ce046b3ba2ae643de468afe01412533cbf6478d3091ef0caef3117557
+art/cosmos-laundromat-still.webp	https://studio.blender.org/files/public/thumbnail/75/54/7554352c0ec78a8540a8e5f3b3671927_m.webp	f222c50a0da758bc9204e0256098cfe57dfcbc5b73d207fce511f1d9902cda81
+art/hero-poster.webp	https://studio.blender.org/files/public/thumbnail/47/87/4787fcf7db77c2c751fb052d8313f9df_m.webp	6942f9f543b8d03e43d2bddc22d27562fd1bddf78e6ca4a2a2ab930581545922
+art/hero-still.webp	https://studio.blender.org/files/public/thumbnail/d7/ee/d7ee634f13f6adacfaaf8e1017148bdc_m.webp	244b01c35afa6c5e2ca90995408980d5f9600e8ba86cea9b8c69f9f2e709122e
+art/tears-of-steel-poster.webp	https://studio.blender.org/files/public/thumbnail/a9/bc/a9bc1e6f8c771621f1dc7ed06cfbb11c_m.webp	d2b2e0536d595708727208fdf23b396aa12dda28e205e6bd891935b8f824074b
+art/tears-of-steel-still.webp	https://studio.blender.org/files/public/thumbnail/3c/83/3c833d978e7de4b58eaa1a12be541664_m.webp	c99db5e6e2cd80a087c8b5db29bb6935628d8c6befe32a21007187b445fca576
+art/glass-half-poster.webp	https://studio.blender.org/files/public/thumbnail/1d/4e/1d4ee689dd4c0d08ea7357041f040d6b_m.webp	03dad1943d31c7adcf8b87ca23c5b5de688ac318bf2d80b009d0f35238ff2208
+art/glass-half-still.webp	https://studio.blender.org/files/public/thumbnail/ca/e4/cae4b30a27c3a0fe21d494d20b4fce83_m.webp	a95e6bc1239753770c2d259573fd40e4b3cf698c95fe45a00f2ef54aace90c64
+art/sintel-poster.webp	https://studio.blender.org/files/public/thumbnail/7b/1a/7b1ac6abc0c220d909b02a9c60500cf9_m.webp	8c830b406e71f13f4a8b8e06143315b61c987165795f82676ff7538f48c4d4f7
+art/sintel-still.webp	https://studio.blender.org/files/public/thumbnail/03/f7/03f7b0d15c55b428680d4c6bb313f742_m.webp	0e2e9df4cbd55a24fc651e8cba069547e2072cdd87a047047a9af5d6e0b60346
+art/big-buck-bunny-poster.webp	https://studio.blender.org/files/public/thumbnail/bd/04/bd0431f8cc0400345741fa9e05036d7e_m.webp	b2766ac04dd108d8a49047eb73256c64502e6fef45becfde668eb8fc1cd0c4d5
+art/big-buck-bunny-still.webp	https://studio.blender.org/files/public/thumbnail/92/96/9296b1255fff3ef0e25da43f70616349_m.webp	d67a7752c935fdd65fbeeb04a694e85d17265ede562deba535ec4d9a25d44062
+art/elephants-dream-poster.webp	https://studio.blender.org/files/public/thumbnail/18/4e/184ef8780b4449281ed1540a9821d94c_m.webp	04eb01fbbc13fdbf3cb8695861ab0756528ee9ba39a6141da1453069e066b3b9
+art/elephants-dream-still.webp	https://studio.blender.org/files/public/thumbnail/04/77/0477dfea1d88a94ba1a75f99f433b8f6_m.webp	95f6ce8c4c8cbc319c442e528fb784433799d5f3e5148a7fd9b59a05e16168c7
+art/caminandes-2-poster.webp	https://studio.blender.org/files/public/thumbnail/68/96/68965b9b766cc7b45a50479bc622201e_m.webp	05f53126143e7bb5b37107d38d57d67f742f1b12a2b196faaa819714a5bf0c86
+art/caminandes-2-still.webp	https://studio.blender.org/files/public/thumbnail/80/4b/804beb324d82e98db44d8308d9e6f495_m.webp	f65f523945875b1527ec99cc975d5db24a8d7ad8a9da27faea6ada8b8a2e4e50
+art/caminandes-3-still.webp	https://studio.blender.org/files/public/thumbnail/6e/84/6e84fd08dda59d66aeb2152cb879f160_m.webp	61feacb1b77955760a60d5fe8583bd2c81f450cdd3c087efbce330ed9d94ffc7
