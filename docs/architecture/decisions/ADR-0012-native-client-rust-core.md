@@ -97,9 +97,10 @@ by its key. The key never enters the core, which is the only way a key held by A
 be used at all. The order of trust is public roots, then the platform, then an existing pin, and the
 core checks the host name itself whatever the platform says. `rustls-platform-verifier` was not used:
 it needs a JNI context and a Kotlin component of its own beside the UniFFI seam, answers only the
-first of the three questions, and would *replace* the order above rather than sit inside it. A client
-that implements no port behaves as before, which is Swift's position today: a server that insists on a
-certificate is reported as that rather than as a lost connection.
+first of the three questions, and would *replace* the order above rather than sit inside it. Swift
+implements the first ([#631](https://github.com/justin13888/Beam/issues/631)) and has no client
+certificate to name yet: a server that insists on one is reported as that rather than as a lost
+connection.
 
 The certificate is shown to the server it was chosen for and to nobody else. The core follows only
 same-origin redirects, the media and image clients hold the key only on connections to the server's

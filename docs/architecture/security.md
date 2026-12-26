@@ -183,7 +183,8 @@ Two deliberate layers protect cookie-authenticated state changes:
 A native client trusts a server certificate the public roots accept, then one the device's own store
 accepts, then one its user pinned, and nothing else (ADR-0012). On Android the device's store includes
 the authorities its owner installed (`network_security_config.xml`), which an app otherwise ignores:
-whoever can install an authority on the phone can read its Beam traffic, as they can a browser's.
+whoever can install an authority on the phone can read its Beam traffic, as they can a browser's. The
+same holds on an iPhone, an iPad and a Mac, whose trust evaluation always includes them.
 
 A TLS client certificate chosen for a server (#562) is identified by its alias in Android's KeyChain.
 Beam stores the alias and never the key, and asks KeyChain to sign. The certificate names its holder,

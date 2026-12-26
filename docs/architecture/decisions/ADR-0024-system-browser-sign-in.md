@@ -73,7 +73,10 @@ wrong verifier is used up too, and is recorded in the admin log.
 - **D613-8 -- Apple uses the same four operations, through `ASWebAuthenticationSession`.** The
   session claims the scheme while it runs, so the app registers none. It shares the browser's
   cookies, so a sign-in the user already has at the provider counts. The `WKWebView` stays for the
-  two servers D613-6 names, and accepts a certificate the user accepted by the core's own rule.
+  two servers D613-6 names, and accepts a certificate the user accepted by the core's own rule. A
+  certificate from an authority installed on the device works in the browser here too, and needs no
+  pin ([#631](https://github.com/justin13888/beam/issues/631)). A server pinned before its authority
+  was installed keeps the `WKWebView` until the user removes it or forgets its certificates.
 
 ## Consequences
 

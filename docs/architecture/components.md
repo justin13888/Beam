@@ -411,8 +411,9 @@ alone in its own target so it can build in Swift 5 language mode), `BeamFFI`, `B
 and `BeamAppShell`.
 
 - **`BeamFFI`** is the only target that constructs a `BeamClient`. It implements the core's
-  `KeyValueStore` over the Keychain, flattens `BeamError` into the four questions a screen asks,
-  and builds the `DeviceProfile`. That last file is the consequential one: `supportedContainers` is
+  `KeyValueStore` over the Keychain and its `PlatformTls` over `SecTrust`, so an authority installed on
+  the device is trusted as Safari trusts it (it offers no client certificate yet). It flattens
+  `BeamError` into the four questions a screen asks, and builds the `DeviceProfile`. That last file is the consequential one: `supportedContainers` is
   AVFoundation's set **union the core's own `probeContainers()`**, which is the single line that
   makes the Matroska engine visible to source selection.
 - **Two playback engines**, behind one `PlaybackEngine` protocol. `AVPlayerEngine` wherever
@@ -433,6 +434,9 @@ and `BeamAppShell`.
   what a future tvOS client signs in with. The cookie's domain is
   checked against the server's host, so a cookie set by an identity provider in the redirect chain
   is never mistaken for the server's.
+- **Removing a server**, from the sign-in screen or from Settings, forgets its session and its accepted
+  certificates in the core and deletes its downloads. `DownloadCoordinator` records each download's
+  server by origin for that.
 
 **Testing:** hermetic tests under swift-testing, run on macOS and the iOS simulator, plus
 light-mode snapshot references on one pinned simulator. tvOS is not shipped: `aarch64-apple-tvos` is

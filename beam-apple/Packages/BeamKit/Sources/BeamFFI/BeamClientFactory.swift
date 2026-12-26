@@ -23,10 +23,13 @@ import Foundation
 /// place to look when the FFI surface changes, not a smaller test dependency.
 public enum BeamClientFactory {
     /// Build a client backed by this device's Keychain and Application
-    /// Support directory.
+    /// Support directory, which trusts the authorities installed on it.
     ///
     /// - Parameter store: an alternative persistence boundary, for tests.
     public static func make(store: KeyValueStore? = nil) -> BeamClient {
-        BeamClient(storage: store ?? KeychainKeyValueStore())
+        BeamClient.withPlatformTls(
+            storage: store ?? KeychainKeyValueStore(),
+            tls: ApplePlatformTls()
+        )
     }
 }
