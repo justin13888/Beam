@@ -13,6 +13,7 @@ import {
 	useAdminEvents,
 } from "@/hooks/useAdminEventStream";
 import { apiClient } from "@/lib/apiClient";
+import { isUnderWay, readLatestScan, SILENT_SCAN_MS } from "@/lib/libraryScan";
 import { apiError } from "@/lib/problem";
 
 type ScanJob = components["schemas"]["ScanJob"];
@@ -25,24 +26,11 @@ export type LibraryScan = Pick<
 	"id" | "state" | "progress" | "failure" | "finished_at"
 >;
 
-/** The problem type of a 404 for a library not scanned since the server started. */
-const SCAN_NOT_FOUND = "#scan-not-found";
 /** The problem type of a 409 to a scan of a library already being scanned. */
 const SCAN_IN_PROGRESS = "#library-scan-in-progress";
 
-/**
- * How long a scan under way may report nothing before its job is read. Events
- * drive what is shown, and each one restarts this wait; it is for a scan whose
- * task died without the event that says so.
- */
-const SILENT_SCAN_MS = 60_000;
-
 const ALL_SCANS_KEY = ["admin", "scan"] as const;
 const scanKey = (libraryId: string) => [...ALL_SCANS_KEY, libraryId] as const;
-
-export function isUnderWay(scan: LibraryScan | null | undefined): boolean {
-	return scan?.state === "queued" || scan?.state === "running";
-}
 
 const STATE_OF_PHASE: Record<ScanEvent["phase"], LibraryScan["state"]> = {
 	started: "running",
@@ -111,16 +99,7 @@ export function useLibraryScans(
 	const results = useQueries({
 		queries: libraryIds.map((id) => ({
 			queryKey: scanKey(id),
-			queryFn: async (): Promise<LibraryScan | null> => {
-				const { data, error } = await apiClient.GET(
-					"/v1/admin/libraries/{id}/scan",
-					{ params: { path: { id } }, credentials: "include" },
-				);
-				if (!error) return data;
-				const failure = apiError(error, "Failed to load the latest scan");
-				if (failure.code.endsWith(SCAN_NOT_FOUND)) return null;
-				throw failure;
-			},
+			queryFn: (): Promise<LibraryScan | null> => readLatestScan(id),
 			enabled: isAdmin,
 			refetchInterval: (query: {
 				state: { data: LibraryScan | null | undefined };

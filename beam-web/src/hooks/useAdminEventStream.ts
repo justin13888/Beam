@@ -9,7 +9,8 @@ import { z } from "zod";
 import type { components } from "@/api.gen";
 import { env } from "@/env";
 import { apiClient } from "@/lib/apiClient";
-import { apiError } from "@/lib/problem";
+import { isUnderWay, readLatestScan, SILENT_SCAN_MS } from "@/lib/libraryScan";
+import { ApiError, apiError } from "@/lib/problem";
 
 export type AdminEvent = components["schemas"]["AdminEvent"];
 
@@ -171,10 +172,31 @@ function toFeed(events: AdminEvent[]): AdminEvent[] {
 		});
 }
 
+function reportsRunningScan({ scan }: AdminEvent): boolean {
+	return scan?.phase === "started" || scan?.phase === "progress";
+}
+
+/** Whether the scan `event` reports on is over, as far as can be told: a read
+ * that fails is no evidence of it. */
+async function scanIsOver({ scan, library_id }: AdminEvent): Promise<boolean> {
+	if (!scan || !library_id) return false;
+	try {
+		const latest = await readLatestScan(library_id);
+		return latest?.id !== scan.job_id || !isUnderWay(latest);
+	} catch (err) {
+		// The library itself is gone.
+		return err instanceof ApiError && err.status === 404;
+	}
+}
+
 /**
  * The admin event feed (FR-604): the history the server keeps, and live events
  * on top of it as they happen. The history is read again whenever the stream
  * opens, so a gap in the stream leaves none in what the server kept.
+ *
+ * The history never holds a scan's reports, so a scan last seen running has its
+ * job read when the stream opens, and whenever it falls silent. Its row goes
+ * once the scan is over.
  */
 export function useAdminEventStream(enabled: boolean) {
 	const queryClient = useQueryClient();
@@ -194,11 +216,42 @@ export function useAdminEventStream(enabled: boolean) {
 		enabled,
 	});
 
+	const dropFinishedScans = async () => {
+		const running = live.filter(reportsRunningScan);
+		const over = await Promise.all(running.map(scanIsOver));
+		const finished = new Set(
+			running.filter((_, n) => over[n]).map(({ scan }) => scan?.job_id),
+		);
+		if (finished.size === 0) return;
+		// An end reported during the read stays.
+		setLive((prev) =>
+			prev.filter(
+				(event) =>
+					!(reportsRunningScan(event) && finished.has(event.scan?.job_id)),
+			),
+		);
+	};
+
 	const { connected } = useAdminEvents({
 		enabled,
 		onEvent: (event) => setLive((prev) => toFeed([event, ...prev])),
-		onOpen: () => readAgain(queryClient, HISTORY_KEY),
+		onOpen: () => {
+			readAgain(queryClient, HISTORY_KEY);
+			dropFinishedScans();
+		},
 	});
+
+	// Changes with every report of a running scan, which restarts the wait.
+	const runningReports = live
+		.filter(reportsRunningScan)
+		.map(({ id }) => id)
+		.join();
+	const checkSilentScans = useEffectEvent(dropFinishedScans);
+	useEffect(() => {
+		if (!runningReports) return;
+		const timer = setInterval(() => checkSilentScans(), SILENT_SCAN_MS);
+		return () => clearInterval(timer);
+	}, [runningReports]);
 
 	const events = useMemo(
 		() => toFeed([...live, ...(history ?? [])]),

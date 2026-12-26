@@ -12,17 +12,14 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
-import {
-	isUnderWay,
-	useLibraryScans,
-	useStartScan,
-} from "@/components/admin/libraryScans";
+import { useLibraryScans, useStartScan } from "@/components/admin/libraryScans";
 import { ScanBadge, ScanReport } from "@/components/admin/ScanStatus";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/auth";
 import { apiClient } from "@/lib/apiClient";
+import { isUnderWay } from "@/lib/libraryScan";
 import { apiError } from "@/lib/problem";
 import { RouteError } from "../components/RouteError";
 

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -181,6 +181,109 @@ describe("useAdminEventStream", () => {
 		expect(result.current.connected).toBe(true);
 		// The browser reconnected by itself; a second stream would double it.
 		expect(FakeEventSource.instances).toHaveLength(1);
+	});
+
+	describe("a scan last seen running", () => {
+		const job = factory.scanJob({ id: "job-1", state: "running" });
+
+		/** Show `job` running beside another event, over an open stream. */
+		function renderRunningScan() {
+			const feed = renderFeed();
+			const source = FakeEventSource.current();
+			source.open();
+			source.send(factory.adminEvent({ id: "system", occurred_at: at(0) }));
+			source.send(
+				factory.scanEvent(
+					job,
+					"progress",
+					{},
+					{ id: "scan", occurred_at: at(1) },
+				),
+			);
+			expect(feed.ids()).toEqual(["scan", "system"]);
+			return { ...feed, source };
+		}
+
+		function serveLatestScan(answer: () => Response) {
+			server.use(
+				http.get(
+					`${BASE_URL}/v1/admin/libraries/${job.library_id}/scan`,
+					answer,
+				),
+			);
+		}
+
+		it.each([
+			[
+				"ended",
+				() =>
+					HttpResponse.json(factory.scanJob({ ...job, state: "succeeded" })),
+			],
+			[
+				"was followed by another",
+				() => HttpResponse.json(factory.scanJob({ ...job, id: "job-2" })),
+			],
+			[
+				"was forgotten by a restarted server",
+				() => problem(404, "No scan", "#scan-not-found"),
+			],
+			[
+				"lost its library",
+				() => problem(404, "No library", "#library-not-found"),
+			],
+		])("goes when the stream reopens if it %s meanwhile", async (_, answer) => {
+			const { ids, source } = renderRunningScan();
+			source.drop();
+			serveLatestScan(answer);
+			source.open();
+
+			await waitFor(() => expect(ids()).toEqual(["system"]));
+		});
+
+		it.each([
+			["is still running", () => HttpResponse.json(job)],
+			["cannot be read", () => problem(503, "down", "about:blank")],
+		])("stays when the stream reopens if it %s", async (_, answer) => {
+			const { ids, source } = renderRunningScan();
+			const answered = vi.fn(answer);
+			source.drop();
+			serveLatestScan(answered);
+			source.open();
+
+			await waitFor(() => expect(answered).toHaveBeenCalledOnce());
+			await act(() => new Promise((resolve) => setImmediate(resolve)));
+			expect(ids()).toEqual(["scan", "system"]);
+		});
+
+		it("goes after a silent minute if it died without saying so", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			const requests = recordRequests();
+			serveLatestScan(() =>
+				HttpResponse.json(factory.scanJob({ ...job, state: "failed" })),
+			);
+			const { ids, source } = renderRunningScan();
+			const reads = () =>
+				requests.matching("GET", `/v1/admin/libraries/${job.library_id}/scan`)
+					.length;
+
+			// A report restarts the wait.
+			await act(() => vi.advanceTimersByTimeAsync(40_000));
+			source.send(
+				factory.scanEvent(
+					job,
+					"progress",
+					{},
+					{ id: "later", occurred_at: at(2) },
+				),
+			);
+			await act(() => vi.advanceTimersByTimeAsync(40_000));
+			expect(reads()).toBe(0);
+			expect(ids()).toEqual(["later", "system"]);
+
+			await act(() => vi.advanceTimersByTimeAsync(20_000));
+			await waitFor(() => expect(ids()).toEqual(["system"]));
+			expect(reads()).toBe(1);
+		});
 	});
 
 	it("reopens a refused stream, waiting longer each time until one opens", () => {

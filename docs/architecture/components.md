@@ -282,7 +282,9 @@ sends; the pages that step through one keep the cursor each visited page was fet
   growing wait where the browser gives up (any answer but a `200`), and has its reader re-read state
   whenever it opens, since the server replays nothing. Three things read it: the event feed over
   `GET /v1/admin/events`, the metadata tab, and `components/admin/libraryScans.ts`, which keeps each
-  library's latest scan job current from `scan_progress` events. A library's own
+  library's latest scan job current from `scan_progress` events. The kept events never include a
+  scan's reports, so the feed reads the job of a scan it last saw running when the stream opens or
+  the scan reports nothing for a minute, and drops its row once the scan is over. A library's own
   `last_scan_started_at` never says it is being scanned: a failed scan leaves it newer than the
   finish just as a running one does.
 - **Auth:** `hooks/auth.tsx` is a thin context that calls `GET /v1/me` on mount and relies

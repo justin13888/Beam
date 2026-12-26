@@ -20,11 +20,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { components } from "@/api.gen";
-import {
-	isUnderWay,
-	useLibraryScans,
-	useStartScan,
-} from "@/components/admin/libraryScans";
+import { useLibraryScans, useStartScan } from "@/components/admin/libraryScans";
 import { ScanBadge, ScanReport } from "@/components/admin/ScanStatus";
 import { formatTimeAgo } from "@/components/admin/shared";
 import {
@@ -37,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/auth";
 import { apiClient } from "@/lib/apiClient";
+import { isUnderWay } from "@/lib/libraryScan";
 import { apiError } from "@/lib/problem";
 import { RouteError } from "../components/RouteError";
 

@@ -1041,6 +1041,30 @@ describe("/admin metadata tab", () => {
 		}
 		await waitFor(() => expect(lists()).toBe(2));
 	});
+
+	it("shows what was enriched while the stream was down once it reopens", async () => {
+		const requests = recordRequests();
+		const lists = () => requests.matching("GET", "/v1/admin/enrichment").length;
+		let title = factory.mediaEnrichment();
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/enrichment`, () =>
+				HttpResponse.json(factory.countedConnection([title])),
+			),
+		);
+		renderRoute("/admin?tab=metadata&status=all");
+		await screen.findByText("Arival (2016)");
+		const stream = FakeEventSource.current();
+		stream.open();
+		await waitFor(() => expect(lists()).toBe(2));
+
+		stream.drop();
+		title = factory.mediaEnrichment({ title: "Arrival", status: "enriched" });
+		stream.open();
+
+		expect(await screen.findByText("Arrival (2016)")).toBeInTheDocument();
+		expect(lists()).toBe(3);
+	});
 });
 
 describe("/admin library report tab", () => {
@@ -1085,6 +1109,31 @@ describe("/admin library report tab", () => {
 		expect(
 			await screen.findByText("Sending to https://collector.example."),
 		).toBeInTheDocument();
+		// Nothing has been sent or scheduled yet, so neither is claimed.
+		expect(screen.queryByText(/Last sent|Next due/)).not.toBeInTheDocument();
+	});
+
+	it("says when a report was last sent and when the next is due", async () => {
+		const last = "2026-01-02T12:00:00Z";
+		const next = "2026-02-03T12:00:00Z";
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/telemetry/library`, () =>
+				HttpResponse.json(
+					factory.libraryTelemetryPreview({
+						destination_configured: true,
+						last_sent_at: last,
+						next_send_at: next,
+					}),
+				),
+			),
+		);
+		renderRoute("/admin?tab=report");
+
+		const day = (iso: string) =>
+			new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
+		expect(await screen.findByText(/^Last sent/)).toHaveTextContent(day(last));
+		expect(screen.getByText(/^Next due/)).toHaveTextContent(day(next));
 	});
 
 	it("says so when the report cannot be loaded", async () => {
