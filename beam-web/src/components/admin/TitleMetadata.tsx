@@ -51,7 +51,7 @@ export function TitleMetadata({
 			<button
 				type="button"
 				onClick={onBack}
-				className="inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-cyan-400 transition-colors"
+				className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-link transition-colors"
 			>
 				<ArrowLeft size={14} />
 				Back to titles
@@ -64,19 +64,19 @@ export function TitleMetadata({
 				</>
 			) : error ? (
 				<div className={`${cardClass} text-center`}>
-					<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
-					<p className="text-red-400 font-medium">{error.message}</p>
+					<AlertCircle className="mx-auto text-danger mb-3" size={32} />
+					<p className="text-danger font-medium">{error.message}</p>
 					<Button
 						variant="outline"
 						size="sm"
 						onClick={() => refetch()}
-						className="mt-4 border-gray-600 text-gray-300 hover:bg-gray-700"
+						className="mt-4 border-border text-foreground hover:bg-accent"
 					>
 						Retry
 					</Button>
 				</div>
 			) : (
-				<div className="px-6 py-12 text-center text-gray-500">
+				<div className="px-6 py-12 text-center text-muted-foreground">
 					Loading title...
 				</div>
 			)}
@@ -114,17 +114,17 @@ function TitleStatus({ title }: { title: MediaEnrichment }) {
 	const match = matchSummary(title);
 	return (
 		<section aria-label="Title" className={cardClass}>
-			<p className="text-xs text-gray-500">
+			<p className="text-xs text-muted-foreground">
 				{KIND_LABELS[title.kind]} · {STATUS_LABELS[title.status]}
 			</p>
-			<h2 className="text-2xl font-bold text-white mt-1">
+			<h2 className="text-2xl font-bold text-foreground mt-1">
 				{titleWithYear(title)}
 			</h2>
-			<p className="text-sm text-gray-400 mt-1">
+			<p className="text-sm text-muted-foreground mt-1">
 				{match ?? "Matched to nothing"}
 			</p>
 			{title.last_error && (
-				<p className="text-sm text-red-400 mt-1">{title.last_error}</p>
+				<p className="text-sm text-danger mt-1">{title.last_error}</p>
 			)}
 			{title.pin_source === "admin" && (
 				<Button
@@ -132,7 +132,7 @@ function TitleStatus({ title }: { title: MediaEnrichment }) {
 					size="sm"
 					onClick={() => clearMatch.mutate()}
 					disabled={clearMatch.isPending}
-					className="mt-4 border-gray-600 text-gray-300 hover:bg-gray-700"
+					className="mt-4 border-border text-foreground hover:bg-accent"
 				>
 					Clear fixed match
 				</Button>
@@ -219,13 +219,13 @@ function FixMatch({ title }: { title: MediaEnrichment }) {
 
 	return (
 		<section aria-label="Fix match" className={cardClass}>
-			<h3 className="text-lg font-semibold text-white mb-4">Fix match</h3>
+			<h3 className="text-lg font-semibold text-foreground mb-4">Fix match</h3>
 			<form
 				onSubmit={handleSearch}
 				className="flex flex-col sm:flex-row gap-4 sm:items-end"
 			>
 				<div className="flex-1 space-y-2">
-					<Label htmlFor={queryId} className="text-gray-300">
+					<Label htmlFor={queryId} className="text-foreground">
 						Search for
 					</Label>
 					<Input
@@ -233,11 +233,11 @@ function FixMatch({ title }: { title: MediaEnrichment }) {
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={title.title}
-						className="bg-gray-900/60 border-gray-600 text-white placeholder-gray-500 focus:border-cyan-500"
+						className="bg-card border-border text-foreground placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
 				<div className="sm:w-28 space-y-2">
-					<Label htmlFor={yearId} className="text-gray-300">
+					<Label htmlFor={yearId} className="text-foreground">
 						Year
 					</Label>
 					<Input
@@ -248,13 +248,13 @@ function FixMatch({ title }: { title: MediaEnrichment }) {
 							setYear(event.target.value.replace(/\D/g, "").slice(0, 4))
 						}
 						placeholder={title.year?.toString()}
-						className="bg-gray-900/60 border-gray-600 text-white placeholder-gray-500 focus:border-cyan-500"
+						className="bg-card border-border text-foreground placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
 				<Button
 					type="submit"
 					disabled={search.isPending}
-					className="bg-cyan-600 hover:bg-cyan-700 text-white"
+					className="bg-primary hover:bg-primary-hover text-primary-foreground"
 				>
 					<Search size={16} className="mr-2" />
 					{search.isPending ? "Searching..." : "Search"}
@@ -262,25 +262,25 @@ function FixMatch({ title }: { title: MediaEnrichment }) {
 			</form>
 
 			{search.error && (
-				<p className="text-sm text-red-400 mt-4">{search.error.message}</p>
+				<p className="text-sm text-danger mt-4">{search.error.message}</p>
 			)}
 			{search.data?.length === 0 && (
-				<p className="text-sm text-gray-400 mt-4">
+				<p className="text-sm text-muted-foreground mt-4">
 					No candidates. Try other words or a year.
 				</p>
 			)}
 			{search.data && search.data.length > 0 && (
-				<ul className="mt-4 divide-y divide-gray-700/30">
+				<ul className="mt-4 divide-y divide-border">
 					{search.data.map((candidate) => (
 						<li
 							key={candidate.external_ref}
 							className="py-3 flex items-center gap-4"
 						>
 							<div className="flex-1 min-w-0">
-								<p className="text-gray-200 font-medium">
+								<p className="text-foreground font-medium">
 									{titleWithYear(candidate)}
 								</p>
-								<p className="text-xs text-gray-500 mt-0.5">
+								<p className="text-xs text-muted-foreground mt-0.5">
 									{candidate.external_ref}
 									{candidate.original_title &&
 										candidate.original_title !== candidate.title &&
@@ -294,7 +294,7 @@ function FixMatch({ title }: { title: MediaEnrichment }) {
 								aria-label={`Pick ${titleWithYear(candidate)}`}
 								onClick={() => handlePick(candidate)}
 								disabled={fixMatch.isPending}
-								className="border-gray-600 text-gray-300 hover:bg-gray-700"
+								className="border-border text-foreground hover:bg-accent"
 							>
 								Pick
 							</Button>
@@ -351,31 +351,31 @@ function FieldLocks({ title }: { title: MediaEnrichment }) {
 		<fieldset className={cardClass} disabled={save.isPending}>
 			<legend className="sr-only">Locked fields</legend>
 			<div className="flex items-center justify-between mb-1">
-				<h3 className="text-lg font-semibold text-white">Locked fields</h3>
+				<h3 className="text-lg font-semibold text-foreground">Locked fields</h3>
 				<Button
 					size="sm"
 					onClick={() => save.mutate()}
 					disabled={!isUnsaved || save.isPending}
-					className="bg-cyan-600 hover:bg-cyan-700 text-white"
+					className="bg-primary hover:bg-primary-hover text-primary-foreground"
 				>
 					Save locks
 				</Button>
 			</div>
-			<p className="text-sm text-gray-400 mb-4">
+			<p className="text-sm text-muted-foreground mb-4">
 				A locked field keeps its value when the title's metadata is fetched.
 			</p>
 			<div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
 				{fields.map((field) => (
 					<label
 						key={field}
-						className="flex items-center gap-2 text-sm text-gray-200"
+						className="flex items-center gap-2 text-sm text-foreground"
 					>
 						<input
 							type="checkbox"
 							aria-label={`Lock ${FIELD_LABELS[field]}`}
 							checked={locks.has(field)}
 							onChange={() => toggle(field)}
-							className="h-4 w-4 accent-cyan-500"
+							className="h-4 w-4 accent-primary"
 						/>
 						{FIELD_LABELS[field]}
 					</label>

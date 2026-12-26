@@ -18,9 +18,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/auth";
+import { usePageTitle } from "@/hooks/usePageTitle";
 import { apiClient } from "@/lib/apiClient";
 import { isUnderWay } from "@/lib/libraryScan";
 import { apiError } from "@/lib/problem";
+import { requireSignIn } from "@/lib/routeGuards";
 import { RouteError } from "../components/RouteError";
 
 // `/libraries/` -- an index route, not a layout.
@@ -30,11 +32,13 @@ import { RouteError } from "../components/RouteError";
 // detail page silently rendered the library list instead. Every test mocked the
 // router away, so nothing could see it.
 export const Route = createFileRoute("/libraries/")({
+	beforeLoad: requireSignIn,
 	errorComponent: RouteError,
 	component: LibrariesPage,
 });
 
 export function LibrariesPage() {
+	usePageTitle("Libraries");
 	const { isAuthenticated, user } = useAuth();
 	const isAdmin = user?.is_admin ?? false;
 	const queryClient = useQueryClient();
@@ -153,26 +157,26 @@ export function LibrariesPage() {
 	const createError = createLibraryMutation.error;
 
 	return (
-		<div className="min-h-screen bg-gradient-to-br from-gray-950 via-gray-900 to-gray-950">
-			<div className="max-w-7xl mx-auto px-6 py-8">
+		<div className="min-h-screen">
+			<div className="max-w-7xl mx-auto px-4 py-8 sm:px-6">
 				{/* Header */}
-				<div className="flex items-center justify-between mb-8">
+				<div className="flex flex-wrap items-center justify-between gap-4 mb-8">
 					<div>
-						<h1 className="text-3xl font-bold text-white flex items-center gap-3">
-							<LibraryIcon className="text-cyan-400" size={32} />
+						<h1 className="text-3xl font-bold text-foreground flex items-center gap-3">
+							<LibraryIcon className="text-link" size={32} />
 							Libraries
 						</h1>
-						<p className="text-gray-400 mt-1">
+						<p className="text-muted-foreground mt-1">
 							{isAdmin
 								? "Manage your media libraries and file indexing"
 								: "Browse your media libraries"}
 						</p>
 					</div>
-					<div className="flex gap-3">
+					<div className="flex flex-wrap gap-3">
 						<Button
 							onClick={() => refetch()}
 							variant="outline"
-							className="border-gray-700 text-gray-300 hover:bg-gray-800 hover:text-white"
+							className="border-border text-foreground hover:bg-accent hover:text-foreground"
 						>
 							<RefreshCw size={16} className="mr-2" />
 							Refresh
@@ -180,7 +184,7 @@ export function LibrariesPage() {
 						{isAdmin && (
 							<Button
 								onClick={() => setShowCreateForm(!showCreateForm)}
-								className="bg-cyan-600 hover:bg-cyan-700 text-white"
+								className="bg-primary hover:bg-primary-hover text-primary-foreground"
 							>
 								<Plus size={16} className="mr-2" />
 								Add Library
@@ -191,16 +195,16 @@ export function LibrariesPage() {
 
 				{/* Create Form */}
 				{isAdmin && showCreateForm && (
-					<div className="mb-8 p-6 rounded-xl bg-gray-800/60 backdrop-blur-sm border border-gray-700/50 shadow-lg">
-						<h2 className="text-xl font-semibold text-white mb-4">
+					<div className="mb-8 p-6 rounded-xl bg-card border border-border shadow-lg">
+						<h2 className="text-xl font-semibold text-foreground mb-4">
 							Create New Library
 						</h2>
 						<form
 							onSubmit={handleCreate}
-							className="flex flex-col sm:flex-row gap-4 items-end"
+							className="flex flex-col gap-4 sm:flex-row sm:items-end"
 						>
 							<div className="flex-1 space-y-2">
-								<Label htmlFor={libNameId} className="text-gray-300">
+								<Label htmlFor={libNameId} className="text-foreground">
 									Name
 								</Label>
 								<Input
@@ -209,11 +213,11 @@ export function LibrariesPage() {
 									onChange={(e) => setName(e.target.value)}
 									placeholder="e.g. Movies"
 									required
-									className="bg-gray-900/60 border-gray-600 text-white placeholder-gray-500 focus:border-cyan-500"
+									className="bg-card border-border text-foreground placeholder:text-muted-foreground focus:border-ring"
 								/>
 							</div>
 							<div className="flex-1 space-y-2">
-								<Label htmlFor={libRootPathId} className="text-gray-300">
+								<Label htmlFor={libRootPathId} className="text-foreground">
 									Root Path
 								</Label>
 								<Input
@@ -222,7 +226,7 @@ export function LibrariesPage() {
 									onChange={(e) => setRootPath(e.target.value)}
 									placeholder="/media/movies"
 									required
-									className="bg-gray-900/60 border-gray-600 text-white placeholder-gray-500 focus:border-cyan-500"
+									className="bg-card border-border text-foreground placeholder:text-muted-foreground focus:border-ring"
 								/>
 							</div>
 							<div className="flex gap-2">
@@ -230,14 +234,14 @@ export function LibrariesPage() {
 									type="button"
 									variant="outline"
 									onClick={() => setShowCreateForm(false)}
-									className="border-gray-600 text-gray-300 hover:bg-gray-700"
+									className="border-border text-foreground hover:bg-accent"
 								>
 									Cancel
 								</Button>
 								<Button
 									type="submit"
 									disabled={creating}
-									className="bg-cyan-600 hover:bg-cyan-700 text-white"
+									className="bg-primary hover:bg-primary-hover text-primary-foreground"
 								>
 									{creating ? (
 										<RefreshCw size={16} className="animate-spin mr-2" />
@@ -249,7 +253,7 @@ export function LibrariesPage() {
 							</div>
 						</form>
 						{createError && (
-							<p className="text-red-400 text-sm mt-3">
+							<p className="text-danger text-sm mt-3">
 								Error: {createError.message}
 							</p>
 						)}
@@ -258,28 +262,31 @@ export function LibrariesPage() {
 
 				{/* Libraries Grid */}
 				{loading ? (
-					<div className="flex items-center gap-3 text-gray-400 py-12">
+					<div className="flex items-center gap-3 text-muted-foreground py-12">
 						<RefreshCw className="animate-spin" size={20} />
 						<span className="text-lg">Loading libraries...</span>
 					</div>
 				) : error ? (
 					<div className="text-center py-12 space-y-4">
-						<p className="text-red-400 text-lg">Error: {error.message}</p>
+						<p className="text-danger text-lg">Error: {error.message}</p>
 						<Button
 							onClick={() => refetch()}
 							variant="outline"
-							className="border-gray-600 text-gray-300 hover:bg-gray-800"
+							className="border-border text-foreground hover:bg-accent"
 						>
 							Retry
 						</Button>
 					</div>
 				) : libraries.length === 0 ? (
-					<div className="text-center py-20 rounded-xl border border-dashed border-gray-700 bg-gray-800/20">
-						<FolderOpen className="mx-auto text-gray-600 mb-4" size={56} />
-						<h3 className="text-xl font-semibold text-gray-400 mb-2">
+					<div className="text-center py-20 rounded-xl border border-dashed border-border bg-card">
+						<FolderOpen
+							className="mx-auto text-muted-foreground mb-4"
+							size={56}
+						/>
+						<h3 className="text-xl font-semibold text-muted-foreground mb-2">
 							No libraries yet
 						</h3>
-						<p className="text-gray-500 mb-6">
+						<p className="text-muted-foreground mb-6">
 							{isAdmin
 								? "Create your first library to start indexing media files."
 								: "Libraries you can watch appear here."}
@@ -287,7 +294,7 @@ export function LibrariesPage() {
 						{isAdmin && (
 							<Button
 								onClick={() => setShowCreateForm(true)}
-								className="bg-cyan-600 hover:bg-cyan-700 text-white"
+								className="bg-primary hover:bg-primary-hover text-primary-foreground"
 							>
 								<Plus size={16} className="mr-2" />
 								Create Library
@@ -302,17 +309,17 @@ export function LibrariesPage() {
 							return (
 								<div
 									key={lib.id}
-									className="group relative rounded-xl bg-gray-800/40 backdrop-blur-sm border border-gray-700/50 hover:border-cyan-500/30 transition-all duration-300 hover:shadow-lg hover:shadow-cyan-500/5 overflow-hidden"
+									className="group relative rounded-xl bg-card border border-border hover:border-link/40 transition-all duration-300 hover:shadow-lg overflow-hidden"
 								>
 									{/* Card Header */}
 									<div className="p-5 pb-3">
 										<div className="flex items-start justify-between mb-3">
 											<div className="flex-1 min-w-0">
-												<h3 className="font-semibold text-lg text-white truncate">
+												<h3 className="font-semibold text-lg text-foreground truncate">
 													{lib.name}
 												</h3>
 												{lib.description && (
-													<p className="text-sm text-gray-400 mt-0.5 truncate">
+													<p className="text-sm text-muted-foreground mt-0.5 truncate">
 														{lib.description}
 													</p>
 												)}
@@ -321,14 +328,17 @@ export function LibrariesPage() {
 										</div>
 
 										{/* Stats */}
-										<div className="flex items-center gap-4 text-sm text-gray-400 mb-4">
+										<div className="flex items-center gap-4 text-sm text-muted-foreground mb-4">
 											<span className="flex items-center gap-1.5">
-												<FileVideo size={14} className="text-gray-500" />
+												<FileVideo
+													size={14}
+													className="text-muted-foreground"
+												/>
 												{lib.file_count} files
 											</span>
 											{isAdmin && lib.last_scan_file_count != null && (
 												<span className="flex items-center gap-1.5">
-													<Scan size={14} className="text-gray-500" />
+													<Scan size={14} className="text-muted-foreground" />
 													{lib.last_scan_file_count} scanned
 												</span>
 											)}
@@ -345,7 +355,7 @@ export function LibrariesPage() {
 										>
 											<Button
 												variant="outline"
-												className="w-full border-gray-600 text-gray-300 hover:bg-gray-700 hover:text-white text-sm"
+												className="w-full border-border text-foreground hover:bg-accent hover:text-foreground text-sm"
 											>
 												View Files
 												<ChevronRight size={14} className="ml-1" />
@@ -355,10 +365,11 @@ export function LibrariesPage() {
 											<>
 												<Button
 													variant="outline"
-													className="border-gray-600 text-gray-300 hover:bg-cyan-600/20 hover:text-cyan-400 hover:border-cyan-500/40"
+													className="border-border text-foreground hover:bg-accent hover:text-link hover:border-link/40"
 													onClick={() => handleScan(lib.id, lib.name)}
 													disabled={isScanning}
 													title="Scan library"
+													aria-label={`Scan ${lib.name}`}
 												>
 													{isScanning ? (
 														<RefreshCw size={16} className="animate-spin" />
@@ -368,9 +379,10 @@ export function LibrariesPage() {
 												</Button>
 												<Button
 													variant="outline"
-													className="border-gray-600 text-gray-300 hover:bg-red-600/20 hover:text-red-400 hover:border-red-500/40"
+													className="border-border text-foreground hover:bg-danger/10 hover:text-danger hover:border-danger/40"
 													onClick={() => handleDelete(lib.id, lib.name)}
 													title="Delete library"
+													aria-label={`Delete ${lib.name}`}
 												>
 													<Trash2 size={16} />
 												</Button>

@@ -27,6 +27,26 @@ export const apiClient = createClient<paths>({
 	fetch: (request) => globalThis.fetch(request),
 });
 
+type Listener = () => void;
+
+const sessionRefusedListeners = new Set<Listener>();
+
+/** Hear of every request the server refuses for want of a session: a 401 is
+ * said for nothing else. */
+export function onSessionRefused(listener: Listener): () => void {
+	sessionRefusedListeners.add(listener);
+	return () => {
+		sessionRefusedListeners.delete(listener);
+	};
+}
+
+apiClient.use({
+	onResponse({ response }) {
+		if (response.status !== 401) return;
+		for (const listener of sessionRefusedListeners) listener();
+	},
+});
+
 /** A `/v1` connection's paging state (`PageInfo` in the OpenAPI document). */
 export type PageInfo = components["schemas"]["PageInfo"];
 

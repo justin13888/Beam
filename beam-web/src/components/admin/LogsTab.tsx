@@ -50,32 +50,38 @@ export function LogsTab() {
 		<div className="space-y-8">
 			{/* Stats */}
 			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-				<div className="rounded-xl bg-gray-800/40 border border-gray-700/50 p-5 text-center">
-					<div className="text-3xl font-bold text-white">{totalCount}</div>
-					<div className="text-sm text-gray-400 mt-1">Total Log Entries</div>
+				<div className="rounded-xl bg-card border border-border p-5 text-center">
+					<div className="text-3xl font-bold text-foreground">{totalCount}</div>
+					<div className="text-sm text-muted-foreground mt-1">
+						Total Log Entries
+					</div>
 				</div>
-				<div className="rounded-xl bg-gray-800/40 border border-gray-700/50 p-5 text-center">
-					<div className="text-3xl font-bold text-red-400">
+				<div className="rounded-xl bg-card border border-border p-5 text-center">
+					<div className="text-3xl font-bold text-danger">
 						{(logs ?? []).filter((l) => l.level === "error").length}
 					</div>
-					<div className="text-sm text-gray-400 mt-1">Errors (this page)</div>
+					<div className="text-sm text-muted-foreground mt-1">
+						Errors (this page)
+					</div>
 				</div>
-				<div className="rounded-xl bg-gray-800/40 border border-gray-700/50 p-5 text-center">
-					<div className="text-3xl font-bold text-yellow-400">
+				<div className="rounded-xl bg-card border border-border p-5 text-center">
+					<div className="text-3xl font-bold text-warning">
 						{(logs ?? []).filter((l) => l.level === "warning").length}
 					</div>
-					<div className="text-sm text-gray-400 mt-1">Warnings (this page)</div>
+					<div className="text-sm text-muted-foreground mt-1">
+						Warnings (this page)
+					</div>
 				</div>
 			</div>
 
 			<LiveActivity />
 
 			{/* Logs Table */}
-			<div className="rounded-xl bg-gray-800/30 border border-gray-700/50 overflow-hidden">
-				<div className="px-6 py-4 border-b border-gray-700/50 flex items-center justify-between">
-					<h2 className="text-lg font-semibold text-white">System Logs</h2>
+			<div className="rounded-xl bg-card border border-border overflow-hidden">
+				<div className="px-6 py-4 border-b border-border flex items-center justify-between">
+					<h2 className="text-lg font-semibold text-foreground">System Logs</h2>
 					<div className="flex items-center gap-3">
-						<span className="text-sm text-gray-500">
+						<span className="text-sm text-muted-foreground">
 							Page {pages.page + 1} of {totalPages} ({totalCount} total)
 						</span>
 						<RefreshButton onClick={refetch} isFetching={isFetching} />
@@ -84,51 +90,53 @@ export function LogsTab() {
 
 				{error && (
 					<div className="px-6 py-8 text-center">
-						<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
-						<p className="text-red-400 font-medium">Failed to load logs</p>
-						<p className="text-gray-500 text-sm mt-1">{error.message}</p>
+						<AlertCircle className="mx-auto text-danger mb-3" size={32} />
+						<p className="text-danger font-medium">Failed to load logs</p>
+						<p className="text-muted-foreground text-sm mt-1">
+							{error.message}
+						</p>
 					</div>
 				)}
 
 				{loading && (
-					<div className="px-6 py-12 text-center text-gray-500">
+					<div className="px-6 py-12 text-center text-muted-foreground">
 						Loading logs...
 					</div>
 				)}
 
 				{!loading && !error && (logs ?? []).length === 0 && (
 					<div className="px-6 py-12 text-center">
-						<Info className="mx-auto text-gray-600 mb-3" size={32} />
-						<p className="text-gray-500">No log entries yet.</p>
-						<p className="text-gray-600 text-sm mt-1">
+						<Info className="mx-auto text-muted-foreground mb-3" size={32} />
+						<p className="text-muted-foreground">No log entries yet.</p>
+						<p className="text-muted-foreground text-sm mt-1">
 							Logs will appear here when administrative tasks run.
 						</p>
 					</div>
 				)}
 
 				{!loading && !error && (logs ?? []).length > 0 && (
-					<div className="divide-y divide-gray-700/30">
+					<div className="divide-y divide-border">
 						{(logs ?? []).map((log) => (
 							<div
 								key={log.id}
-								className="px-6 py-4 hover:bg-gray-700/20 transition-colors"
+								className="px-6 py-4 hover:bg-accent transition-colors"
 							>
 								<div className="flex items-start gap-3">
 									<div className="flex-1 min-w-0">
 										<div className="flex items-center gap-2 mb-1 flex-wrap">
 											<LevelBadge level={log.level} />
 											<CategoryBadge category={log.category} />
-											<span className="text-xs text-gray-500 ml-auto">
+											<span className="text-xs text-muted-foreground ml-auto">
 												{formatTimestamp(log.created_at)}
 											</span>
 										</div>
-										<p className="text-gray-200 text-sm">{log.message}</p>
+										<p className="text-foreground text-sm">{log.message}</p>
 										{log.details != null && (
 											<details className="mt-2">
-												<summary className="text-xs text-gray-500 cursor-pointer hover:text-gray-400">
+												<summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
 													Details
 												</summary>
-												<pre className="mt-1 text-xs text-gray-400 bg-gray-900/50 rounded p-2 overflow-x-auto">
+												<pre className="mt-1 text-xs text-muted-foreground bg-card rounded p-2 overflow-x-auto">
 													{JSON.stringify(log.details, null, 2)}
 												</pre>
 											</details>

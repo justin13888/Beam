@@ -142,7 +142,7 @@ test("another version goes on from the same moment, still playing", async () => 
 	await expectPlaying(20);
 	const before = await videoState();
 	const picker = page.getByRole("combobox", { name: "Version" });
-	const other = picker.locator("option", { hasText: "240p" });
+	const other = picker.locator("option", { hasText: "426x240" });
 	await picker.selectOption(await other.getAttribute("value"));
 
 	await expect
@@ -175,7 +175,10 @@ test("a series opened from Continue Watching plays on to its next episode", asyn
 	await sought;
 
 	await page.goto("/");
-	await page.getByRole("link", { name: new RegExp(SHOW) }).click();
+	await page
+		.getByRole("region", { name: "Continue Watching" })
+		.getByRole("link", { name: new RegExp(SHOW) })
+		.click();
 	await expect(page.getByText(/^Up next: 2\./)).toBeVisible();
 	await expect(page.getByText(/Resuming from 0:0\d/)).toBeVisible();
 	await press("k");

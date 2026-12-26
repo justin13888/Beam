@@ -20,6 +20,8 @@ import { StatusTab } from "@/components/admin/StatusTab";
 import { UsersTab } from "@/components/admin/UsersTab";
 import { RouteError } from "../components/RouteError";
 import { useAuth } from "../hooks/auth";
+import { usePageTitle } from "../hooks/usePageTitle";
+import { requireSignIn } from "../lib/routeGuards";
 
 /** Which admin tab is active. Kept in the URL (`?tab=`) so a view is
  * shareable/bookmarkable, matching the repo's URL-state idiom. */
@@ -35,13 +37,17 @@ export interface AdminSearch {
 	media?: string;
 }
 
-const ADMIN_TABS: readonly AdminTab[] = [
-	"users",
-	"status",
-	"metadata",
-	"playback",
-	"report",
-	"logs",
+const ADMIN_TABS: readonly {
+	id: AdminTab;
+	label: string;
+	icon: typeof UsersIcon;
+}[] = [
+	{ id: "users", label: "Users", icon: UsersIcon },
+	{ id: "status", label: "Status", icon: Activity },
+	{ id: "metadata", label: "Metadata", icon: Tags },
+	{ id: "playback", label: "Playback", icon: PlayCircle },
+	{ id: "report", label: "Library report", icon: BarChart3 },
+	{ id: "logs", label: "Logs", icon: ScrollText },
 ];
 
 /** Narrow navigation contract the page needs; satisfied by the router's
@@ -53,9 +59,7 @@ export type AdminNavigate = (opts: {
 
 export const Route = createFileRoute("/admin")({
 	validateSearch: (search: Record<string, unknown>): AdminSearch => ({
-		tab: ADMIN_TABS.includes(search.tab as AdminTab)
-			? (search.tab as AdminTab)
-			: "logs",
+		tab: ADMIN_TABS.find(({ id }) => id === search.tab)?.id ?? "logs",
 		status: ENRICHMENT_FILTERS.includes(search.status as EnrichmentFilter)
 			? (search.status as EnrichmentFilter)
 			: undefined,
@@ -65,9 +69,7 @@ export const Route = createFileRoute("/admin")({
 				: undefined,
 	}),
 	beforeLoad: ({ context, location }) => {
-		if (!context.auth.isAuthenticated) {
-			throw redirect({ to: "/login", search: { redirect: location.href } });
-		}
+		requireSignIn({ context, location });
 		if (!context.auth.user?.is_admin) {
 			throw redirect({ to: "/" });
 		}
@@ -90,17 +92,9 @@ function RouteComponent() {
 }
 
 function TabBar({ tab, navigate }: { tab: AdminTab; navigate: AdminNavigate }) {
-	const tabs: { id: AdminTab; label: string; icon: typeof UsersIcon }[] = [
-		{ id: "users", label: "Users", icon: UsersIcon },
-		{ id: "status", label: "Status", icon: Activity },
-		{ id: "metadata", label: "Metadata", icon: Tags },
-		{ id: "playback", label: "Playback", icon: PlayCircle },
-		{ id: "report", label: "Library report", icon: BarChart3 },
-		{ id: "logs", label: "Logs", icon: ScrollText },
-	];
 	return (
-		<div className="mb-8 flex max-w-full overflow-x-auto rounded-lg border border-gray-700 w-fit">
-			{tabs.map(({ id, label, icon: Icon }) => (
+		<div className="mb-8 flex max-w-full overflow-x-auto rounded-lg border border-border w-fit">
+			{ADMIN_TABS.map(({ id, label, icon: Icon }) => (
 				<button
 					key={id}
 					type="button"
@@ -108,8 +102,8 @@ function TabBar({ tab, navigate }: { tab: AdminTab; navigate: AdminNavigate }) {
 					onClick={() => navigate({ search: { tab: id } })}
 					className={`inline-flex shrink-0 items-center gap-2 px-4 py-2 text-sm font-medium transition-colors ${
 						tab === id
-							? "bg-cyan-600 text-white"
-							: "bg-gray-800 text-gray-400 hover:bg-gray-700 hover:text-white"
+							? "bg-primary text-primary-foreground"
+							: "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
 					}`}
 				>
 					<Icon size={15} />
@@ -129,24 +123,27 @@ export function AdminPage({
 }) {
 	const { user } = useAuth();
 	const { tab, status, media } = search;
+	usePageTitle(`Admin: ${ADMIN_TABS.find(({ id }) => id === tab)?.label}`);
 
 	return (
-		<div className="min-h-screen bg-gradient-to-br from-gray-950 via-gray-900 to-gray-950">
-			<div className="max-w-6xl mx-auto px-6 py-12">
-				<div className="flex items-center justify-between mb-8">
+		<div className="min-h-screen">
+			<div className="max-w-6xl mx-auto px-4 py-8 sm:px-6 sm:py-12">
+				<div className="flex flex-wrap items-center justify-between gap-3 mb-8">
 					<div className="flex items-center gap-3">
-						<Shield className="text-cyan-400" size={28} />
+						<Shield className="text-link" size={28} />
 						<div>
-							<h1 className="text-3xl font-bold text-white">Admin Dashboard</h1>
-							<p className="text-gray-400 text-sm mt-1">
+							<h1 className="text-3xl font-bold text-foreground">
+								Admin Dashboard
+							</h1>
+							<p className="text-muted-foreground text-sm mt-1">
 								Users, system status, metadata, playback, and administrative
 								logs
 							</p>
 						</div>
 					</div>
-					<span className="text-sm text-gray-500">
+					<span className="text-sm text-muted-foreground">
 						Logged in as{" "}
-						<span className="text-gray-300 font-medium">
+						<span className="text-foreground font-medium">
 							{user?.display_name}
 						</span>
 					</span>

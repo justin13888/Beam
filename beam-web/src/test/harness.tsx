@@ -1,9 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
-	type AnyRouter,
 	createMemoryHistory,
 	createRouter,
-	RouterProvider,
+	type RouterHistory,
 } from "@tanstack/react-router";
 import {
 	type RenderResult,
@@ -11,18 +10,9 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { type AuthContextType, AuthProvider, useAuth } from "@/hooks/auth";
+import { App } from "@/components/App";
+import { type AuthContextType, AuthProvider } from "@/hooks/auth";
 import { routeTree } from "@/routeTree.gen";
-
-/** Mirrors `main.tsx`: the router must not mount until `GET /v1/me` has
- * resolved, or a guard reads a transient logged-out state. */
-function App({ router }: { router: AnyRouter }) {
-	const auth = useAuth();
-	if (auth.isLoading) {
-		return <div data-testid="auth-loading" />;
-	}
-	return <RouterProvider router={router} context={{ auth }} />;
-}
 
 /**
  * Render the application at `path` with a **real** router.
@@ -43,7 +33,7 @@ function App({ router }: { router: AnyRouter }) {
 export function renderRoute(
 	path: string,
 	options: { queryClient?: QueryClient } = {},
-): RenderResult & { getLocation: () => string } {
+): RenderResult & { getLocation: () => string; history: RouterHistory } {
 	const queryClient =
 		options.queryClient ??
 		new QueryClient({
@@ -55,36 +45,38 @@ export function renderRoute(
 			},
 		});
 
-	const router = createRouter({
-		routeTree,
-		history: createMemoryHistory({ initialEntries: [path] }),
-		context: {
-			queryClient,
-			// Overwritten by `RouterProvider`'s `context` prop below, exactly as
-			// `main.tsx` does it.
-			auth: undefined as unknown as AuthContextType,
-		},
-		defaultPendingMinMs: 0,
-	});
+	const history = createMemoryHistory({ initialEntries: [path] });
+	const createAppRouter = () =>
+		createRouter({
+			routeTree,
+			history,
+			context: {
+				queryClient,
+				// Overwritten by `App`, exactly as in `main.tsx`.
+				auth: undefined as unknown as AuthContextType,
+			},
+			defaultPendingMinMs: 0,
+		});
 
 	const result = render(
 		<AuthProvider>
 			<QueryClientProvider client={queryClient}>
-				<App router={router} />
+				<App createRouter={createAppRouter} queryClient={queryClient} />
 			</QueryClientProvider>
 		</AuthProvider>,
 	);
 
 	return {
 		...result,
-		getLocation: () => router.state.location.href,
+		history,
+		getLocation: () => history.location.href,
 	};
 }
 
 /** Wait until the initial auth check has resolved and the router has mounted. */
 export async function waitForRouter(): Promise<void> {
 	await waitFor(() => {
-		if (screen.queryByTestId("auth-loading") !== null) {
+		if (screen.queryByText("Loading Beam...") !== null) {
 			throw new Error("still waiting for the initial GET /v1/me");
 		}
 	});

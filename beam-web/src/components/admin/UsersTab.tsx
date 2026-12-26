@@ -90,30 +90,30 @@ export function UsersTab() {
 		: null;
 
 	return (
-		<div className="rounded-xl bg-gray-800/30 border border-gray-700/50 overflow-hidden">
-			<div className="px-6 py-4 border-b border-gray-700/50 flex items-center justify-between">
-				<h2 className="text-lg font-semibold text-white">Users</h2>
-				<span className="text-sm text-gray-500">{total} total</span>
+		<div className="rounded-xl bg-card border border-border overflow-hidden">
+			<div className="px-6 py-4 border-b border-border flex items-center justify-between">
+				<h2 className="text-lg font-semibold text-foreground">Users</h2>
+				<span className="text-sm text-muted-foreground">{total} total</span>
 			</div>
 
 			{error && (
 				<div className="px-6 py-8 text-center">
-					<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
-					<p className="text-red-400 font-medium">Failed to load users</p>
-					<p className="text-gray-500 text-sm mt-1">{error.message}</p>
+					<AlertCircle className="mx-auto text-danger mb-3" size={32} />
+					<p className="text-danger font-medium">Failed to load users</p>
+					<p className="text-muted-foreground text-sm mt-1">{error.message}</p>
 				</div>
 			)}
 
 			{loading && (
-				<div className="px-6 py-12 text-center text-gray-500">
+				<div className="px-6 py-12 text-center text-muted-foreground">
 					Loading users...
 				</div>
 			)}
 
 			{!loading && !error && users.length === 0 && (
 				<div className="px-6 py-12 text-center">
-					<UsersIcon className="mx-auto text-gray-600 mb-3" size={32} />
-					<p className="text-gray-500">No users found.</p>
+					<UsersIcon className="mx-auto text-muted-foreground mb-3" size={32} />
+					<p className="text-muted-foreground">No users found.</p>
 				</div>
 			)}
 
@@ -121,13 +121,13 @@ export function UsersTab() {
 				// A real list: each account is one item. Previously nested
 				// `<div>`s, which gave assistive technology (and a test trying
 				// to scope an assertion to one account) nothing to work with.
-				<ul className="divide-y divide-gray-700/30">
+				<ul className="divide-y divide-border">
 					{users.map((u) => {
 						const isSelf = u.id === currentUser?.id;
 						return (
 							<li
 								key={u.id}
-								className="px-6 py-4 flex items-center gap-4 hover:bg-gray-700/20 transition-colors"
+								className="px-6 py-4 flex items-center gap-4 hover:bg-accent transition-colors"
 							>
 								{u.avatar_url ? (
 									<img
@@ -136,45 +136,47 @@ export function UsersTab() {
 										className="h-9 w-9 rounded-full object-cover shrink-0"
 									/>
 								) : (
-									<div className="h-9 w-9 rounded-full bg-gray-700 flex items-center justify-center text-sm text-gray-300 shrink-0">
+									<div className="h-9 w-9 rounded-full bg-accent flex items-center justify-center text-sm text-foreground shrink-0">
 										{u.display_name.charAt(0).toUpperCase()}
 									</div>
 								)}
 								<div className="flex-1 min-w-0">
 									<div className="flex items-center gap-2 flex-wrap">
-										<span className="text-gray-200 font-medium truncate">
+										<span className="text-foreground font-medium truncate">
 											{u.display_name}
 										</span>
 										{u.is_admin && (
 											<span
 												title="Admin rights are granted via your identity provider and cannot be changed here."
-												className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-cyan-900/40 text-cyan-300 border border-cyan-700/50"
+												className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-link/10 text-link border border-link/40"
 											>
 												<Shield size={11} />
 												Admin
 											</span>
 										)}
 										{u.disabled && (
-											<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-red-900/40 text-red-300 border border-red-700/50">
+											<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-danger/10 text-danger border border-danger/40">
 												<Ban size={11} />
 												Disabled
 											</span>
 										)}
 									</div>
-									<div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
+									<div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
 										<span className="truncate">{u.email ?? "No email"}</span>
 										<span>·</span>
 										<span>Joined {formatDate(u.created_at)}</span>
 									</div>
 									{u.is_admin && (
-										<p className="text-[11px] text-gray-600 mt-0.5">
+										<p className="text-[11px] text-muted-foreground mt-0.5">
 											Admin via identity provider (read-only)
 										</p>
 									)}
 								</div>
 								<div className="shrink-0">
 									{isSelf ? (
-										<span className="text-xs text-gray-500 italic">You</span>
+										<span className="text-xs text-muted-foreground italic">
+											You
+										</span>
 									) : (
 										<Button
 											variant="outline"
@@ -183,8 +185,8 @@ export function UsersTab() {
 											disabled={toggleDisabledMutation.isPending}
 											className={
 												u.disabled
-													? "border-gray-600 text-emerald-300 hover:bg-emerald-600/20 hover:text-emerald-200 hover:border-emerald-500/40"
-													: "border-gray-600 text-red-300 hover:bg-red-600/20 hover:text-red-200 hover:border-red-500/40"
+													? "border-border text-success hover:bg-success/10 hover:text-success hover:border-success/40"
+													: "border-border text-danger hover:bg-danger/10 hover:text-danger hover:border-danger/40"
 											}
 										>
 											{u.disabled ? (

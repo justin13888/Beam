@@ -1,197 +1,277 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, type LinkProps } from "@tanstack/react-router";
 import {
+	Compass,
 	History,
 	Home,
 	Library,
 	LogIn,
 	LogOut,
+	type LucideIcon,
 	Menu,
 	Shield,
 	User,
 	X,
 } from "lucide-react";
-import { useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { chooseTheme, THEME_CHOICES, useTheme } from "@/lib/theme";
 import { useAuth } from "../hooks/auth";
 import { Button } from "./ui/button";
 
 export default function Header() {
 	const [isOpen, setIsOpen] = useState(false);
 	const { isAuthenticated, user, logout } = useAuth();
-	const navigate = useNavigate();
-
-	const handleLogout = async () => {
-		await logout();
-		setIsOpen(false);
-		navigate({ to: "/login" });
-	};
+	const menuButton = useRef<HTMLButtonElement>(null);
 
 	return (
 		<>
-			<header className="p-4 flex items-center justify-between bg-gray-800 text-white shadow-lg">
+			<header className="flex items-center justify-between border-b border-border bg-card p-4">
 				<div className="flex items-center">
 					<button
+						ref={menuButton}
 						type="button"
 						onClick={() => setIsOpen(true)}
-						className="p-2 hover:bg-gray-700 rounded-lg transition-colors mr-4"
+						className="mr-4 rounded-lg p-2 transition-colors hover:bg-accent"
 						aria-label="Open menu"
+						aria-haspopup="dialog"
+						aria-expanded={isOpen}
 					>
 						<Menu size={24} />
 					</button>
-					<h1 className="text-xl font-semibold">
-						<Link to="/">
-							<span className="text-cyan-400 font-bold">Beam</span>
-						</Link>
-					</h1>
+					<Link to="/" className="text-xl font-bold text-link">
+						Beam
+					</Link>
 				</div>
 
-				<div className="hidden md:flex items-center gap-4">
+				<div className="hidden items-center gap-4 md:flex">
 					{isAuthenticated ? (
-						<div className="flex items-center gap-4">
+						<>
 							<Link
 								to="/profile"
-								className="flex items-center gap-2 text-sm text-gray-300 hover:text-white transition-colors"
+								className="flex items-center gap-2 text-sm hover:underline"
 							>
-								<User size={16} />
+								<User size={16} aria-hidden />
 								<span>Hello, {user?.display_name}</span>
 							</Link>
-							<Button
-								variant="ghost"
-								size="sm"
-								onClick={() => logout()}
-								className="text-gray-300 hover:text-white hover:bg-gray-700"
-							>
-								<LogOut size={18} className="mr-2" />
+							<Button variant="ghost" size="sm" onClick={() => logout()}>
+								<LogOut size={18} aria-hidden />
 								Logout
 							</Button>
-						</div>
+						</>
 					) : (
-						<Link to="/login">
-							<Button
-								variant="outline"
-								size="sm"
-								className="bg-transparent text-white border-gray-600 hover:bg-gray-700"
-							>
-								<LogIn size={18} className="mr-2" />
+						<Button asChild variant="outline" size="sm">
+							<Link to="/login">
+								<LogIn size={18} aria-hidden />
 								Sign In
-							</Button>
-						</Link>
+							</Link>
+						</Button>
 					)}
 				</div>
 			</header>
 
-			<aside
-				className={`fixed top-0 left-0 h-full w-80 bg-gray-900 text-white shadow-2xl z-50 transform transition-transform duration-300 ease-in-out flex flex-col ${
-					isOpen ? "translate-x-0" : "-translate-x-full"
-				}`}
+			{isOpen && (
+				<Drawer
+					onClose={() => {
+						setIsOpen(false);
+						menuButton.current?.focus();
+					}}
+				/>
+			)}
+		</>
+	);
+}
+
+/**
+ * The navigation, over the page. It is in the document only while it is open,
+ * so nothing in it can be reached when it is not; while it is, focus starts in
+ * it and stays there until it is closed.
+ */
+function Drawer({ onClose }: { onClose: () => void }) {
+	const { isAuthenticated, user, logout } = useAuth();
+	const drawer = useRef<HTMLDivElement>(null);
+	const closeButton = useRef<HTMLButtonElement>(null);
+	const headingId = useId();
+
+	useEffect(() => closeButton.current?.focus(), []);
+
+	function handleKeyDown(event: KeyboardEvent) {
+		if (event.key === "Escape") {
+			onClose();
+			return;
+		}
+		if (event.key !== "Tab") return;
+		const stops = drawer.current?.querySelectorAll<HTMLElement>(
+			"a[href], button, select",
+		);
+		if (!stops?.length) return;
+		const first = stops[0];
+		const last = stops[stops.length - 1];
+		const { activeElement } = document;
+		if (
+			event.shiftKey &&
+			(activeElement === first || activeElement === drawer.current)
+		) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && activeElement === last) {
+			event.preventDefault();
+			first.focus();
+		}
+	}
+
+	return (
+		<>
+			{/* A larger target for the close button, which is the way to do it by
+			    keyboard and screen reader. */}
+			<div
+				aria-hidden
+				className="fixed inset-0 z-40 bg-background/70"
+				onPointerDown={onClose}
+			/>
+			<div
+				ref={drawer}
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby={headingId}
+				// Takes the focus of a click on none of its controls, which would
+				// otherwise leave the drawer and its keys with it.
+				tabIndex={-1}
+				onKeyDown={handleKeyDown}
+				className="outline-none fixed top-0 left-0 z-50 flex h-full w-80 max-w-[85vw] animate-in flex-col border-r border-border bg-card shadow-2xl slide-in-from-left motion-reduce:animate-none"
 			>
-				<div className="flex items-center justify-between p-4 border-b border-gray-700">
-					<h2 className="text-xl font-bold">Navigation</h2>
+				<div className="flex items-center justify-between border-b border-border p-4">
+					<h2 id={headingId} className="text-xl font-bold">
+						Navigation
+					</h2>
 					<button
+						ref={closeButton}
 						type="button"
-						onClick={() => setIsOpen(false)}
-						className="p-2 hover:bg-gray-800 rounded-lg transition-colors"
+						onClick={onClose}
+						className="rounded-lg p-2 transition-colors hover:bg-accent"
 						aria-label="Close menu"
 					>
 						<X size={24} />
 					</button>
 				</div>
 
-				<nav className="flex-1 p-4 overflow-y-auto">
-					<Link
-						to="/"
-						onClick={() => setIsOpen(false)}
-						className="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-800 transition-colors mb-2"
-						activeProps={{
-							className:
-								"flex items-center gap-3 p-3 rounded-lg bg-cyan-600 hover:bg-cyan-700 transition-colors mb-2",
-						}}
-					>
-						<Home size={20} />
-						<span className="font-medium">Home</span>
-					</Link>
-
-					<Link
+				<nav aria-label="Pages" className="flex-1 overflow-y-auto p-4">
+					<PageLink to="/" icon={Home} label="Home" onClick={onClose} />
+					<PageLink
+						to="/explore"
+						icon={Compass}
+						label="Explore"
+						onClick={onClose}
+					/>
+					<PageLink
 						to="/libraries"
-						onClick={() => setIsOpen(false)}
-						className="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-800 transition-colors mb-2"
-						activeProps={{
-							className:
-								"flex items-center gap-3 p-3 rounded-lg bg-cyan-600 hover:bg-cyan-700 transition-colors mb-2",
-						}}
-					>
-						<Library size={20} />
-						<span className="font-medium">Libraries</span>
-					</Link>
-
-					<Link
+						icon={Library}
+						label="Libraries"
+						onClick={onClose}
+					/>
+					<PageLink
 						to="/history"
-						onClick={() => setIsOpen(false)}
-						className="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-800 transition-colors mb-2"
-						activeProps={{
-							className:
-								"flex items-center gap-3 p-3 rounded-lg bg-cyan-600 hover:bg-cyan-700 transition-colors mb-2",
-						}}
-					>
-						<History size={20} />
-						<span className="font-medium">History</span>
-					</Link>
-
-					{isAuthenticated && user?.is_admin && (
-						<Link
+						icon={History}
+						label="History"
+						onClick={onClose}
+					/>
+					{user?.is_admin && (
+						<PageLink
 							to="/admin"
 							search={{ tab: "logs" }}
-							onClick={() => setIsOpen(false)}
-							className="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-800 transition-colors mb-2"
-							activeProps={{
-								className:
-									"flex items-center gap-3 p-3 rounded-lg bg-cyan-600 hover:bg-cyan-700 transition-colors mb-2",
-							}}
-						>
-							<Shield size={20} />
-							<span className="font-medium">Admin</span>
-						</Link>
+							icon={Shield}
+							label="Admin"
+							onClick={onClose}
+						/>
 					)}
 				</nav>
 
-				<div className="p-4 border-t border-gray-700">
+				<div className="space-y-4 border-t border-border p-4">
+					<ThemePicker />
 					{isAuthenticated ? (
-						<div className="space-y-4">
-							<Link
+						<>
+							<PageLink
 								to="/profile"
-								className="block"
-								onClick={() => setIsOpen(false)}
-							>
-								<div className="flex items-center gap-3 px-3 py-2 text-gray-300 hover:bg-gray-800 rounded-lg transition-colors">
-									<User size={20} />
-									<span className="font-medium truncate">
-										{user?.display_name}
-									</span>
-								</div>
-							</Link>
+								icon={User}
+								label={user?.display_name ?? "Profile"}
+								onClick={onClose}
+							/>
 							<button
 								type="button"
-								onClick={handleLogout}
-								className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-red-900/50 text-red-400 transition-colors"
+								onClick={() => logout()}
+								className="flex w-full items-center gap-3 rounded-lg p-3 font-medium text-danger transition-colors hover:bg-danger/10"
 							>
-								<LogOut size={20} />
-								<span className="font-medium">Logout</span>
+								<LogOut size={20} aria-hidden />
+								Logout
 							</button>
-						</div>
+						</>
 					) : (
-						<div className="space-y-2">
-							<Link
-								to="/login"
-								onClick={() => setIsOpen(false)}
-								className="block w-full"
-							>
-								<Button className="w-full bg-cyan-600 hover:bg-cyan-700 text-white">
-									Sign In
-								</Button>
+						<Button asChild className="w-full">
+							<Link to="/login" onClick={onClose}>
+								Sign In
 							</Link>
-						</div>
+						</Button>
 					)}
 				</div>
-			</aside>
+			</div>
 		</>
+	);
+}
+
+function PageLink({
+	icon: Icon,
+	label,
+	onClick,
+	...link
+}: Pick<LinkProps, "to" | "search"> & {
+	icon: LucideIcon;
+	label: string;
+	onClick: () => void;
+}) {
+	return (
+		<Link
+			{...link}
+			onClick={onClick}
+			activeOptions={{ includeSearch: false }}
+			className="mb-2 flex items-center gap-3 rounded-lg p-3 font-medium transition-colors"
+			activeProps={{
+				className: "bg-primary text-primary-foreground hover:bg-primary-hover",
+			}}
+			inactiveProps={{ className: "hover:bg-accent" }}
+		>
+			<Icon size={20} className="shrink-0" aria-hidden />
+			<span className="truncate">{label}</span>
+		</Link>
+	);
+}
+
+const THEME_LABELS = {
+	system: "Same as device",
+	light: "Light",
+	dark: "Dark",
+} as const;
+
+function ThemePicker() {
+	const { choice } = useTheme();
+	const id = useId();
+	return (
+		<div className="flex items-center justify-between gap-3 px-3 text-sm">
+			<label htmlFor={id} className="font-medium">
+				Theme
+			</label>
+			<select
+				id={id}
+				value={choice}
+				onChange={(event) => {
+					const picked = THEME_CHOICES.find((c) => c === event.target.value);
+					if (picked) chooseTheme(picked);
+				}}
+				className="rounded-md border border-input bg-muted px-2 py-1.5"
+			>
+				{THEME_CHOICES.map((option) => (
+					<option key={option} value={option}>
+						{THEME_LABELS[option]}
+					</option>
+				))}
+			</select>
+		</div>
 	);
 }

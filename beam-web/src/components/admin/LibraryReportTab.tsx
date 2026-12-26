@@ -98,7 +98,7 @@ export function LibraryReportTab() {
 				onRetry={refetch}
 			/>
 		) : (
-			<div className="px-6 py-12 text-center text-gray-500">
+			<div className="px-6 py-12 text-center text-muted-foreground">
 				Loading the library report...
 			</div>
 		);
@@ -108,15 +108,15 @@ export function LibraryReportTab() {
 	return (
 		<div className="space-y-8">
 			<div className="flex items-start justify-between gap-4">
-				<div className="text-sm text-gray-400 space-y-1">
-					<p className="text-gray-200">
+				<div className="text-sm text-muted-foreground space-y-1">
+					<p className="text-foreground">
 						{data.destination_configured ? (
 							`Sending to ${data.destination_origin ?? "the configured collector"}.`
 						) : (
 							<>
 								Not sending. Set{" "}
-								<code className="text-gray-200">BEAM_TELEMETRY_URL</code> on the
-								server to opt in; this is what it would send.
+								<code className="text-foreground">BEAM_TELEMETRY_URL</code> on
+								the server to opt in; this is what it would send.
 							</>
 						)}
 					</p>
@@ -132,22 +132,24 @@ export function LibraryReportTab() {
 			</div>
 			{error && <StaleNotice error={error} updatedAt={dataUpdatedAt} />}
 
-			<p className="text-sm text-gray-400">
+			<p className="text-sm text-muted-foreground">
 				Report for {report.generated_on} · server v{report.server_version} ·
 				format {report.schema_version}
 			</p>
 			<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 				{sections(report).map(([heading, rows]) => (
 					<section key={heading} aria-label={heading} className={cardClass}>
-						<h2 className="text-lg font-semibold text-white mb-3">{heading}</h2>
+						<h2 className="text-lg font-semibold text-foreground mb-3">
+							{heading}
+						</h2>
 						{rows.length === 0 ? (
-							<p className="text-sm text-gray-500">None.</p>
+							<p className="text-sm text-muted-foreground">None.</p>
 						) : (
 							<dl className="space-y-1.5 text-sm">
 								{rows.map(([name, range]) => (
 									<div key={name} className="flex justify-between gap-4">
-										<dt className="text-gray-400">{name}</dt>
-										<dd className="text-gray-200">{range}</dd>
+										<dt className="text-muted-foreground">{name}</dt>
+										<dd className="text-foreground">{range}</dd>
 									</div>
 								))}
 							</dl>
@@ -157,11 +159,11 @@ export function LibraryReportTab() {
 			</div>
 
 			<section aria-label="Payload" className={cardClass}>
-				<h2 className="text-lg font-semibold text-white mb-3">
+				<h2 className="text-lg font-semibold text-foreground mb-3">
 					Exactly what is sent ({data.content_type})
 				</h2>
 				{/* The request body as the server encoded it: not reformatted. */}
-				<pre className="max-h-96 overflow-y-auto whitespace-pre-wrap break-all rounded bg-gray-900/50 p-3 text-xs text-gray-400">
+				<pre className="max-h-96 overflow-y-auto whitespace-pre-wrap break-all rounded bg-card p-3 text-xs text-muted-foreground">
 					{data.payload}
 				</pre>
 			</section>

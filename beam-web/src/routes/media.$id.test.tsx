@@ -82,7 +82,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-const { EpisodeList } = await import("./media.$id");
+const { EpisodeList } = await import("@/components/EpisodeList");
 
 type EpisodeMetadata = components["schemas"]["EpisodeMetadata"];
 type MediaSource = components["schemas"]["MediaSource"];
@@ -126,7 +126,7 @@ const movie = factory.movie({
 function source(fileId: string, height: number, codec: string): MediaSource {
 	return factory.mediaSource({
 		file_id: fileId,
-		size_bytes: 1024,
+		size_bytes: 1000,
 		video_tracks: [
 			{
 				index: 0,
@@ -167,7 +167,13 @@ function currentStreamSrc(): string | null {
 describe("EpisodeList", () => {
 	it("renders a file-less episode as a disabled row labelled 'No file'", () => {
 		render(
-			<EpisodeList show={show} activeEpisodeId={null} onSelect={vi.fn()} />,
+			<EpisodeList
+				seasons={show.seasons}
+				onSetWatched={() => {}}
+				isMarking={false}
+				activeEpisodeId={null}
+				onSelect={vi.fn()}
+			/>,
 		);
 
 		const row = screen.getByRole("button", { name: /Lost Media/ });
@@ -179,7 +185,13 @@ describe("EpisodeList", () => {
 		const onSelect = vi.fn();
 		const user = userEvent.setup();
 		render(
-			<EpisodeList show={show} activeEpisodeId={null} onSelect={onSelect} />,
+			<EpisodeList
+				seasons={show.seasons}
+				onSetWatched={() => {}}
+				isMarking={false}
+				activeEpisodeId={null}
+				onSelect={onSelect}
+			/>,
 		);
 
 		const row = screen.getByRole("button", { name: /Pilot/ });
@@ -193,11 +205,18 @@ describe("EpisodeList", () => {
 
 	it("highlights the active episode by id", () => {
 		render(
-			<EpisodeList show={show} activeEpisodeId="ep-1" onSelect={vi.fn()} />,
+			<EpisodeList
+				seasons={show.seasons}
+				onSetWatched={() => {}}
+				isMarking={false}
+				activeEpisodeId="ep-1"
+				onSelect={vi.fn()}
+			/>,
 		);
 
-		expect(screen.getByRole("button", { name: /Pilot/ })).toHaveClass(
-			"bg-gray-800",
+		expect(screen.getByRole("button", { name: /Pilot/ })).toHaveAttribute(
+			"aria-current",
+			"true",
 		);
 	});
 });
@@ -238,7 +257,10 @@ describe("/media/$id (movie)", () => {
 		const options = Array.from(select.querySelectorAll("option")).map(
 			(o) => o.textContent,
 		);
-		expect(options).toEqual(["1080p · h264", "480p · h264"]);
+		expect(options).toEqual([
+			"1080p · H264 · 5.0 Mbps · MP4 · 1.0 kB",
+			"480p · H264 · 5.0 Mbps · MP4 · 1.0 kB",
+		]);
 	});
 
 	it("hides the source picker when there is only one source", async () => {
@@ -323,10 +345,10 @@ describe("/media/$id (browser capability)", () => {
 		// The unplayable source stays in the picker, disabled, with its reason.
 		const select = await screen.findByRole("combobox");
 		expect(select).toHaveValue("file-hd");
-		const hevc = screen.getByRole("option", { name: /2160p · hevc/ });
+		const hevc = screen.getByRole("option", { name: /4K · HEVC/ });
 		expect(hevc).toBeDisabled();
 		expect(hevc).toHaveTextContent("This browser cannot decode HEVC video");
-		expect(screen.getByRole("option", { name: "480p · h264" })).toBeEnabled();
+		expect(screen.getByRole("option", { name: /480p · H264/ })).toBeEnabled();
 	});
 
 	it("does not follow a deep link to a source this browser cannot play", async () => {
@@ -352,7 +374,7 @@ describe("/media/$id (browser capability)", () => {
 
 		await waitFor(() => expect(currentStreamSrc()).toContain("file-mp4"));
 		expect(
-			screen.getByRole("option", { name: /1080p · h264/ }),
+			screen.getByRole("option", { name: /1080p · H264/ }),
 		).toHaveTextContent("Browsers cannot open MPEG transport streams");
 	});
 
@@ -714,7 +736,7 @@ describe("/media/$id (decoding quality)", () => {
 
 		await waitFor(() => expect(currentStreamSrc()).toContain("file-hd"));
 		// The software-only source is still offered, marked as such.
-		const fourK = screen.getByRole("option", { name: /2160p · h264/ });
+		const fourK = screen.getByRole("option", { name: /4K · H264/ });
 		expect(fourK).toBeEnabled();
 		expect(fourK).toHaveTextContent("decodes in software here");
 		expect(screen.queryByText(/may stutter/)).not.toBeInTheDocument();

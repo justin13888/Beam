@@ -64,33 +64,33 @@ function FailureRateTable({
 	return (
 		<section
 			aria-label={title}
-			className="rounded-xl bg-gray-800/30 border border-gray-700/50 overflow-hidden"
+			className="rounded-xl bg-card border border-border overflow-hidden"
 		>
-			<div className="px-6 py-4 border-b border-gray-700/50">
-				<h2 className="text-lg font-semibold text-white">{title}</h2>
+			<div className="px-6 py-4 border-b border-border">
+				<h2 className="text-lg font-semibold text-foreground">{title}</h2>
 			</div>
 			{rows.length === 0 ? (
-				<div className="px-6 py-8 text-center text-gray-500 text-sm">
+				<div className="px-6 py-8 text-center text-muted-foreground text-sm">
 					No playback reported.
 				</div>
 			) : (
-				<ul className="divide-y divide-gray-700/30">
+				<ul className="divide-y divide-border">
 					{rows.map((row) => (
 						<li key={row.label} className="px-6 py-3">
 							<div className="flex items-center gap-3">
-								<span className="text-gray-200 font-medium flex-1">
+								<span className="text-foreground font-medium flex-1">
 									{label(row.label)}
 								</span>
-								<span className="text-xs text-gray-500">
+								<span className="text-xs text-muted-foreground">
 									{row.failed} of {row.started + row.failed} failed to start
 								</span>
-								<span className="text-sm text-gray-200 w-12 text-right">
+								<span className="text-sm text-foreground w-12 text-right">
 									{percent(row.failureRate)}
 								</span>
 							</div>
-							<div className="mt-2 h-1.5 rounded bg-gray-700/60 overflow-hidden">
+							<div className="mt-2 h-1.5 rounded bg-accent overflow-hidden">
 								<div
-									className="h-full bg-red-400/80"
+									className="h-full bg-danger"
 									style={{ width: percent(row.failureRate) }}
 								/>
 							</div>
@@ -115,7 +115,7 @@ export function PlaybackTab() {
 	return (
 		<div className="space-y-8">
 			<div className="flex flex-wrap items-end gap-4">
-				<div className="flex overflow-hidden rounded-lg border border-gray-700 w-fit">
+				<div className="flex overflow-hidden rounded-lg border border-border w-fit">
 					{RANGE_PRESETS.map(({ days, label }) => {
 						const preset = lastDays(days);
 						const selected =
@@ -128,8 +128,8 @@ export function PlaybackTab() {
 								onClick={() => setRange(preset)}
 								className={`px-3 py-1.5 text-sm transition-colors ${
 									selected
-										? "bg-cyan-600 text-white"
-										: "bg-gray-800 text-gray-400 hover:bg-gray-700 hover:text-white"
+										? "bg-primary text-primary-foreground"
+										: "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
 								}`}
 							>
 								{label}
@@ -137,41 +137,41 @@ export function PlaybackTab() {
 						);
 					})}
 				</div>
-				<label className="flex flex-col text-xs text-gray-400 gap-1">
+				<label className="flex flex-col text-xs text-muted-foreground gap-1">
 					From
 					<input
 						type="date"
 						value={range.from}
 						max={range.to}
 						onChange={(event) => setDay("from", event.target.value)}
-						className="rounded border border-gray-700 bg-gray-800 px-2 py-1 text-sm text-gray-200"
+						className="rounded border border-border bg-muted px-2 py-1 text-sm text-foreground"
 					/>
 				</label>
-				<label className="flex flex-col text-xs text-gray-400 gap-1">
+				<label className="flex flex-col text-xs text-muted-foreground gap-1">
 					To
 					<input
 						type="date"
 						value={range.to}
 						min={range.from}
 						onChange={(event) => setDay("to", event.target.value)}
-						className="rounded border border-gray-700 bg-gray-800 px-2 py-1 text-sm text-gray-200"
+						className="rounded border border-border bg-muted px-2 py-1 text-sm text-foreground"
 					/>
 				</label>
-				<span className="text-xs text-gray-500 pb-1.5">UTC days</span>
+				<span className="text-xs text-muted-foreground pb-1.5">UTC days</span>
 			</div>
 
 			{error && (
 				<div className={`${cardClass} text-center`}>
-					<AlertCircle className="mx-auto text-red-400 mb-3" size={32} />
-					<p className="text-red-400 font-medium">
+					<AlertCircle className="mx-auto text-danger mb-3" size={32} />
+					<p className="text-danger font-medium">
 						Failed to load playback telemetry
 					</p>
-					<p className="text-gray-500 text-sm mt-1">{error.message}</p>
+					<p className="text-muted-foreground text-sm mt-1">{error.message}</p>
 				</div>
 			)}
 
 			{loading && (
-				<div className="px-6 py-12 text-center text-gray-500">
+				<div className="px-6 py-12 text-center text-muted-foreground">
 					Loading playback telemetry...
 				</div>
 			)}
@@ -180,10 +180,10 @@ export function PlaybackTab() {
 				<>
 					{!data.enabled && (
 						<div className={`${cardClass} flex items-start gap-3`}>
-							<Info className="text-cyan-400 shrink-0 mt-0.5" size={18} />
-							<p className="text-sm text-gray-300">
+							<Info className="text-link shrink-0 mt-0.5" size={18} />
+							<p className="text-sm text-foreground">
 								Collection is off: clients report nothing until{" "}
-								<code className="text-gray-200">
+								<code className="text-foreground">
 									BEAM_PLAYBACK_TELEMETRY_ENABLED
 								</code>{" "}
 								is set. Counts kept while it was on are still shown.
@@ -208,7 +208,7 @@ export function PlaybackTab() {
 							value={data.totals.source_switch_count}
 						/>
 					</div>
-					<p className="text-xs text-gray-500 -mt-4">
+					<p className="text-xs text-muted-foreground -mt-4">
 						{data.from} to {data.to} · counts are kept {data.retention_days}{" "}
 						days
 					</p>
@@ -232,38 +232,38 @@ export function PlaybackTab() {
 
 					<section
 						aria-label="Source switches"
-						className="rounded-xl bg-gray-800/30 border border-gray-700/50 overflow-hidden"
+						className="rounded-xl bg-card border border-border overflow-hidden"
 					>
-						<div className="px-6 py-4 border-b border-gray-700/50">
-							<h2 className="text-lg font-semibold text-white">
+						<div className="px-6 py-4 border-b border-border">
+							<h2 className="text-lg font-semibold text-foreground">
 								Source switches
 							</h2>
 						</div>
 						{data.source_switches.length === 0 ? (
-							<div className="px-6 py-8 text-center text-gray-500 text-sm">
+							<div className="px-6 py-8 text-center text-muted-foreground text-sm">
 								No source switches.
 							</div>
 						) : (
-							<ul className="divide-y divide-gray-700/30">
+							<ul className="divide-y divide-border">
 								{data.source_switches.map((row) => (
 									<li
 										key={`${row.client_kind}-${row.trigger}-${row.from_height_class}-${row.to_height_class}`}
 										className="px-6 py-3 flex items-center gap-3"
 									>
-										<span className="text-gray-200 flex-1">
+										<span className="text-foreground flex-1">
 											{HEIGHT_LABELS[row.from_height_class] ??
 												row.from_height_class}{" "}
 											to{" "}
 											{HEIGHT_LABELS[row.to_height_class] ??
 												row.to_height_class}
 										</span>
-										<span className="text-xs text-gray-500">
+										<span className="text-xs text-muted-foreground">
 											{CLIENT_LABELS[row.client_kind] ?? row.client_kind} ·{" "}
 											{row.trigger === "auto"
 												? "after sustained stalling"
 												: "chosen by the viewer"}
 										</span>
-										<span className="text-sm text-gray-200 w-12 text-right">
+										<span className="text-sm text-foreground w-12 text-right">
 											{row.count}
 										</span>
 									</li>
@@ -286,24 +286,26 @@ function RebufferHistogram({
 	return (
 		<section
 			aria-label="Stalls by length"
-			className="rounded-xl bg-gray-800/30 border border-gray-700/50 overflow-hidden"
+			className="rounded-xl bg-card border border-border overflow-hidden"
 		>
-			<div className="px-6 py-4 border-b border-gray-700/50">
-				<h2 className="text-lg font-semibold text-white">Stalls by length</h2>
+			<div className="px-6 py-4 border-b border-border">
+				<h2 className="text-lg font-semibold text-foreground">
+					Stalls by length
+				</h2>
 			</div>
 			<ul className="px-6 py-4 space-y-2">
 				{histogram.map(({ bucket, count }) => (
 					<li key={bucket} className="flex items-center gap-3 text-sm">
-						<span className="text-gray-400 w-24 shrink-0">
+						<span className="text-muted-foreground w-24 shrink-0">
 							{BUCKET_LABELS[bucket]}
 						</span>
-						<div className="flex-1 h-2 rounded bg-gray-700/60 overflow-hidden">
+						<div className="flex-1 h-2 rounded bg-accent overflow-hidden">
 							<div
-								className="h-full bg-cyan-500/80"
+								className="h-full bg-link"
 								style={{ width: `${(count / largest) * 100}%` }}
 							/>
 						</div>
-						<span className="text-gray-200 w-10 text-right">{count}</span>
+						<span className="text-foreground w-10 text-right">{count}</span>
 					</li>
 				))}
 			</ul>
