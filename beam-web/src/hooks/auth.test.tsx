@@ -124,6 +124,14 @@ describe("useAuth", () => {
 			expect(progressReporterFor("user-2")).not.toBeNull();
 		});
 
+		it("are announced to other tabs as ending when a new sign-in begins", async () => {
+			const result = await signedIn();
+			expect(localStorage.getItem("beam:signed-in-user")).toBe(mockUser.id);
+			captureNavigation();
+			act(() => result.current.login());
+			expect(localStorage.getItem("beam:signed-in-user")).toBeNull();
+		});
+
 		it("are retried when the connection comes back", async () => {
 			const requests = recordRequests();
 			let isDown = true;

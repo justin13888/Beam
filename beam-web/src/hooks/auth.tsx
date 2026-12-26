@@ -102,6 +102,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 			redirectTo ?? `${window.location.pathname}${window.location.search}`;
 		const url = new URL("/v1/auth/login", env.C_STREAM_SERVER_URL);
 		url.searchParams.set("redirect", target);
+		// Whoever comes back may not be who another tab, left open past its
+		// session, is still reporting for.
+		publishSignedInUser(null);
 		window.location.assign(url.toString());
 	};
 
