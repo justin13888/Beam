@@ -837,6 +837,7 @@ async fn an_idp_asking_for_no_interval_is_paced_at_one_second() {
 async fn an_id_token_that_does_not_verify_is_400_and_ends_the_flow() {
     for failure in [
         OidcError::MissingIdToken,
+        OidcError::UnboundToken,
         OidcError::ClaimsVerification("audience does not match".to_owned()),
     ] {
         let label = failure.to_string();
