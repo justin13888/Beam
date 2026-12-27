@@ -5,6 +5,7 @@ package dev.beam.android.core.media.player
 
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.test.utils.TestExoPlayerBuilder
@@ -15,6 +16,7 @@ import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -37,7 +39,11 @@ import uniffi.beam_client_core.PlaybackPlan
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class OfflineFilmTest : DownloadRepositoryHarness() {
-    private val exoPlayer: ExoPlayer = TestExoPlayerBuilder(RuntimeEnvironment.getApplication()).build()
+    /** With the renderers the app's player has, since the test player's own draw no subtitles. */
+    private val exoPlayer: ExoPlayer =
+        TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
+            .setRenderersFactory(DefaultRenderersFactory(RuntimeEnvironment.getApplication()))
+            .build()
 
     @After
     fun releasePlayer() = exoPlayer.release()
@@ -92,8 +98,12 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
         awaitUntil { indexed().count { it.state == Download.STATE_COMPLETED } == 4 }
     }
 
-    private suspend fun TestScope.play(): ExoBeamPlayer {
-        val scope = TestScope(testScheduler)
+    private suspend fun play(): ExoBeamPlayer {
+        // On a clock of its own: `runTest` runs its clock until nothing is
+        // left to do, which for a player a failed assertion left going, and
+        // still polling its position, is never. Named, because a scope takes
+        // the main dispatcher's clock otherwise, which is `runTest`'s.
+        val scope = TestScope(TestCoroutineScheduler())
         val player =
             ExoBeamPlayer(
                 context = RuntimeEnvironment.getApplication(),
@@ -112,7 +122,7 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
         return player
     }
 
-    private suspend fun TestScope.playToTheEnd() {
+    private suspend fun playToTheEnd() {
         val asked = synchronized(cookies) { cookies.size }
         val player = play()
         val played = mutableListOf<String?>()
@@ -132,13 +142,19 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
         assertEquals(listOf(CD1, CD2), queued())
         TestPlayerRunHelper.run(exoPlayer).untilState(Player.STATE_READY)
         assertEquals("the first part has none", emptyList<TrackOption>(), player.state.value.subtitleTracks)
-        TestPlayerRunHelper.run(exoPlayer).untilStartOfMediaItem(1)
+        awaitUntil { player.state.value.partIndex == 1 }
+        // Held at its start: the part is a second long, and could end before
+        // its subtitle file has been read.
+        player.pause()
+        player.seekTo(0L)
         awaitUntil { player.state.value.subtitleTracks.size == 2 }
         val (subRip, pictures) = player.state.value.subtitleTracks
         assertEquals(listOf(true, false), listOf(subRip, pictures).map { it.isSupported })
 
         player.selectSubtitleTrack(subRip.id)
-        exoPlayer.play()
+        TestPlayerRunHelper.run(exoPlayer).untilPendingCommandsAreFullyHandled()
+        TestPlayerRunHelper.run(exoPlayer).untilFullyBuffered()
+        player.resume()
         TestPlayerRunHelper.run(exoPlayer).untilState(Player.STATE_ENDED)
 
         assertNull(player.state.value.error)
