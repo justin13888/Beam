@@ -12,11 +12,11 @@ name: Release
 # composite actions in .github/actions come from the tag, so a fix to one of
 # those needs a new version. It replaces what the first attempt did publish.
 #
-# One prerequisite, documented in docs/architecture/decisions/ADR-0009:
-# RELEASE_PLEASE_TOKEN, a fine-grained PAT with contents:write and
-# pull-requests:write. Without it the release pull request is created by
-# GITHUB_TOKEN, which by design does not trigger workflows, so ci.yml never runs
-# on it and branch protection blocks the merge.
+# One prerequisite, documented in docs/architecture/decisions/ADR-0009: a GitHub
+# App with contents:write and pull-requests:write, which opens the release pull
+# request and pushes to its branch. GITHUB_TOKEN by design does not trigger
+# workflows, so ci.yml would never run on a pull request it opened and branch
+# protection would block the merge. The release itself uses GITHUB_TOKEN.
 
 on:
   push:
@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   release-please:
-    name: Release pull request
+    name: Tag and release
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -46,14 +46,49 @@ jobs:
       pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
-      prs_created: ${{ steps.release.outputs.prs_created }}
-      pr: ${{ steps.release.outputs.pr }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
+      # Tags and releases a merged release pull request.
       - uses: googleapis/release-please-action@v5
         id: release
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ github.token }}
+          skip-github-pull-request: true
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # The release app opens the pull request: one opened with GITHUB_TOKEN would not start CI.
+  # It has its own job so that a bad app key cannot stop `publish` once the tag exists, and
+  # runs after the release because release-please opens nothing while a merged one is untagged.
+  pull-request:
+    name: Release pull request
+    needs: [release-please]
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      prs_created: ${{ steps.pr.outputs.prs_created }}
+      pr: ${{ steps.pr.outputs.pr }}
+    steps:
+      - name: Warn that no release pull request is opened
+        if: vars.RELEASE_APP_CLIENT_ID == ''
+        run: |
+          message="The release pull request was not opened or refreshed. Missing repository variable: RELEASE_APP_CLIENT_ID, the client ID of the GitHub App described in ADR-0009."
+          echo "::warning title=Release pull request skipped::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: googleapis/release-please-action@v5
+        id: pr
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        with:
+          token: ${{ steps.app.outputs.token }}
+          skip-github-release: true
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
@@ -71,18 +106,25 @@ jobs:
   # is not the one the generator writes.
   lockfile-sync:
     name: Sync Cargo.lock and the OpenAPI document on the release pull request
-    needs: [release-please]
-    if: needs.release-please.outputs.prs_created == 'true'
+    needs: [pull-request]
+    if: needs.pull-request.outputs.prs_created == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     env:
       BEAM_CARGO_FEATURES: ""
     steps:
+      - name: Get a token for the release app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
       - uses: actions/checkout@v7
         with:
-          ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: ${{ fromJSON(needs.pull-request.outputs.pr).headBranchName }}
+          token: ${{ steps.app.outputs.token }}
 
       - uses: jdx/mise-action@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v2
