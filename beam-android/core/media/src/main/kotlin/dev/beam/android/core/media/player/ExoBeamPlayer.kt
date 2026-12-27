@@ -176,8 +176,11 @@ internal class ExoBeamPlayer(
         // Dismissing the notification and a media stop key both stop the
         // player with its title still loaded, and a stopped player plays
         // nothing until it is prepared again. One stopped by an error stays
-        // so: the screen offers a retry, which loads the title afresh.
-        if (exoPlayer.playbackState == Player.STATE_IDLE && mutableState.value.error == null) {
+        // so: the screen offers a retry, which loads the title afresh. One
+        // with nothing loaded is still waiting for its plan: prepared empty, it
+        // would report the title ended, and the next episode would start.
+        val isStoppedWithTitle = exoPlayer.playbackState == Player.STATE_IDLE && exoPlayer.mediaItemCount > 0
+        if (isStoppedWithTitle && mutableState.value.error == null) {
             exoPlayer.prepare()
         }
     }

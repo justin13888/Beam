@@ -3,7 +3,9 @@
 
 package dev.beam.android.core.media.player
 
+import android.os.Looper
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.test.utils.TestExoPlayerBuilder
@@ -12,22 +14,27 @@ import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.ClientCertificateProblem
 
-/** What the player says when a stream stops because the server cannot be reached. */
+/** What the player does while the server is slow to answer, and says once it cannot be reached. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class ExoBeamPlayerConnectionTest {
@@ -54,6 +61,31 @@ class ExoBeamPlayerConnectionTest {
             sessions = NoPlaybackSession,
             rebuffers = NeverSustained,
         )
+
+    @Test
+    fun `play pressed before the plan arrives does not end the title`() =
+        runTest {
+            val scope = TestScope(testScheduler)
+            val answer = CompletableDeferred<Unit>()
+            playback.planHold = answer
+            val player = player(scope)
+            scope.launch { player.play(REQUEST) }
+            scope.runCurrent()
+            assertEquals("the plan is asked for", 1, playback.planRequests.size)
+            assertEquals("and not here yet", 0, exoPlayer.mediaItemCount)
+
+            player.resume()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse("an ended title starts the next episode", player.state.value.hasEnded)
+
+            answer.complete(Unit)
+            scope.runCurrent()
+            assertEquals(REQUEST.fileId, exoPlayer.currentMediaItem?.mediaId)
+            assertEquals("the title then loads", Player.STATE_BUFFERING, exoPlayer.playbackState)
+            assertTrue(exoPlayer.playWhenReady)
+            player.stop()
+        }
 
     @Test
     fun `a stream lost over the client certificate says so`() =
