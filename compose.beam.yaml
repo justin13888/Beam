@@ -89,6 +89,9 @@ services:
       - BEAM_TRICKPLAY_ENABLED=${BEAM_TRICKPLAY_ENABLED:-true}
       - BEAM_TRICKPLAY_MIN_FREE_BYTES=${BEAM_TRICKPLAY_MIN_FREE_BYTES:-2147483648}
 
+      # Listening to episodes in the background for intros and credits to skip.
+      - BEAM_MARKERS_ENABLED=${BEAM_MARKERS_ENABLED:-true}
+
       # OIDC auth (see ADR-0003 / docs/architecture/security.md). Login is
       # disabled with a clear error -- not a crash -- until issuer,
       # client_id, and client_secret are all set. Beam is bring-your-own-IdP
