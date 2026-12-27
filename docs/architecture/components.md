@@ -427,6 +427,19 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
   `BeamTextStyles`, `BeamSizes`, `BeamAlpha`), plus the loading, empty and error state views every
   screen uses. Beam's own lint (`beam-android/lint`) fails the build on a `Color(...)`, a named
   `Color.*` constant or a literal `.sp` anywhere else, beside its rule against hard-coded text.
+- **On a television** (`FEATURE_LEANBACK`, read once by `BeamTheme` into `LocalIsTelevision`) the
+  same app, screens and view models are driven by a remote's arrows and centre button. The tabs are
+  a rail on the left, content stays inside the overscan margin, a library or a settings page opens
+  over its list rather than beside it, and the focused control wears Material 3's focus ring.
+  `core:ui`'s `RemoteFocus.kt` decides where the remote starts on each screen: on the first thing
+  worth pressing once that has loaded, unless the viewer has already moved. A text field opens the
+  keyboard for the centre button only (`RemoteTextInput`). In the player `PlayerRemote.kt` maps the
+  keys, media keys included, and leaving the app pauses. Downloads, administration and the colour
+  setting are not offered there.
+
+  The launcher entry that makes a television list the app is in `app/src/debug` alone, so no
+  release build has it until the app has been tried on a real television
+  ([#65](https://github.com/justin13888/beam/issues/65)). `TelevisionReleaseTest` holds that.
 
 **Testing:** JVM tests plus Roborazzi screenshot references, run under Robolectric. No emulator
 runs in CI.
