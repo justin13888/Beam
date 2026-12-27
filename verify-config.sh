@@ -70,6 +70,7 @@ check_var "BEAM_VIDEO_DIR"
 check_var "BEAM_DATA_DIR"
 check_var "BEAM_TRICKPLAY_ENABLED"
 check_var "BEAM_TRICKPLAY_MIN_FREE_BYTES"
+check_var "BEAM_MARKERS_ENABLED"
 check_var "BEAM_AUTO_MIGRATE"
 check_var "BEAM_ENABLE_METRICS"
 # A collector URL may carry an ingest token, so its value is not echoed.

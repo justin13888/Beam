@@ -156,6 +156,7 @@ async fn main() -> Result<()> {
     }
     // Skip markers are detected in the background for every episode file
     // not yet heard in its current version, one file at a time (issue #332).
+    // With BEAM_MARKERS_ENABLED off, the task ends at once (issue #650).
     {
         let markers = services.markers.clone();
         tokio::spawn(async move { markers.run().await });

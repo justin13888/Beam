@@ -236,6 +236,13 @@ trickplay:
   # than this free. 2 GiB; 0 sets no floor.
   minFreeBytes: 2147483648
 
+# Skip markers: the intros and credits Beam finds by listening, in the
+# background, to the start and end of every episode.
+markers:
+  # BEAM_MARKERS_ENABLED. false listens to no more; those found are kept, and
+  # markers from chapters or set by an administrator still work.
+  enabled: true
+
 persistence:
   # Server-writable state at /data: the artwork cache (up to 1 GiB) and the
   # scrub previews (see trickplay for how to size them). Disabled means an

@@ -112,6 +112,17 @@
         }
       }
     },
+    "markers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "BEAM_MARKERS_ENABLED: whether episodes are listened to in the background for the intros and credits they share."
+        }
+      }
+    },
     "server": {
       "type": "object",
       "additionalProperties": false,
@@ -173,6 +184,7 @@
                 "BEAM_SCAN_SETTLE_SECS",
                 "BEAM_TRICKPLAY_ENABLED",
                 "BEAM_TRICKPLAY_MIN_FREE_BYTES",
+                "BEAM_MARKERS_ENABLED",
                 "BEAM_OIDC_ISSUER",
                 "BEAM_OIDC_CLIENT_ID",
                 "BEAM_OIDC_CLIENT_SECRET",

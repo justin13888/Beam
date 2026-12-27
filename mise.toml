@@ -2761,8 +2761,16 @@ description = "Render the Helm chart for every CI scenario and validate the mani
 # Operator's ServiceMonitor and PrometheusRule are not Kubernetes kinds, so
 # their schemas come from the datree CRDs catalog, which publishes one per
 # CRD version; a kind found in neither fails, rather than passing unchecked.
+#
+# kubeconform spends its own three download attempts within a second, so a
+# brief outage would fail a valid chart (#658). A run that reports a failed
+# download is repeated after a delay, up to four runs in all; schemas already
+# fetched come from the cache. An invalid manifest or a kind without a schema
+# is not a failed download, and fails at once.
 run = '''
 set -eu
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/beam/kubeconform"
 mkdir -p "$cache"
 # raw: mise renders this script through Tera, which would read kubeconform's
@@ -2771,9 +2779,22 @@ crds='{% raw %}https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.G
 for kube in 1.29.0 1.37.0; do
   for values in charts/beam/ci/*-values.yaml; do
     echo "== $values against Kubernetes $kube"
-    helm template beam charts/beam -f "$values" --kube-version "$kube" \
-      | kubeconform -strict -summary -kubernetes-version "$kube" -cache "$cache" \
-          -schema-location default -schema-location "$crds"
+    helm template beam charts/beam -f "$values" --kube-version "$kube" > "$out/manifests.yaml"
+    for delay in 5 15 30 0; do
+      status=0
+      kubeconform -strict -summary -kubernetes-version "$kube" -cache "$cache" \
+        -schema-location default -schema-location "$crds" \
+        < "$out/manifests.yaml" > "$out/report" 2>&1 || status=$?
+      cat "$out/report"
+      if [ "$status" -eq 0 ]; then
+        break
+      fi
+      if [ "$delay" -eq 0 ] || ! grep -q 'failed downloading schema' "$out/report"; then
+        exit "$status"
+      fi
+      echo "A schema download failed; trying again in ${delay}s"
+      sleep "$delay"
+    done
   done
 done
 '''
@@ -2829,7 +2850,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, image tags that default to the release, one public URL behind every default, a private CA mounted and trusted by every pod that needs it, host aliases and scrub-preview settings that reach the server, chart, app and documented versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, image tags that default to the release, one public URL behind every default, a private CA mounted and trusted by every pod that needs it, host aliases, scrub-preview and skip-marker settings that reach the server, chart, app and documented versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -2957,7 +2978,8 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      webUrl is empty -- never the server's development default. The chart
 #      refuses either with a path.
 #  26. The trickplay values reach the server as BEAM_TRICKPLAY_ENABLED and
-#      BEAM_TRICKPLAY_MIN_FREE_BYTES, in plain digits.
+#      BEAM_TRICKPLAY_MIN_FREE_BYTES, in plain digits, and markers.enabled as
+#      BEAM_MARKERS_ENABLED.
 #  27. server.env takes the proxy variables, in either case, and still refuses
 #      a name that is neither Beam's nor one of them.
 #
@@ -3107,7 +3129,7 @@ for setting in extraCA.existingSecret=a,extraCA.existingConfigMap=b \
   server.publicUrl=https://beam.example.test/beam server.publicUrl=https://beam.example.test/?a=b \
   server.publicUrl=beam.example.test server.webUrl=https://app.example.test/beam \
   server.env.SSL_CERT_FILE=/tmp/ca.crt server.env.FTP_PROXY=http://proxy.example.test \
-  server.env.BEAM_TRICKPLAY_ENABLED=false; do
+  server.env.BEAM_TRICKPLAY_ENABLED=false server.env.BEAM_MARKERS_ENABLED=false; do
   if helm template beam "$chart" -f "$base" --set-string "$setting" > /dev/null 2>&1; then
     echo "FAIL  the chart renders $setting"
     status=1
@@ -3809,6 +3831,11 @@ for (const scenario of scenarios.sort()) {
   check(
     env.get("BEAM_TRICKPLAY_ENABLED") === String(trickplay.enabled) && env.get("BEAM_TRICKPLAY_MIN_FREE_BYTES") === String(trickplay.minFreeBytes),
     `${tag} the trickplay values reach the server (got ${JSON.stringify([env.get("BEAM_TRICKPLAY_ENABLED"), env.get("BEAM_TRICKPLAY_MIN_FREE_BYTES")])})`,
+  );
+  const markers = { ...defaults.markers, ...values.markers };
+  check(
+    env.get("BEAM_MARKERS_ENABLED") === String(markers.enabled),
+    `${tag} markers.enabled reaches the server (got ${JSON.stringify(env.get("BEAM_MARKERS_ENABLED"))})`,
   );
 }
 process.exit(status);

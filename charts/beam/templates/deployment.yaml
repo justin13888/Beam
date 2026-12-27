@@ -120,6 +120,8 @@ spec:
               value: {{ .Values.trickplay.enabled | quote }}
             - name: BEAM_TRICKPLAY_MIN_FREE_BYTES
               value: {{ .Values.trickplay.minFreeBytes | int64 | quote }}
+            - name: BEAM_MARKERS_ENABLED
+              value: {{ .Values.markers.enabled | quote }}
             - name: RUST_LOG
               value: {{ .Values.server.logLevel | quote }}
             - name: BEAM_DATABASE_URL
