@@ -203,7 +203,7 @@ public final class PlayerModel {
     public func play() {
         wantsToPlay = true
         guard snapshot.status == .ended else {
-            engine?.play()
+            resumeEngine()
             return
         }
         pendingWork = Task { [weak self] in await self?.move(to: 0) }
@@ -257,7 +257,18 @@ public final class PlayerModel {
             }
         }
         await engine?.seek(to: offset)
-        if wantsToPlay { engine?.play() }
+        if wantsToPlay { resumeEngine() }
+    }
+
+    /// Have the engine play what it holds.
+    ///
+    /// Not while a file is being opened: the engine may still hold the last
+    /// one, and opening starts the new one itself.
+    private func resumeEngine() {
+        guard let engine, hasOpenedPart || engineState.status != .loading else { return }
+        // A version that could not be opened leaves the last one to go back to.
+        listen(to: engine)
+        engine.play()
     }
 
     // MARK: - Tracks
@@ -453,12 +464,14 @@ public final class PlayerModel {
         let current = opened
         endStall()
         reporter.stop()
-        services.stalls.reset()
         // Stopping the last one, which reports where it got to, is not the
         // viewer pausing.
         let wantedToPlay = wantsToPlay
         engine?.pause()
         wantsToPlay = wantedToPlay
+        // Until the new file is loading, whatever else the engine says is of
+        // the last one.
+        engine?.onSnapshotChange = nil
         hasOpenedPart = false
         recorder.begin(fileId: fileId)
         engineState.status = .loading
@@ -537,6 +550,8 @@ public final class PlayerModel {
         let current = opened
         let part = plan.parts[index]
         endStall()
+        // Another file, which the last one's stalls say nothing about.
+        services.stalls.reset()
         hasOpenedPart = false
         partIndex = index
         engineState.status = .loading
@@ -590,12 +605,15 @@ public final class PlayerModel {
     /// The engine of `kind`: the one in use if it is, and otherwise a new one
     /// in its place.
     private func engine(_ kind: PlaybackEngineKind) -> any PlaybackEngine {
-        if let engine, kind == engineKind { return engine }
+        if let engine, kind == engineKind {
+            listen(to: engine)
+            return engine
+        }
         engine?.onSnapshotChange = nil
         engine?.stop()
 
         let engine = services.makeEngine(kind)
-        engine.onSnapshotChange = { [weak self] snapshot in self?.apply(snapshot) }
+        listen(to: engine)
         self.engine = engine
         engineKind = kind
         surface = AnyViewBox(engine.makeVideoView())
@@ -603,6 +621,10 @@ public final class PlayerModel {
     }
 
     // MARK: - What the engine reports
+
+    private func listen(to engine: any PlaybackEngine) {
+        engine.onSnapshotChange = { [weak self] snapshot in self?.apply(snapshot) }
+    }
 
     private func apply(_ state: PlaybackSnapshot) {
         let before = engineState.status

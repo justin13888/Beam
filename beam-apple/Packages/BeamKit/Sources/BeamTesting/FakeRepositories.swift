@@ -484,6 +484,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var profile: DeviceProfile?
         var plans: [String: PlaybackPlan] = [:]
         var planned: [(titleId: String?, fileId: String)] = []
+        var whilePlanning: (@MainActor @Sendable () -> Void)?
         var downgrades: [String: SourceSelection] = [:]
         var downgradesAsked: [String] = []
         var watched: [(id: String, watched: Bool)] = []
@@ -580,6 +581,11 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         state.withLock { $0.plans[fileId] = plan }
     }
 
+    /// Do `work` while each plan is being made, before it is answered.
+    public func setWhilePlanning(_ work: @escaping @MainActor @Sendable () -> Void) {
+        state.withLock { $0.whilePlanning = work }
+    }
+
     /// Every plan asked for, in order.
     public func plannedFiles() -> [(titleId: String?, fileId: String)] {
         state.withLock { $0.planned }
@@ -612,7 +618,8 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
     }
 
     public func playbackPlan(titleId: String?, fileId: String) async throws -> PlaybackPlan {
-        try state.withLock { state in
+        if let work = state.withLock({ $0.whilePlanning }) { await work() }
+        return try state.withLock { state in
             try state.check()
             state.planned.append((titleId, fileId))
             return state.plans[fileId]

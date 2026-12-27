@@ -526,6 +526,19 @@ struct PlayerModelTests {
         #expect(telemetry.events() == [.start(fileId: "file-1", audioTrackIndex: nil)])
     }
 
+    @Test("each part's stalls are judged on their own")
+    func anotherPartStartsAfresh() async {
+        twoParts(container: "mp4")
+        let model = await playing(Self.part("part-1"))
+        let before = stalls.resets
+
+        engine.simulate { $0.status = .ended }
+        await model.pendingWork?.value
+
+        #expect(loadedFiles.last == "part-2")
+        #expect(stalls.resets == before + 1)
+    }
+
     // MARK: - Telemetry
 
     @Test("the first frame is a start, with the audio track playing, and a later stall is not one")
@@ -634,12 +647,61 @@ struct PlayerModelTests {
                 .sourceSwitch(from: "file-1", to: "file-2", trigger: .manual))
         )
     }
+
+    @Test("what the engine says of the last file while the next is planned is not of the next")
+    func lateReportsOfTheLastFileAreIgnored() async {
+        offerSmallerVersion()
+        let model = await playing()
+        var status: PlaybackStatus?
+        var resumed: Bool?
+        playback.setWhilePlanning { [engine] in
+            engine.simulate { $0.bufferedAhead = 30 }
+            status = model.snapshot.status
+            model.play()
+            resumed = engine.snapshot.status == .playing
+        }
+        engine.loadFailure = PlaybackFailure(message: "no")
+
+        model.switchVersion(to: "file-2")
+        await model.pendingWork?.value
+
+        #expect(status == .loading)
+        #expect(resumed == false, "the last file started again")
+        let starts = telemetry.events().filter {
+            switch $0 {
+            case .start(let fileId, _), .startFailure(let fileId, _, _): fileId == "file-2"
+            default: false
+            }
+        }
+        #expect(starts.count == 1)
+        guard case .startFailure = starts.first else {
+            Issue.record("a file that never opened was recorded as started")
+            return
+        }
+    }
+
+    @Test("a version that cannot be planned says so, and leaves the last one to go back to")
+    func failedSwitchCanBeLeft() async {
+        offerSmallerVersion()
+        let model = await playing()
+        let failure = BeamFailure(message: "The server had a problem")
+        playback.fail(with: failure)
+
+        model.switchVersion(to: "file-2")
+        await model.pendingWork?.value
+        engine.simulate { $0.bufferedAhead = 30 }
+        #expect(model.snapshot.status == .failed(PlaybackFailure.from(failure)))
+
+        model.play()
+        #expect(model.snapshot.status == .playing)
+    }
 }
 
 /// A monitor whose verdict the test decides.
 private final class ScriptedStalls: RebufferMonitorProtocol, @unchecked Sendable {
     var isSustained = false
     private(set) var started = 0
+    private(set) var resets = 0
 
     func stallStarted(nowMs: UInt64) -> Bool {
         started += 1
@@ -647,5 +709,5 @@ private final class ScriptedStalls: RebufferMonitorProtocol, @unchecked Sendable
     }
     func stallEnded(nowMs: UInt64) -> Bool { isSustained }
     func poll(nowMs: UInt64) -> Bool { isSustained }
-    func reset() {}
+    func reset() { resets += 1 }
 }
