@@ -30,6 +30,8 @@ struct RecordingIndexer {
     library_repo: Arc<InMemoryLibraryRepository>,
     /// When set, `scan_all_libraries` fails -- the loop must survive it.
     fail_scans: bool,
+    /// When set, every scan panics -- the loops must survive that too.
+    panic_scans: bool,
     /// When set, `scan_all_libraries` holds until a permit is added, so a
     /// test can act while a full scan is in progress.
     scan_gate: Option<Arc<tokio::sync::Semaphore>>,
@@ -47,6 +49,8 @@ struct RecordingIndexer {
     defer_once: std::sync::Mutex<HashMap<PathBuf, Duration>>,
     /// Paths whose next reconcile fails -- once.
     fail_once: std::sync::Mutex<HashSet<PathBuf>>,
+    /// Paths whose next reconcile panics -- once.
+    panic_once: std::sync::Mutex<HashSet<PathBuf>>,
     /// How many of the next library listings fail.
     failing_listings: Arc<AtomicU32>,
     /// Where a test records the files a scan deferred.
@@ -147,6 +151,11 @@ impl RecordingIndexer {
         self.fail_once.lock().unwrap().insert(PathBuf::from(path));
     }
 
+    /// Panic in the next reconcile of `path`.
+    fn panic_next(&self, path: &str) {
+        self.panic_once.lock().unwrap().insert(PathBuf::from(path));
+    }
+
     /// Defer the next reconcile of `path` by `delay`.
     fn defer_next(&self, path: &str, delay: Duration) {
         self.defer_once
@@ -190,6 +199,7 @@ impl BackgroundIndexer for RecordingIndexer {
             drop(gate.acquire().await.unwrap());
         }
         self.scans_in_flight.fetch_sub(1, Ordering::SeqCst);
+        assert!(!self.panic_scans, "a scripted panic in a full scan");
         if self.fail_scans {
             return Err(IndexError::LibraryNotFound);
         }
@@ -204,6 +214,7 @@ impl BackgroundIndexer for RecordingIndexer {
                 .push(library_id);
         }
         self.library_scans.lock().unwrap().push(library_id);
+        assert!(!self.panic_scans, "a scripted panic in a library's scan");
         Ok(0)
     }
 
@@ -215,10 +226,12 @@ impl BackgroundIndexer for RecordingIndexer {
     ) -> Result<ReconcileOutcome, IndexError> {
         let deferred = self.defer_once.lock().unwrap().remove(&path);
         let fails = self.fail_once.lock().unwrap().remove(&path);
+        let panics = self.panic_once.lock().unwrap().remove(&path);
         self.reconciled
             .lock()
             .unwrap()
             .push((library_id, path, kind));
+        assert!(!panics, "a scripted panic in a reconcile");
         if fails {
             return Err(IndexError::LibraryNotFound);
         }
@@ -580,6 +593,93 @@ async fn a_failed_reconcile_does_not_stop_the_consumer() {
         ],
         "the failed event is not retried"
     );
+
+    tasks.abort();
+}
+
+/// A reconcile that panics costs its own event only (issue #629): the rest of
+/// its batch is reconciled, and the consumer goes on to the next event.
+#[tokio::test]
+async fn a_panicking_reconcile_does_not_stop_the_consumer() {
+    let indexer = Arc::new(RecordingIndexer::default());
+    let clock = Arc::new(TestClock::new());
+    let watcher = Arc::new(InMemoryFsWatcher::new());
+    let broken_library = Uuid::new_v4();
+    let sound_library = Uuid::new_v4();
+    indexer.panic_next("/videos/broken.mkv");
+    let tasks = spawn_background_indexing_with(
+        indexer.clone(),
+        indexer.libraries(),
+        Some(watcher.clone()),
+        clock.clone(),
+        config(3600, 2000),
+    );
+    let created = |library_id: Uuid, path: &str| FsEvent {
+        library_id,
+        path: PathBuf::from(path),
+        kind: FsEventKind::Created,
+    };
+
+    watcher.emit(created(broken_library, "/videos/broken.mkv"));
+    watcher.emit(created(sound_library, "/shows/sound.mkv"));
+    until("the debounce window to open", || clock.waiter_count() >= 3).await;
+    clock.advance(Duration::from_millis(2000));
+    until("the batch's reconciles", || indexer.reconciled().len() == 2).await;
+    until("the consumer to wait again", || clock.waiter_count() == 2).await;
+    assert_eq!(
+        indexer.changed_libraries(),
+        [sound_library],
+        "only the event that was reconciled changed its library"
+    );
+
+    watcher.emit(created(broken_library, "/videos/next.mkv"));
+    until("the next debounce window to open", || {
+        clock.waiter_count() >= 3
+    })
+    .await;
+    clock.advance(Duration::from_millis(2000));
+    until("the next event's reconcile", || {
+        indexer.reconciled().len() == 3
+    })
+    .await;
+
+    tasks.abort();
+}
+
+/// Scans that panic end neither background loop (issue #629): a panicking
+/// startup scan still releases the poller, whose own scan of a newly polled
+/// library may panic too, and the rescans come round as before.
+#[tokio::test]
+async fn panicking_scans_stop_neither_the_poller_nor_the_rescans() {
+    let indexer = Arc::new(RecordingIndexer {
+        panic_scans: true,
+        ..Default::default()
+    });
+    let clock = Arc::new(TestClock::new());
+    let watcher = Arc::new(InMemoryFsWatcher::new());
+    let demoted = indexer.store("big", "/videos/big").await;
+    let tasks = spawn_background_indexing_with(
+        indexer.clone(),
+        indexer.libraries(),
+        Some(watcher.clone()),
+        clock.clone(),
+        config(300, 2000),
+    );
+    until("both loops to sleep", || clock.waiter_count() == 2).await;
+    assert_eq!(indexer.scan_count(), 1, "the startup scan");
+
+    watcher.demote_on_next_poll(demoted.id);
+    clock.advance(Duration::from_secs(300));
+    until("the demoted library's scan", || {
+        indexer.library_scans() == [demoted.id]
+    })
+    .await;
+    until("the first rescan", || indexer.scan_count() == 2).await;
+    until("both loops to sleep again", || clock.waiter_count() == 2).await;
+
+    clock.advance(Duration::from_secs(300));
+    until("the second poll", || watcher.poll_count() == 2).await;
+    until("the second rescan", || indexer.scan_count() == 3).await;
 
     tasks.abort();
 }

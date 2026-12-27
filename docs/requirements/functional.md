@@ -252,6 +252,9 @@ strength. Each requirement is independently testable. See `product.md` for narra
   scan defers for that reason MUST be retried once the window has passed, not left to the next scan,
   whenever the watcher runs; and a
   file whose probe failed MUST be probed again on each visit and classified when a probe succeeds;
+  a file whose container states no duration MUST be indexed without one, and is not one whose probe
+  failed; a panic while indexing a file MUST cost at most that file, reported by path, and end
+  neither the scan nor the watcher nor the periodic rescans;
   when a file's content changes and its probe fails, the old content's probe results and streams
   MUST be cleared rather than kept; when its size, modification time or identity (FR-221: inode and
   change time) moved but its content did not, the new size, modification time and identity MUST be

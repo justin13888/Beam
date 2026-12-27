@@ -200,7 +200,7 @@ pub(super) fn is_season_folder_husk_key(key: &str) -> bool {
 /// a probed row below [`CLASSIFIER_VERSION`]. An unprobed row -- its probe
 /// failed -- was never classified, so there is nothing to reclassify.
 pub(super) fn awaits_reclassification(file: &MediaFile) -> bool {
-    let probed = file.content.is_some() || file.duration.is_some();
+    let probed = file.content.is_some() || file.is_probed();
     file.classifier_version < CLASSIFIER_VERSION && probed
 }
 

@@ -156,6 +156,22 @@ fn encode_video_from(
     first_pts: i64,
     fill: fn(&mut ffmpeg::frame::Video, i64),
 ) -> Result<(), ffmpeg::Error> {
+    let no_options = ffmpeg::Dictionary::new();
+    encode_video_muxed(
+        path, codec_id, nb_frames, chapters, first_pts, fill, no_options,
+    )
+}
+
+/// [`encode_video_from`], its container written with `muxer_options`.
+fn encode_video_muxed(
+    path: &Path,
+    codec_id: ffmpeg::codec::Id,
+    nb_frames: i64,
+    chapters: &[SynthChapter],
+    first_pts: i64,
+    fill: fn(&mut ffmpeg::frame::Video, i64),
+    muxer_options: ffmpeg::Dictionary,
+) -> Result<(), ffmpeg::Error> {
     use ffmpeg::{Packet, Rational, codec, encoder, format, frame};
 
     const W: u32 = 64;
@@ -191,7 +207,7 @@ fn encode_video_from(
         ost.set_time_base(enc_tb);
     }
 
-    octx.write_header()?;
+    octx.write_header_with(muxer_options)?;
     let ost_tb = octx.stream(0).expect("output video stream").time_base();
 
     for i in 0..nb_frames {
@@ -265,8 +281,8 @@ fn assert_video_fixture(meta: &VideoFileMetadata, expected: CodecId) {
         other => panic!("best video stream index resolved to {other:?}"),
     }
     assert!(
-        meta.duration_seconds() > 0.0,
-        "file duration should be positive, got {}",
+        meta.duration_seconds().is_some_and(|seconds| seconds > 0.0),
+        "file duration should be positive, got {:?}",
         meta.duration_seconds()
     );
 }
@@ -800,13 +816,32 @@ fn a_container_indexed_at_its_end_is_probed_by_seeking_the_handle() {
     }
     assert_audio_fixture(&meta, CodecId::AAC);
     assert!(
-        (3.9..=4.1).contains(&meta.duration_seconds()),
-        "duration {}",
+        meta.duration_seconds()
+            .is_some_and(|seconds| (3.9..=4.1).contains(&seconds)),
+        "duration {:?}",
         meta.duration_seconds()
     );
     // FFmpeg's overall bitrate: the size it sought to, over the duration.
     let size_bits = fixture.len() as i64 * 8;
     assert_eq!(meta.bit_rate, size_bits * 1_000_000 / meta.duration);
+}
+
+/// A Matroska file written as a live stream, which is what one written to a
+/// pipe amounts to: the muxer never goes back to fill in a duration, and the
+/// probe reports none rather than FFmpeg's stand-in for it (issue #629).
+#[test]
+fn a_matroska_file_that_states_no_duration_is_probed_without_one() {
+    let path = synth_cached("mpeg4-live.mkv", |tmp| {
+        let mut live = ffmpeg::Dictionary::new();
+        live.set("live", "1");
+        encode_video_muxed(tmp, ffmpeg::codec::Id::MPEG4, 25, &[], 0, fill_frame, live)
+    });
+
+    let meta = probe(&path).expect("probe a file with no duration");
+
+    assert_eq!(meta.duration_seconds(), None);
+    assert_eq!(meta.format_name, "matroska,webm");
+    assert!(meta.best_video_stream.is_some(), "the rest is read");
 }
 
 /// The probe reads from wherever the handle stands: a handle the hash has

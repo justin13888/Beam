@@ -84,6 +84,8 @@ pub struct MediaFile {
     /// (the next scan that finds the file unchanged records it).
     pub identity: Option<FileIdentity>,
     pub mime_type: Option<String>,
+    /// How long the file plays; `None` while it has no successful probe, or
+    /// when its container states no duration (see [`Self::is_probed`]).
     pub duration: Option<Duration>,
     pub container_format: Option<String>,
     pub content: Option<MediaFileContent>,
@@ -105,6 +107,16 @@ pub struct MediaFile {
     /// successful probe -- or had its last one before these were stored. A
     /// reclassification reads these rather than probing the file again.
     pub container_tags: Option<ContainerTags>,
+}
+
+impl MediaFile {
+    /// Whether the row holds a successful probe's results. A probe always
+    /// names the container, but not always a duration: a Matroska file
+    /// written to a pipe states none (issue #629). A row with a duration and
+    /// no container counts too.
+    pub fn is_probed(&self) -> bool {
+        self.container_format.is_some() || self.duration.is_some()
+    }
 }
 
 /// Status of the file in the library
@@ -258,9 +270,9 @@ pub fn displaced_from(path: &std::path::Path) -> Option<PathBuf> {
 /// type, duration, container format and container tags, which one probe
 /// sets together.
 ///
-/// A row with no duration is one whose probe has not succeeded, and the
-/// indexer probes it again on every visit (FR-218). So a failed probe of
-/// changed content must [`ProbeUpdate::Clear`] them: kept, the old content's
+/// A row without them ([`MediaFile::is_probed`]) is one whose probe has not
+/// succeeded, and the indexer probes it again on every visit (FR-218). So a
+/// failed probe of changed content must [`ProbeUpdate::Clear`] them: kept, the old content's
 /// results would describe a file that is gone and the row would never be
 /// probed again.
 #[derive(Debug, Clone, PartialEq)]
@@ -270,7 +282,8 @@ pub enum ProbeUpdate {
     /// Replace them with a successful probe's.
     Set {
         mime_type: String,
-        duration: Duration,
+        /// `None` when the container states none; the old one is cleared.
+        duration: Option<Duration>,
         container_format: String,
         container_tags: ContainerTags,
     },
