@@ -32,7 +32,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.BeamException
-import uniffi.beam_client_core.RebufferMonitorInterface
 import uniffi.beam_client_core.SwitchTrigger
 
 /**
@@ -65,6 +64,7 @@ class ExoBeamPlayerTest {
             downloadCache = downloads.cache,
             completedDownloads = { null },
             scope = scope,
+            sessions = NoPlaybackSession,
             rebuffers = NeverSustained,
         )
 
@@ -287,16 +287,6 @@ class ExoBeamPlayerTest {
         )
 
     /** A monitor that never judges rebuffering sustained; the rule is the core's, tested there. */
-    private object NeverSustained : RebufferMonitorInterface {
-        override fun stallStarted(nowMs: ULong): Boolean = false
-
-        override fun stallEnded(nowMs: ULong): Boolean = false
-
-        override fun poll(nowMs: ULong): Boolean = false
-
-        override fun reset() = Unit
-    }
-
     private companion object {
         const val FILE_ID = "file-1"
         const val WHOLE_FILE_ID = "whole-file"

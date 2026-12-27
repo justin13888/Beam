@@ -29,6 +29,7 @@ import dev.beam.android.core.media.download.CompletedDownload
 import dev.beam.android.core.media.download.CompletedDownloads
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.http.beamDataSourceFactory
+import dev.beam.android.core.media.session.PlaybackSessionConnector
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.ui.joinMetadata
 import dev.beam.android.core.ui.resolve
@@ -71,6 +72,8 @@ internal class ExoBeamPlayer(
     /** Which files are downloaded in full, so they play without asking the server. */
     private val completedDownloads: CompletedDownloads,
     private val scope: CoroutineScope,
+    /** The media session: up from the moment something plays until [stop]. */
+    private val sessions: PlaybackSessionConnector,
     /**
      * Whether rebuffering on this file is sustained. The rule is the core's;
      * this side only reports the stalls, timed on the player's own monotonic
@@ -268,6 +271,7 @@ internal class ExoBeamPlayer(
         positionTicker = null
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
+        sessions.close()
         currentFileId = null
         loadedParts = null
         startTracksAppliedTo = null
@@ -281,6 +285,7 @@ internal class ExoBeamPlayer(
         positionTicker?.cancel()
         positionTicker = null
         exoPlayer.removeListener(this)
+        sessions.close()
         exoPlayer.release()
         // The core's monitor holds a native handle; the interface does not
         // declare `close`, which UniFFI puts on the object itself.
@@ -626,6 +631,10 @@ internal class ExoBeamPlayer(
     // --- Player.Listener -------------------------------------------------
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        // Here rather than in play() and resume(), so every way playback can
+        // begin brings the session up, and a title that never plays shows no
+        // controls for it.
+        if (isPlaying) sessions.open()
         mutableState.update { it.copy(isPlaying = isPlaying) }
     }
 

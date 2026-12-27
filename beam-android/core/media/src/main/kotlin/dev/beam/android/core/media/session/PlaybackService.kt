@@ -7,11 +7,12 @@
 
 package dev.beam.android.core.media.session
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
+import android.content.pm.PackageManager
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -46,18 +47,9 @@ public class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = playerProvider.exoPlayer()
-        player.setAudioAttributes(
-            AudioAttributes
-                .Builder()
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .setUsage(C.USAGE_MEDIA)
-                .build(),
-            // Handle audio focus: pause for a phone call rather than talking
-            // over it, and duck for a navigation prompt.
-            // handleAudioFocus =
-            true,
-        )
-        mediaSession = playbackSession(this, player, openAppIntent())
+        val isTelevision = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        mediaSession =
+            playbackSession(this, if (isTelevision) TelevisionSessionPlayer(player) else player, openAppIntent())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -73,10 +65,9 @@ public class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        // The session only: the player is the app's one instance, which the
+        // next title plays on long after this service is gone.
+        mediaSession?.release()
         mediaSession = null
         super.onDestroy()
     }
@@ -89,6 +80,37 @@ public class PlaybackService : MediaSessionService() {
             launch,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+    }
+}
+
+/**
+ * The app's player as a television's session drives it: a control outside the
+ * app cannot start playback while the app is not in front.
+ *
+ * Leaving the app on a television pauses, because a film cannot be watched
+ * from another app. A play key pressed there still reaches the session, and
+ * would play the film behind whatever is on screen. On a phone, playing on in
+ * the background is what the session is for.
+ *
+ * Only the session goes through this; the player screen drives the player
+ * itself.
+ */
+private class TelevisionSessionPlayer(
+    player: Player,
+) : ForwardingPlayer(player) {
+    override fun play() {
+        if (isAppInFront()) super.play()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (!playWhenReady || isAppInFront()) super.setPlayWhenReady(playWhenReady)
+    }
+
+    private fun isAppInFront(): Boolean {
+        val process = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(process)
+        // A process that only runs a foreground service ranks below this.
+        return process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 }
 

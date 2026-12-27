@@ -26,7 +26,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.ClientCertificateProblem
-import uniffi.beam_client_core.RebufferMonitorInterface
 
 /** What the player says when a stream stops because the server cannot be reached. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,6 +51,7 @@ class ExoBeamPlayerConnectionTest {
             downloadCache = downloads.cache,
             completedDownloads = { null },
             scope = scope,
+            sessions = NoPlaybackSession,
             rebuffers = NeverSustained,
         )
 
@@ -95,16 +95,6 @@ class ExoBeamPlayerConnectionTest {
         }
 
     /** A monitor that never judges rebuffering sustained; the rule is the core's, tested there. */
-    private object NeverSustained : RebufferMonitorInterface {
-        override fun stallStarted(nowMs: ULong): Boolean = false
-
-        override fun stallEnded(nowMs: ULong): Boolean = false
-
-        override fun poll(nowMs: ULong): Boolean = false
-
-        override fun reset() = Unit
-    }
-
     private companion object {
         val LOST = PlaybackException("lost", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         val REQUEST =

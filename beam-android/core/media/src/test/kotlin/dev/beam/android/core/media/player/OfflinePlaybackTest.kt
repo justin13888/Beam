@@ -92,6 +92,7 @@ class OfflinePlaybackTest {
         downloadCache = downloads.cache,
         completedDownloads = completed,
         scope = scope,
+        sessions = NoPlaybackSession,
     )
 
     @Test
@@ -215,9 +216,9 @@ class OfflinePlaybackTest {
 
     private fun mediaUrl(): String = server.url("/v1/files/$FILE_ID/stream").toString()
 
-    private companion object {
-        const val FILE_ID = "file-1"
-        val REQUEST =
+    internal companion object {
+        private const val FILE_ID = "file-1"
+        private val REQUEST =
             PlaybackRequest(
                 mediaId = "movie-1",
                 fileId = FILE_ID,
