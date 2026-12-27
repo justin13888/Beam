@@ -3,6 +3,7 @@
 
 package dev.beam.android.core.media.player
 
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -85,6 +86,38 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
             player.stop()
         }
 
+    @Test
+    fun `a subtitle file that is not downloaded is left out, and both parts still play signed out`() =
+        runTest {
+            downloadFilm()
+            repository.manager().removeDownload(SUBRIP)
+            awaitUntil { indexed().none { it.request.id == SUBRIP } }
+            core.logout(serverId(HOME))
+            val asked = synchronized(cookies) { cookies.size }
+
+            val player = play()
+            val played = playedParts()
+
+            assertEquals(listOf(CD1, CD2), queued())
+            assertEquals(
+                "nothing could fetch it",
+                emptyList<MediaItem.SubtitleConfiguration>(),
+                exoPlayer.getMediaItemAt(1).localConfiguration?.subtitleConfigurations,
+            )
+            TestPlayerRunHelper.run(exoPlayer).untilState(Player.STATE_ENDED)
+
+            assertNull(player.state.value.error)
+            assertEquals(listOf(CD1, CD2), played)
+            assertEquals(
+                "only the downloaded file, which cannot be drawn",
+                listOf(false),
+                player.state.value.subtitleTracks
+                    .map { it.isSupported },
+            )
+            assertEquals("every byte came from the cache", asked, synchronized(cookies) { cookies.size })
+            player.stop()
+        }
+
     /** Download every item of the film while the server is there and the viewer signed in. */
     private suspend fun downloadFilm() {
         canned["/v1/me"] = ME
@@ -125,7 +158,7 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
     private suspend fun playToTheEnd() {
         val asked = synchronized(cookies) { cookies.size }
         val player = play()
-        val played = mutableListOf<String?>()
+        val played = playedParts()
         val drawn = mutableListOf<String>()
         exoPlayer.addListener(
             object : Player.Listener {
@@ -133,7 +166,6 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
                     source: Player,
                     events: Player.Events,
                 ) {
-                    source.currentMediaItem?.mediaId?.let { if (it != played.lastOrNull()) played += it }
                     source.currentCues.cues.forEach { drawn += "${it.text}" }
                 }
             },
@@ -162,6 +194,22 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
         assertEquals(setOf("Harry Lime"), drawn.toSet())
         assertEquals("every byte came from the cache", asked, synchronized(cookies) { cookies.size })
         player.stop()
+    }
+
+    /** The parts the player goes through from here, in order, as it reaches each. */
+    private fun playedParts(): List<String> {
+        val played = mutableListOf<String>()
+        exoPlayer.addListener(
+            object : Player.Listener {
+                override fun onEvents(
+                    source: Player,
+                    events: Player.Events,
+                ) {
+                    source.currentMediaItem?.mediaId?.let { if (it != played.lastOrNull()) played += it }
+                }
+            },
+        )
+        return played
     }
 
     private fun queued() = (0 until exoPlayer.mediaItemCount).map { exoPlayer.getMediaItemAt(it).mediaId }
