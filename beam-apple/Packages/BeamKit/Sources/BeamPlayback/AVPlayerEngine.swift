@@ -186,7 +186,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     /// there is no public option for another header, and the core sends none.
     static func assetOptions(headers: [String: String], url: URL) -> [String: Any] {
         let cookies = headers.filter { $0.key.lowercased() == "cookie" }
-            .flatMap { cookies(from: $0.value, url: url) }
+            .flatMap { Self.cookies(from: $0.value, url: url) }
         return cookies.isEmpty ? [:] : [AVURLAssetHTTPCookiesKey: cookies]
     }
 
@@ -312,9 +312,10 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
                     named: .AVPlayerItemFailedToPlayToEndTime,
                     object: playerItem
                 )
-                for await _ in notifications {
+                .map { $0.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error }
+                for await error in notifications {
                     guard !Task.isCancelled else { return }
-                    self?.fail(with: playerItem.error)
+                    self?.fail(with: error ?? playerItem.error)
                 }
             },
         ]

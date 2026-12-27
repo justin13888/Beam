@@ -21,12 +21,12 @@ struct DeviceCodeView: View {
             )
             .multilineTextAlignment(.center)
             Text(prompt.userCode)
+                // Read letter by letter, as it has to be typed.
+                .speechSpellsOutCharacters()
                 .font(.largeTitle.monospaced().bold())
                 #if !os(tvOS)
             .textSelection(.enabled)
                 #endif
-                // Read letter by letter, as it has to be typed.
-                .speechSpellsOutCharacters()
             ProgressView()
             Button("Cancel", action: onCancel)
                 .buttonStyle(.glass)
