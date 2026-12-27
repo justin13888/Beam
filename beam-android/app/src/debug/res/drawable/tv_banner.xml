@@ -3,12 +3,17 @@
   The app in a television's launcher: 320x180dp, the app icon's beam beside the
   name, which the launcher does not write under it. The letters are drawn, as
   a vector has no text; "Beam" is a name and is never translated.
+
+  Larger than lint wants a vector, which is the size a banner has to be. The
+  launcher draws it once.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:width="320dp"
     android:height="180dp"
     android:viewportWidth="320"
-    android:viewportHeight="180">
+    android:viewportHeight="180"
+    tools:ignore="VectorRaster">
 
     <path
         android:fillColor="@color/splash_background"

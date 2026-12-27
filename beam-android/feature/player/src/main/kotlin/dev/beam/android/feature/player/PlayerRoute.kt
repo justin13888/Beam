@@ -103,7 +103,7 @@ public fun PlayerRoute(
                     detectTapGestures(
                         onTap = { viewModel.setControlsVisible(!state.areControlsVisible) },
                     )
-                }.then(if (isTelevision) playerRemote(state, focus, viewModel) else Modifier),
+                }.then(if (isTelevision) Modifier.playerRemote(state, focus, viewModel) else Modifier),
         video = { videoModifier ->
             VideoSurface(
                 player = viewModel.exoPlayer,

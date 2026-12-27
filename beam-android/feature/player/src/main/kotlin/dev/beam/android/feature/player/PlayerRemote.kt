@@ -103,10 +103,10 @@ internal fun PlayerScreenState.hasControls(): Boolean = areControlsVisible || is
  * failure -- and back goes to the bare picture before it leaves. Leaving the
  * app pauses: a television has no notification to pause it from.
  *
- * @return what the layout holding the whole player must wear.
+ * Goes on the layout holding the whole player.
  */
 @Composable
-internal fun playerRemote(
+internal fun Modifier.playerRemote(
     state: PlayerScreenState,
     focus: PlayerFocus,
     viewModel: PlayerViewModel,
@@ -135,7 +135,7 @@ internal fun playerRemote(
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pause() }
 
-    return Modifier
+    return this
         .onPreviewKeyEvent { event ->
             val isPress = event.type == KeyEventType.KeyDown
             if (isPress) focus.presses++
