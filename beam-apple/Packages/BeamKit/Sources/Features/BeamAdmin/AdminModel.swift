@@ -20,6 +20,8 @@ public final class AdminModel {
     public private(set) var users: [AdminUser] = []
     /// Recent log lines.
     public private(set) var logs: [AdminLogEntry] = []
+    /// What clients reported about playback.
+    public let telemetry: PlaybackTelemetryModel
     /// Whether the signed-in account may do any of this.
     public private(set) var isForbidden = false
     /// Set when an action failed, for a transient banner.
@@ -39,6 +41,7 @@ public final class AdminModel {
     /// Build a model over the admin seams.
     public init(admin: any AdminRepository, catalog: any CatalogRepository) {
         self.admin = admin
+        self.telemetry = PlaybackTelemetryModel(admin: admin)
         self.catalog = catalog
     }
 
@@ -60,6 +63,7 @@ public final class AdminModel {
         libraries = (try? await catalog.libraries()) ?? []
         users = (try? await admin.users(first: 100, after: nil))?.items ?? []
         logs = (try? await admin.logs(first: Self.logLimit, after: nil))?.items ?? []
+        await telemetry.load()
     }
 
     /// Start a scan of one library. The server answers once it has accepted
