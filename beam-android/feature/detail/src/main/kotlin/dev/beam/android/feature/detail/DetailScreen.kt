@@ -146,7 +146,9 @@ internal fun DetailScreen(
                 BeamErrorState(
                     message = state.message.asString(),
                     onRetry = onRetry.takeIf { state.retryable },
-                    modifier = Modifier.clearOfNavigationBar(),
+                    // Its own, not the content's: a retry that works takes
+                    // this button away, and the page then places the remote.
+                    modifier = Modifier.clearOfNavigationBar().entryFocus(rememberEntryFocus()),
                 )
             }
 
