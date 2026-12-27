@@ -43,6 +43,8 @@ struct ScriptedHasher {
     grow_file: parking_lot::Mutex<Option<PathBuf>>,
     clock: Arc<TestClock>,
     advance_per_hash: parking_lot::Mutex<Duration>,
+    /// How many of the next hashes panic.
+    panics_left: AtomicUsize,
 }
 
 #[async_trait::async_trait]
@@ -54,6 +56,13 @@ impl HashService for ScriptedHasher {
             .expect("the gate is never closed")
             .forget();
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let panics = self
+            .panics_left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        assert!(!panics, "a scripted panic in the hasher");
         let grow = self.grow_file.lock().clone();
         if let Some(path) = grow {
             use std::io::Write as _;
@@ -67,12 +76,16 @@ impl HashService for ScriptedHasher {
 }
 
 /// A prober that either reports an hour-long matroska file -- named by the
-/// demuxer list FFmpeg reports for one -- or fails, as the test says,
-/// counting its calls.
+/// demuxer list FFmpeg reports for one -- or fails, or panics on one file, as
+/// the test says, counting its calls.
 #[derive(Debug, Default)]
 struct ScriptedProber {
     calls: AtomicUsize,
     fails: AtomicBool,
+    /// Report FFmpeg's stand-in for a duration the container does not state.
+    timeless: AtomicBool,
+    /// The file whose probe panics, if any.
+    panics_on: parking_lot::Mutex<Option<PathBuf>>,
 }
 
 #[async_trait::async_trait]
@@ -87,13 +100,19 @@ impl MediaInfoService for ScriptedProber {
                 "moov atom not found".to_string(),
             ));
         }
+        let panics = self.panics_on.lock().as_deref() == Some(file.path());
+        assert!(!panics, "a scripted panic in the probe");
         Ok(VideoFileMetadata {
             file_path: file.path().to_path_buf(),
             metadata: HashMap::default(),
             best_video_stream: None,
             best_audio_stream: None,
             best_subtitle_stream: None,
-            duration: Duration::from_secs(60 * 60).as_micros() as i64,
+            duration: if self.timeless.load(Ordering::SeqCst) {
+                ffmpeg_next::ffi::AV_NOPTS_VALUE
+            } else {
+                Duration::from_secs(60 * 60).as_micros() as i64
+            },
             streams: vec![],
             format_name: "matroska,webm".to_string(),
             format_long_name: "Matroska / WebM".to_string(),
@@ -151,6 +170,7 @@ impl Harness {
             grow_file: parking_lot::Mutex::new(None),
             clock: clock.clone(),
             advance_per_hash: parking_lot::Mutex::new(Duration::ZERO),
+            panics_left: AtomicUsize::new(0),
         });
         let prober = Arc::new(ScriptedProber::default());
         let service = Arc::new(
@@ -1286,6 +1306,201 @@ async fn a_changed_file_whose_probe_failed_is_probed_again_until_one_succeeds() 
     assert_eq!(restored.content, probed.content);
     assert_eq!(restored.duration, Some(Duration::from_secs(60 * 60)));
     assert_eq!(restored.hash, failed.hash);
+}
+
+// ─── Files with no duration, and files that panic (issue #629) ───────────────
+
+/// A file whose container states no duration is indexed without one, beside
+/// the rest of its library -- and, having been probed, is not probed again
+/// while it is unchanged.
+#[tokio::test]
+async fn a_file_with_no_duration_is_indexed_without_one_and_probed_once() {
+    let h = Harness::settled().await;
+    let path = h.write("A Broken Film (2001).mkv");
+    h.prober.timeless.store(true, Ordering::SeqCst);
+
+    let first = h.scan().await;
+
+    assert_eq!((first.added, first.failed), (1, 0));
+    let row = h.row(&path).await.unwrap();
+    assert_eq!(row.duration, None);
+    assert_eq!(row.status, FileStatus::Known);
+    assert!(
+        matches!(row.content, Some(MediaFileContent::Movie { .. })),
+        "{:?}",
+        row.content
+    );
+
+    let second = h.scan().await;
+
+    assert_eq!(second.unchanged, 1);
+    assert_eq!(h.probes(), 1, "an unchanged file is not probed again");
+}
+
+/// The same for a file that had a duration until its content changed: the
+/// old one goes, and the row stays `Known`.
+#[tokio::test]
+async fn a_changed_file_that_states_no_duration_loses_the_old_one() {
+    let h = Harness::settled().await;
+    let path = h.write("Heat (1995).mkv");
+    h.scan().await;
+    assert!(h.row(&path).await.unwrap().duration.is_some());
+    rewrite(&path);
+    h.prober.timeless.store(true, Ordering::SeqCst);
+
+    let progress = h.scan().await;
+
+    assert_eq!((progress.changed, progress.failed), (1, 0));
+    let row = h.row(&path).await.unwrap();
+    assert_eq!(row.duration, None);
+    assert_eq!(row.status, FileStatus::Known);
+}
+
+/// A probed file with no duration that older rules could not classify is
+/// classified by the current ones, from its stored row: it is neither
+/// rehashed nor probed again.
+#[tokio::test]
+async fn an_unclassified_file_with_no_duration_is_reclassified_by_newer_rules() {
+    let h = Harness::settled().await;
+    let path = h.write("Heat (1995).mkv");
+    let (size_bytes, mtime) = read_fs_meta(path.parent().unwrap(), &path).unwrap();
+    h.file_repo
+        .create(CreateMediaFile {
+            library_id: h.library.id,
+            path: path.clone(),
+            hash: 1,
+            size_bytes,
+            mtime,
+            identity: None,
+            mime_type: None,
+            duration: None,
+            container_format: Some("matroska,webm".to_string()),
+            content: None,
+            status: FileStatus::Unknown,
+            classifier_version: CLASSIFIER_VERSION - 1,
+            container_tags: None,
+        })
+        .await
+        .unwrap();
+
+    h.scan().await;
+
+    let row = h.row(&path).await.unwrap();
+    assert!(
+        matches!(row.content, Some(MediaFileContent::Movie { .. })),
+        "{:?}",
+        row.content
+    );
+    assert_eq!(row.status, FileStatus::Known);
+    assert_eq!(row.classifier_version, CLASSIFIER_VERSION);
+    assert_eq!(row.duration, None);
+    assert_eq!((h.hashes(), h.probes()), (0, 0));
+}
+
+/// Change the content of `path`, last modified at [`written_at`] still.
+fn rewrite(path: &Path) {
+    std::fs::write(path, b"a rewrite of another size").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(written_at().into())
+        .unwrap();
+}
+
+/// A new file that panics the indexer is counted failed and reported by its
+/// path; every other file is indexed, and the scan ends as completed. The
+/// next scan tries the file again.
+#[tokio::test]
+async fn a_new_file_that_panics_costs_only_itself() {
+    let h = Harness::settled().await;
+    let broken = h.write("A Broken Film (2001)/A Broken Film (2001).mkv");
+    let sound = h.write("Zed Film (2009)/Zed Film (2009).mkv");
+    *h.prober.panics_on.lock() = Some(broken.clone());
+
+    let progress = h.scan().await;
+
+    assert_eq!(
+        (progress.processed, progress.added, progress.failed),
+        (2, 1, 1)
+    );
+    assert!(h.row(&sound).await.is_some());
+    assert!(h.row(&broken).await.is_none());
+    let job = h.service.scan_job(h.library.id).unwrap();
+    assert_eq!(job.state, ScanState::Succeeded);
+    let named = broken.display().to_string();
+    assert!(
+        h.notifications
+            .published_events()
+            .iter()
+            .any(|event| event.message.contains(&named)),
+        "the administrator is told which file"
+    );
+
+    *h.prober.panics_on.lock() = None;
+    assert_eq!(h.scan().await.added, 1);
+    assert!(h.row(&broken).await.is_some());
+}
+
+/// An indexed file that panics when it is probed again keeps its row, not
+/// marked missing, and the scan goes on to the next file.
+#[tokio::test]
+async fn an_indexed_file_that_panics_costs_only_itself() {
+    let h = Harness::settled().await;
+    let broken = h.write("A Broken Film (2001).mkv");
+    h.scan().await;
+    let before = h.row(&broken).await.unwrap();
+    rewrite(&broken);
+    let sound = h.write("Zed Film (2009).mkv");
+    *h.prober.panics_on.lock() = Some(broken.clone());
+
+    let progress = h.scan().await;
+
+    assert_eq!((progress.added, progress.failed), (1, 1));
+    assert!(h.row(&sound).await.is_some());
+    let after = h.row(&broken).await.unwrap();
+    assert_eq!((after.id, after.missing_since), (before.id, None));
+    assert_eq!(after.hash, before.hash, "left to be reconciled again");
+}
+
+/// A folder the watcher reports whole is reconciled file by file: one that
+/// panics does not keep the others from being indexed.
+#[tokio::test]
+async fn a_file_that_panics_in_a_changed_folder_costs_only_itself() {
+    let h = Harness::settled().await;
+    let broken = h.write("New/A Broken Film (2001).mkv");
+    let sound = h.write("New/Zed Film (2009).mkv");
+    *h.prober.panics_on.lock() = Some(broken.clone());
+
+    let outcome = h
+        .service
+        .reconcile_path(h.library.id, h.root.join("New"), FsEventKind::Created)
+        .await
+        .expect("the folder is reconciled");
+
+    assert_eq!(outcome, ReconcileOutcome::Done);
+    assert!(h.row(&sound).await.is_some());
+    assert!(h.row(&broken).await.is_none());
+}
+
+/// Hashing the walk to follow moved files panics on a file no more fatally
+/// than reconciling it does: a panic there fails that file alone.
+#[tokio::test]
+async fn a_file_that_panics_the_hasher_costs_only_itself() {
+    let h = Harness::settled().await;
+    let broken = h.write("A Broken Film (2001).mkv");
+    h.scan().await;
+    rewrite(&broken);
+    let sound = h.write("Zed Film (2009).mkv");
+    // The walk hashes the changed file, then its reconcile does; the third
+    // hash is the new file's.
+    h.hasher.panics_left.store(2, Ordering::SeqCst);
+
+    let progress = h.scan().await;
+
+    assert_eq!(h.hashes(), 4, "the first scan's, and the three");
+    assert_eq!((progress.added, progress.failed), (1, 1));
+    assert!(h.row(&sound).await.is_some());
 }
 
 /// A row an older build stored unhashed after a failed probe is hashed when

@@ -393,8 +393,8 @@ quality/edition/language rip.
 | `file_size` | BIGINT | no | |
 | `mime_type` | TEXT | yes | |
 | `hash_xxh3` | BIGINT | no | content hash used for change detection and dedup |
-| `duration_secs` | DOUBLE PRECISION | yes | NULL until a probe succeeds, and cleared (with `mime_type`, `container_format`, `container_tags` and the file's `media_streams`) when changed content fails its probe; the indexer probes a NULL row again on every visit |
-| `container_format` | TEXT | yes | |
+| `duration_secs` | DOUBLE PRECISION | yes | NULL until a probe succeeds, and after one when the container states no duration; cleared (with `mime_type`, `container_format`, `container_tags` and the file's `media_streams`) when changed content fails its probe |
+| `container_format` | TEXT | yes | FFmpeg's name for the container, set by every successful probe; the indexer probes a row with neither this nor `duration_secs` again on every visit |
 | `language` | TEXT | yes | primary audio/release language tag |
 | `quality` | TEXT | yes | e.g. `"1080p"` — the human label the client's source picker displays |
 | `release_group` | TEXT | yes | |

@@ -795,9 +795,12 @@ impl VideoFileMetadata {
         })
     }
 
-    /// Compute duration in seconds
-    pub fn duration_seconds(&self) -> f64 {
-        self.duration as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE)
+    /// Duration in seconds, or `None` when the container states none, as a
+    /// Matroska file written to a pipe does not (issue #629). FFmpeg reports
+    /// that as `AV_NOPTS_VALUE`, which is negative; no negative duration
+    /// means anything else.
+    pub fn duration_seconds(&self) -> Option<f64> {
+        (self.duration >= 0).then(|| self.duration as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE))
     }
 }
 

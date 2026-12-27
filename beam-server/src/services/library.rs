@@ -783,10 +783,13 @@ impl From<IndexError> for LibraryError {
             IndexError::LibraryNotFound => LibraryError::LibraryNotFound,
             IndexError::PathNotFound(s) => LibraryError::PathNotFound(s),
             IndexError::ScanInProgress => LibraryError::ScanInProgress,
-            // Unreachable: a cancelled scan is reported through its job,
-            // never by the call that starts it. An internal error rather
-            // than a plausible 4xx if that ever changes.
-            IndexError::Cancelled => LibraryError::Db(DbErr::Custom(e.to_string())),
+            // Unreachable: a cancelled scan is reported through its job, and
+            // a panic is contained per file, never by the call that starts
+            // the scan. An internal error rather than a plausible 4xx if
+            // that ever changes.
+            IndexError::Cancelled | IndexError::Panicked => {
+                LibraryError::Db(DbErr::Custom(e.to_string()))
+            }
         }
     }
 }

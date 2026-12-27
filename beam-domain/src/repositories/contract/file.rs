@@ -831,7 +831,7 @@ macro_rules! file_repository_contract {
 
             repo.update(update(ProbeUpdate::Set {
                 mime_type: "video/mp4".to_string(),
-                duration: ::std::time::Duration::from_secs(90),
+                duration: Some(::std::time::Duration::from_secs(90)),
                 container_format: "mp4".to_string(),
                 container_tags: tags.clone(),
             }))
@@ -856,11 +856,34 @@ macro_rules! file_repository_contract {
                 .expect("keep the probe results");
             assert_eq!(probe_of(&stored().await), expected);
 
+            // A probe of a container that states no duration (issue #629)
+            // clears the one an earlier probe read.
+            repo.update(update(ProbeUpdate::Set {
+                mime_type: "video/x-matroska".to_string(),
+                duration: None,
+                container_format: "matroska,webm".to_string(),
+                container_tags: ContainerTags::default(),
+            }))
+            .await
+            .expect("set probe results with no duration");
+            let timeless = stored().await;
+            assert_eq!(
+                probe_of(&timeless),
+                (
+                    Some("video/x-matroska".to_string()),
+                    None,
+                    Some("matroska,webm".to_string()),
+                    Some(ContainerTags::default()),
+                )
+            );
+            assert!(timeless.is_probed(), "a probe succeeded all the same");
+
             repo.update(update(ProbeUpdate::Clear))
                 .await
                 .expect("clear the probe results");
             let cleared = stored().await;
             assert_eq!(probe_of(&cleared), (None, None, None, None));
+            assert!(!cleared.is_probed());
             assert_eq!(
                 (
                     cleared.hash,

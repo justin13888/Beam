@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -130,7 +132,7 @@ impl FileStat {
     /// describes: it records the file as it is, hashed and probed. Any other
     /// row's file is opened when it is visited.
     fn is_fully_indexed_by(&self, row: &MediaFile) -> bool {
-        self.is_recorded_by(row) && row.duration.is_some() && row.hash != 0
+        self.is_recorded_by(row) && row.is_probed() && row.hash != 0
     }
 
     /// Whether `earlier`, another stat of the same path, found the file as
@@ -297,6 +299,29 @@ pub enum IndexError {
     /// The scan was cancelled -- its library is being deleted.
     #[error("The scan was cancelled")]
     Cancelled,
+    /// The work panicked, and [`contain_panic`] stopped the panic there. Its
+    /// message is left to the panic hook's own output: it can say anything,
+    /// a filesystem path included (NFR-108).
+    #[error("Internal error: indexing panicked")]
+    Panicked,
+}
+
+/// Run `work`, turning a panic in it into [`IndexError::Panicked`], so one
+/// file, event or scan that panics costs only itself and not the task it runs
+/// on (issue #629).
+///
+/// Nothing `work` borrowed is reset. The callers share only stores and
+/// locks, which unwinding releases, and rows, which the next visit reads
+/// again.
+pub(crate) async fn contain_panic<T>(
+    work: impl Future<Output = Result<T, IndexError>>,
+) -> Result<T, IndexError> {
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(|cx| {
+        catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)))
+            .unwrap_or(Poll::Ready(Err(IndexError::Panicked)))
+    })
+    .await
 }
 
 impl IndexError {
@@ -307,7 +332,9 @@ impl IndexError {
             IndexError::PathNotFound(message) => message.clone(),
             IndexError::LibraryNotFound => "Library not found".to_string(),
             IndexError::Cancelled => CANCELLED.to_string(),
-            IndexError::Db(_) | IndexError::ScanInProgress => "internal error".to_string(),
+            IndexError::Db(_) | IndexError::ScanInProgress | IndexError::Panicked => {
+                "internal error".to_string()
+            }
         }
     }
 }
@@ -1340,10 +1367,10 @@ impl LocalIndexService {
             }
         };
 
-        let duration = Duration::from_secs_f64(metadata.duration_seconds());
+        let duration = metadata.duration_seconds().map(Duration::from_secs_f64);
         let tags = container_tags(&metadata);
         let content = self
-            .classify_media_content(path, library, Some(duration), &tags)
+            .classify_media_content(path, library, duration, &tags)
             .await?;
         let status = if content.is_some() {
             FileStatus::Known
@@ -1361,7 +1388,7 @@ impl LocalIndexService {
                 mtime,
                 identity,
                 mime_type: Some(container_mime_type(&metadata.format_name, path).to_owned()),
-                duration: Some(duration),
+                duration,
                 container_format: Some(metadata.format_name.clone()),
                 content,
                 status,
@@ -1536,7 +1563,7 @@ impl LocalIndexService {
         };
         // Only a file the path policy calls media -- a video file -- is
         // reconciled at all, so nothing else is ever probed here.
-        let unprobed = existing.duration.is_none();
+        let unprobed = !existing.is_probed();
 
         // Cheap gate: only a size, mtime or identity change warrants a
         // rehash, and only an unprobed or unhashed file a re-probe. Neither
@@ -1695,7 +1722,7 @@ impl LocalIndexService {
     /// marked `Changed`; one with no title stays `Unknown`, which is all the
     /// `files` CHECK allows it to be. Either way its streams and probe
     /// results are cleared ([`ProbeUpdate::Clear`]): they described the old
-    /// content, and a row with no duration is probed again on every visit. A
+    /// content, and a row without them is probed again on every visit. A
     /// failed probe of a file whose content did not change writes only the
     /// size, modification time and identity it was found with, so the next
     /// visit -- which tries the probe again -- does not rehash it. A row with
@@ -1736,7 +1763,7 @@ impl LocalIndexService {
                 self.stream_repo.delete_by_file_id(existing.id).await?;
                 self.insert_media_streams(existing.id, &metadata).await?;
 
-                let duration = Duration::from_secs_f64(metadata.duration_seconds());
+                let duration = metadata.duration_seconds().map(Duration::from_secs_f64);
                 let tags = container_tags(&metadata);
                 let mut updated = self
                     .file_repo
@@ -1764,7 +1791,7 @@ impl LocalIndexService {
                     // Classified as a new file is: the path, the NFOs beside
                     // it, and the tags this probe just read (issue #184).
                     let content = self
-                        .classify_media_content(path, library, Some(duration), &tags)
+                        .classify_media_content(path, library, duration, &tags)
                         .await?;
                     let status = if content.is_some() {
                         FileStatus::Known
@@ -2442,7 +2469,8 @@ impl LocalIndexService {
         let mut retry_after: Option<Duration> = None;
         let mut left_to_scan: Vec<PathBuf> = Vec::new();
         for path in &files {
-            let outcome = match self.reconcile_file(path, library, false, inodes).await {
+            let reconciled = contain_panic(self.reconcile_file(path, library, false, inodes)).await;
+            let outcome = match reconciled {
                 Ok(outcome) => outcome,
                 Err(e) => {
                     // One file that cannot be indexed does not stop the rest.
@@ -2825,7 +2853,14 @@ impl LocalIndexService {
                 info!("Scan cancelled");
                 return Err(IndexError::Cancelled);
             }
-            if let Ok(Some(found)) = self.fingerprint(root, path, rows.get(path), inodes).await {
+            // One that cannot be hashed, or panics, is hashed again when it
+            // is reconciled, and counted and reported there.
+            let hashed = contain_panic(async {
+                let found = self.fingerprint(root, path, rows.get(path), inodes).await;
+                Ok(found.ok().flatten())
+            })
+            .await;
+            if let Ok(Some(found)) = hashed {
                 fingerprints.insert(path.clone(), found);
             }
         }
@@ -3073,23 +3108,21 @@ impl LocalIndexService {
             } else if let Some(existing_file) = existing_map.remove(path) {
                 // Known file: bring it back if it was missing, then reconcile
                 // it against its current on-disk state.
-                let reconciled = match self.restore_if_missing(&existing_file).await {
-                    Ok(restored) => {
-                        if restored {
-                            progress.restored += 1;
-                        }
-                        self.reconcile_existing_file(
-                            &existing_file,
-                            path,
-                            library,
-                            reclassify,
-                            known,
-                            &mut stats,
-                        )
-                        .await
+                let reconciled = contain_panic(async {
+                    if self.restore_if_missing(&existing_file).await? {
+                        progress.restored += 1;
                     }
-                    Err(e) => Err(e),
-                };
+                    self.reconcile_existing_file(
+                        &existing_file,
+                        path,
+                        library,
+                        reclassify,
+                        known,
+                        &mut stats,
+                    )
+                    .await
+                })
+                .await;
                 match reconciled {
                     Ok(outcome) => outcome,
                     Err(e) => {
@@ -3100,10 +3133,15 @@ impl LocalIndexService {
                 }
             } else {
                 // A new file: phase 3a relinked every moved one it found.
-                match self
-                    .process_new_file(path, library, RelinkSource::Planned, known, inodes)
-                    .await
-                {
+                let indexed = contain_panic(self.process_new_file(
+                    path,
+                    library,
+                    RelinkSource::Planned,
+                    known,
+                    inodes,
+                ))
+                .await;
+                match indexed {
                     Ok(outcome) => {
                         if outcome == FileOutcome::Added {
                             record_file_outcome("new");

@@ -333,7 +333,7 @@ impl FileRepository for SqlFileRepository {
                 container_tags,
             } => {
                 active_model.mime_type = Set(Some(mime_type));
-                active_model.duration_secs = Set(Some(duration.as_secs_f64()));
+                active_model.duration_secs = Set(duration.map(|d| d.as_secs_f64()));
                 active_model.container_format = Set(Some(container_format));
                 active_model.container_tags = Set(Some(container_tags_json(&container_tags)));
             }

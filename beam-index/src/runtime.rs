@@ -24,7 +24,7 @@ use beam_domain::services::{Clock, RealClock};
 
 use crate::services::enrichment::MetadataEnrichmentService;
 use crate::services::filesystem_probe::StatfsFilesystemProbe;
-use crate::services::index::{IndexError, LocalIndexService, ReconcileOutcome};
+use crate::services::index::{IndexError, LocalIndexService, ReconcileOutcome, contain_panic};
 use crate::services::scan::ScanTrigger;
 use crate::services::scan_deferrals::{ScanDeferral, ScanDeferrals, ScanDeferralsConsumer};
 use crate::services::watch_status::{WatchMode, WatchStatus, read_max_user_watches};
@@ -332,6 +332,9 @@ pub fn spawn_background_indexing_with(
 /// Each pass ends by publishing `library_changed` once for every library a
 /// reconcile in it finished (issue #454) -- not for a deferred one, which
 /// changed nothing yet, nor a failed one.
+///
+/// A reconcile that panics is a failed one: this task is spawned once, so a
+/// panic that ended it would end watching until a restart (issue #629).
 async fn run_watch_consumer(
     watcher: Arc<dyn FsWatcher>,
     indexer: Arc<dyn BackgroundIndexer>,
@@ -436,7 +439,8 @@ async fn run_watch_consumer(
                 path,
                 kind,
             } = event;
-            match indexer.reconcile_path(library_id, path.clone(), kind).await {
+            let reconcile = indexer.reconcile_path(library_id, path.clone(), kind);
+            match contain_panic(reconcile).await {
                 Ok(ReconcileOutcome::Done) => {
                     changed.insert(library_id);
                 }
@@ -520,7 +524,7 @@ async fn run_watch_poller(
 /// for a demoted library, the very directory whose watch hit the limit --
 /// would otherwise wait for the next periodic rescan.
 async fn reconcile_newly_polled(indexer: &dyn BackgroundIndexer, library_id: Uuid) {
-    match indexer.scan_library(library_id).await {
+    match contain_panic(indexer.scan_library(library_id)).await {
         Ok(n) => info!(%library_id, "Scanned a newly polled library: {n} file(s) added"),
         // The scan already queued or running covers what polling missed.
         Err(IndexError::ScanInProgress) => {
@@ -544,6 +548,10 @@ async fn reconcile_newly_polled(indexer: &dyn BackgroundIndexer, library_id: Uui
 ///
 /// `startup_scan_done` is sent once the startup scan has finished, to release
 /// the poller.
+///
+/// A scan that panics is a failed one, and the next runs at its usual time:
+/// this task is spawned once, so nothing would rescan until a restart if the
+/// panic ended it (issue #629).
 async fn run_periodic_maintenance(
     indexer: Arc<dyn BackgroundIndexer>,
     libraries: Arc<dyn LibraryRepository>,
@@ -563,7 +571,7 @@ async fn run_periodic_maintenance(
     }
 
     info!("Running startup library scan...");
-    match indexer.scan_all_libraries(ScanTrigger::Startup).await {
+    match contain_panic(indexer.scan_all_libraries(ScanTrigger::Startup)).await {
         Ok(n) => info!("Startup scan complete: {n} file(s) added"),
         Err(e) => error!("Startup scan failed: {e}"),
     }
@@ -573,7 +581,7 @@ async fn run_periodic_maintenance(
     loop {
         clock.sleep(interval).await;
 
-        match indexer.scan_all_libraries(ScanTrigger::Periodic).await {
+        match contain_panic(indexer.scan_all_libraries(ScanTrigger::Periodic)).await {
             Ok(n) => info!("Periodic rescan complete: {n} file(s) added"),
             Err(e) => error!("Periodic rescan failed: {e}"),
         }

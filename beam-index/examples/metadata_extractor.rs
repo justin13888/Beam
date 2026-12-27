@@ -24,13 +24,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         "File size: {:.2} GB",
         metadata.file_size as f64 / 1_000_000_000.0
     );
-    println!(
-        "Duration: {:.2} seconds ({:.0}:{:02.0}:{:02.0})",
-        metadata.duration_seconds(),
-        metadata.duration_seconds() / 3600.0,
-        (metadata.duration_seconds() % 3600.0) / 60.0,
-        metadata.duration_seconds() % 60.0
-    );
+    match metadata.duration_seconds() {
+        Some(seconds) => println!(
+            "Duration: {:.2} seconds ({:.0}:{:02.0}:{:02.0})",
+            seconds,
+            seconds / 3600.0,
+            (seconds % 3600.0) / 60.0,
+            seconds % 60.0
+        ),
+        None => println!("Duration: unknown"),
+    }
+    // What a stream that states no duration of its own is shown with.
+    let file_seconds = metadata.duration_seconds().unwrap_or(0.0);
     println!(
         "Bit rate: {:.1} Mbps",
         metadata.bit_rate as f64 / 1_000_000.0
@@ -68,8 +73,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("\tCodec: {:?}", video_stream.codec_id);
                 println!("\tTime base: {}", video_stream.time_base);
                 println!("\tStart time: {}", video_stream.start_time);
-                let actual_duration =
-                    video_stream.actual_duration_seconds(metadata.duration_seconds());
+                let actual_duration = video_stream.actual_duration_seconds(file_seconds);
                 println!("\tDuration: {:.2} seconds", actual_duration);
 
                 let actual_frames = video_stream.actual_frames();
@@ -124,8 +128,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("\tCodec: {:?}", audio_stream.codec_id);
                 println!("\tTime base: {}", audio_stream.time_base);
                 println!("\tStart time: {}", audio_stream.start_time);
-                let actual_duration =
-                    audio_stream.actual_duration_seconds(metadata.duration_seconds());
+                let actual_duration = audio_stream.actual_duration_seconds(file_seconds);
                 println!("\tDuration: {:.2} seconds", actual_duration);
 
                 let actual_frames = audio_stream.actual_frames();
@@ -170,8 +173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("\tCodec: {:?}", subtitle_stream.codec_id);
                 println!("\tTime base: {}", subtitle_stream.time_base);
                 println!("\tStart time: {}", subtitle_stream.start_time);
-                let actual_duration =
-                    subtitle_stream.actual_duration_seconds(metadata.duration_seconds());
+                let actual_duration = subtitle_stream.actual_duration_seconds(file_seconds);
                 println!("\tDuration: {:.2} seconds", actual_duration);
                 println!("\tDisposition: {:?}", subtitle_stream.disposition);
                 println!("\tDiscard: {:?}", subtitle_stream.discard);

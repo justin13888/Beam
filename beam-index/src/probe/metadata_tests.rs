@@ -339,6 +339,36 @@ mod duration_fallback {
     }
 }
 
+/// A negative container duration -- FFmpeg's `AV_NOPTS_VALUE` above all --
+/// is no duration, not a negative number of seconds (issue #629).
+#[test]
+fn a_container_duration_is_read_only_when_it_is_not_negative() {
+    let cases = [
+        (ffmpeg::ffi::AV_NOPTS_VALUE, None),
+        (-1, None),
+        (0, Some(0.0)),
+        (1_500_000, Some(1.5)),
+    ];
+    for (duration, expected) in cases {
+        let metadata = VideoFileMetadata {
+            file_path: PathBuf::from("film.mkv"),
+            metadata: HashMap::new(),
+            best_video_stream: None,
+            best_audio_stream: None,
+            best_subtitle_stream: None,
+            duration,
+            streams: Vec::new(),
+            format_name: "matroska,webm".to_string(),
+            format_long_name: "Matroska / WebM".to_string(),
+            file_size: 0,
+            bit_rate: 0,
+            probe_score: 100,
+            chapters: Vec::new(),
+        };
+        assert_eq!(metadata.duration_seconds(), expected, "{duration}");
+    }
+}
+
 mod derived_descriptions {
     use super::*;
 

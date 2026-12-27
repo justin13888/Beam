@@ -413,7 +413,7 @@ pub mod in_memory {
                     container_tags,
                 } => {
                     file.mime_type = Some(mime_type);
-                    file.duration = Some(duration);
+                    file.duration = duration;
                     file.container_format = Some(container_format);
                     file.container_tags = Some(container_tags);
                 }
