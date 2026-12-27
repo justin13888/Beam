@@ -464,7 +464,22 @@ and `BeamAppShell`.
   the session cookie through `AVURLAssetHTTPCookiesKey` and the trust decision through
   `AVAssetResourceLoaderDelegate`. `SampleBufferEngine` for Matroska and WebM, which AVFoundation
   cannot open at all: the core demuxes, Swift builds `CMSampleBuffer`s, and VideoToolbox decodes in
-  hardware. `EngineSelector` is the one place the choice is made.
+  hardware. `EngineSelector` is the one place the choice is made. `PlaybackActivity` gives both the
+  same account of what they are doing: the first frame shown, and a stall told apart from the waits
+  that a start, a resume or a seek causes.
+- **The core decides, the app carries out.** `PlayerModel` plays the core's plan: a film in parts is
+  one timeline over several files, the subtitle files beside the media are drawn over the picture,
+  and progress is reported against the file playing, at the core's interval. `RebufferMonitor` judges
+  when stalling is sustained, and the core picks the smaller file to switch to. Where Play starts is
+  the core's `startPositionSecs`. `CertificateTrustEvaluator` keeps only what needs the platform:
+  the host the exception is pinned to, asking the system first, and the credential.
+- **What outlives a screen** belongs to `BeamAppShell`. `AppModel` follows the core's observer, so a
+  session that expires or is revoked returns the viewer to sign-in, and to where they were once they
+  are back. `ProgressFlusher` drains progress for every signed-in server, waiting as long as the core
+  asks between drains.
+- **Playback telemetry** goes through the core, which sends nothing unless the operator has turned it
+  on. The app names its client kind at start-up, and `TelemetryRecorder` counts starts, failures,
+  stalls and source switches. The admin screen shows an operator the totals.
 - **Liquid Glass** is applied as a system: related controls share a `GlassEffectContainer` so they
   merge and separate in motion, artwork sits under glass rather than being tinted by it, and colours
   are expressed against the system palette so the material keeps adapting.
@@ -473,10 +488,10 @@ and `BeamAppShell`.
   ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)). A server trusted by its certificate's
   fingerprint, or too old for that, uses a `WKWebView` instead: it accepts the certificate the viewer
   accepted, by the core's rule, and the app lifts the session cookie out of it. The server's device authorization
-  grant ([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) is not used here yet; it is
-  what a future tvOS client signs in with. The cookie's domain is
-  checked against the server's host, so a cookie set by an identity provider in the redirect chain
-  is never mistaken for the server's.
+  grant ([ADR-0017](decisions/ADR-0017-device-authorization-grant.md)) is offered beside both: the
+  core runs the polling loop, and `DeviceCodeView` needs neither a browser nor a web view, so a
+  future tvOS client can use it as it is. The cookie's domain is checked against the server's host,
+  so a cookie set by an identity provider in the redirect chain is never mistaken for the server's.
 - **Removing a server**, from the sign-in screen or from Settings, forgets its session and its accepted
   certificates in the core and deletes its downloads. `DownloadCoordinator` records each download's
   server by origin for that.
