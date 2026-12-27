@@ -2,6 +2,7 @@ import BeamCore
 import BeamFFI
 import BeamModel
 import BeamPlayback
+import BeamPlayer
 import Foundation
 import SwiftUI
 
@@ -28,6 +29,9 @@ public final class AppModel {
     public var paths: [TopLevelDestination: NavigationPath] = [:]
     /// What the player is showing, if anything.
     public var player: PlayerPresentation?
+
+    /// How many times a player has closed.
+    public private(set) var playbacksFinished = 0
 
     /// The service graph.
     public let services: ServiceContainer
@@ -136,43 +140,37 @@ public final class AppModel {
     }
 
     /// Present the player.
-    public func play(_ request: PlaybackRequest) {
-        player = PlayerPresentation(request: request)
+    ///
+    /// - Parameter isSourcePicked: whether the viewer chose this file over the
+    ///   core's pick, so that nothing switches away from it.
+    public func play(_ request: PlaybackRequest, isSourcePicked: Bool = false) {
+        player = PlayerPresentation(request: request, isSourcePicked: isSourcePicked)
     }
 
-    /// Build the item and engine for a request.
-    ///
-    /// Prefers a completed download over the network for the same file, so
-    /// playing something already on disk never touches the server -- which is
-    /// the whole point of having downloaded it.
-    public func playbackContext(
-        for request: PlaybackRequest,
-        container: String?
-    ) -> (item: PlaybackItem, kind: PlaybackEngineKind)? {
-        if let offline = downloads.offlineItem(for: request, container: container) {
-            return (offline, EngineSelector.engine(for: offline))
-        }
-        guard let config = try? services.playback.playbackConfig(fileId: request.fileId),
-            let item = PlaybackItem.from(
-                config: config,
-                container: container,
-                request: request
-            )
-        else {
-            return nil
-        }
-        return (item, EngineSelector.engine(for: item))
+    /// Note that a player has reported where it ended, so what a page says
+    /// about it can be read again.
+    public func finishedPlaying() {
+        playbacksFinished += 1
     }
 
-    /// The engine implementation for a kind.
-    ///
-    /// Constructed here rather than inside the player so a test can hand
-    /// `PlayerModel` a `FakePlaybackEngine` instead.
-    public func makeEngine(kind: PlaybackEngineKind) -> any PlaybackEngine {
-        switch kind {
-        case .avPlayer: AVPlayerEngine()
-        case .sampleBuffer: SampleBufferEngine()
-        }
+    /// What a player needs from this app: its services, both engines, and
+    /// whatever has been downloaded.
+    public var playerServices: PlayerServices {
+        PlayerServices(
+            playback: services.playback,
+            catalog: services.catalog,
+            telemetry: services.telemetry,
+            makeEngine: { kind in
+                switch kind {
+                case .avPlayer: AVPlayerEngine()
+                case .sampleBuffer: SampleBufferEngine()
+                }
+            },
+            // Preferred over the network for the same file, so playing
+            // something already on disk never depends on the server -- which is
+            // the whole point of having downloaded it.
+            downloadedFile: { [downloads] in downloads.localURL(for: $0) }
+        )
     }
 
     /// The kind of client playback telemetry comes from.

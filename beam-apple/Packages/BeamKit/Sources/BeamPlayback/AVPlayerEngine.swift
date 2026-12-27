@@ -36,7 +36,13 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var bufferObservation: NSKeyValueObservation?
-    private var endWatcher: Task<Void, Never>?
+    private var clockObservation: NSKeyValueObservation?
+    private var watchers: [Task<Void, Never>] = []
+    private var activity = PlaybackActivity()
+    /// Whether the tracks of the item are known, or known not to be.
+    private var hasLoadedTracks = false
+    /// Whether the surface has a frame of the item to show.
+    private let surface = PlayerSurface()
     private var resourceLoaderDelegate: TrustingResourceLoaderDelegate?
     // Cached when the item becomes ready. The synchronous accessor is
     // deprecated, and the async one cannot be called from `selectAudioTrack`,
@@ -56,18 +62,23 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         // is why end-of-item is watched through `NotificationCenter`'s async
         // sequence rather than a block observer: a block observer would be
         // retained by the notification centre with no way to remove it here.
-        endWatcher?.cancel()
+        for watcher in watchers { watcher.cancel() }
     }
 
     public func makeVideoView() -> AnyView {
-        AnyView(SystemPlayerView(player: player))
+        AnyView(SystemPlayerView(player: player, surface: surface))
     }
 
     public func load(_ item: PlaybackItem) async throws {
-        stop()
-        update { $0.status = .loading }
+        detach()
+        snapshot = PlaybackSnapshot()
+        activity.load(at: item.startPositionSeconds)
+        update { $0.position = item.startPositionSeconds }
 
-        let asset = AVURLAsset(url: item.url, options: assetOptions(for: item))
+        let asset = AVURLAsset(
+            url: item.url,
+            options: Self.assetOptions(headers: item.headers, url: item.url)
+        )
 
         // Only for a pinned host: installing the delegate unconditionally
         // would put every request through our own evaluation, and the point of
@@ -85,6 +96,8 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
 
         let playerItem = AVPlayerItem(asset: asset)
         self.item = playerItem
+        // Replaced rather than removed first, so the next part of a film can
+        // take over in Picture in Picture instead of closing it.
         player.replaceCurrentItem(with: playerItem)
         observe(playerItem)
 
@@ -94,21 +107,33 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     }
 
     public func play() {
+        activity.play()
         player.play()
-        update { $0.status = .playing }
+        update()
     }
 
     public func pause() {
+        activity.pause()
         player.pause()
-        update { $0.status = .paused }
+        update()
     }
 
     public func seek(to seconds: Double) async {
-        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        let target = max(0, seconds)
+        let item = item
+        activity.beginSeek(to: target)
+        update { $0.position = target }
         // Zero tolerance: a viewer who drags to a chapter boundary means that
         // boundary, and AVPlayer's default tolerance can land seconds away.
-        await player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
-        update { $0.position = seconds }
+        _ = await player.seek(
+            to: CMTime(seconds: target, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+        // Another item may have been opened meanwhile, which counts its own.
+        guard item === self.item else { return }
+        activity.endSeek(at: target)
+        update()
     }
 
     public func selectAudioTrack(id: String) {
@@ -127,46 +152,42 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     }
 
     public func stop() {
-        if let timeObserver {
-            player.removeTimeObserver(timeObserver)
-            self.timeObserver = nil
-        }
-        endWatcher?.cancel()
-        endWatcher = nil
-        statusObservation = nil
-        bufferObservation = nil
-        resourceLoaderDelegate = nil
-        audibleGroup = nil
-        legibleGroup = nil
+        detach()
+        player.pause()
         player.replaceCurrentItem(with: nil)
-        item = nil
+        activity = PlaybackActivity()
+        update()
     }
 
     // MARK: - Internals
 
-    private func assetOptions(for item: PlaybackItem) -> [String: Any] {
-        var options: [String: Any] = [:]
+    /// Let go of the item, without touching the player that shows it.
+    private func detach() {
+        if let timeObserver {
+            player.removeTimeObserver(timeObserver)
+            self.timeObserver = nil
+        }
+        for watcher in watchers { watcher.cancel() }
+        watchers = []
+        statusObservation = nil
+        bufferObservation = nil
+        clockObservation = nil
+        resourceLoaderDelegate = nil
+        audibleGroup = nil
+        legibleGroup = nil
+        hasLoadedTracks = false
+        item = nil
+    }
 
-        // The session cookie has to reach AVFoundation's own loader, which
-        // never goes through URLSession and so never sees HTTPCookieStorage
-        // unless told to. Any non-cookie header is passed through the private
-        // header option, which is the only way AVFoundation accepts one.
-        var cookies: [HTTPCookie] = []
-        var otherHeaders: [String: String] = [:]
-        for (name, value) in item.headers {
-            if name.lowercased() == "cookie" {
-                cookies.append(contentsOf: Self.cookies(from: value, url: item.url))
-            } else {
-                otherHeaders[name] = value
-            }
-        }
-        if !cookies.isEmpty {
-            options[AVURLAssetHTTPCookiesKey] = cookies
-        }
-        if !otherHeaders.isEmpty {
-            options["AVURLAssetHTTPHeaderFieldsKey"] = otherHeaders
-        }
-        return options
+    /// What AVFoundation's own loader needs to be let in.
+    ///
+    /// The loader never goes through `URLSession`, so it sees no
+    /// `HTTPCookieStorage` unless told to. A cookie is all it can be given:
+    /// there is no public option for another header, and the core sends none.
+    static func assetOptions(headers: [String: String], url: URL) -> [String: Any] {
+        let cookies = headers.filter { $0.key.lowercased() == "cookie" }
+            .flatMap { cookies(from: $0.value, url: url) }
+        return cookies.isEmpty ? [:] : [AVURLAssetHTTPCookiesKey: cookies]
     }
 
     /// The cookie-name prefix whose rules (`Secure`, host-only, `Path=/`) a
@@ -229,20 +250,17 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     private func observe(_ playerItem: AVPlayerItem) {
         statusObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, item === self.item else { return }
                 switch item.status {
                 case .readyToPlay:
-                    self.refreshTracks(from: item)
+                    self.loadTracks(of: item)
+                    self.activity.becameReady()
                     self.update {
                         $0.duration = item.duration.seconds.isFinite ? item.duration.seconds : nil
                         $0.isSeekable = !item.seekableTimeRanges.isEmpty
-                        if case .loading = $0.status { $0.status = .paused }
                     }
                 case .failed:
-                    let message =
-                        item.error?.localizedDescription
-                        ?? "This file could not be played on this device."
-                    self.update { $0.status = .failed(message) }
+                    self.fail(with: item.error)
                 default:
                     break
                 }
@@ -252,7 +270,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         bufferObservation = playerItem.observe(\.loadedTimeRanges, options: [.new]) {
             [weak self] item, _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, item === self.item else { return }
                 let ahead =
                     item.loadedTimeRanges
                     .map { $0.timeRangeValue }
@@ -262,38 +280,118 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
             }
         }
 
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            Task { @MainActor [weak self] in
-                self?.update { $0.position = time.seconds }
-            }
+        clockObservation = player.observe(\.timeControlStatus, options: [.new]) {
+            [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.clockChanged() }
         }
 
-        endWatcher = Task { [weak self] in
-            let notifications = NotificationCenter.default.notifications(
-                named: .AVPlayerItemDidPlayToEndTime,
-                object: playerItem
-            )
-            for await _ in notifications {
-                guard !Task.isCancelled else { return }
-                await MainActor.run { self?.update { $0.status = .ended } }
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            guard let self else { return }
+            MainActor.assumeIsolated { self.observe(time: time.seconds) }
+        }
+
+        watchers = [
+            Task { [weak self] in
+                let notifications = NotificationCenter.default.notifications(
+                    named: .AVPlayerItemDidPlayToEndTime,
+                    object: playerItem
+                )
+                for await _ in notifications {
+                    guard !Task.isCancelled else { return }
+                    self?.activity.end()
+                    self?.update()
+                }
+            },
+            // A connection lost mid-film ends playback here and leaves the
+            // item's own status as it was.
+            Task { [weak self] in
+                let notifications = NotificationCenter.default.notifications(
+                    named: .AVPlayerItemFailedToPlayToEndTime,
+                    object: playerItem
+                )
+                for await _ in notifications {
+                    guard !Task.isCancelled else { return }
+                    self?.fail(with: playerItem.error)
+                }
+            },
+        ]
+    }
+
+    /// The player's clock started, stopped or began to wait.
+    private func clockChanged() {
+        guard item != nil else { return }
+        // Before anything is made of a wait: one that began where the system's
+        // own controls moved to is that seek's.
+        observePosition(player.currentTime().seconds)
+        switch player.timeControlStatus {
+        case .playing:
+            activity.play()
+            activity.clock(isRunning: true)
+        case .waitingToPlayAtSpecifiedRate:
+            activity.play()
+            activity.clock(isRunning: false)
+        case .paused:
+            // By the system's controls, an interruption or the end; ours
+            // already said so.
+            activity.pause()
+        @unknown default:
+            break
+        }
+        update()
+    }
+
+    private func observe(time seconds: Double) {
+        observePosition(seconds)
+        if hasLoadedTracks, surface.isReadyForDisplay() { activity.showedPicture() }
+        update()
+    }
+
+    private func observePosition(_ seconds: Double) {
+        guard seconds.isFinite, !activity.isSeeking else { return }
+        activity.observe(position: seconds)
+        snapshot.position = seconds
+    }
+
+    private func fail(with error: (any Error)?) {
+        activity.fail(
+            error.map(PlaybackFailure.from)
+                ?? PlaybackFailure(message: "This file could not be played on this device.")
+        )
+        update()
+    }
+
+    private func loadTracks(of item: AVPlayerItem) {
+        Task { [weak self] in
+            let audible = try? await item.asset.loadMediaSelectionGroup(for: .audible)
+            let legible = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+            guard let self, item === self.item else { return }
+            self.audibleGroup = audible
+            self.legibleGroup = legible
+            self.hasLoadedTracks = true
+            self.update {
+                $0.audioTracks = Self.tracks(in: audible)
+                $0.subtitleTracks = Self.tracks(in: legible)
+                $0.selectedAudioTrackID = Self.selectedTrack(in: audible, of: item)
+                $0.selectedSubtitleTrackID = Self.selectedTrack(in: legible, of: item)
             }
         }
     }
 
-    private func refreshTracks(from item: AVPlayerItem) {
-        Task { @MainActor in
-            let audible = try? await item.asset.loadMediaSelectionGroup(for: .audible)
-            let legible = try? await item.asset.loadMediaSelectionGroup(for: .legible)
-            audibleGroup = audible
-            legibleGroup = legible
-            update {
-                $0.audioTracks = Self.tracks(in: audible)
-                $0.subtitleTracks = Self.tracks(in: legible)
-            }
+    /// The track AVFoundation chose for itself.
+    private static func selectedTrack(
+        in group: AVMediaSelectionGroup?,
+        of item: AVPlayerItem
+    ) -> String? {
+        guard let group,
+            let option = item.currentMediaSelection.selectedMediaOption(in: group),
+            let index = group.options.firstIndex(of: option)
+        else {
+            return nil
         }
+        return tracks(in: group)[index].id
     }
 
     private static func tracks(in group: AVMediaSelectionGroup?) -> [PlaybackTrack] {
@@ -330,10 +428,20 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         update(apply)
     }
 
-    private func update(_ mutate: (inout PlaybackSnapshot) -> Void) {
+    private func update(_ mutate: (inout PlaybackSnapshot) -> Void = { _ in }) {
+        let before = snapshot
         mutate(&snapshot)
-        onSnapshotChange?(snapshot)
+        snapshot.status = activity.status
+        snapshot.hasRenderedFirstFrame = activity.hasRenderedFirstFrame
+        if snapshot != before { onSnapshotChange?(snapshot) }
     }
+}
+
+/// Lets the engine ask the platform's player view whether it has a picture.
+@MainActor
+private final class PlayerSurface {
+    /// Answers for whichever view shows the player, and "no" before one does.
+    var isReadyForDisplay: () -> Bool = { false }
 }
 
 /// Applies Beam's trust model to AVFoundation's own loader.
@@ -369,12 +477,13 @@ private final class TrustingResourceLoaderDelegate: NSObject, AVAssetResourceLoa
 /// wrapper.
 private struct SystemPlayerView: View {
     let player: AVPlayer
+    let surface: PlayerSurface
 
     var body: some View {
         #if os(iOS)
-        IOSPlayerView(player: player).ignoresSafeArea()
+        IOSPlayerView(player: player, surface: surface).ignoresSafeArea()
         #else
-        MacPlayerView(player: player)
+        MacPlayerView(player: player, surface: surface)
         #endif
     }
 }
@@ -382,6 +491,7 @@ private struct SystemPlayerView: View {
 #if os(iOS)
 private struct IOSPlayerView: UIViewControllerRepresentable {
     let player: AVPlayer
+    let surface: PlayerSurface
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -389,6 +499,9 @@ private struct IOSPlayerView: UIViewControllerRepresentable {
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.videoGravity = .resizeAspect
+        surface.isReadyForDisplay = { [weak controller] in
+            controller?.isReadyForDisplay ?? false
+        }
         return controller
     }
 
@@ -401,6 +514,7 @@ private struct IOSPlayerView: UIViewControllerRepresentable {
 #else
 private struct MacPlayerView: NSViewRepresentable {
     let player: AVPlayer
+    let surface: PlayerSurface
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
@@ -408,6 +522,7 @@ private struct MacPlayerView: NSViewRepresentable {
         view.controlsStyle = .floating
         view.allowsPictureInPicturePlayback = true
         view.videoGravity = .resizeAspect
+        surface.isReadyForDisplay = { [weak view] in view?.isReadyForDisplay ?? false }
         return view
     }
 

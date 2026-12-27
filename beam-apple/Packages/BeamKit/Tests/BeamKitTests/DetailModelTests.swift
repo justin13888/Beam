@@ -246,4 +246,115 @@ struct DetailModelTests {
 
         #expect(model.playbackRequest(for: episode) == nil)
     }
+
+    // MARK: - Where it starts, and what is watched
+
+    private func model(of summary: MediaSummary) async -> (DetailModel, FakeCatalogRepository) {
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(.movie(summary: summary), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        playback.setSelection(Fixtures.selection())
+        let model = makeModel(catalog: catalog, playback: playback)
+        await model.load()
+        return (model, catalog)
+    }
+
+    @Test("a title starts where the core says, or from the beginning when asked")
+    func titleStartsAtTheCoresPosition() async {
+        let (model, _) = await model(of: Fixtures.movie(startPositionSecs: 1200))
+
+        #expect(model.canResume)
+        #expect(model.playbackRequest()?.startPositionSeconds == 1200)
+        #expect(model.playbackRequest(fromBeginning: true)?.startPositionSeconds == 0)
+    }
+
+    @Test("an episode starts where the core says")
+    func episodeStartsAtTheCoresPosition() async {
+        let episode = Fixtures.episode(startPositionSecs: 640)
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(
+            .show(summary: Fixtures.show(), seasons: [Fixtures.season(episodes: [episode])]),
+            for: "movie-1"
+        )
+        let model = makeModel(catalog: catalog, playback: FakePlaybackRepository())
+        await model.load()
+
+        #expect(model.playbackRequest(for: episode)?.startPositionSeconds == 640)
+    }
+
+    @Test("an entry left near its end starts again, whichever row it is played from")
+    func nearlyFinishedEntriesStartAgain() {
+        let nearEnd = Fixtures.continueWatching(positionSecs: 6200, durationSecs: 6240)
+        let midway = Fixtures.continueWatching(positionSecs: 1200, durationSecs: 6240)
+
+        #expect(nearEnd.playbackRequest.startPositionSeconds == 0)
+        #expect(midway.playbackRequest.startPositionSeconds == 1200)
+    }
+
+    @Test("reading a page again shows the viewer's new place and keeps the file chosen")
+    func refreshKeepsThePage() async {
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(.movie(summary: Fixtures.movie()), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        let sources = ["file-1", "file-2"].map { Fixtures.source(fileId: $0) }
+        playback.setSources(sources, for: "movie-1")
+        playback.setSelection(Fixtures.selection(source: sources[0]))
+        let model = makeModel(catalog: catalog, playback: playback)
+        await model.load()
+        model.choose(fileId: "file-2")
+        #expect(!model.canResume)
+
+        catalog.setDetail(.movie(summary: Fixtures.movie(startPositionSecs: 900)), for: "movie-1")
+        await model.refresh()
+
+        #expect(model.playbackRequest()?.startPositionSeconds == 900)
+        #expect(model.playbackRequest()?.fileId == "file-2")
+        #expect(model.isSourcePicked)
+    }
+
+    @Test("marking an episode watched tells the server and shows what it says")
+    func markingAnEpisodeWatched() async {
+        func show(episodePlayed: Bool) -> MediaDetail {
+            .show(
+                summary: Fixtures.show(),
+                seasons: [
+                    Fixtures.season(id: "season-1", number: 1, episodes: []),
+                    Fixtures.season(
+                        id: "season-2",
+                        number: 2,
+                        episodes: [Fixtures.episode(played: episodePlayed)]
+                    ),
+                ]
+            )
+        }
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(show(episodePlayed: false), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        let model = makeModel(catalog: catalog, playback: playback)
+        await model.load()
+        model.selectedSeason = 2
+
+        catalog.setDetail(show(episodePlayed: true), for: "movie-1")
+        await model.setWatched(true, id: "episode-1")
+
+        #expect(playback.markedWatched().map(\.id) == ["episode-1"])
+        #expect(playback.markedWatched().map(\.watched) == [true])
+        #expect(model.selectedSeason == 2, "marking an episode left its season")
+        #expect(model.episodesInSelectedSeason.first?.played == true)
+    }
+
+    @Test("a mark the server refused is said, and changes nothing")
+    func refusedMarkIsReported() async {
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(.movie(summary: Fixtures.movie(played: true)), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        let model = makeModel(catalog: catalog, playback: playback)
+        await model.load()
+
+        playback.fail(with: BeamFailure(message: "no"))
+        await model.setWatched(false, id: "movie-1")
+
+        #expect(model.actionMessage?.contains("unwatched") == true)
+        #expect(model.summary?.played == true)
+    }
 }

@@ -125,4 +125,58 @@ struct SubtitleCueTests {
             #expect(SubtitleCue.isRenderable(track))
         }
     }
+
+    // MARK: - Subtitle files
+
+    @Test("a SubRip file becomes cues, in order")
+    func subRipFile() {
+        let file = """
+            1
+            00:00:01,500 --> 00:00:04,000
+            <i>I never knew</i>
+            the old Vienna
+
+            2
+            01:02:03,250 --> 01:02:05,000
+            Harry?
+            """
+
+        #expect(
+            SubtitleCue.cues(inFile: file.replacing("\n", with: "\r\n")) == [
+                SubtitleCue(start: 1.5, end: 4, text: "I never knew\nthe old Vienna"),
+                SubtitleCue(start: 3723.25, end: 3725, text: "Harry?"),
+            ]
+        )
+    }
+
+    @Test("a WebVTT file's header, notes and settings are not text")
+    func webVTTFile() {
+        let file = """
+            WEBVTT - Signs
+
+            STYLE
+            ::cue { color: yellow }
+
+            NOTE checked twice
+
+            intro
+            00:05.000 --> 00:07.500 align:start line:0
+            <v Holly>Fish &amp; chips &lt;here&gt;
+            """
+
+        #expect(
+            SubtitleCue.cues(inFile: file)
+                == [SubtitleCue(start: 5, end: 7.5, text: "Fish & chips <here>")]
+        )
+    }
+
+    @Test(
+        "what is not a cue is left out rather than guessed at",
+        arguments: [
+            "", "not subtitles at all", "00:01 --> later\nText", "00:09.000 --> 00:08.000\nText",
+            "00:01.000 --> 00:02.000",
+        ])
+    func malformedFile(contents: String) {
+        #expect(SubtitleCue.cues(inFile: contents).isEmpty)
+    }
 }

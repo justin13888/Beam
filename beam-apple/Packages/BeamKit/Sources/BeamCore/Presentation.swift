@@ -48,7 +48,10 @@ extension ContinueWatchingEntry {
             title: displayTitle,
             subtitle: displaySubtitle,
             artworkUrl: artworkURL,
-            startPositionSeconds: positionSecs
+            startPositionSeconds: startPositionSecs(
+                resumePositionSecs: positionSecs,
+                durationSecs: durationSecs
+            )
         )
     }
 }
@@ -91,7 +94,9 @@ extension HistoryEntry {
             title: displayTitle,
             subtitle: displaySubtitle,
             artworkUrl: artworkURL,
-            startPositionSeconds: completed ? 0 : positionSecs
+            startPositionSeconds: completed
+                ? 0
+                : startPositionSecs(resumePositionSecs: positionSecs, durationSecs: durationSecs)
         )
     }
 }

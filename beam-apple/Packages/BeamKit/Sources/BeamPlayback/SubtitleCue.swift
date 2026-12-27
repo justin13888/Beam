@@ -67,6 +67,71 @@ public struct SubtitleCue: Equatable, Sendable {
         )
     }
 
+    /// Every cue of a subtitle file, SubRip or WebVTT, in the file's order.
+    ///
+    /// One parser for both, because a cue is the same thing in each: a line
+    /// with two times and an arrow, then its text up to a blank line. A block
+    /// with no such line -- a header, a comment, a style sheet -- is not a cue.
+    public static func cues(inFile contents: String) -> [SubtitleCue] {
+        var cues: [SubtitleCue] = []
+        var timing: (start: Double, end: Double)?
+        var lines: [String] = []
+
+        func finish() {
+            defer { (timing, lines) = (nil, []) }
+            guard let timing else { return }
+            let text = decodingEntities(strippingTags(lines.joined(separator: "\n")))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, timing.end > timing.start else { return }
+            cues.append(SubtitleCue(start: timing.start, end: timing.end, text: text))
+        }
+
+        for line in contents.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            if line.allSatisfy(\.isWhitespace) {
+                finish()
+            } else if timing != nil {
+                lines.append(String(line))
+            } else {
+                timing = Self.timing(in: line)
+            }
+        }
+        finish()
+        return cues
+    }
+
+    /// The two times of `00:01:02,500 --> 00:01:04,000`, whose hours WebVTT may
+    /// leave out and whose second may be followed by settings.
+    private static func timing(in line: Substring) -> (start: Double, end: Double)? {
+        guard let arrow = line.range(of: "-->"),
+            let start = seconds(line[..<arrow.lowerBound]),
+            let end = seconds(line[arrow.upperBound...])
+        else {
+            return nil
+        }
+        return (start, end)
+    }
+
+    private static func seconds(_ text: Substring) -> Double? {
+        guard let time = text.split(whereSeparator: \.isWhitespace).first else { return nil }
+        let fields = time.replacing(",", with: ".").split(separator: ":").map { Double($0) }
+        guard (2...3).contains(fields.count) else { return nil }
+        return fields.reduce(0) { total, field in
+            guard let total, let field else { return nil }
+            return total * 60 + field
+        }
+    }
+
+    private static func decodingEntities(_ text: String) -> String {
+        text
+            .replacing("&lt;", with: "<")
+            .replacing("&gt;", with: ">")
+            .replacing("&nbsp;", with: "\u{a0}")
+            .replacing("&lrm;", with: "\u{200e}")
+            .replacing("&rlm;", with: "\u{200f}")
+            // Last, so "&amp;lt;" is the text "&lt;" and not a bracket.
+            .replacing("&amp;", with: "&")
+    }
+
     /// Strip an ASS dialogue line down to its words.
     ///
     /// Matroska stores ASS as the comma-separated fields after `Dialogue:`,

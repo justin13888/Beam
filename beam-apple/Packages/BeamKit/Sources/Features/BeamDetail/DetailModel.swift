@@ -27,7 +27,7 @@ public final class DetailModel {
     /// not on `selection`: the core puts its first one in the `NotFound` it
     /// fails with, and this keeps it.
     private var selectionRejection: String?
-    /// Set when the download action failed, for a transient banner.
+    /// Set when marking something failed, for a transient banner.
     public var actionMessage: String?
 
     /// Which season is showing, for a show.
@@ -79,18 +79,47 @@ public final class DetailModel {
     /// Load the title and its sources.
     public func load() async {
         detail = .loading
+        await read()
+        if let first = seasons.first { selectedSeason = first.seasonNumber }
+    }
+
+    /// Read the title again, leaving what is on screen there until it arrives.
+    ///
+    /// For after something changed how much of it is watched: the page keeps
+    /// its place, its season and the file chosen.
+    public func refresh() async {
+        guard detail.value != nil else { return await load() }
+        await read()
+    }
+
+    private func read() async {
         async let detailResult = loadDetail()
         async let sourcesResult = loadSources()
         let (loadedDetail, loadedSources) = await (detailResult, sourcesResult)
 
+        // A page that is out of date is better than the reason it could not be
+        // read again.
+        guard loadedDetail.value != nil || detail.value == nil else { return }
         detail = loadedDetail
         sources = loadedSources.sources
         selection = loadedSources.selection
         selectionRejection = loadedSources.rejection
+    }
 
-        if case .loaded(.show(_, let seasons)) = loadedDetail, let first = seasons.first {
-            selectedSeason = first.seasonNumber
+    /// Mark a title, a season or an episode watched or unwatched.
+    ///
+    /// The page is read again rather than edited: marking an episode changes
+    /// its season's count and its show's, and the server does the counting.
+    public func setWatched(_ watched: Bool, id: String) async {
+        do {
+            try await playback.setWatched(watched, id: id)
+        } catch {
+            actionMessage =
+                watched
+                ? "It could not be marked watched." : "It could not be marked unwatched."
+            return
         }
+        await refresh()
     }
 
     /// Choose a specific file, overriding the core's pick.
@@ -109,8 +138,19 @@ public final class DetailModel {
         chosenFileId = fileId
     }
 
+    /// Whether pressing play carries on from where the viewer stopped.
+    public var canResume: Bool {
+        (summary?.startPositionSecs ?? 0) > 0
+    }
+
+    /// Whether the viewer chose the file that would play.
+    public var isSourcePicked: Bool { chosenFileId != nil }
+
     /// Build a playback request for the current choice.
-    public func playbackRequest(startAt seconds: Double = 0) -> PlaybackRequest? {
+    ///
+    /// It starts where the core says: at the viewer's place, unless that is so
+    /// near the end that the title counts as finished.
+    public func playbackRequest(fromBeginning: Bool = false) -> PlaybackRequest? {
         guard let fileId = effectiveFileId, let summary else { return nil }
         return PlaybackRequest(
             fileId: fileId,
@@ -119,7 +159,7 @@ public final class DetailModel {
             title: summary.title,
             subtitle: summary.year.map(String.init),
             artworkUrl: summary.backdropUrl ?? summary.posterUrl,
-            startPositionSeconds: seconds
+            startPositionSeconds: fromBeginning ? 0 : summary.startPositionSecs
         )
     }
 
@@ -133,7 +173,7 @@ public final class DetailModel {
             title: summary.title,
             subtitle: "Episode \(episode.episodeNumber) - \(episode.title)",
             artworkUrl: episode.thumbnailUrl ?? summary.posterUrl,
-            startPositionSeconds: 0
+            startPositionSeconds: episode.startPositionSecs
         )
     }
 
@@ -152,9 +192,14 @@ public final class DetailModel {
         return []
     }
 
+    /// The selected season.
+    public var season: SeasonSummary? {
+        seasons.first { $0.seasonNumber == selectedSeason }
+    }
+
     /// The episodes in the selected season.
     public var episodesInSelectedSeason: [EpisodeSummary] {
-        seasons.first { $0.seasonNumber == selectedSeason }?.episodes ?? []
+        season?.episodes ?? []
     }
 
     private func loadDetail() async -> LoadState<MediaDetail> {

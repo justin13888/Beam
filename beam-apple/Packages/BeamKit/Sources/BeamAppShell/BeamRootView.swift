@@ -174,7 +174,8 @@ public struct BeamRootView: View {
                     playback: model.services.playback,
                     quality: model.services.currentPreferences.quality
                 ),
-                onPlay: { model.play($0) },
+                playbacksFinished: model.playbacksFinished,
+                onPlay: { model.play($0, isSourcePicked: $1) },
                 onDownload: { fileId, title in
                     model.downloads.enqueue(
                         fileId: fileId,
@@ -212,41 +213,32 @@ public struct BeamRootView: View {
         }
     }
 
-    @ViewBuilder
     private func player(for presentation: PlayerPresentation) -> some View {
-        if let context = model.playbackContext(for: presentation.request, container: nil) {
-            PlayerScreen(
-                model: PlayerModel(
-                    request: presentation.request,
-                    engine: model.makeEngine(kind: context.kind),
-                    engineKind: context.kind,
-                    playback: model.services.playback,
-                    catalog: model.services.catalog,
-                    autoplayNextEpisode: model.services.currentPreferences.autoplayNextEpisode
-                ),
-                item: context.item,
-                onClose: { model.player = nil },
-                onPlayNext: { episode in
-                    guard let fileId = episode.fileId else { return }
-                    model.play(
-                        PlaybackRequest(
-                            fileId: fileId,
-                            mediaId: presentation.request.mediaId,
-                            episodeId: episode.id,
-                            title: presentation.request.title,
-                            subtitle: "Episode \(episode.episodeNumber) - \(episode.title)"
-                        )
+        PlayerScreen(
+            model: PlayerModel(
+                request: presentation.request,
+                services: model.playerServices,
+                isSourcePinned: presentation.isSourcePicked,
+                autoplayNextEpisode: model.services.currentPreferences.autoplayNextEpisode
+            ),
+            onClose: { model.player = nil },
+            onFinished: { model.finishedPlaying() },
+            onPlayNext: { episode in
+                guard let fileId = episode.fileId else { return }
+                model.play(
+                    PlaybackRequest(
+                        fileId: fileId,
+                        mediaId: presentation.request.mediaId,
+                        episodeId: episode.id,
+                        title: presentation.request.title,
+                        subtitle: "Episode \(episode.episodeNumber) - \(episode.title)"
                     )
-                }
-            )
-        } else {
-            BeamStateView(
-                .failed(
-                    message: "Beam could not work out how to play this file.",
-                    isRetryable: false
                 )
-            )
-        }
+            }
+        )
+        // One session each: the next episode is another player, not this one
+        // with something else in it.
+        .id(presentation.id)
     }
 
     private func binding(for destination: TopLevelDestination) -> Binding<NavigationPath> {

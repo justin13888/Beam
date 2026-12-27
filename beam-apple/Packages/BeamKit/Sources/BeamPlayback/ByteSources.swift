@@ -1,5 +1,6 @@
 import BeamFFI
 import Foundation
+import os
 
 /// Ranged HTTP reads for the demuxer.
 ///
@@ -21,11 +22,12 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
     private let session: URLSession
     private let delegate: TrustingSessionDelegate
     private let totalLength: UInt64
+    private let lostConnection = OSAllocatedUnfairLock(initialState: false)
 
     /// Open `url`, discovering its length up front.
     ///
-    /// - Throws: ``ByteSourceError`` when the server will not say how long the
-    ///   resource is. A demuxer needs a length to seek, and guessing one would
+    /// - Throws: the session's error if the server cannot be reached, and
+    ///   ``ByteSourceError`` when it will not say how long the resource is. A demuxer needs a length to seek, and guessing one would
     ///   turn every seek past the guess into a corrupt-file report.
     public init(url: URL, headers: [String: String], evaluator: CertificateTrustEvaluator) throws {
         self.url = url
@@ -56,6 +58,14 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
         totalLength
     }
 
+    /// Whether a read has failed because the connection did.
+    ///
+    /// Asked for separately because a read's error crosses into the core and
+    /// back as text.
+    var hasLostConnection: Bool {
+        lostConnection.withLock { $0 }
+    }
+
     public func readAt(offset: UInt64, length: UInt32) throws -> Data {
         guard length > 0 else { return Data() }
         let end = offset + UInt64(length) - 1
@@ -69,7 +79,13 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
         }
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
 
-        let (data, response) = try perform(request)
+        let (data, response): (Data, URLResponse?)
+        do {
+            (data, response) = try Self.perform(request, session: session)
+        } catch {
+            if PlaybackFailure.isConnectionLoss(error) { lostConnection.withLock { $0 = true } }
+            throw ByteSourceError.Unavailable(detail: error.localizedDescription)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw ByteSourceError.Unavailable(detail: "no HTTP response")
         }
@@ -90,10 +106,7 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
 
     // MARK: - Internals
 
-    private func perform(_ request: URLRequest) throws -> (Data, URLResponse?) {
-        try Self.perform(request, session: session)
-    }
-
+    /// - Throws: the session's own error, which says what went wrong.
     private static func perform(
         _ request: URLRequest, session: URLSession
     ) throws -> (
@@ -119,9 +132,7 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
         task.resume()
         semaphore.wait()
 
-        if let error = box.error {
-            throw ByteSourceError.Unavailable(detail: error.localizedDescription)
-        }
+        if let error = box.error { throw error }
         return (box.data ?? Data(), box.response)
     }
 

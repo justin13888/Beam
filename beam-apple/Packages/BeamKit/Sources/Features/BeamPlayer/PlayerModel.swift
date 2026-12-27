@@ -5,37 +5,120 @@ import BeamPlayback
 import Foundation
 import SwiftUI
 
+/// What a player needs from the app around it.
+public struct PlayerServices {
+    /// Plans, sources and progress.
+    public var playback: any PlaybackRepository
+    /// What plays next.
+    public var catalog: any CatalogRepository
+    /// What the player saw, for the operator.
+    public var telemetry: any TelemetryRepository
+    /// Makes the engine a container needs.
+    ///
+    /// Handed in rather than constructed here, which is what makes the model
+    /// testable with `FakePlaybackEngine` and no decoder.
+    public var makeEngine: @MainActor (PlaybackEngineKind) -> any PlaybackEngine
+    /// Where a completed download of a file is, if there is one.
+    public var downloadedFile: @MainActor (_ fileId: String) -> URL?
+    /// Fetches the cues of a subtitle file a plan offers.
+    public var loadSubtitles: @Sendable (URL, PlaybackPlan) async throws -> [SubtitleCue]
+    /// Judges when stalls amount to a connection too slow for the file.
+    public var stalls: any RebufferMonitorProtocol
+    /// Milliseconds on a clock that only moves forwards.
+    public var now: @MainActor () -> UInt64
+
+    /// Memberwise, with the app's own where a test needs another.
+    public init(
+        playback: any PlaybackRepository,
+        catalog: any CatalogRepository,
+        telemetry: any TelemetryRepository,
+        makeEngine: @escaping @MainActor (PlaybackEngineKind) -> any PlaybackEngine,
+        downloadedFile: @escaping @MainActor (_ fileId: String) -> URL? = { _ in nil },
+        loadSubtitles: @escaping @Sendable (URL, PlaybackPlan) async throws -> [SubtitleCue] = {
+            try await SubtitleFile.cues(at: $0, for: $1)
+        },
+        stalls: any RebufferMonitorProtocol = RebufferMonitor(),
+        now: @escaping @MainActor () -> UInt64 = {
+            UInt64(ProcessInfo.processInfo.systemUptime * 1000)
+        }
+    ) {
+        self.playback = playback
+        self.catalog = catalog
+        self.telemetry = telemetry
+        self.makeEngine = makeEngine
+        self.downloadedFile = downloadedFile
+        self.loadSubtitles = loadSubtitles
+        self.stalls = stalls
+        self.now = now
+    }
+}
+
 /// Drives one playback session.
 ///
-/// It never constructs an engine itself: one is handed in. That is what makes
-/// this testable with `FakePlaybackEngine` and no decoder, and it is the same
-/// discipline `PlayerTest.kt` applies by stubbing `PlayerProvider.exoPlayer()`
-/// to a failure -- a player model that reached for a real decoder just to hold
-/// state could only be tested on a device.
+/// A session plays a *source*: one file, or a film in several parts that play
+/// one after another. Everything this publishes is of the whole source -- the
+/// position and duration of the film, not of the part -- and the core's part
+/// timeline converts between the two. Progress is the exception, and is
+/// reported against the file that is playing, at the position within it.
 @MainActor
 @Observable
 public final class PlayerModel {
-    /// The engine's current state.
+    /// Something the viewer is told while playback goes on.
+    public struct Notice: Equatable {
+        /// What happened.
+        public let message: String
+        /// The file an automatic switch left, which undoing it returns to.
+        public let undoFileId: String?
+    }
+
+    /// The state of playback, on the source's own timeline.
     public private(set) var snapshot = PlaybackSnapshot()
+    /// The surface of the engine in use, which changes when the engine does.
+    public private(set) var surface: AnyViewBox?
     /// Which engine is driving, for the diagnostics row.
     public private(set) var engineKind: PlaybackEngineKind = .avPlayer
     /// What is playing.
-    public private(set) var request: PlaybackRequest
+    public let request: PlaybackRequest
+    /// Every version of the title, for the version menu.
+    public private(set) var sources: [MediaSourceView] = []
     /// The next episode, once one has been resolved.
     public private(set) var upNext: EpisodeSummary?
+    /// What the viewer is being told, if anything.
+    public private(set) var notice: Notice?
     /// Whether the controls are on screen.
     public var areControlsVisible = true
 
-    @ObservationIgnored private let engine: any PlaybackEngine
-    @ObservationIgnored private let playback: any PlaybackRepository
-    @ObservationIgnored private let catalog: any CatalogRepository
+    /// The plan being played, and the part of it that is.
+    private var plan: PlaybackPlan?
+    private var partIndex = 0
+    /// Whether the viewer wants it to play, whatever it is waiting for.
+    private var wantsToPlay = true
+    /// Whether the viewer chose this version, so nothing else changes it.
+    private var isSourcePinned: Bool
+
+    @ObservationIgnored private let services: PlayerServices
+    @ObservationIgnored private var engine: (any PlaybackEngine)?
+    @ObservationIgnored private var engineState = PlaybackSnapshot()
+    @ObservationIgnored private let sidecars = SidecarTracks()
     /// Module-qualified: from the macOS 27 SDK on, Foundation also exports a
     /// `ProgressReporter`, and the bare name is ambiguous.
     @ObservationIgnored private let reporter: BeamPlayback.ProgressReporter
+    @ObservationIgnored private let recorder: TelemetryRecorder
     @ObservationIgnored private let nowPlaying: NowPlayingCenter
     @ObservationIgnored private let autoplayNextEpisode: Bool
 
-    /// Work started by `pause`, `seek` or `skip` that has not finished.
+    /// Counts the files opened, so an answer that arrives after a later one
+    /// can be told apart.
+    @ObservationIgnored private var opened = 0
+    /// Whether the part's file has been opened, so its position means anything.
+    @ObservationIgnored private var hasOpenedPart = false
+    @ObservationIgnored private var stallBegan: UInt64?
+    @ObservationIgnored private var stallWatch: Task<Void, Never>?
+    /// The file a smaller one was last asked for, so one verdict asks once.
+    @ObservationIgnored private var downgradeAskedFrom: String?
+    @ObservationIgnored private var picks = TrackPicks()
+
+    /// Work started by a control that has not finished.
     ///
     /// Exposed so a test can await it rather than sleep for longer than it
     /// guesses the work takes. A wall-clock sleep is flaky under load and
@@ -43,41 +126,33 @@ public final class PlayerModel {
     @ObservationIgnored public private(set) var pendingWork: Task<Void, Never>?
 
     /// Build a model for one request.
+    ///
+    /// - Parameter isSourcePinned: whether the viewer picked the file
+    ///   themselves, which no automatic switch may override.
     public init(
         request: PlaybackRequest,
-        engine: any PlaybackEngine,
-        engineKind: PlaybackEngineKind,
-        playback: any PlaybackRepository,
-        catalog: any CatalogRepository,
+        services: PlayerServices,
+        isSourcePinned: Bool = false,
         nowPlaying: NowPlayingCenter = NowPlayingCenter(),
         autoplayNextEpisode: Bool = true
     ) {
         self.request = request
-        self.engine = engine
-        self.engineKind = engineKind
-        self.playback = playback
-        self.catalog = catalog
-        self.reporter = BeamPlayback.ProgressReporter(playback: playback)
+        self.services = services
+        self.isSourcePinned = isSourcePinned
+        self.reporter = BeamPlayback.ProgressReporter(playback: services.playback)
+        self.recorder = TelemetryRecorder(telemetry: services.telemetry)
         self.nowPlaying = nowPlaying
         self.autoplayNextEpisode = autoplayNextEpisode
     }
 
-    /// The video surface for the engine in use.
-    public func videoView() -> AnyViewBox {
-        AnyViewBox(engine.makeVideoView())
+    deinit {
+        stallWatch?.cancel()
     }
 
-    /// Open the item and start playing.
-    public func start(item: PlaybackItem) async {
-        engine.onSnapshotChange = { [weak self] snapshot in
-            self?.apply(snapshot)
-        }
+    // MARK: - Session
 
-        nowPlaying.configureArtworkAccess(
-            headers: item.headers,
-            trustedFingerprints: item.trustedFingerprints,
-            pinnedHost: item.pinnedHost
-        )
+    /// Open the source and start playing.
+    public func start() async {
         nowPlaying.activate(
             commands: NowPlayingCenter.Commands(
                 play: { [weak self] in self?.play() },
@@ -87,79 +162,229 @@ public final class PlayerModel {
                 skipBackward: { [weak self] in self?.skip(by: -NowPlayingCenter.skipInterval) }
             )
         )
-
-        do {
-            try await engine.load(item)
-            engine.play()
-            reporter.start(fileId: request.fileId) { [weak self] in
-                (self?.snapshot.position ?? 0, self?.snapshot.duration)
-            }
-            await resolveUpNext()
-        } catch {
-            let failure = BeamFailure.from(error)
-            let message =
-                (error as? PlaybackEngineError)?.message ?? failure.message
-            var failed = snapshot
-            failed.status = .failed(message)
-            apply(failed)
+        // The resume position is within the file the request names, which for a
+        // film in parts is the one the viewer was last in.
+        await open(fileId: request.fileId) { [request] plan in
+            PartPosition(
+                index: plan.startPartIndex,
+                offsetMs: Self.milliseconds(request.startPositionSeconds)
+            )
         }
+        await resolveUpNext()
     }
 
-    /// Resume.
+    /// Tear down, reporting a final position.
+    public func stop() async {
+        opened += 1
+        let last = sample()
+        // Before the stall is closed: nothing smaller is wanted any more.
+        isSourcePinned = true
+        endStall()
+        reporter.stop()
+        nowPlaying.deactivate()
+        engine?.onSnapshotChange = nil
+        engine?.stop()
+        engine = nil
+        hasOpenedPart = false
+        plan = nil
+        recorder.end()
+        if let last { await reporter.flush(last) }
+    }
+
+    /// The app is leaving the screen, and may not be given time later.
+    public func enteredBackground() {
+        report()
+        recorder.flush()
+    }
+
+    // MARK: - Transport
+
+    /// Resume, or start again from the beginning once it has ended.
     public func play() {
-        engine.play()
+        wantsToPlay = true
+        guard snapshot.status == .ended else {
+            engine?.play()
+            return
+        }
+        pendingWork = Task { [weak self] in await self?.move(to: 0) }
     }
 
-    /// Pause, and report the position immediately.
-    ///
-    /// Forced rather than left to the 15-second sampler: a pause is exactly
-    /// where someone stops, and losing up to fifteen seconds of it is the
-    /// difference between resuming where they were and resuming before it.
+    /// Pause.
     public func pause() {
-        engine.pause()
-        pendingWork = Task { [weak self] in
-            guard let self else { return }
-            await self.flushProgress()
-        }
+        wantsToPlay = false
+        engine?.pause()
     }
 
     /// Toggle between playing and paused.
     public func togglePlayPause() {
-        if case .playing = snapshot.status { pause() } else { play() }
+        if isPlaying { pause() } else { play() }
+    }
+
+    /// Whether playback is going, or would be if the data were here.
+    public var isPlaying: Bool {
+        switch snapshot.status {
+        case .loading, .playing, .buffering, .paused: wantsToPlay
+        case .idle, .ended, .failed: false
+        }
     }
 
     /// Move to an absolute position.
     public func seek(to seconds: Double) {
         pendingWork = Task { [weak self] in
             guard let self else { return }
-            await self.engine.seek(to: seconds)
-            await self.flushProgress()
+            await self.move(to: seconds)
+            // Forced rather than left to the interval: a seek is the clearest
+            // statement there is of where the viewer wants to be.
+            self.report()
         }
     }
 
-    /// Move by a relative amount, clamped to the item.
+    /// Move by a relative amount, clamped to the source.
     public func skip(by seconds: Double) {
         let target = max(0, min(snapshot.position + seconds, snapshot.duration ?? .infinity))
         seek(to: target)
     }
 
+    private func move(to seconds: Double) async {
+        guard let plan else { return }
+        var offset = seconds
+        if hasTimeline {
+            let target = partLocate(parts: plan.parts, absoluteMs: Self.milliseconds(seconds))
+            offset = Self.seconds(target.offsetMs)
+            guard Int(target.index) == partIndex else {
+                await openPart(Int(target.index), at: offset)
+                return
+            }
+        }
+        await engine?.seek(to: offset)
+        if wantsToPlay { engine?.play() }
+    }
+
+    // MARK: - Tracks
+
     /// Choose an audio track.
     public func selectAudioTrack(id: String) {
-        engine.selectAudioTrack(id: id)
+        picks.audio = snapshot.audioTracks.first { $0.id == id }
+        engine?.selectAudioTrack(id: id)
     }
 
     /// Choose a subtitle track, or turn them off.
     public func selectSubtitleTrack(id: String?) {
-        engine.selectSubtitleTrack(id: id)
+        picks.subtitle = .some(id.flatMap { id in snapshot.subtitleTracks.first { $0.id == id } })
+        applySubtitleTrack(id: id)
     }
 
-    /// Tear down, reporting a final position.
-    public func stop() async {
-        await flushProgress()
-        reporter.stop()
-        nowPlaying.deactivate()
-        engine.stop()
+    private func applySubtitleTrack(id: String?) {
+        guard let id, SidecarTracks.isSidecar(id) else {
+            _ = sidecars.select(nil)
+            engine?.selectSubtitleTrack(id: id)
+            publish()
+            return
+        }
+        engine?.selectSubtitleTrack(id: nil)
+        guard let address = sidecars.select(id), let plan else { return }
+        publish()
+        pendingWork = Task { [weak self, load = services.loadSubtitles] in
+            let cues = try? await load(address, plan)
+            guard let self, self.sidecars.selectedID == id else { return }
+            if let cues {
+                self.sidecars.show(cues, for: id)
+            } else {
+                _ = self.sidecars.select(nil)
+                self.notice = Notice(
+                    message: "Those subtitles could not be loaded.",
+                    undoFileId: nil
+                )
+            }
+            self.publish()
+        }
     }
+
+    // MARK: - Versions
+
+    /// The version that is playing.
+    public var currentSource: MediaSourceView? {
+        guard let fileId = currentFileId else { return nil }
+        return source(holding: fileId)
+    }
+
+    /// Switch to another version, holding position.
+    ///
+    /// The viewer's own choice, so nothing switches away from it afterwards.
+    public func switchVersion(to fileId: String) {
+        guard fileId != currentSource?.fileId else { return }
+        isSourcePinned = true
+        notice = nil
+        pendingWork = Task { [weak self] in
+            await self?.switchSource(to: fileId, trigger: .manual)
+        }
+    }
+
+    /// Take back an automatic switch, and stay there.
+    public func undoSwitch() {
+        guard let fileId = notice?.undoFileId else { return }
+        switchVersion(to: fileId)
+    }
+
+    /// Stop showing the notice.
+    public func dismissNotice() {
+        notice = nil
+    }
+
+    private func switchSource(to fileId: String, trigger: SwitchTrigger) async {
+        guard let from = currentFileId else { return }
+        recorder.switched(from: from, to: fileId, trigger: trigger)
+        // A moment of the whole film rather than of the part playing, so a
+        // switch between a version in parts and a whole one lands on the same
+        // scene.
+        let position =
+            plan.map {
+                partAbsoluteMs(
+                    parts: $0.parts,
+                    index: UInt32(partIndex),
+                    offsetMs: Self.milliseconds(engineState.position)
+                )
+            } ?? 0
+        await open(fileId: fileId) { plan in
+            partLocate(parts: plan.parts, absoluteMs: position)
+        }
+    }
+
+    /// Sustained stalling: ask the core for a file this connection can keep up
+    /// with.
+    private func downgrade() {
+        guard !isSourcePinned, let titleId, let from = currentSource?.fileId ?? currentFileId,
+            from != downgradeAskedFrom
+        else {
+            return
+        }
+        downgradeAskedFrom = from
+        let asked = opened
+        pendingWork = Task { [weak self, playback = services.playback] in
+            let answer = try? await playback.downgradeSource(titleId: titleId, currentFileId: from)
+            // The viewer may have picked a version, or left, while the core was
+            // asked.
+            guard let self, let selection = answer ?? nil, !self.isSourcePinned,
+                asked == self.opened
+            else {
+                return
+            }
+            self.notice = Notice(
+                message: Self.message(for: selection.reason),
+                undoFileId: from
+            )
+            await self.switchSource(to: selection.source.fileId, trigger: .auto)
+        }
+    }
+
+    private static func message(for reason: SelectionReason) -> String {
+        if case .downgraded(let height?) = reason {
+            return "Switched to \(height)p because playback kept stalling"
+        }
+        return "Switched to a smaller version because playback kept stalling"
+    }
+
+    // MARK: - Up next
 
     /// Whether the next episode should be offered.
     ///
@@ -167,28 +392,10 @@ public final class PlayerModel {
     /// interrupts the film, later is after the viewer has already reached for
     /// the back button.
     public var shouldOfferUpNext: Bool {
-        guard upNext != nil, let duration = snapshot.duration, duration > 0 else { return false }
-        return snapshot.position >= duration - 30 || snapshot.status == .ended
-    }
-
-    private func apply(_ snapshot: PlaybackSnapshot) {
-        let wasEnded = self.snapshot.status == .ended
-        self.snapshot = snapshot
-        nowPlaying.update(request: request, snapshot: snapshot)
-
-        if !wasEnded, snapshot.status == .ended {
-            pendingWork = Task { [weak self] in
-                guard let self else { return }
-                await self.flushProgress()
-            }
+        guard upNext != nil, !hasNextPart, let duration = snapshot.duration, duration > 0 else {
+            return false
         }
-    }
-
-    private func flushProgress() async {
-        await reporter.flush(
-            positionSeconds: snapshot.position,
-            durationSeconds: snapshot.duration
-        )
+        return snapshot.position >= duration - 30 || snapshot.status == .ended
     }
 
     private func resolveUpNext() async {
@@ -198,7 +405,419 @@ public final class PlayerModel {
         else {
             return
         }
-        upNext = try? await catalog.upNext(showId: mediaId, currentEpisodeId: episodeId)
+        upNext = try? await services.catalog.upNext(showId: mediaId, currentEpisodeId: episodeId)
+    }
+
+    // MARK: - Parts
+
+    /// Which part is playing, as the viewer would say it; `nil` for a whole
+    /// file.
+    public var partLabel: String? {
+        guard let plan, plan.parts.count > 1 else { return nil }
+        return "Part \(partIndex + 1) of \(plan.parts.count)"
+    }
+
+    private var hasNextPart: Bool {
+        guard let plan else { return false }
+        return partIndex + 1 < plan.parts.count
+    }
+
+    /// Whether every part's length is known, so that the parts make one
+    /// timeline. Without it, each part is shown on its own.
+    private var hasTimeline: Bool {
+        guard let plan, plan.parts.count > 1 else { return false }
+        return plan.parts.allSatisfy { $0.durationSecs != nil }
+    }
+
+    private var currentFileId: String? {
+        guard let plan, plan.parts.indices.contains(partIndex) else { return nil }
+        return plan.parts[partIndex].fileId
+    }
+
+    /// The movie or the episode: a show has no files of its own.
+    private var titleId: String? { request.episodeId ?? request.mediaId }
+
+    private func source(holding fileId: String) -> MediaSourceView? {
+        sources.first { source in
+            source.fileId == fileId || source.parts.contains { $0.fileId == fileId }
+        }
+    }
+
+    /// Open the source `fileId` belongs to, starting where `position` says
+    /// within its plan.
+    private func open(
+        fileId: String,
+        at position: (PlaybackPlan) -> PartPosition
+    ) async {
+        opened += 1
+        let current = opened
+        endStall()
+        reporter.stop()
+        services.stalls.reset()
+        // Stopping the last one, which reports where it got to, is not the
+        // viewer pausing.
+        let wantedToPlay = wantsToPlay
+        engine?.pause()
+        wantsToPlay = wantedToPlay
+        hasOpenedPart = false
+        recorder.begin(fileId: fileId)
+        engineState.status = .loading
+        engineState.hasRenderedFirstFrame = false
+        publish()
+
+        let listing = titleId.flatMap { titleId in
+            sources.isEmpty
+                ? Task { [playback = services.playback] in
+                    (try? await playback.sources(mediaId: titleId)) ?? []
+                } : nil
+        }
+        let plan: PlaybackPlan
+        do {
+            plan = try await self.plan(for: fileId)
+        } catch {
+            if current == opened { fail(PlaybackFailure.from(error)) }
+            return
+        }
+        guard current == opened else { return }
+        self.plan = plan
+        nowPlaying.configureArtworkAccess(
+            headers: plan.headers,
+            trustedFingerprints: plan.trustedFingerprints,
+            pinnedHost: plan.pinnedHost
+        )
+
+        let start = position(plan)
+        partIndex = Int(start.index)
+        if let listing {
+            // The versions name the container, which decides the engine. A
+            // download says it for itself, and must not wait on a server that
+            // may not be there.
+            if let fileId = currentFileId, services.downloadedFile(fileId) == nil {
+                sources = await listing.value
+                guard current == opened else { return }
+            } else {
+                Task { [weak self] in
+                    let sources = await listing.value
+                    if let self, self.sources.isEmpty { self.sources = sources }
+                }
+            }
+        }
+        await openPart(partIndex, at: Self.seconds(start.offsetMs))
+    }
+
+    private func plan(for fileId: String) async throws -> PlaybackPlan {
+        do {
+            return try await services.playback.playbackPlan(titleId: titleId, fileId: fileId)
+        } catch {
+            // Signed out, the session expired, or no server: a file downloaded
+            // in full still plays, from disk and alone.
+            guard let file = services.downloadedFile(fileId) else { throw error }
+            return PlaybackPlan(
+                parts: [
+                    PlaybackPart(
+                        fileId: fileId,
+                        url: file.absoluteString,
+                        durationSecs: nil,
+                        sidecarSubtitles: []
+                    )
+                ],
+                startPartIndex: 0,
+                headers: [:],
+                trustedFingerprints: [],
+                pinnedHost: "",
+                baseUrl: ""
+            )
+        }
+    }
+
+    /// Play the part at `index`, from `offset` seconds into it.
+    private func openPart(_ index: Int, at offset: Double) async {
+        guard let plan, plan.parts.indices.contains(index) else { return }
+        opened += 1
+        let current = opened
+        let part = plan.parts[index]
+        endStall()
+        hasOpenedPart = false
+        partIndex = index
+        engineState.status = .loading
+        engineState.hasRenderedFirstFrame = false
+        recorder.partChanged(fileId: part.fileId)
+
+        guard let item = item(for: part, of: plan, at: offset) else {
+            fail(PlaybackFailure(message: "The server gave an address that cannot be played."))
+            return
+        }
+        sidecars.offer(part.sidecarSubtitles)
+        picks.reapply()
+
+        let engine = engine(EngineSelector.engine(for: item))
+        do {
+            try await engine.load(item)
+            guard current == opened else { return }
+            hasOpenedPart = true
+            if wantsToPlay { engine.play() }
+        } catch {
+            if current == opened { fail(PlaybackFailure.from(error)) }
+        }
+    }
+
+    private func item(
+        for part: PlaybackPart,
+        of plan: PlaybackPlan,
+        at offset: Double
+    ) -> PlaybackItem? {
+        if let file = services.downloadedFile(part.fileId) {
+            return PlaybackItem(
+                url: file,
+                container: EngineSelector.container(ofFileAt: file)
+                    ?? source(holding: part.fileId)?.container,
+                startPositionSeconds: offset,
+                request: request
+            )
+        }
+        guard let url = URL(string: part.url) else { return nil }
+        return PlaybackItem(
+            url: url,
+            headers: plan.headers,
+            trustedFingerprints: plan.trustedFingerprints,
+            pinnedHost: plan.pinnedHost,
+            container: source(holding: part.fileId)?.container,
+            startPositionSeconds: offset,
+            request: request
+        )
+    }
+
+    /// The engine of `kind`: the one in use if it is, and otherwise a new one
+    /// in its place.
+    private func engine(_ kind: PlaybackEngineKind) -> any PlaybackEngine {
+        if let engine, kind == engineKind { return engine }
+        engine?.onSnapshotChange = nil
+        engine?.stop()
+
+        let engine = services.makeEngine(kind)
+        engine.onSnapshotChange = { [weak self] snapshot in self?.apply(snapshot) }
+        self.engine = engine
+        engineKind = kind
+        surface = AnyViewBox(engine.makeVideoView())
+        return engine
+    }
+
+    // MARK: - What the engine reports
+
+    private func apply(_ state: PlaybackSnapshot) {
+        let before = engineState.status
+        engineState = state
+
+        switch state.status {
+        case .ended where before != .ended && hasOpenedPart:
+            report()
+            if hasNextPart {
+                hasOpenedPart = false
+                wantsToPlay = true
+                pendingWork = Task { [weak self, next = partIndex + 1] in
+                    await self?.openPart(next, at: 0)
+                }
+            } else {
+                wantsToPlay = false
+                reporter.stop()
+                recorder.flush()
+            }
+        case .playing where before != .playing:
+            wantsToPlay = true
+            reporter.start { [weak self] in self?.sample() }
+        case .paused where before == .playing || before.isBuffering:
+            // By the viewer, here or in the system's own controls. Forced
+            // rather than left to the interval: a pause is exactly where
+            // someone stops.
+            wantsToPlay = false
+            reporter.stop()
+            report()
+            recorder.flush()
+        case .failed(let failure):
+            reporter.stop()
+            recorder.failed(failure, audioTrackIndex: audioTrackIndex)
+        default:
+            break
+        }
+
+        if state.hasRenderedFirstFrame { recorder.firstFrame(audioTrackIndex: audioTrackIndex) }
+        reapplyPicks()
+        // The end of a part with another to come is not the end.
+        if state.status == .ended, hasNextPart { engineState.status = .loading }
+        publish()
+
+        if state.status == .buffering(.stall) { beginStall() } else { endStall() }
+    }
+
+    private func fail(_ failure: PlaybackFailure) {
+        var failed = engineState
+        failed.status = .failed(failure)
+        apply(failed)
+    }
+
+    /// Put the engine's state on the source's timeline, with the subtitle files
+    /// beside it.
+    private func publish() {
+        var shown = engineState
+        if let plan, hasTimeline {
+            shown.position = Self.seconds(
+                partAbsoluteMs(
+                    parts: plan.parts,
+                    index: UInt32(partIndex),
+                    offsetMs: Self.milliseconds(engineState.position)
+                )
+            )
+            shown.duration = Self.seconds(
+                partAbsoluteMs(parts: plan.parts, index: UInt32(plan.parts.count), offsetMs: 0)
+            )
+        }
+        shown.subtitleTracks += sidecars.tracks
+        if let selected = sidecars.selectedID {
+            shown.selectedSubtitleTrackID = selected
+            shown.activeSubtitleText = sidecars.text(at: engineState.position)
+        }
+        snapshot = shown
+        nowPlaying.update(request: request, snapshot: shown)
+    }
+
+    /// Which of the source's `audioTracks` is playing.
+    ///
+    /// An engine lists a file's audio in the file's order, which is the order
+    /// the server indexed it in. AVFoundation lists none at all when there is
+    /// only one to choose.
+    private var audioTrackIndex: UInt32? {
+        let tracks = engineState.audioTracks
+        if let index = tracks.firstIndex(where: { $0.id == engineState.selectedAudioTrackID }) {
+            return UInt32(index)
+        }
+        return currentSource?.audioTracks.count == 1 ? 0 : nil
+    }
+
+    /// Choose again, in a file just opened, what the viewer chose in the last.
+    private func reapplyPicks() {
+        if let track = picks.takeAudio(from: engineState.audioTracks) {
+            engine?.selectAudioTrack(id: track.id)
+        }
+        let subtitles = engineState.subtitleTracks + sidecars.tracks
+        switch picks.takeSubtitle(from: subtitles) {
+        case .none: break
+        case .some(let track): applySubtitleTrack(id: track?.id)
+        }
+    }
+
+    // MARK: - Stalls
+
+    private func beginStall() {
+        guard stallBegan == nil else { return }
+        let now = services.now()
+        stallBegan = now
+        if services.stalls.stallStarted(nowMs: now) { downgrade() }
+        stallWatch = Task { [weak self] in
+            // One long stall counts too, and nothing happens while it lasts.
+            while (try? await Task.sleep(for: .seconds(1))) != nil {
+                self?.checkStall()
+            }
+        }
+    }
+
+    /// Ask whether a stall under way has gone on too long.
+    func checkStall() {
+        guard stallBegan != nil else { return }
+        if services.stalls.poll(nowMs: services.now()) { downgrade() }
+    }
+
+    private func endStall() {
+        guard let began = stallBegan else { return }
+        stallBegan = nil
+        stallWatch?.cancel()
+        stallWatch = nil
+        let now = services.now()
+        recorder.stalled(milliseconds: now - min(began, now))
+        if services.stalls.stallEnded(nowMs: now) { downgrade() }
+    }
+
+    // MARK: - Progress
+
+    /// Where the file that is playing has got to.
+    private func sample() -> BeamPlayback.ProgressReporter.Sample? {
+        guard hasOpenedPart, let plan, let fileId = currentFileId else { return nil }
+        return BeamPlayback.ProgressReporter.Sample(
+            fileId: fileId,
+            position: engineState.position,
+            duration: engineState.duration ?? plan.parts[partIndex].durationSecs
+        )
+    }
+
+    /// Report the position now.
+    private func report() {
+        guard let sample = sample() else { return }
+        Task { [reporter] in await reporter.flush(sample) }
+    }
+
+    private static func milliseconds(_ seconds: Double) -> Int64 {
+        seconds.isFinite ? Int64(max(0, seconds) * 1000) : 0
+    }
+
+    private static func seconds(_ milliseconds: Int64) -> Double {
+        Double(milliseconds) / 1000
+    }
+}
+
+extension PlaybackStatus {
+    fileprivate var isBuffering: Bool {
+        if case .buffering = self { return true }
+        return false
+    }
+}
+
+/// The tracks the viewer chose, to choose again in the next file.
+///
+/// A track's id is only good within one file, so the same track in the next one
+/// is the one with the same name and language, or failing that the language.
+private struct TrackPicks {
+    var audio: PlaybackTrack?
+    /// `nil` with nothing chosen, and `.some(nil)` for off.
+    var subtitle: PlaybackTrack??
+
+    private var needsAudio = false
+    private var needsSubtitle = false
+
+    /// Another file is being opened.
+    mutating func reapply() {
+        needsAudio = audio != nil
+        needsSubtitle = subtitle != nil
+    }
+
+    /// The audio track to choose, once `tracks` are known.
+    mutating func takeAudio(from tracks: [PlaybackTrack]) -> PlaybackTrack? {
+        guard needsAudio, !tracks.isEmpty, let audio else { return nil }
+        needsAudio = false
+        return Self.match(audio, in: tracks)
+    }
+
+    /// The subtitle track to choose, `.some(nil)` for off, or `nil` while there
+    /// is nothing to do.
+    mutating func takeSubtitle(from tracks: [PlaybackTrack]) -> PlaybackTrack?? {
+        guard needsSubtitle, let subtitle, !tracks.isEmpty else { return nil }
+        guard let subtitle else {
+            needsSubtitle = false
+            return .some(nil)
+        }
+        // An engine's tracks can arrive after the files beside them.
+        guard let match = Self.match(subtitle, in: tracks) else { return nil }
+        needsSubtitle = false
+        return .some(match)
+    }
+
+    private static func match(
+        _ track: PlaybackTrack,
+        in tracks: [PlaybackTrack]
+    ) -> PlaybackTrack? {
+        let playable = tracks.filter(\.isPlayable)
+        return playable.first { $0.label == track.label && $0.languageCode == track.languageCode }
+            ?? playable.first {
+                track.languageCode != nil && $0.languageCode == track.languageCode
+            }
     }
 }
 
