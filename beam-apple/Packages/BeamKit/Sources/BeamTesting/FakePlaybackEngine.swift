@@ -26,6 +26,9 @@ public final class FakePlaybackEngine: PlaybackEngine {
 
     /// What ``load(_:)`` should throw, if anything.
     public var loadFailure: Error?
+    /// Runs once, while the next ``load(_:)`` is under way, for what happens
+    /// before a file has finished opening.
+    public var whileLoading: (@MainActor () async -> Void)?
     /// The duration to report once loaded.
     public var duration: Double = 6240
 
@@ -42,6 +45,10 @@ public final class FakePlaybackEngine: PlaybackEngine {
     }
 
     public func load(_ item: PlaybackItem) async throws {
+        if let whileLoading {
+            self.whileLoading = nil
+            await whileLoading()
+        }
         if let loadFailure {
             update { $0.status = .failed(PlaybackFailure.from(loadFailure)) }
             throw loadFailure
