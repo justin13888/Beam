@@ -1,7 +1,5 @@
 package dev.beam.android.television
 
-import android.app.Application
-import android.content.pm.PackageManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -30,8 +28,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.platform.app.InstrumentationRegistry
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -56,7 +52,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.SelectionReason
@@ -302,13 +297,5 @@ class BeamAppTelevisionTest {
     private fun chooseWithoutPress() {
         compose.onNode(isFocused()).performSemanticsAction(SemanticsActions.OnClick)
         settle()
-    }
-
-    private fun becomeTelevision() {
-        val application = ApplicationProvider.getApplicationContext<Application>()
-        shadowOf(application.packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
-        // A television has no touchscreen, and a control takes the remote only
-        // outside touch mode.
-        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
     }
 }
