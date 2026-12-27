@@ -14,6 +14,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.ui.entryFocus
+import dev.beam.android.core.ui.rememberEntryFocus
 import uniffi.beam_client_core.DeviceLoginPrompt
 
 /** The code to approve on another device (ADR-0017), while the viewer does. */
@@ -41,6 +43,8 @@ internal fun DeviceCode(
             style = MaterialTheme.typography.displaySmall,
         )
         CircularProgressIndicator()
-        Button(onClick = onCancel) { Text(stringResource(R.string.auth_cancel)) }
+        Button(onClick = onCancel, modifier = Modifier.entryFocus(rememberEntryFocus())) {
+            Text(stringResource(R.string.auth_cancel))
+        }
     }
 }

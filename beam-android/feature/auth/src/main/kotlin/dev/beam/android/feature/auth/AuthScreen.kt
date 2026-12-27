@@ -40,7 +40,10 @@ import dev.beam.android.core.designsystem.component.BeamInlineProgress
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.ui.ClientCertificatePicker
 import dev.beam.android.core.ui.LocalNetworkAccess
+import dev.beam.android.core.ui.RemoteTextInput
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.entryFocus
+import dev.beam.android.core.ui.rememberEntryFocus
 import dev.beam.android.core.ui.rememberLocalNetworkAccess
 
 /** Sign-in, wired to its view model; [onTryDemo] opens the app on sample data instead. */
@@ -199,6 +202,7 @@ internal fun AuthScreen(
                 .fillMaxSize()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                .entryFocus(rememberEntryFocus())
                 .padding(BeamSpacing.Large),
         verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
     ) {
@@ -213,27 +217,29 @@ internal fun AuthScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        OutlinedTextField(
-            value = state.address,
-            onValueChange = onAddressChange,
-            label = { Text(stringResource(R.string.auth_server_address)) },
-            placeholder = { Text(stringResource(R.string.auth_server_address_placeholder)) },
-            singleLine = true,
-            isError = state.error != null,
-            supportingText = state.error?.let { { Text(it.asString()) } },
-            leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
-            keyboardOptions =
-                KeyboardOptions(
-                    // A URI keyboard rather than a text one: it puts `/`, `.` and
-                    // `:` on the primary layer, which is most of what an address
-                    // is, and suppresses autocorrect -- which otherwise cheerfully
-                    // capitalises a hostname into one that does not resolve.
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Go,
-                ),
-            keyboardActions = KeyboardActions(onGo = { connect() }),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        RemoteTextInput { fieldModifier ->
+            OutlinedTextField(
+                value = state.address,
+                onValueChange = onAddressChange,
+                label = { Text(stringResource(R.string.auth_server_address)) },
+                placeholder = { Text(stringResource(R.string.auth_server_address_placeholder)) },
+                singleLine = true,
+                isError = state.error != null,
+                supportingText = state.error?.let { { Text(it.asString()) } },
+                leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
+                keyboardOptions =
+                    KeyboardOptions(
+                        // A URI keyboard rather than a text one: it puts `/`, `.` and
+                        // `:` on the primary layer, which is most of what an address
+                        // is, and suppresses autocorrect -- which otherwise cheerfully
+                        // capitalises a hostname into one that does not resolve.
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go,
+                    ),
+                keyboardActions = KeyboardActions(onGo = { connect() }),
+                modifier = fieldModifier.fillMaxWidth(),
+            )
+        }
 
         Button(
             onClick = connect,

@@ -27,10 +27,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SheetDragHandle
+import dev.beam.android.core.designsystem.component.rememberBeamSheetState
 import dev.beam.android.core.ffi.asUiText
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.joinMetadata
+import dev.beam.android.core.ui.rememberEntryFocus
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.RejectedSource
@@ -63,7 +66,12 @@ internal fun SourcePicker(
     val rejections: Map<String, RejectedSource> =
         selection?.rejected.orEmpty().associateBy { it.fileId }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier, dragHandle = { SheetDragHandle() }) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        sheetState = rememberBeamSheetState(),
+        dragHandle = { SheetDragHandle() },
+    ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             Text(
                 text = stringResource(R.string.detail_choose_source),
@@ -92,7 +100,7 @@ internal fun SourcePicker(
                 )
             }
 
-            LazyColumn {
+            LazyColumn(modifier = Modifier.entryFocus(rememberEntryFocus())) {
                 items(sources, key = { it.fileId }) { source ->
                     val rejection = rejections[source.fileId]
                     val isSelected = selection?.source?.fileId == source.fileId

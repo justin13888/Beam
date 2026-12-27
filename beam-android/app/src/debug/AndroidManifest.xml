@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    What makes the app one a television lists (#65), in debug builds only: the
+    entry in its launcher, the banner that stands for it there, and saying that
+    it needs no touchscreen. Nobody has tried the app on a real television yet,
+    and Play offers it to them the moment a release carries the launcher entry.
+
+    To release it for televisions, move all of this to src/main, and the banner
+    with it. TelevisionReleaseTest holds the release build to having none of it
+    until then.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <application android:banner="@drawable/tv_banner">
+        <activity android:name=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
