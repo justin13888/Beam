@@ -87,8 +87,13 @@ public protocol PlaybackRepository: Sendable {
     func selectSource(mediaId: String, policy: QualityPolicy) async throws -> SourceSelection
     /// Every part of the source `fileId` belongs to, in order, with the
     /// credential and pinned certificates the player needs. `titleId` is the
-    /// movie or the episode; without it, the plan is the one file.
+    /// movie or the episode; without it, or when its files cannot be listed,
+    /// the plan is the download holding `fileId`, or else the one file.
     func playbackPlan(titleId: String?, fileId: String) async throws -> PlaybackPlan
+    /// The plan of the download holding `fileId`, from its record alone, for
+    /// when there is no session or no server; `nil` where none holds it. It
+    /// names every item of the download, on this device yet or not.
+    func downloadedPlaybackPlan(fileId: String) async throws -> PlaybackPlan?
     /// A smaller file of the same title, or `nil` where this device can play
     /// none.
     func downgradeSource(titleId: String, currentFileId: String) async throws -> SourceSelection?

@@ -18,9 +18,10 @@ public struct PlayerServices {
     /// Handed in rather than constructed here, which is what makes the model
     /// testable with `FakePlaybackEngine` and no decoder.
     public var makeEngine: @MainActor (PlaybackEngineKind) -> any PlaybackEngine
-    /// Where a completed download of a file is, if there is one.
+    /// Where a completed download of a media or subtitle file is, by its id,
+    /// if there is one.
     public var downloadedFile: @MainActor (_ fileId: String) -> URL?
-    /// Fetches the cues of a subtitle file a plan offers.
+    /// Reads the cues of a subtitle file a plan offers.
     public var loadSubtitles: @Sendable (URL, PlaybackPlan) async throws -> [SubtitleCue]
     /// Judges when stalls amount to a connection too slow for the file.
     public var stalls: any RebufferMonitorProtocol
@@ -548,9 +549,10 @@ public final class PlayerModel {
         do {
             return try await services.playback.playbackPlan(titleId: titleId, fileId: fileId)
         } catch {
-            // Signed out, the session expired, or no server: a file downloaded
-            // in full still plays, from disk and alone.
+            // Signed out, the session expired, or no server: what is
+            // downloaded in full still plays, from disk.
             guard let file = services.downloadedFile(fileId) else { throw error }
+            if let plan = await completeDownloadPlan(for: fileId) { return plan }
             return PlaybackPlan(
                 parts: [
                     PlaybackPart(
@@ -567,6 +569,27 @@ public final class PlayerModel {
                 baseUrl: ""
             )
         }
+    }
+
+    /// The core's plan of the download holding `fileId`, where every part of
+    /// it is on this device.
+    ///
+    /// While one is missing there is no plan, and the file plays alone: the
+    /// other parts could not be fetched. A subtitle file that is missing is
+    /// left out for the same reason.
+    private func completeDownloadPlan(for fileId: String) async -> PlaybackPlan? {
+        guard
+            var plan = try? await services.playback.downloadedPlaybackPlan(fileId: fileId),
+            plan.parts.allSatisfy({ services.downloadedFile($0.fileId) != nil })
+        else {
+            return nil
+        }
+        for index in plan.parts.indices {
+            plan.parts[index].sidecarSubtitles.removeAll { subtitle in
+                subtitle.sidecarId.flatMap { services.downloadedFile($0) } == nil
+            }
+        }
+        return plan
     }
 
     /// Play the part at `index`, from `offset` seconds into it.
@@ -591,7 +614,7 @@ public final class PlayerModel {
             fail(PlaybackFailure(message: "The server gave an address that cannot be played."))
             return
         }
-        sidecars.offer(part.sidecarSubtitles)
+        sidecars.offer(part.sidecarSubtitles, downloaded: services.downloadedFile)
         picks.reapply()
 
         let engine = engine(EngineSelector.engine(for: item))

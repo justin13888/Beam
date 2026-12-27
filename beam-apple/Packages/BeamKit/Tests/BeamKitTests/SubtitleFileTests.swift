@@ -36,6 +36,36 @@ struct SubtitleFileTests {
             try await SubtitleFile.cues(at: Self.address, for: plan, over: configuration)
         }
     }
+
+    @Test(
+        "a downloaded file is read as it was stored, whatever its encoding",
+        arguments: [String.Encoding.utf8, .utf16, .windowsCP1252])
+    func downloadedFileIsRead(encoding: String.Encoding) async throws {
+        let stored = "1\r\n00:00:01,000 --> 00:00:02,000\r\n{\\an8}<i>Caf\u{e9}</i>\r\n"
+        let file = try written(try #require(stored.data(using: encoding)))
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let cues = try await SubtitleFile.cues(at: file, for: Fixtures.plan(parts: []))
+
+        #expect(cues == [SubtitleCue(start: 1, end: 2, text: "Caf\u{e9}")])
+    }
+
+    @Test("a downloaded file with nothing to show is a failure")
+    func emptyDownloadFails() async throws {
+        let file = try written(Data("not subtitles".utf8))
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        await #expect(throws: CocoaError.self) {
+            try await SubtitleFile.cues(at: file, for: Fixtures.plan(parts: []))
+        }
+    }
+
+    private func written(_ data: Data) throws -> URL {
+        let file = FileManager.default.temporaryDirectory
+            .appending(path: "beam-subtitles-\(UUID().uuidString)")
+        try data.write(to: file)
+        return file
+    }
 }
 
 /// Serves a subtitle file to the session `Fixtures.plan` carries, and refuses

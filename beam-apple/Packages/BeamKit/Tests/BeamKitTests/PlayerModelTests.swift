@@ -24,6 +24,9 @@ struct PlayerModelTests {
         var now: UInt64 = 0
         var kinds: [PlaybackEngineKind] = []
         var downloads: [String: URL] = [:]
+        var subtitlesRead: [URL] = []
+
+        func read(_ address: URL) { subtitlesRead.append(address) }
     }
 
     private static let movie = PlaybackRequest(
@@ -49,7 +52,8 @@ struct PlayerModelTests {
                     return engine
                 },
                 downloadedFile: { [app] in app.downloads[$0] },
-                loadSubtitles: { _, _ in
+                loadSubtitles: { [app] address, _ in
+                    await app.read(address)
                     guard let cues else { throw URLError(.badServerResponse) }
                     return cues
                 },
@@ -152,6 +156,74 @@ struct PlayerModelTests {
         #expect(engine.loaded.map(\.url) == [file])
         #expect(engine.loaded.first?.headers.isEmpty == true)
         #expect(app.kinds == [.sampleBuffer], "a Matroska download needs the demuxing engine")
+        #expect(model.snapshot.status == .playing)
+    }
+
+    /// A film in two parts, the second with three subtitle files, of which the
+    /// ones named by `ids` are downloaded.
+    private func downloadedFilm(
+        holding ids: [String] = ["part-1", "part-2", "plain", "styled"]
+    ) -> PlaybackPlan {
+        for id in ids {
+            app.downloads[id] = URL(filePath: "/downloads/\(id)")
+        }
+        engine.duration = 3000
+        let subtitles = [("plain", "subrip"), ("styled", "ass"), ("missing", "subrip")]
+        return Fixtures.plan(parts: [
+            Fixtures.part(fileId: "part-1"),
+            Fixtures.part(
+                fileId: "part-2",
+                sidecarSubtitles: subtitles.map {
+                    Fixtures.sidecarSubtitle(sidecarId: $0.0, codec: $0.1, webvttUrl: nil)
+                }
+            ),
+        ])
+    }
+
+    @Test(
+        "a downloaded film plays every part with its subtitles, offline and signed out",
+        arguments: [true, false])
+    func downloadedFilmPlaysWhole(isSignedIn: Bool) async throws {
+        let plan = downloadedFilm()
+        if isSignedIn {
+            // The server is out of reach, so the core plans from its record.
+            playback.setPlan(plan, for: "part-1")
+        } else {
+            playback.fail(with: BeamFailure(message: "Your session has expired."))
+            playback.setDownloadedPlan(plan, for: "part-1")
+        }
+        let model = await playing(
+            Self.part("part-1"),
+            cues: [SubtitleCue(start: 10, end: 12, text: "Harry Lime")]
+        )
+        #expect(model.snapshot.duration == 6000)
+
+        engine.simulate { $0.status = .ended }
+        await model.pendingWork?.value
+        #expect(engine.loaded.map(\.url.path) == ["/downloads/part-1", "/downloads/part-2"])
+
+        let tracks = model.snapshot.subtitleTracks
+        // What the signed-in plan could not fetch is listed; with no session
+        // there is nothing to fetch it with.
+        #expect(tracks.map(\.isPlayable) == (isSignedIn ? [true, false, false] : [true, false]))
+        #expect(tracks[1].label.hasSuffix("unsupported"))
+        model.selectSubtitleTrack(id: tracks[0].id)
+        await model.pendingWork?.value
+        engine.simulate { $0.position = 11 }
+        #expect(app.subtitlesRead.map(\.path) == ["/downloads/plain"])
+        #expect(model.snapshot.activeSubtitleText == "Harry Lime")
+    }
+
+    @Test("while a part is not downloaded, a signed-out viewer plays the one that is")
+    func incompleteDownloadPlaysAlone() async {
+        let plan = downloadedFilm(holding: ["part-1"])
+        playback.fail(with: BeamFailure(message: "Your session has expired."))
+        playback.setDownloadedPlan(plan, for: "part-1")
+
+        let model = await playing(Self.part("part-1"))
+
+        #expect(engine.loaded.map(\.url.path) == ["/downloads/part-1"])
+        #expect(model.partLabel == nil)
         #expect(model.snapshot.status == .playing)
     }
 

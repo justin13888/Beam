@@ -23,18 +23,28 @@ final class SidecarTracks {
     private static let prefix = "sidecar:"
 
     /// Offer `subtitles`, with none showing.
-    func offer(_ subtitles: [SubtitleTrackView]) {
+    ///
+    /// - Parameter downloaded: where the subtitle file of an id is on this
+    ///   device, if it is.
+    func offer(
+        _ subtitles: [SubtitleTrackView],
+        downloaded: @MainActor (String) -> URL?
+    ) {
         selectedID = nil
         cues = []
         addresses = [:]
         tracks = subtitles.enumerated().map { index, subtitle in
             let id = Self.prefix + (subtitle.sidecarId ?? String(index))
-            // The server converts every text format but styled ones to WebVTT.
-            // The rest are listed and disabled, as an engine's own are.
-            addresses[id] = subtitle.webvttUrl.flatMap(URL.init(string:))
+            // A downloaded file is as it was stored. The server converts every
+            // text format but styled ones to WebVTT. The rest are listed and
+            // disabled, as an engine's own are.
+            let file =
+                SubtitleFile.isReadable(codec: subtitle.codec)
+                ? subtitle.sidecarId.flatMap { downloaded($0) } : nil
+            addresses[id] = file ?? subtitle.webvttUrl.flatMap(URL.init(string:))
             return PlaybackTrack(
                 id: id,
-                label: Self.label(for: subtitle),
+                label: Self.label(for: subtitle, isPlayable: addresses[id] != nil),
                 languageCode: subtitle.language,
                 isDefault: subtitle.isDefault,
                 isPlayable: addresses[id] != nil
@@ -63,7 +73,7 @@ final class SidecarTracks {
 
     /// The track's own title or its language, with "forced" and "SDH" said
     /// rather than left to flags the menu does not show.
-    private static func label(for subtitle: SubtitleTrackView) -> String {
+    private static func label(for subtitle: SubtitleTrackView, isPlayable: Bool) -> String {
         let title = subtitle.title.flatMap { $0.isEmpty ? nil : $0 }
         let language = subtitle.language.map {
             Locale.current.localizedString(forLanguageCode: $0) ?? $0
@@ -72,7 +82,7 @@ final class SidecarTracks {
             title ?? language ?? "Subtitles",
             subtitle.isForced ? "Forced" : nil,
             subtitle.isHearingImpaired ? "SDH" : nil,
-            subtitle.webvttUrl == nil ? "unsupported" : nil,
+            isPlayable ? nil : "unsupported",
         ]
         .compactMap { $0 }
         .joined(separator: " - ")
