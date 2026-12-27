@@ -28,7 +28,10 @@ import dev.beam.android.core.ui.ContinueWatchingCard
 import dev.beam.android.core.ui.MediaRow
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.listContentPadding
+import dev.beam.android.core.ui.rememberEntryFocus
+import dev.beam.android.core.ui.remoteRow
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.MediaSummary
 
@@ -63,6 +66,7 @@ internal fun HomeScreen(
     // populated screen with a spinner on every refresh is a worse experience
     // than a moment of slightly stale content.
     val content = state.valueOrNull
+    val entry = rememberEntryFocus()
 
     when {
         content != null && !content.isEmpty -> {
@@ -70,7 +74,7 @@ internal fun HomeScreen(
                 state = content,
                 onOpenMedia = onOpenMedia,
                 onResume = onResume,
-                modifier = modifier,
+                modifier = modifier.entryFocus(entry),
             )
         }
 
@@ -78,7 +82,7 @@ internal fun HomeScreen(
             BeamErrorState(
                 message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
-                modifier = modifier.clearOfNavigationBar(),
+                modifier = modifier.clearOfNavigationBar().entryFocus(entry),
             )
         }
 
@@ -117,6 +121,7 @@ private fun HomeContent(
             }
             item(key = "continue-row") {
                 LazyRow(
+                    modifier = Modifier.remoteRow(),
                     contentPadding = PaddingValues(horizontal = BeamSpacing.Medium),
                     horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Compact),
                 ) {

@@ -54,6 +54,15 @@ public object BeamSizes {
     /** The stroke of an [InlineProgress]-sized indicator. */
     public val InlineProgressStroke: Dp = 2.dp
 
+    /** What a television may cut off at each side; see [TelevisionOverscan]. */
+    public val TelevisionOverscanWidth: Dp = 48.dp
+
+    /** What a television may cut off at the top and the bottom; see [TelevisionOverscan]. */
+    public val TelevisionOverscanHeight: Dp = 27.dp
+
+    /** The widest a form is laid out on a television, where a full-width field is out of proportion. */
+    public val TelevisionFormMaxWidth: Dp = 560.dp
+
     /** The 2:3 ratio posters are authored at. */
     public const val PosterAspectRatio: Float = 2f / 3f
 

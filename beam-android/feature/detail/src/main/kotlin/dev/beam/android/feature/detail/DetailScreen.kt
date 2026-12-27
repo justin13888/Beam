@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSizes
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.designsystem.component.Artwork
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
@@ -62,7 +63,12 @@ import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.listContentPadding
+import dev.beam.android.core.ui.rememberEntryFocus
+import dev.beam.android.core.ui.remotePlace
+import dev.beam.android.core.ui.remoteRow
+import dev.beam.android.core.ui.remoteStop
 import dev.beam.android.core.ui.resolve
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.MediaSourceView
@@ -140,7 +146,9 @@ internal fun DetailScreen(
                 BeamErrorState(
                     message = state.message.asString(),
                     onRetry = onRetry.takeIf { state.retryable },
-                    modifier = Modifier.clearOfNavigationBar(),
+                    // Its own, not the content's: a retry that works takes
+                    // this button away, and the page then places the remote.
+                    modifier = Modifier.clearOfNavigationBar().entryFocus(rememberEntryFocus()),
                 )
             }
 
@@ -184,7 +192,7 @@ private fun DetailContent(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().entryFocus(rememberEntryFocus()),
         contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge)),
     ) {
         item(key = "backdrop") {
@@ -258,7 +266,7 @@ private fun DetailContent(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(BeamSpacing.Medium),
+                    modifier = Modifier.remoteStop().padding(BeamSpacing.Medium),
                 )
             }
         }
@@ -279,6 +287,7 @@ private fun DetailContent(
         if (state.seasons.isNotEmpty()) {
             item(key = "seasons") {
                 LazyRow(
+                    modifier = Modifier.remoteRow(),
                     contentPadding = PaddingValues(BeamSpacing.Medium),
                     horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
                 ) {
@@ -377,8 +386,9 @@ private fun Actions(
         }
 
         // Offered for whichever file would play, so downloading and playing
-        // never disagree about which one the viewer meant.
-        playable?.let { source ->
+        // never disagree about which one the viewer meant. Not on a television,
+        // which has no downloads.
+        playable?.takeUnless { LocalIsTelevision.current }?.let { source ->
             OutlinedButton(
                 onClick = { onDownload(source.fileId, state.summary.title, null) },
             ) {
@@ -495,6 +505,6 @@ private fun EpisodeRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .then(if (hasFile) Modifier.clickable(onClick = onPlay) else Modifier),
+                .then(if (hasFile) Modifier.remotePlace().clickable(onClick = onPlay) else Modifier),
     )
 }

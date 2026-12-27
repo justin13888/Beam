@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Tune
@@ -22,8 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -32,6 +35,8 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.BeamVideoColors
+import dev.beam.android.core.designsystem.LocalIsTelevision
+import dev.beam.android.core.designsystem.TelevisionOverscan
 import dev.beam.android.core.ui.asString
 
 /**
@@ -55,7 +60,9 @@ internal fun PlayerControls(
     onUndoDowngrade: () -> Unit,
     modifier: Modifier = Modifier,
     posture: PlayerPosture = PlayerPosture.Flat,
+    focus: PlayerFocus = remember { PlayerFocus() },
 ) {
+    val isTelevision = LocalIsTelevision.current
     // A picture-in-picture window shows the picture and nothing else: it is
     // too small to touch, and the system draws its own controls over it.
     if (state.isInPictureInPicture) return
@@ -70,6 +77,7 @@ internal fun PlayerControls(
             modifier =
                 modifier
                     .fillMaxSize()
+                    .then(if (isTelevision) Modifier.windowInsetsPadding(TelevisionOverscan) else Modifier)
                     // One traversal group, ordered by [PlayerTraversal] rather
                     // than by where each control happens to sit.
                     .semantics { isTraversalGroup = true },
@@ -78,7 +86,12 @@ internal fun PlayerControls(
                 state = state,
                 // Below the fold the controls cover nothing, so they stay:
                 // hiding them would leave half the screen black.
-                areControlsVisible = state.areControlsVisible || posture is PlayerPosture.Tabletop,
+                areControlsVisible =
+                    state.areControlsVisible ||
+                        posture is PlayerPosture.Tabletop ||
+                        // The way out of a failure, for a remote to be on.
+                        (isTelevision && state.playback.error != null),
+                focus = focus,
                 onTogglePlayPause = onTogglePlayPause,
                 onSeek = onSeek,
                 onRewind = onRewind,
@@ -97,6 +110,7 @@ internal fun PlayerControls(
 private fun BoxScope.PlayerOverlay(
     state: PlayerScreenState,
     areControlsVisible: Boolean,
+    focus: PlayerFocus,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onRewind: () -> Unit,
@@ -129,7 +143,10 @@ private fun BoxScope.PlayerOverlay(
             if (failure.suggestsAnotherSource) {
                 // The only useful action for a decoder failure: Beam never
                 // transcodes, so retrying the same file fails identically.
-                Button(onClick = onOpenSettings) { Text(stringResource(R.string.player_choose_another_source)) }
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.focusRequester(focus.failureAction),
+                ) { Text(stringResource(R.string.player_choose_another_source)) }
             }
         }
     }
@@ -141,6 +158,7 @@ private fun BoxScope.PlayerOverlay(
                 Modifier
                     .align(Alignment.TopStart)
                     .safeDrawingPadding()
+                    .focusRequester(focus.close)
                     .semantics { traversalIndex = PlayerTraversal.CLOSE },
         ) {
             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.player_close))
@@ -181,6 +199,7 @@ private fun BoxScope.PlayerOverlay(
                 onTogglePlayPause = onTogglePlayPause,
                 onRewind = onRewind,
                 onFastForward = onFastForward,
+                playPauseFocus = focus.playPause,
                 modifier =
                     Modifier
                         .align(Alignment.Center)
@@ -194,6 +213,7 @@ private fun BoxScope.PlayerOverlay(
         Scrubber(
             playback = playback,
             onSeek = onSeek,
+            focus = focus.scrubber,
             modifier =
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -274,7 +294,10 @@ private fun BoxScope.PlayerOverlay(
                         val playNext = stringResource(R.string.player_play_next, next.title)
                         Button(
                             onClick = onPlayNext,
-                            modifier = Modifier.semantics { contentDescription = playNext },
+                            modifier =
+                                Modifier
+                                    .focusRequester(focus.playNext)
+                                    .semantics { contentDescription = playNext },
                         ) { Text(stringResource(R.string.player_play)) }
                     }
                 }

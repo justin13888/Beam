@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
@@ -53,6 +55,8 @@ import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -61,8 +65,12 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.encodeToSavedState
 import dev.beam.android.MainViewModel
 import dev.beam.android.R
+import dev.beam.android.core.designsystem.BeamSizes
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.LocalIsTelevision
+import dev.beam.android.core.designsystem.TelevisionOverscan
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.ui.KeepRemotePlace
 import dev.beam.android.core.ui.ProvideListInsets
 import dev.beam.android.feature.admin.AdminRoute
 import dev.beam.android.feature.auth.AuthRoute
@@ -152,6 +160,28 @@ public fun BeamApp(
     val current = backStack.lastOrNull()
     val isImmersive = current is Player || current is SignIn
 
+    val openTab: (TopLevel) -> Unit = { destination ->
+        selectedTab = destination
+        // Switching tabs resets to that tab's root rather than pushing on top
+        // of the current stack, which is what stops the back button walking
+        // backwards through every tab the viewer has ever touched.
+        backStack.clear()
+        backStack.add(destination)
+    }
+
+    if (LocalIsTelevision.current) {
+        TelevisionShell(
+            isImmersive = isImmersive,
+            selectedTab = selectedTab,
+            onSelectTab = openTab,
+            modifier = modifier,
+            banner = { if (isDemo) DemoBar(onLeave = leaveDemo) },
+        ) { contentModifier ->
+            BeamNavDisplay(backStack, demo, canAdminister, contentModifier) { selectedTab = it }
+        }
+        return
+    }
+
     if (isImmersive) {
         // Without the scaffold's own surface nothing sets a background or a
         // content colour, and sign-in was black text on the launch theme's
@@ -168,15 +198,7 @@ public fun BeamApp(
             TopLevel.entries.forEach { destination ->
                 item(
                     selected = selectedTab == destination,
-                    onClick = {
-                        selectedTab = destination
-                        // Switching tabs resets to that tab's root rather than
-                        // pushing on top of the current stack, which is what
-                        // stops the back button walking backwards through
-                        // every tab the viewer has ever touched.
-                        backStack.clear()
-                        backStack.add(destination)
-                    },
+                    onClick = { openTab(destination) },
                     icon = { Icon(destination.icon(), contentDescription = null) },
                     label = { Text(stringResource(destination.label())) },
                 )
@@ -201,6 +223,17 @@ public fun BeamApp(
         }
     }
 }
+
+/** Has a television's remote come back to where it was in each entry. */
+private fun keepRemotePlaceDecorator(): NavEntryDecorator<NavKey> =
+    NavEntryDecorator(decorate = { entry: NavEntry<NavKey> -> KeepRemotePlace { entry.Content() } })
+
+/** Where a television lays sign-in out: clear of the screen's edge, and no wider than a form reads well at. */
+private val TelevisionForm: Modifier =
+    Modifier
+        .windowInsetsPadding(TelevisionOverscan)
+        .wrapContentWidth()
+        .widthIn(max = BeamSizes.TelevisionFormMaxWidth)
 
 /** Whether the demo is shown, and the ways into and out of it. */
 private class DemoControls(
@@ -254,7 +287,8 @@ private fun BeamNavDisplay(
     // window to itself, as before. Both are laid out from the one back stack,
     // so resizing or folding the device mid-way re-lays the same history
     // rather than losing the side that no longer fits: back from a detail is
-    // its list whichever way it was shown.
+    // its list whichever way it was shown. Never on a television, whose window
+    // is as wide but is read from across a room: there each has all of it.
     //
     // Back pops until what is on screen changes, not until the scaffold's
     // layout does. Under the default -- pop until the layout changes -- back
@@ -267,7 +301,7 @@ private fun BeamNavDisplay(
         backStack = backStack,
         modifier = modifier,
         onBack = { backStack.removeLastOrNull() },
-        sceneStrategies = listOf(listDetail),
+        sceneStrategies = if (LocalIsTelevision.current) emptyList() else listOf(listDetail),
         entryDecorators =
             listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),
@@ -275,6 +309,8 @@ private fun BeamNavDisplay(
                 // its entry, which for a screen holding a paged list means
                 // refetching page one every time the viewer rotates the device.
                 rememberViewModelStoreNavEntryDecorator(),
+                // Inside the first, which keeps it while the entry is on the stack.
+                remember { keepRemotePlaceDecorator() },
             ),
         entryProvider =
             entryProvider {
@@ -398,7 +434,7 @@ private fun BeamNavDisplay(
                         onTryDemo = demo.enter,
                         // Here rather than around the display, which it shares
                         // with the player: that one stays edge to edge.
-                        modifier = Modifier.safeDrawingPadding(),
+                        modifier = if (LocalIsTelevision.current) TelevisionForm else Modifier.safeDrawingPadding(),
                     )
                 }
             },

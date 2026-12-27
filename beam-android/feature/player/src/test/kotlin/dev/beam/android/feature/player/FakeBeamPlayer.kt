@@ -1,8 +1,10 @@
 package dev.beam.android.feature.player
 
 import dev.beam.android.core.media.player.BeamPlayer
+import dev.beam.android.core.media.player.PlaybackFailure
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.offlineFailure
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.beam_client_core.SwitchTrigger
@@ -100,5 +102,20 @@ internal class FakeBeamPlayer : BeamPlayer {
     /** Drive the player to the end of the current item. */
     fun finish() {
         mutableState.value = mutableState.value.copy(hasEnded = true, isPlaying = false)
+    }
+
+    /** Give the current item a length, as the player learns it from the file. */
+    fun showDuration(durationMs: Long) {
+        mutableState.value = mutableState.value.copy(durationMs = durationMs)
+    }
+
+    /** Stop the current item with a failure no other version would fix. */
+    fun fail() {
+        val failure = offlineFailure()
+        mutableState.value =
+            mutableState.value.copy(
+                isPlaying = false,
+                error = PlaybackFailure(message = failure.message, isRetryable = failure.retryable),
+            )
     }
 }

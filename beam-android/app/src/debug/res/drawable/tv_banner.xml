@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app in a television's launcher: 320x180dp, the app icon's beam beside the
+  name, which the launcher does not write under it. The letters are drawn, as
+  a vector has no text; "Beam" is a name and is never translated.
+
+  Larger than lint wants a vector, which is the size a banner has to be. The
+  launcher draws it once.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180"
+    tools:ignore="VectorRaster">
+
+    <path
+        android:fillColor="@color/splash_background"
+        android:pathData="M0,0 H320 V180 H0 Z" />
+
+    <group
+        android:translateX="16"
+        android:translateY="36">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M34,46 L34,62 A8,8 0 0,1 26,70 L26,38 A8,8 0 0,1 34,46 Z" />
+        <path
+            android:fillAlpha="0.95"
+            android:fillColor="#FFFFFF"
+            android:pathData="M40,48 L74,32 L74,76 L40,60 Z" />
+        <path
+            android:fillAlpha="0.45"
+            android:fillColor="#FFFFFF"
+            android:pathData="M78,30 L84,27 L84,81 L78,78 Z" />
+    </group>
+
+    <!-- B, e, a, m: strokes on a baseline at 108. -->
+    <path
+        android:pathData="M128,72 V108 M128,72 H142 A9,9 0 0,1 142,90 H128 M142,90 A9,9 0 0,1 142,108 H128"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
+    <path
+        android:pathData="M164,96 H188 A12,12 0 1,0 184.5,104.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
+    <path
+        android:pathData="M224,96 A12,12 0 1,0 200,96 A12,12 0 1,0 224,96 M224,84 V108"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
+    <path
+        android:pathData="M238,108 V84 M238,94 A10,10 0 0,1 258,94 V108 M258,94 A10,10 0 0,1 278,94 V108"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
+</vector>

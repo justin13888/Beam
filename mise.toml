@@ -1916,6 +1916,42 @@ for profile in medium_phone medium_tablet; do
 done
 '''
 
+[tasks."android:avd:tv"]
+description = "Create the television emulator AVD on the pinned Android TV image (idempotent)"
+# The device docs/testing.md's television checks are made on (#65). A task of its
+# own rather than a third profile of `android:avd`: the image is another 8 GB,
+# and `android:play:assets`, which runs that one, has no use for it.
+#
+# API 36, the newest Android TV image there is, and the first whose x86_64 one
+# is 64-bit, which is the only x86 the core is built for. `android-tv` rather
+# than `google-tv`: its launcher lists a sideloaded app without an account. The
+# app's launcher entry is in debug builds only, so install one of those:
+# `./gradlew :app:installDebug` in beam-android/.
+#
+# Boot it as `android:avd` says to boot the others, naming `tv_1080p` and adding
+# `-skip-adb-auth` from its first boot on: the image is a production build, which
+# otherwise waits for adb to be allowed on the screen. One already booted without
+# it needs `-wipe-data` once. `adb shell input keyevent DPAD_DOWN` and the like
+# are its remote.
+depends = ["android:sdk"]
+run = '''
+set -eu
+android="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/android"
+avdmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
+case "$(uname -m)" in
+    arm64|aarch64) system_image_abi="arm64-v8a" ;;
+    *) system_image_abi="x86_64" ;;
+esac
+system_image="system-images/android-36/android-tv/$system_image_abi"
+"$android" --no-metrics --sdk "$ANDROID_SDK_ROOT" sdk install emulator "$system_image"
+if "$avdmanager" list avd 2>/dev/null | grep -qxE ' *Name: tv_1080p'; then
+    echo "AVD tv_1080p already exists"
+    exit 0
+fi
+echo no | "$avdmanager" create avd \
+    -n tv_1080p -k "$(printf '%s' "$system_image" | tr '/' ';')" -d tv_1080p
+'''
+
 # ---------------------------------------------------------------------------
 # Commit hygiene
 # ---------------------------------------------------------------------------

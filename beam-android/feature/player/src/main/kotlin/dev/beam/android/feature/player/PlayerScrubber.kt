@@ -13,11 +13,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.LayoutDirection
+import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.ui.Format
 
@@ -31,6 +41,7 @@ import dev.beam.android.core.ui.Format
 internal fun Scrubber(
     playback: PlaybackUiState,
     onSeek: (Long) -> Unit,
+    focus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     // While the viewer is dragging, the slider follows the finger rather than
@@ -41,6 +52,23 @@ internal fun Scrubber(
     val fraction = scrubbing ?: playback.progress ?: 0f
 
     val shown = (duration?.times(fraction))?.toLong() ?: playback.positionMs
+    val isRightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // A press moves by the transport buttons' own skips, rather than by the
+    // slider's hundredth, which in a film is over a minute. Held, it runs on
+    // and seeks once, when it is let go: the slider's own handling of the
+    // key's release is what ends the drag.
+    val skipWithRemote = { event: KeyEvent ->
+        val action = remoteAction(event.key, hasControls = false, isRightToLeft)
+        val step = action?.skipMs()
+        if (duration == null || step == null || event.type != KeyEventType.KeyDown) {
+            false
+        } else {
+            // Read afresh: a held key repeats faster than this recomposes.
+            val from = scrubbing ?: playback.progress ?: 0f
+            scrubbing = (from + step.toFloat() / duration).coerceIn(0f, 1f)
+            true
+        }
+    }
     val positionLabel = stringResource(R.string.player_position)
     val positionState =
         duration?.let {
@@ -61,6 +89,8 @@ internal fun Scrubber(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .focusRequester(focus)
+                    .then(if (LocalIsTelevision.current) Modifier.onPreviewKeyEvent(skipWithRemote) else Modifier)
                     .semantics {
                         // A slider alone is read as a bare percentage; the
                         // viewer wants the time, which the labels below show.
@@ -84,3 +114,10 @@ internal fun Scrubber(
         }
     }
 }
+
+private fun RemoteAction.skipMs(): Long? =
+    when (this) {
+        RemoteAction.Rewind -> -PlayerViewModel.SKIP_BACK_MS
+        RemoteAction.FastForward -> PlayerViewModel.SKIP_FORWARD_MS
+        else -> null
+    }

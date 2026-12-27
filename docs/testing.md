@@ -688,6 +688,20 @@ Two gaps are deliberate:
   software. Whether a real device's HEVC, AV1 or HDR decoder behaves as it advertises is still the
   hardware gap below.
 
+### Android TV
+
+The television form factor ([#65](https://github.com/justin13888/beam/issues/65)) is tested on the
+JVM, by pressing a remote's keys. `BeamAppTelevisionTest` drives the whole app over the fakes on a
+960x540dp screen of a device that reports `FEATURE_LEANBACK`, and asserts what the remote is on;
+`PlayerRemoteTest` does the same for the player and `RemoteFocusTest` for a screen that is still
+loading. A test of this kind has to leave touch mode before its activity opens, or no button takes
+focus.
+
+`mise run android:avd:tv` creates a television emulator to look at it on. Nothing automated runs
+there, and no real television has been tried, so what a set does with overscan, its own remote,
+its decoders or its keyboard is not verified. The launcher entry stays out of release builds until
+it is, and `TelevisionReleaseTest` fails if it gets into one.
+
 ## The Android performance tier
 
 No tier above measures how fast the app is. The release build ships a baseline profile, so a

@@ -7,11 +7,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -22,12 +20,14 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamAlpha
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.component.BeamBottomSheet
 import dev.beam.android.core.designsystem.component.SectionHeader
-import dev.beam.android.core.designsystem.component.SheetDragHandle
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.TrackOption
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.joinMetadata
+import dev.beam.android.core.ui.rememberEntryFocus
 import uniffi.beam_client_core.MediaSourceView
 
 /** The speeds the sheet offers, slowest first. */
@@ -41,7 +41,6 @@ internal val PLAYBACK_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f,
  * happen. A track the device cannot decode is listed, greyed, rather than
  * hidden (see [TrackOption.isSupported]).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerSettingsSheet(
     playback: PlaybackUiState,
@@ -52,7 +51,7 @@ internal fun PlayerSettingsSheet(
     onSpeed: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, dragHandle = { SheetDragHandle() }) {
+    BeamBottomSheet(onDismissRequest = onDismiss) {
         PlayerSettingsContent(
             playback = playback,
             sources = sources,
@@ -77,7 +76,7 @@ internal fun PlayerSettingsContent(
 ) {
     val playingFile = playback.request?.fileId
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().entryFocus(rememberEntryFocus()),
         contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge),
     ) {
         item(key = "subtitles-header") { SectionHeader(title = stringResource(R.string.player_subtitles)) }

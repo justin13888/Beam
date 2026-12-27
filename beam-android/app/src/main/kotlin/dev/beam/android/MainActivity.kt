@@ -12,6 +12,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.beam.android.core.designsystem.BeamTheme
+import dev.beam.android.core.designsystem.isTelevision
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.ui.LocalNetworkLaunchGate
@@ -53,8 +54,12 @@ public class MainActivity : ComponentActivity() {
             BeamTheme(
                 darkTheme =
                     when (state.preferences.themeMode) {
-                        ThemeMode.System -> isSystemInDarkTheme()
+                        // Televisions rarely offer the setting, and a light
+                        // screen of this size lights the room.
+                        ThemeMode.System -> isSystemInDarkTheme() || isTelevision()
+
                         ThemeMode.Light -> false
+
                         ThemeMode.Dark -> true
                     },
                 dynamicColor = state.preferences.paletteSource == PaletteSource.Dynamic,

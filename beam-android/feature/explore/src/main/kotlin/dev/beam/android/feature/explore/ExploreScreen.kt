@@ -28,18 +28,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
 import dev.beam.android.core.ui.MediaGrid
+import dev.beam.android.core.ui.RemoteTextInput
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.entryFocus
+import dev.beam.android.core.ui.rememberEntryFocus
+import dev.beam.android.core.ui.remoteRow
 import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaTypeFilter
 import uniffi.beam_client_core.SortOrder
@@ -80,25 +87,9 @@ internal fun ExploreScreen(
     onOpenMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val entry = rememberEntryFocus()
     Column(modifier = modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = onQueryChange,
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.explore_search_placeholder)) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (state.query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.explore_clear_search))
-                    }
-                }
-            },
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = BeamSpacing.Medium, vertical = BeamSpacing.Small),
-        )
+        SearchField(query = state.query, onQueryChange = onQueryChange)
 
         FilterBar(
             state = state,
@@ -122,6 +113,7 @@ internal fun ExploreScreen(
                         items = state.items,
                         onItemClick = { onOpenMedia(it.id) },
                         onLoadMore = onLoadMore.takeIf { state.hasMore },
+                        modifier = Modifier.entryFocus(entry),
                     )
                 }
 
@@ -133,7 +125,7 @@ internal fun ExploreScreen(
                     BeamErrorState(
                         message = state.error.asString(),
                         onRetry = onRetry,
-                        modifier = Modifier.clearOfNavigationBar(),
+                        modifier = Modifier.clearOfNavigationBar().entryFocus(entry),
                     )
                 }
 
@@ -181,7 +173,7 @@ private fun FilterBar(
         contentPadding = PaddingValues(horizontal = BeamSpacing.Medium),
         horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().remoteRow(),
     ) {
         item(key = "sort") {
             SortChip(state = state, onSortChange = onSortChange)

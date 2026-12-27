@@ -27,6 +27,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -35,6 +37,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.BeamTextStyles
+import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.designsystem.supportsDynamicColor
 import dev.beam.android.core.model.PaletteSource
@@ -42,8 +45,11 @@ import dev.beam.android.core.model.QualityPreference
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.ui.ClientCertificatePicker
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.joinMetadata
 import dev.beam.android.core.ui.listContentPadding
+import dev.beam.android.core.ui.rememberEntryFocus
+import dev.beam.android.core.ui.remotePlace
 import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionState
@@ -184,8 +190,13 @@ internal fun SettingsScreen(
         )
     }
 
+    // The remote starts on the server in use, not on the sign-out button above
+    // it, where a press too many would sign the viewer out.
+    val activeServer = remember { FocusRequester() }
+    val isTelevision = LocalIsTelevision.current
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().entryFocus(rememberEntryFocus(), fallback = activeServer),
         contentPadding = listContentPadding(PaddingValues(bottom = BeamSpacing.ExtraLarge)),
     ) {
         state.user?.let { user ->
@@ -248,6 +259,7 @@ internal fun SettingsScreen(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .then(if (server.isActive) Modifier.focusRequester(activeServer) else Modifier)
                         .selectable(
                             selected = server.isActive,
                             role = Role.RadioButton,
@@ -277,14 +289,16 @@ internal fun SettingsScreen(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .remotePlace()
                         .clickable(onClick = onOpenHistory),
             )
         }
 
         // Shown only to administrators. The server rejects these calls for
         // anyone else regardless, so hiding the row is a courtesy rather than
-        // the control.
-        if (state.user?.isAdmin == true) {
+        // the control. Never on a television: administering is typing, and is
+        // done from another device.
+        if (state.user?.isAdmin == true && !isTelevision) {
             item(key = "admin") {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.settings_administration)) },
@@ -307,7 +321,7 @@ internal fun SettingsScreen(
                 onSelect = onThemeMode,
             )
         }
-        if (supportsDynamicColor) {
+        if (supportsDynamicColor && !isTelevision) {
             item(key = "palette") {
                 ChoiceRow(
                     title = R.string.settings_colour,
@@ -352,14 +366,16 @@ internal fun SettingsScreen(
             languagePreferenceItems(languages = languages, onChange = onLanguagePreferences)
         }
 
-        item(key = "downloads-header") { SectionHeader(title = stringResource(R.string.settings_downloads)) }
-        item(key = "cellular") {
-            SwitchRow(
-                title = R.string.settings_download_over_cellular,
-                subtitle = R.string.settings_download_over_cellular_description,
-                checked = preferences.downloadOverCellular,
-                onChange = onDownloadOverCellular,
-            )
+        if (!isTelevision) {
+            item(key = "downloads-header") { SectionHeader(title = stringResource(R.string.settings_downloads)) }
+            item(key = "cellular") {
+                SwitchRow(
+                    title = R.string.settings_download_over_cellular,
+                    subtitle = R.string.settings_download_over_cellular_description,
+                    checked = preferences.downloadOverCellular,
+                    onChange = onDownloadOverCellular,
+                )
+            }
         }
 
         if (state.sessions.isNotEmpty()) {

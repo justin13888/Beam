@@ -14,7 +14,9 @@ See [ADR-0004](../architecture/decisions/ADR-0004-never-transcode.md).
 Beam ships three clients: the `beam-web` web application, the reference implementation of the domain
 API; `beam-android`, a native Android client for phone and tablet; and `beam-apple`, a native
 SwiftUI client for iOS, iPadOS and macOS. All three are built against the same domain API (see
-NFR-6xx in `non-functional.md`). Android TV and tvOS remain outstanding; see
+NFR-6xx in `non-functional.md`). `beam-android` also runs on Android TV and Google TV, for signing in,
+browsing, searching and watching with a remote, but only debug builds offer it to a television until
+it has been tried on a real one. tvOS remains outstanding; see
 [Out of scope](#out-of-scope-tracked-in-issues).
 
 Native clients exist for a specific reason rather than as a matter of taste. Beam direct-plays, so
@@ -90,13 +92,15 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
 
 ## Out of scope (tracked in issues)
 
-- Remaining native clients: Android TV [#65](https://github.com/justin13888/beam/issues/65) and the
-  tvOS remainder of [#66](https://github.com/justin13888/beam/issues/66). Android mobile
+- Remaining native client: the tvOS remainder of
+  [#66](https://github.com/justin13888/beam/issues/66). Android mobile
   [#67](https://github.com/justin13888/beam/issues/67) and Apple iOS/macOS
-  [#66](https://github.com/justin13888/beam/issues/66) have shipped. Both remaining clients inherit
-  `beam-client-core` and sign in by the device authorization grant
-  ([#151](https://github.com/justin13888/beam/issues/151)); tvOS is further held back by
+  [#66](https://github.com/justin13888/beam/issues/66) have shipped. It inherits
+  `beam-client-core` and signs in by the device authorization grant
+  ([#151](https://github.com/justin13888/beam/issues/151)); it is further held back by
   `aarch64-apple-tvos` being a Tier 3 Rust target.
+- Administration and downloads on a television, which the Android TV form factor leaves out
+  ([#65](https://github.com/justin13888/beam/issues/65)).
 - Browser playback reach beyond what the browser decodes natively: a per-browser capability matrix
   for direct play ([#139](https://github.com/justin13888/beam/issues/139)), and software decoders for
   the audio a browser lacks (DTS, TrueHD, often AC-3). `beam-web` plays Matroska the browser cannot

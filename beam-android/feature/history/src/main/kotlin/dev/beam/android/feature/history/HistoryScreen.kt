@@ -34,7 +34,10 @@ import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.listContentPadding
+import dev.beam.android.core.ui.rememberEntryFocus
+import dev.beam.android.core.ui.remotePlace
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import uniffi.beam_client_core.HistoryEntry
@@ -67,6 +70,7 @@ internal fun HistoryScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val opening = rememberEntryFocus()
     when {
         state.entries.isNotEmpty() -> {
             val listState = rememberLazyListState()
@@ -89,7 +93,7 @@ internal fun HistoryScreen(
 
             LazyColumn(
                 state = listState,
-                modifier = modifier.fillMaxSize(),
+                modifier = modifier.fillMaxSize().entryFocus(opening),
                 contentPadding = listContentPadding(PaddingValues(vertical = BeamSpacing.Small)),
             ) {
                 items(state.entries, key = { "${it.fileId}-${it.updatedAtUnix}" }) { entry ->
@@ -106,7 +110,7 @@ internal fun HistoryScreen(
             BeamErrorState(
                 message = state.error.asString(),
                 onRetry = onRetry,
-                modifier = modifier.clearOfNavigationBar(),
+                modifier = modifier.clearOfNavigationBar().entryFocus(opening),
             )
         }
 
@@ -149,6 +153,7 @@ private fun HistoryRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .remotePlace()
                 .clickable(onClick = onClick),
     )
 }

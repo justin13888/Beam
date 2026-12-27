@@ -29,7 +29,10 @@ import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.clearOfNavigationBar
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.listContentPadding
+import dev.beam.android.core.ui.rememberEntryFocus
+import dev.beam.android.core.ui.remotePlace
 import uniffi.beam_client_core.LibrarySummary
 
 /** Libraries, wired to its view model. */
@@ -57,11 +60,12 @@ internal fun LibrariesScreen(
     modifier: Modifier = Modifier,
 ) {
     val libraries = state.valueOrNull
+    val entry = rememberEntryFocus()
 
     when {
         !libraries.isNullOrEmpty() -> {
             LazyColumn(
-                modifier = modifier.fillMaxSize(),
+                modifier = modifier.fillMaxSize().entryFocus(entry),
                 contentPadding = listContentPadding(PaddingValues(vertical = BeamSpacing.Small)),
             ) {
                 items(libraries, key = { it.id }) { library ->
@@ -82,6 +86,7 @@ internal fun LibrariesScreen(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .remotePlace()
                                 .clickable { onOpenLibrary(library.id) },
                     )
                 }
@@ -92,7 +97,7 @@ internal fun LibrariesScreen(
             BeamErrorState(
                 message = state.message.asString(),
                 onRetry = onRetry.takeIf { state.retryable },
-                modifier = modifier.clearOfNavigationBar(),
+                modifier = modifier.clearOfNavigationBar().entryFocus(entry),
             )
         }
 

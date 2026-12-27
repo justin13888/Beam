@@ -15,7 +15,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -26,11 +25,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamSpacing
-import dev.beam.android.core.designsystem.component.SheetDragHandle
+import dev.beam.android.core.designsystem.component.BeamBottomSheet
 import dev.beam.android.core.ffi.asUiText
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.joinMetadata
+import dev.beam.android.core.ui.rememberEntryFocus
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.RejectedSource
@@ -51,7 +52,6 @@ import uniffi.beam_client_core.SourceSelection
  * ([RejectionCause.NotBestMatch]) plays here, so it stays choosable: picking it
  * pins that file for playback, which is what `QualityPolicy.Specific` is for.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun SourcePicker(
     sources: List<MediaSourceView>,
@@ -63,7 +63,7 @@ internal fun SourcePicker(
     val rejections: Map<String, RejectedSource> =
         selection?.rejected.orEmpty().associateBy { it.fileId }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier, dragHandle = { SheetDragHandle() }) {
+    BeamBottomSheet(onDismissRequest = onDismiss, modifier = modifier) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             Text(
                 text = stringResource(R.string.detail_choose_source),
@@ -92,7 +92,7 @@ internal fun SourcePicker(
                 )
             }
 
-            LazyColumn {
+            LazyColumn(modifier = Modifier.entryFocus(rememberEntryFocus())) {
                 items(sources, key = { it.fileId }) { source ->
                     val rejection = rejections[source.fileId]
                     val isSelected = selection?.source?.fileId == source.fileId
