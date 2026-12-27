@@ -112,6 +112,9 @@ public final class PlayerModel {
     @ObservationIgnored private var opened = 0
     /// Whether the part's file has been opened, so its position means anything.
     @ObservationIgnored private var hasOpenedPart = false
+    /// Whether the engine still holds that part, opened and not yet followed by
+    /// the next, while another version is being planned or could not be.
+    @ObservationIgnored private var engineHoldsPart = false
     @ObservationIgnored private var stallBegan: UInt64?
     @ObservationIgnored private var stallWatch: Task<Void, Never>?
     /// The file a smaller one was last asked for, so one verdict asks once.
@@ -186,6 +189,7 @@ public final class PlayerModel {
         engine?.stop()
         engine = nil
         hasOpenedPart = false
+        engineHoldsPart = false
         plan = nil
         recorder.end()
         if let last { await reporter.flush(last) }
@@ -266,7 +270,9 @@ public final class PlayerModel {
     /// one, and opening starts the new one itself.
     private func resumeEngine() {
         guard let engine, hasOpenedPart || engineState.status != .loading else { return }
-        // A version that could not be opened leaves the last one to go back to.
+        // A version that could not be planned leaves the last one to go back to,
+        // which has a place to report and an end to act on again.
+        if engineHoldsPart { hasOpenedPart = true }
         listen(to: engine)
         engine.play()
     }
@@ -493,6 +499,8 @@ public final class PlayerModel {
         }
         guard current == opened else { return }
         self.plan = plan
+        // What the engine holds is no longer part of the plan.
+        engineHoldsPart = false
         nowPlaying.configureArtworkAccess(
             headers: plan.headers,
             trustedFingerprints: plan.trustedFingerprints,
@@ -553,6 +561,7 @@ public final class PlayerModel {
         // Another file, which the last one's stalls say nothing about.
         services.stalls.reset()
         hasOpenedPart = false
+        engineHoldsPart = false
         partIndex = index
         engineState.status = .loading
         engineState.hasRenderedFirstFrame = false
@@ -570,6 +579,7 @@ public final class PlayerModel {
             try await engine.load(item)
             guard current == opened else { return }
             hasOpenedPart = true
+            engineHoldsPart = true
             if wantsToPlay { engine.play() }
         } catch {
             if current == opened { fail(PlaybackFailure.from(error)) }
@@ -635,6 +645,7 @@ public final class PlayerModel {
             report()
             if hasNextPart {
                 hasOpenedPart = false
+                engineHoldsPart = false
                 wantsToPlay = true
                 pendingWork = Task { [weak self, next = partIndex + 1] in
                     await self?.openPart(next, at: 0)

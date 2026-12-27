@@ -682,18 +682,56 @@ struct PlayerModelTests {
 
     @Test("a version that cannot be planned says so, and leaves the last one to go back to")
     func failedSwitchCanBeLeft() async {
-        offerSmallerVersion()
-        let model = await playing()
+        twoParts(container: "mp4")
+        let model = await playing(Self.part("part-1"))
         let failure = BeamFailure(message: "The server had a problem")
         playback.fail(with: failure)
 
-        model.switchVersion(to: "file-2")
-        await model.pendingWork?.value
-        engine.simulate { $0.bufferedAhead = 30 }
-        #expect(model.snapshot.status == .failed(PlaybackFailure.from(failure)))
+        // Twice, as someone does with a version that will not open.
+        for _ in 1...2 {
+            model.switchVersion(to: "file-2")
+            await model.pendingWork?.value
+            engine.simulate { $0.bufferedAhead = 30 }
+            #expect(model.snapshot.status == .failed(PlaybackFailure.from(failure)))
+        }
+        playback.fail(with: nil)
 
         model.play()
         #expect(model.snapshot.status == .playing)
+
+        engine.simulate { $0.position = 640 }
+        model.pause()
+        await eventually {
+            playback.reports().contains {
+                $0.fileId == "part-1" && $0.position == 640 && $0.forced
+            }
+        }
+
+        model.play()
+        engine.simulate {
+            $0.position = 3000
+            $0.status = .ended
+        }
+        await model.pendingWork?.value
+        #expect(loadedFiles == ["part-1", "part-2"])
+        #expect(model.snapshot.status == .playing)
+    }
+
+    @Test("a version that was planned but did not open has no place to report")
+    func unopenedVersionIsNotReported() async {
+        offerSmallerVersion()
+        let model = await playing()
+        engine.loadFailure = PlaybackFailure(message: "no")
+        model.switchVersion(to: "file-2")
+        await model.pendingWork?.value
+
+        // The engine may still answer, with the file before.
+        model.play()
+        engine.simulate { $0.position = 640 }
+        model.pause()
+        await settle()
+
+        #expect(!playback.reports().contains { $0.fileId == "file-2" || $0.position == 640 })
     }
 }
 
