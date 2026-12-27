@@ -31,9 +31,8 @@ struct SettingsModelTests {
         let model = try await loaded()
         #expect(model.trustedFingerprints == ["AA:BB"])
 
-        let removed = await model.removeActiveServer()
+        await model.removeActiveServer()
 
-        #expect(removed)
         #expect(try servers.listServers().isEmpty)
         #expect(model.activeServer == nil)
         #expect(model.trustedFingerprints.isEmpty)
@@ -44,14 +43,13 @@ struct SettingsModelTests {
         let model = try await loaded()
         servers.failRemoving(with: BeamFailure(message: "The keychain is locked"))
 
-        // The screen signs out on `true`, which would hide the reason.
-        let removedAtFirst = await model.removeActiveServer()
-        #expect(!removedAtFirst)
+        await model.removeActiveServer()
+        #expect(model.activeServer != nil)
         #expect(model.actionMessage == "The keychain is locked")
 
         servers.failRemoving(with: nil)
-        let removedAtLast = await model.removeActiveServer()
-        #expect(removedAtLast)
+        await model.removeActiveServer()
+        #expect(model.activeServer == nil)
         #expect(try servers.listServers().isEmpty)
     }
 }

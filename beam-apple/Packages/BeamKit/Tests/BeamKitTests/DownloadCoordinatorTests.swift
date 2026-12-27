@@ -46,6 +46,7 @@ struct DownloadCoordinatorTests {
                 playback: playback,
                 sessions: FakeSessionRepository(),
                 admin: FakeAdminRepository(),
+                telemetry: FakeTelemetryRepository(),
                 preferences: FakePreferencesRepository()
             ),
             downloads: downloads

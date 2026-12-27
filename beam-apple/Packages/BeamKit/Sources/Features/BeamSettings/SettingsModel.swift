@@ -94,17 +94,15 @@ public final class SettingsModel {
 
     /// Forget the active server, and everything this device keeps for it.
     ///
-    /// - Returns: whether it is gone. If not, `actionMessage` says why.
-    public func removeActiveServer() async -> Bool {
-        guard let server = activeServer else { return false }
+    /// If it could not be, `actionMessage` says why.
+    public func removeActiveServer() async {
+        guard let server = activeServer else { return }
         do {
             try await removeServer(server)
             activeServer = nil
             trustedFingerprints = []
-            return true
         } catch {
             actionMessage = BeamFailure.from(error).message
-            return false
         }
     }
 

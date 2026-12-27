@@ -4,24 +4,34 @@ import Foundation
 
 /// Every repository, over one `BeamClient`.
 ///
-/// One type rather than six, because the six protocols are six views of one
-/// object and splitting the adapter would mean six copies of the same
+/// One type rather than seven, because the seven protocols are seven views of
+/// one object and splitting the adapter would mean seven copies of the same
 /// `mapping` helper. The protocols stay separate so a screen declares only the
 /// surface it uses and a fake only has to implement that much.
 public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRepository,
-    SessionRepository, AdminRepository
+    SessionRepository, AdminRepository, TelemetryRepository
 {
     private let client: BeamClient
+    private let registry = StoredRegistry()
+    private let sessionChanges = SessionChanges()
 
-    /// Wrap a client.
+    /// Wrap a client, becoming its session observer.
     public init(client: BeamClient) {
         self.client = client
+        client.setSessionObserver(observer: sessionChanges)
     }
 
     // MARK: - ServerRepository
 
     public func restore() async throws -> [ServerSummary] {
-        try await mapping { try await client.restore() }
+        try await mapping {
+            try await registry.restore { [client] in _ = try await client.restore() }
+            return try client.listServers()
+        }
+    }
+
+    public func serverUpdates() -> AsyncStream<[ServerSummary]> {
+        sessionChanges.updates { (try? client.listServers()) ?? [] }
     }
 
     public func listServers() throws -> [ServerSummary] {
@@ -50,6 +60,17 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
 
     public func completeBrowserLogin(link: String) async throws -> BrowserSignIn? {
         try await mapping { try await client.completeBrowserLogin(link: link) }
+    }
+
+    public func startDeviceLogin(serverId: String) async throws -> DeviceLoginPrompt {
+        try await mapping { try await client.startDeviceLogin(serverId: serverId) }
+    }
+
+    public func awaitDeviceLogin(
+        serverId: String,
+        prompt: DeviceLoginPrompt
+    ) async throws -> UserSummary {
+        try await mapping { try await client.awaitDeviceLogin(serverId: serverId, prompt: prompt) }
     }
 
     public func loginURL(serverId: String) throws -> String {
@@ -137,6 +158,19 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         try mappingSync { try client.playbackConfig(fileId: fileId) }
     }
 
+    public func playbackPlan(titleId: String?, fileId: String) async throws -> PlaybackPlan {
+        try await mapping { try await client.playbackPlan(titleId: titleId, fileId: fileId) }
+    }
+
+    public func downgradeSource(
+        titleId: String,
+        currentFileId: String
+    ) async throws -> SourceSelection? {
+        try await mapping {
+            try await client.selectDowngradeSource(mediaId: titleId, currentFileId: currentFileId)
+        }
+    }
+
     public func serverHTTPConfig() throws -> ServerHttpConfig {
         try mappingSync { try client.serverHttpConfig() }
     }
@@ -157,12 +191,18 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         }
     }
 
-    public func flushProgress() async throws -> UInt32 {
-        try await mapping { try await client.flushProgress() }
+    public func drainProgress() async throws -> ProgressDrain {
+        try await mapping { try await client.drainProgress() }
     }
 
-    public func pendingProgressCount() async throws -> UInt32 {
-        try await mapping { try await client.pendingProgressCount() }
+    public func setWatched(_ watched: Bool, id: String) async throws {
+        try await mapping {
+            if watched {
+                try await client.markWatched(id: id)
+            } else {
+                try await client.markUnwatched(id: id)
+            }
+        }
     }
 
     public func continueWatching(limit: UInt32?) async throws -> [ContinueWatchingEntry] {
@@ -227,6 +267,63 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
 
     public func health() async throws -> ServerHealth {
         try await mapping { try await client.health() }
+    }
+
+    public func playbackTelemetry(
+        from: String?,
+        to: String?
+    ) async throws -> PlaybackTelemetrySummary {
+        try await mapping { try await client.adminPlaybackTelemetry(from: from, to: to) }
+    }
+
+    // MARK: - TelemetryRepository
+
+    public func setClientKind(_ kind: TelemetryClientKind) {
+        client.setPlaybackClientKind(kind: kind)
+    }
+
+    public func recordStart(fileId: String, audioTrackIndex: UInt32?) throws -> UInt32 {
+        try mappingSync {
+            try client.recordPlaybackStart(fileId: fileId, audioTrackIndex: audioTrackIndex)
+        }
+    }
+
+    public func recordStartFailure(
+        fileId: String,
+        cause: StartFailureCause,
+        audioTrackIndex: UInt32?
+    ) throws -> UInt32 {
+        try mappingSync {
+            try client.recordPlaybackStartFailure(
+                fileId: fileId,
+                cause: cause,
+                audioTrackIndex: audioTrackIndex
+            )
+        }
+    }
+
+    public func recordRebuffer(fileId: String, durationMs: UInt64) throws -> UInt32 {
+        try mappingSync {
+            try client.recordPlaybackRebuffer(fileId: fileId, durationMs: durationMs)
+        }
+    }
+
+    public func recordSourceSwitch(
+        fromFileId: String,
+        toFileId: String,
+        trigger: SwitchTrigger
+    ) throws -> UInt32 {
+        try mappingSync {
+            try client.recordPlaybackSourceSwitch(
+                fromFileId: fromFileId,
+                toFileId: toFileId,
+                trigger: trigger
+            )
+        }
+    }
+
+    public func flushTelemetry() async throws -> TelemetryFlush {
+        try await mapping { try await client.flushPlaybackTelemetry() }
     }
 
     // MARK: - Error mapping

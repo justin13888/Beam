@@ -4,7 +4,7 @@ import Foundation
 
 /// Everything a screen might need, resolved once at launch.
 ///
-/// Swift has no Hilt, and a hand-rolled graph would be ceremony for six
+/// Swift has no Hilt, and a hand-rolled graph would be ceremony for seven
 /// objects with no cycles. This is the whole of the app's dependency
 /// injection: constructed once in the app target, handed down through the
 /// SwiftUI environment, and replaced wholesale by `BeamTesting` in a test.
@@ -21,6 +21,8 @@ public final class ServiceContainer {
     public let sessions: any SessionRepository
     /// Operator actions.
     public let admin: any AdminRepository
+    /// Playback telemetry.
+    public let telemetry: any TelemetryRepository
     /// Local settings.
     public let preferences: any PreferencesRepository
 
@@ -35,6 +37,7 @@ public final class ServiceContainer {
         playback: any PlaybackRepository,
         sessions: any SessionRepository,
         admin: any AdminRepository,
+        telemetry: any TelemetryRepository,
         preferences: any PreferencesRepository
     ) {
         self.servers = servers
@@ -42,6 +45,7 @@ public final class ServiceContainer {
         self.playback = playback
         self.sessions = sessions
         self.admin = admin
+        self.telemetry = telemetry
         self.preferences = preferences
         self.currentPreferences = preferences.load()
     }
@@ -55,6 +59,7 @@ public final class ServiceContainer {
             playback: repositories,
             sessions: repositories,
             admin: repositories,
+            telemetry: repositories,
             preferences: UserDefaultsPreferencesRepository()
         )
     }

@@ -2,7 +2,7 @@ import BeamFFI
 import BeamModel
 import Foundation
 
-// The six seams every screen talks to, mirroring `Repositories.kt`.
+// The seven seams every screen talks to, mirroring `Repositories.kt`.
 //
 // Screens depend on these protocols and never on `BeamClient`, so a view model
 // can be driven by a stateful fake from `BeamTesting` with no server, no
@@ -12,8 +12,11 @@ import Foundation
 
 /// The registry of servers this device knows, and the session on each.
 public protocol ServerRepository: Sendable {
-    /// Load the registry from storage. Called once at launch.
+    /// Every known server, reading the registry from storage the first time.
     func restore() async throws -> [ServerSummary]
+    /// The server list as it stands, then again each time the core announces
+    /// that it or a session in it changed.
+    func serverUpdates() -> AsyncStream<[ServerSummary]>
     /// Every known server.
     func listServers() throws -> [ServerSummary]
     /// Add a server, or return the existing entry for the same origin.
@@ -31,6 +34,13 @@ public protocol ServerRepository: Sendable {
     /// Finish with the link the system browser came back with, or `nil` when
     /// there is nothing to finish.
     func completeBrowserLogin(link: String) async throws -> BrowserSignIn?
+    /// Begin signing in with a code the viewer approves in any browser
+    /// (ADR-0017): the code, and where to approve it.
+    func startDeviceLogin(serverId: String) async throws -> DeviceLoginPrompt
+    /// Wait for the viewer to approve `prompt`. The core does the polling, and
+    /// goes on until the code is approved, refused or expired: cancelling the
+    /// task that waits does not stop it.
+    func awaitDeviceLogin(serverId: String, prompt: DeviceLoginPrompt) async throws -> UserSummary
     /// The URL to open in a web view to begin signing in, where the system
     /// browser cannot be used.
     func loginURL(serverId: String) throws -> String
@@ -75,7 +85,14 @@ public protocol PlaybackRepository: Sendable {
     func sources(mediaId: String) async throws -> [MediaSourceView]
     /// The core's pick among them, with the reasons the rest were rejected.
     func selectSource(mediaId: String, policy: QualityPolicy) async throws -> SourceSelection
-    /// The URL, credential and pinned certificates the player needs.
+    /// Every part of the source `fileId` belongs to, in order, with the
+    /// credential and pinned certificates the player needs. `titleId` is the
+    /// movie or the episode; without it, the plan is the one file.
+    func playbackPlan(titleId: String?, fileId: String) async throws -> PlaybackPlan
+    /// A smaller file of the same title, or `nil` where this device can play
+    /// none.
+    func downgradeSource(titleId: String, currentFileId: String) async throws -> SourceSelection?
+    /// The URL and credential for one file on its own. Downloads need this.
     func playbackConfig(fileId: String) throws -> PlaybackHttpConfig
     /// The same, for a whole server rather than one file. Downloads need this.
     func serverHTTPConfig() throws -> ServerHttpConfig
@@ -86,10 +103,11 @@ public protocol PlaybackRepository: Sendable {
         durationSeconds: Double?,
         force: Bool
     ) async throws -> ProgressOutcome
-    /// Send whatever the queue is holding.
-    func flushProgress() async throws -> UInt32
-    /// How much the queue is holding.
-    func pendingProgressCount() async throws -> UInt32
+    /// Send every queued position to the server that owns it, whichever is
+    /// active. The answer says when another drain is worth running.
+    func drainProgress() async throws -> ProgressDrain
+    /// Mark a title, a season or an episode watched or unwatched.
+    func setWatched(_ watched: Bool, id: String) async throws
     /// Titles this person is part way through.
     func continueWatching(limit: UInt32?) async throws -> [ContinueWatchingEntry]
     /// One page of watch history: `first` rows after the page whose end
@@ -134,6 +152,36 @@ public protocol AdminRepository: Sendable {
     func refreshMetadata(mediaId: String) async throws
     /// The server's own health report.
     func health() async throws -> ServerHealth
+    /// Playback telemetry for an inclusive range of UTC days, `YYYY-MM-DD`.
+    func playbackTelemetry(from: String?, to: String?) async throws -> PlaybackTelemetrySummary
+}
+
+/// What the player saw, for the operator's anonymous playback counts.
+///
+/// The core owns the batching and what the server's answers mean. Each
+/// `record` call answers how many events are waiting to be sent.
+public protocol TelemetryRepository: Sendable {
+    /// Say which kind of client this is, once at launch.
+    func setClientKind(_ kind: TelemetryClientKind)
+    /// A file's first frame is on screen. `audioTrackIndex` indexes its
+    /// source's `audioTracks`.
+    func recordStart(fileId: String, audioTrackIndex: UInt32?) throws -> UInt32
+    /// A file failed before its first frame.
+    func recordStartFailure(
+        fileId: String,
+        cause: StartFailureCause,
+        audioTrackIndex: UInt32?
+    ) throws -> UInt32
+    /// Playback stalled mid-file.
+    func recordRebuffer(fileId: String, durationMs: UInt64) throws -> UInt32
+    /// Playback moved from one source of a title to another.
+    func recordSourceSwitch(
+        fromFileId: String,
+        toFileId: String,
+        trigger: SwitchTrigger
+    ) throws -> UInt32
+    /// Send whatever is waiting.
+    func flushTelemetry() async throws -> TelemetryFlush
 }
 
 /// Local settings, which never leave the device.

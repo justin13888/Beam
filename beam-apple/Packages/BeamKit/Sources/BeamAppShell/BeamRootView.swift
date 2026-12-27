@@ -49,13 +49,15 @@ public struct BeamRootView: View {
                     model: AuthModel(
                         servers: model.services.servers,
                         removeServer: { try await model.remove($0) }
-                    ),
-                    onSignedIn: { model.signedIn() }
+                    )
                 )
             }
         }
         .environment(\.artworkLoader, artworkLoader)
-        .task { await model.start() }
+        .task {
+            await model.start()
+            await model.followServers()
+        }
         .preferredColorScheme(colorScheme)
         .fullScreenCoverCompat(item: $model.player) { presentation in
             player(for: presentation)
@@ -155,7 +157,6 @@ public struct BeamRootView: View {
                     removeServer: { try await model.remove($0) },
                     onPreferencesChanged: { model.update(preferences: $0) }
                 ),
-                onSignedOut: { model.signedOut() },
                 onOpenAdmin: { model.navigate(to: .admin) },
                 onOpenHistory: { model.navigate(to: .history) }
             )

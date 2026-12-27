@@ -16,6 +16,8 @@ import SwiftUI
 public final class AppModel {
     /// Whether a signed-in server is selected.
     public private(set) var isSignedIn = false
+    /// Whose place `paths` and `player` hold.
+    @ObservationIgnored private var viewer: Viewer?
     /// Whether the launch restore has finished.
     public private(set) var hasRestored = false
     /// The tab or sidebar item showing.
@@ -46,17 +48,17 @@ public final class AppModel {
             )
     }
 
-    /// Restore the registry and tell the core what this device can decode.
+    /// Restore the registry and tell the core what this device is and can
+    /// decode.
     ///
     /// The profile must be pushed before anything is browsed: the core refuses
     /// to select a source without one, so a screen that loaded first would
     /// report every title as unplayable.
     public func start() async {
         let servers = (try? await services.servers.restore()) ?? []
-        isSignedIn = servers.contains { server in
-            server.isActive && Self.isAuthenticated(server.state)
-        }
+        apply(servers)
         downloads.attributeUnclaimedDownloads(amongServersAt: servers.map(\.baseUrl))
+        services.telemetry.setClientKind(Self.clientKind)
         services.playback.setDeviceProfile(
             DeviceProfileFactory.make(
                 allowSoftwareDecode: services.currentPreferences.allowSoftwareDecode
@@ -78,9 +80,43 @@ public final class AppModel {
         downloads.setAllowsCellular(preferences.allowCellularDownloads)
     }
 
-    /// Note that sign-in has completed.
-    public func signedIn() {
-        isSignedIn = true
+    /// Follow the core's announcements of who is signed in, until the calling
+    /// task is cancelled.
+    ///
+    /// The only way `isSignedIn` changes after launch. A session the server
+    /// refuses on any call is announced like a sign-out is, so no screen has to
+    /// notice one.
+    public func followServers() async {
+        for await servers in services.servers.serverUpdates() {
+            apply(servers)
+        }
+    }
+
+    /// Show what `servers` says about who is signed in.
+    private func apply(_ servers: [ServerSummary]) {
+        let active = servers.first(where: \.isActive)
+        switch active?.state {
+        case .authenticated(let user):
+            let current = Viewer(serverId: active?.id, userId: user.id)
+            if let viewer, viewer != current { forgetPlace() }
+            viewer = current
+            isSignedIn = true
+        case .expired, .awaitingLogin:
+            // Asked back in rather than signed out: what they were doing is
+            // still there once they are, unless it was on another server.
+            if viewer?.serverId != active?.id { forgetPlace() }
+            isSignedIn = false
+        case .loggedOut, nil:
+            forgetPlace()
+            isSignedIn = false
+        }
+    }
+
+    /// Leave nothing of one viewer's place for the next.
+    private func forgetPlace() {
+        viewer = nil
+        paths = [:]
+        player = nil
     }
 
     /// Forget a server on this device: its session, the certificates accepted
@@ -92,13 +128,6 @@ public final class AppModel {
     public func remove(_ server: ServerSummary) async throws {
         defer { downloads.removeDownloads(fromServerAt: server.baseUrl) }
         try await services.servers.removeServer(id: server.id)
-    }
-
-    /// Note that the session has ended, and clear navigation.
-    public func signedOut() {
-        isSignedIn = false
-        paths = [:]
-        player = nil
     }
 
     /// Push a route onto the current tab's stack.
@@ -146,8 +175,20 @@ public final class AppModel {
         }
     }
 
-    private static func isAuthenticated(_ state: SessionState) -> Bool {
-        if case .authenticated = state { return true }
-        return false
+    /// The kind of client playback telemetry comes from.
+    private static var clientKind: TelemetryClientKind {
+        #if os(macOS)
+        .appleMacos
+        #elseif os(tvOS)
+        .appleTvos
+        #else
+        .appleIos
+        #endif
+    }
+
+    /// Someone signed in to a server.
+    private struct Viewer: Equatable {
+        let serverId: String?
+        let userId: String
     }
 }

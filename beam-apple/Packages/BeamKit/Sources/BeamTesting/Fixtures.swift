@@ -212,4 +212,111 @@ public enum Fixtures {
             pinnedHost: "beam.invalid"
         )
     }
+
+    /// One part of a playback plan.
+    public static func part(
+        fileId: String,
+        durationSecs: Double? = 3000,
+        sidecarSubtitles: [SubtitleTrackView] = []
+    ) -> PlaybackPart {
+        PlaybackPart(
+            fileId: fileId,
+            url: "https://beam.invalid/v1/files/\(fileId)/stream",
+            durationSecs: durationSecs,
+            sidecarSubtitles: sidecarSubtitles
+        )
+    }
+
+    /// A plan over `parts`, starting in the one at `startPartIndex`.
+    public static func plan(parts: [PlaybackPart], startPartIndex: UInt32 = 0) -> PlaybackPlan {
+        PlaybackPlan(
+            parts: parts,
+            startPartIndex: startPartIndex,
+            headers: ["Cookie": "beam_session=opaque"],
+            trustedFingerprints: [],
+            pinnedHost: "beam.invalid",
+            baseUrl: "https://beam.invalid"
+        )
+    }
+
+    /// A subtitle file beside a media file.
+    public static func sidecarSubtitle(
+        sidecarId: String = "sidecar-1",
+        codec: String = "subrip",
+        language: String? = "eng",
+        title: String? = nil,
+        isForced: Bool = false,
+        isHearingImpaired: Bool = false,
+        url: String? = "https://beam.invalid/v1/files/file-1/subtitles/sidecar-1",
+        webvttUrl: String? = "https://beam.invalid/v1/files/file-1/subtitles/sidecar-1/webvtt"
+    ) -> SubtitleTrackView {
+        SubtitleTrackView(
+            origin: .sidecar,
+            index: nil,
+            sidecarId: sidecarId,
+            codec: codec,
+            language: language,
+            title: title,
+            isDefault: false,
+            isForced: isForced,
+            isHearingImpaired: isHearingImpaired,
+            isText: webvttUrl != nil,
+            url: url,
+            webvttUrl: webvttUrl
+        )
+    }
+
+    /// What a drain of the progress queue answers. By default nothing is left.
+    public static func drain(retryInSecs: UInt64? = nil) -> ProgressDrain {
+        ProgressDrain(
+            sent: 0,
+            pending: retryInSecs == nil ? 0 : 1,
+            retryInSecs: retryInSecs,
+            expiredServerIds: []
+        )
+    }
+
+    /// A code to approve in a browser.
+    public static func devicePrompt(userCode: String = "WDJB-MJHT") -> DeviceLoginPrompt {
+        DeviceLoginPrompt(
+            deviceHandle: "handle-1",
+            userCode: userCode,
+            verificationUri: "https://id.example.com/device",
+            verificationUriComplete: nil,
+            expiresInSecs: 600,
+            intervalSecs: 5
+        )
+    }
+
+    /// An operator's playback telemetry, with something in every section.
+    public static func playbackTelemetry(enabled: Bool = true) -> PlaybackTelemetrySummary {
+        PlaybackTelemetrySummary(
+            enabled: enabled,
+            from: "2026-11-28",
+            to: "2026-12-27",
+            retentionDays: 365,
+            started: 96,
+            failed: 4,
+            rebuffers: 7,
+            rebufferTotalMs: 21_000,
+            sourceSwitches: 2,
+            byVideoCodec: [
+                FailureRateRow(label: "hevc", started: 46, failed: 4, failureRate: 0.08)
+            ],
+            byAudioCodec: [FailureRateRow(label: "aac", started: 96, failed: 4, failureRate: 0.04)],
+            byClient: [
+                FailureRateRow(label: "apple_ios", started: 96, failed: 4, failureRate: 0.04)
+            ],
+            rebufferHistogram: [RebufferBucketRow(bucket: .from1To3Secs, count: 7)],
+            switches: [
+                SourceSwitchRow(
+                    clientKind: "apple_ios",
+                    trigger: .auto,
+                    fromHeightClass: "uhd",
+                    toHeightClass: "fhd",
+                    count: 2
+                )
+            ]
+        )
+    }
 }

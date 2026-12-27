@@ -37,7 +37,17 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     private struct State: FailureHolding {
-        var servers: [ServerSummary] = []
+        /// Announced to every follower whenever it changes, as the core does.
+        var servers: [ServerSummary] = [] {
+            didSet {
+                guard servers != oldValue else { return }
+                for follower in followers { follower.yield(servers) }
+            }
+        }
+        var followers: [AsyncStream<[ServerSummary]>.Continuation] = []
+        var devicePrompt: DeviceLoginPrompt?
+        var deviceFailure: BeamFailure?
+        var deviceDecisions: [String: AsyncStream<BeamFailure?>.Continuation] = [:]
         var trusted: [String: Set<String>] = [:]
         var failure: BeamFailure?
         var completedCookies: [String: String] = [:]
@@ -60,6 +70,20 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
             )
         }
 
+        /// Move `serverId` to another session state.
+        mutating func move(serverId: String, to session: SessionState) {
+            servers = servers.map { server in
+                guard server.id == serverId else { return server }
+                return ServerSummary(
+                    id: server.id,
+                    displayName: server.displayName,
+                    baseUrl: server.baseUrl,
+                    state: session,
+                    isActive: server.isActive
+                )
+            }
+        }
+
         /// Record `serverId` as signed in.
         mutating func signIn(serverId: String) -> UserSummary {
             let user = UserSummary(
@@ -69,16 +93,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
                 isAdmin: false,
                 avatarUrl: nil
             )
-            servers = servers.map { server in
-                guard server.id == serverId else { return server }
-                return ServerSummary(
-                    id: server.id,
-                    displayName: server.displayName,
-                    baseUrl: server.baseUrl,
-                    state: .authenticated(user: user),
-                    isActive: server.isActive
-                )
-            }
+            move(serverId: serverId, to: .authenticated(user: user))
             return user
         }
     }
@@ -126,6 +141,33 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         state.withLock { $0.removalFailure = failure }
     }
 
+    /// Have the server refuse the session, as it does once one runs out.
+    public func expireSession(serverId: String) {
+        state.withLock { $0.move(serverId: serverId, to: .expired) }
+    }
+
+    /// Offer sign-in with a code, which `prompt` holds, or refuse to begin one
+    /// with `failure`.
+    public func setDeviceLogin(_ prompt: DeviceLoginPrompt?, failure: BeamFailure? = nil) {
+        state.withLock {
+            $0.devicePrompt = prompt
+            $0.deviceFailure = failure
+        }
+    }
+
+    /// The viewer approves the code being waited on for `serverId`, or the wait
+    /// ends with `failure`.
+    public func decideDeviceLogin(serverId: String, failure: BeamFailure? = nil) {
+        state.withLock { state in
+            _ = state.deviceDecisions[serverId]?.yield(failure)
+        }
+    }
+
+    /// Whether an approval is being waited for.
+    public func isAwaitingDeviceLogin(serverId: String) -> Bool {
+        state.withLock { $0.deviceDecisions[serverId] != nil }
+    }
+
     /// The cookie `completeLogin` was handed, if any.
     public func capturedCookie(serverId: String) -> String? {
         state.withLock { $0.completedCookies[serverId] }
@@ -141,6 +183,38 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
         try state.withLock {
             try $0.check(); return $0.servers
         }
+    }
+
+    public func serverUpdates() -> AsyncStream<[ServerSummary]> {
+        let (updates, follower) = AsyncStream.makeStream(of: [ServerSummary].self)
+        state.withLock { state in
+            follower.yield(state.servers)
+            state.followers.append(follower)
+        }
+        return updates
+    }
+
+    public func startDeviceLogin(serverId: String) async throws -> DeviceLoginPrompt {
+        try state.withLock { state in
+            try state.check()
+            try state.handshake(serverId: serverId)
+            guard let prompt = state.devicePrompt else {
+                throw state.deviceFailure ?? BeamFailure(message: "no device login")
+            }
+            return prompt
+        }
+    }
+
+    public func awaitDeviceLogin(
+        serverId: String,
+        prompt: DeviceLoginPrompt
+    ) async throws -> UserSummary {
+        let (decisions, decide) = AsyncStream.makeStream(of: BeamFailure?.self)
+        state.withLock { $0.deviceDecisions[serverId] = decide }
+        // Not cut short by cancelling the task, as the core's wait is not.
+        let decision = await Task { await decisions.first { _ in true } }.value
+        if let failure = decision ?? nil { throw failure }
+        return state.withLock { $0.signIn(serverId: serverId) }
     }
 
     /// Add a server under its origin, as the core does: `beam.example.com` is
@@ -255,16 +329,7 @@ public final class FakeServerRepository: ServerRepository, @unchecked Sendable {
     public func logout(serverId: String) async throws {
         try state.withLock { state in
             try state.check()
-            state.servers = state.servers.map { server in
-                guard server.id == serverId else { return server }
-                return ServerSummary(
-                    id: server.id,
-                    displayName: server.displayName,
-                    baseUrl: server.baseUrl,
-                    state: .loggedOut,
-                    isActive: server.isActive
-                )
-            }
+            state.move(serverId: serverId, to: .loggedOut)
         }
     }
 
@@ -417,6 +482,13 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var history: [HistoryEntry] = []
         var reports: [(fileId: String, position: Double, forced: Bool)] = []
         var profile: DeviceProfile?
+        var plans: [String: PlaybackPlan] = [:]
+        var planned: [(titleId: String?, fileId: String)] = []
+        var downgrades: [String: SourceSelection] = [:]
+        var downgradesAsked: [String] = []
+        var watched: [(id: String, watched: Bool)] = []
+        var drains: [Result<ProgressDrain, BeamFailure>] = []
+        var drainCount = 0
         var serverURL = "https://beam.invalid"
         var sessionCookie = "beam_session=opaque"
         var failure: BeamFailure?
@@ -503,6 +575,62 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         }
     }
 
+    /// Provide the plan for `fileId`; any other file is planned on its own.
+    public func setPlan(_ plan: PlaybackPlan, for fileId: String) {
+        state.withLock { $0.plans[fileId] = plan }
+    }
+
+    /// Every plan asked for, in order.
+    public func plannedFiles() -> [(titleId: String?, fileId: String)] {
+        state.withLock { $0.planned }
+    }
+
+    /// Provide the smaller source to leave `fileId` for.
+    public func setDowngrade(_ selection: SourceSelection, from fileId: String) {
+        state.withLock { $0.downgrades[fileId] = selection }
+    }
+
+    /// Every file a smaller source was asked for, in order.
+    public func downgradesAsked() -> [String] {
+        state.withLock { $0.downgradesAsked }
+    }
+
+    /// Everything marked, in order.
+    public func markedWatched() -> [(id: String, watched: Bool)] {
+        state.withLock { $0.watched }
+    }
+
+    /// What the next drains answer, in order. Once they are used up, a drain
+    /// answers that nothing is left.
+    public func queueDrains(_ drains: [Result<ProgressDrain, BeamFailure>]) {
+        state.withLock { $0.drains.append(contentsOf: drains) }
+    }
+
+    /// How many times the queue was drained.
+    public func drainCount() -> Int {
+        state.withLock { $0.drainCount }
+    }
+
+    public func playbackPlan(titleId: String?, fileId: String) async throws -> PlaybackPlan {
+        try state.withLock { state in
+            try state.check()
+            state.planned.append((titleId, fileId))
+            return state.plans[fileId]
+                ?? Fixtures.plan(parts: [Fixtures.part(fileId: fileId, durationSecs: nil)])
+        }
+    }
+
+    public func downgradeSource(
+        titleId: String,
+        currentFileId: String
+    ) async throws -> SourceSelection? {
+        try state.withLock { state in
+            try state.check()
+            state.downgradesAsked.append(currentFileId)
+            return state.downgrades[currentFileId]
+        }
+    }
+
     public func playbackConfig(fileId: String) throws -> PlaybackHttpConfig {
         try state.withLock {
             try $0.check(); return Fixtures.playbackConfig(fileId: fileId)
@@ -534,15 +662,18 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         }
     }
 
-    public func flushProgress() async throws -> UInt32 {
-        try state.withLock {
-            try $0.check(); return 0
+    public func drainProgress() async throws -> ProgressDrain {
+        try state.withLock { state in
+            state.drainCount += 1
+            guard !state.drains.isEmpty else { return Fixtures.drain() }
+            return try state.drains.removeFirst().get()
         }
     }
 
-    public func pendingProgressCount() async throws -> UInt32 {
-        try state.withLock {
-            try $0.check(); return 0
+    public func setWatched(_ watched: Bool, id: String) async throws {
+        try state.withLock { state in
+            try state.check()
+            state.watched.append((id, watched))
         }
     }
 
@@ -620,6 +751,8 @@ public final class FakeAdminRepository: AdminRepository, @unchecked Sendable {
         var events: [AdminEvent] = []
         var libraries: [LibrarySummary] = []
         var scanned: [String] = []
+        var telemetry: PlaybackTelemetrySummary?
+        var telemetryRanges: [String] = []
         var failure: BeamFailure?
     }
 
@@ -635,6 +768,16 @@ public final class FakeAdminRepository: AdminRepository, @unchecked Sendable {
     /// non-administrator is simulated, matching the server's own 403.
     public func fail(with failure: BeamFailure?) {
         state.withLock { $0.failure = failure }
+    }
+
+    /// Provide the playback telemetry the server answers.
+    public func setTelemetry(_ telemetry: PlaybackTelemetrySummary?) {
+        state.withLock { $0.telemetry = telemetry }
+    }
+
+    /// The days telemetry was asked for, as `from/to`, in order.
+    public func telemetryRanges() -> [String] {
+        state.withLock { $0.telemetryRanges }
     }
 
     /// Which libraries were scanned, in order.
@@ -738,6 +881,109 @@ public final class FakeAdminRepository: AdminRepository, @unchecked Sendable {
                 uptimeSecs: 3600,
                 database: "ok"
             )
+        }
+    }
+
+    public func playbackTelemetry(
+        from: String?,
+        to: String?
+    ) async throws -> PlaybackTelemetrySummary {
+        try state.withLock { state in
+            try state.check()
+            state.telemetryRanges.append("\(from ?? "")/\(to ?? "")")
+            guard let telemetry = state.telemetry else {
+                throw BeamFailure(message: "no telemetry")
+            }
+            return telemetry
+        }
+    }
+}
+
+/// A `TelemetryRepository` that holds what it was told until it is flushed.
+public final class FakeTelemetryRepository: TelemetryRepository, @unchecked Sendable {
+    /// One thing the player reported.
+    public enum Event: Equatable, Sendable {
+        /// A first frame.
+        case start(fileId: String, audioTrackIndex: UInt32?)
+        /// A failure before the first frame.
+        case startFailure(fileId: String, cause: StartFailureCause, audioTrackIndex: UInt32?)
+        /// A stall after it.
+        case rebuffer(fileId: String, durationMs: UInt64)
+        /// A move to another source.
+        case sourceSwitch(from: String, to: String, trigger: SwitchTrigger)
+    }
+
+    private struct State {
+        var kind: TelemetryClientKind?
+        var events: [Event] = []
+        var waiting: UInt32 = 0
+        var flushCount = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// A repository with nothing reported, and `waiting` events left over.
+    public init(waiting: UInt32 = 0) {
+        state.withLock { $0.waiting = waiting }
+    }
+
+    /// The kind of client the app said it is.
+    public func clientKind() -> TelemetryClientKind? {
+        state.withLock { $0.kind }
+    }
+
+    /// Everything reported, in order.
+    public func events() -> [Event] {
+        state.withLock { $0.events }
+    }
+
+    /// How many times what was waiting was sent.
+    public func flushCount() -> Int {
+        state.withLock { $0.flushCount }
+    }
+
+    public func setClientKind(_ kind: TelemetryClientKind) {
+        state.withLock { $0.kind = kind }
+    }
+
+    public func recordStart(fileId: String, audioTrackIndex: UInt32?) throws -> UInt32 {
+        record(.start(fileId: fileId, audioTrackIndex: audioTrackIndex))
+    }
+
+    public func recordStartFailure(
+        fileId: String,
+        cause: StartFailureCause,
+        audioTrackIndex: UInt32?
+    ) throws -> UInt32 {
+        record(.startFailure(fileId: fileId, cause: cause, audioTrackIndex: audioTrackIndex))
+    }
+
+    public func recordRebuffer(fileId: String, durationMs: UInt64) throws -> UInt32 {
+        record(.rebuffer(fileId: fileId, durationMs: durationMs))
+    }
+
+    public func recordSourceSwitch(
+        fromFileId: String,
+        toFileId: String,
+        trigger: SwitchTrigger
+    ) throws -> UInt32 {
+        record(.sourceSwitch(from: fromFileId, to: toFileId, trigger: trigger))
+    }
+
+    public func flushTelemetry() async throws -> TelemetryFlush {
+        state.withLock { state in
+            let sent = state.waiting
+            state.waiting = 0
+            state.flushCount += 1
+            return TelemetryFlush(sent: sent, dropped: 0, pending: 0, disabled: false)
+        }
+    }
+
+    private func record(_ event: Event) -> UInt32 {
+        state.withLock { state in
+            state.events.append(event)
+            state.waiting += 1
+            return state.waiting
         }
     }
 }
