@@ -2,7 +2,7 @@ import BeamFFI
 import BeamModel
 import Foundation
 
-// The seven seams every screen talks to, mirroring `Repositories.kt`.
+// The seams every screen talks to, mirroring `Repositories.kt`.
 //
 // Screens depend on these protocols and never on `BeamClient`, so a view model
 // can be driven by a stateful fake from `BeamTesting` with no server, no
@@ -92,9 +92,8 @@ public protocol PlaybackRepository: Sendable {
     /// A smaller file of the same title, or `nil` where this device can play
     /// none.
     func downgradeSource(titleId: String, currentFileId: String) async throws -> SourceSelection?
-    /// The URL and credential for one file on its own. Downloads need this.
-    func playbackConfig(fileId: String) throws -> PlaybackHttpConfig
-    /// The same, for a whole server rather than one file. Downloads need this.
+    /// The credential and pinned certificates for the active server, for what
+    /// is fetched from it beside a file.
     func serverHTTPConfig() throws -> ServerHttpConfig
     /// Report a playback position. The core throttles and queues.
     func reportProgress(
@@ -113,6 +112,29 @@ public protocol PlaybackRepository: Sendable {
     /// One page of watch history: `first` rows after the page whose end
     /// cursor is `after`.
     func history(first: UInt32?, after: String?) async throws -> HistoryPage
+}
+
+/// What is kept to play offline, on every server at once.
+///
+/// The core owns what a download is -- its plan, its state, its progress --
+/// and keeps the records, so they read the same signed out and with no network.
+/// The app transfers the items a plan names and reports back what became of
+/// each.
+public protocol DownloadRepository: Sendable {
+    /// Plan and record a download from the active server. A file already held
+    /// answers its record, and records nothing.
+    func enqueueDownload(_ request: DownloadRequest) async throws -> DownloadRecord
+    /// Every download from every server, oldest first.
+    func downloads() async throws -> [DownloadRecord]
+    /// Record what became of some items, answering every download as it now
+    /// stands. An item no download holds is ignored.
+    func reportTransfers(_ reports: [TransferReport]) async throws -> [DownloadRecord]
+    /// Forget one download, answering it so its bytes can be deleted.
+    func removeDownload(fileId: String) async throws -> DownloadRecord?
+    /// Forget every download from one server, answering them.
+    func removeDownloads(serverId: String) async throws -> [DownloadRecord]
+    /// The session to fetch a download with, whichever server is active.
+    func downloadConfig(serverId: String) throws -> ServerHttpConfig
 }
 
 /// The signed-in person's own sessions across their devices.

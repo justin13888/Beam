@@ -30,9 +30,9 @@ public struct BeamRootView: View {
     /// one per poster would defeat connection reuse and the shared `URLCache`.
     @State private var artworkLoader: AuthenticatedArtworkLoader
 
-    /// Build the root over a service graph.
-    public init(services: ServiceContainer) {
-        _model = State(wrappedValue: AppModel(services: services))
+    /// Build the root over a service graph and the app's downloads.
+    public init(services: ServiceContainer, downloads: DownloadCoordinator) {
+        _model = State(wrappedValue: AppModel(services: services, downloads: downloads))
         _artworkLoader = State(
             wrappedValue: AuthenticatedArtworkLoader(playback: services.playback)
         )
@@ -59,6 +59,15 @@ public struct BeamRootView: View {
             await model.followServers()
         }
         .preferredColorScheme(colorScheme)
+        .alert(
+            "Download",
+            isPresented: .constant(model.downloads.failureMessage != nil),
+            presenting: model.downloads.failureMessage
+        ) { _ in
+            Button("OK") { model.downloads.failureMessage = nil }
+        } message: { message in
+            Text(message)
+        }
         .fullScreenCoverCompat(item: $model.player) { presentation in
             player(for: presentation)
         }
@@ -143,6 +152,8 @@ public struct BeamRootView: View {
                 model.play(
                     PlaybackRequest(
                         fileId: record.fileId,
+                        mediaId: record.mediaId,
+                        episodeId: record.episodeId,
                         title: record.title,
                         subtitle: record.subtitle
                     )
@@ -177,12 +188,15 @@ public struct BeamRootView: View {
                 playbacksFinished: model.playbacksFinished,
                 onPlay: { model.play($0, isSourcePicked: $1) },
                 onDownload: { fileId, title in
-                    model.downloads.enqueue(
+                    let request = DownloadRequest(
+                        mediaId: mediaId,
+                        episodeId: nil,
                         fileId: fileId,
                         title: title,
                         subtitle: nil,
-                        sizeBytes: nil
+                        artworkPath: nil
                     )
+                    Task { await model.downloads.enqueue(request) }
                 }
             )
         case .libraryDetail(let libraryId, let name):

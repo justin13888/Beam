@@ -1,6 +1,7 @@
 import BeamCore
 import BeamFFI
 import BeamModel
+import BeamPlayback
 import BeamTesting
 import Foundation
 import Testing
@@ -16,7 +17,8 @@ struct AppModelTests {
     private let telemetry = FakeTelemetryRepository()
 
     private func makeApp() -> AppModel {
-        AppModel(
+        let downloads = FakeDownloadRepository()
+        return AppModel(
             services: ServiceContainer(
                 servers: servers,
                 catalog: FakeCatalogRepository(),
@@ -24,8 +26,10 @@ struct AppModelTests {
                 sessions: FakeSessionRepository(),
                 admin: FakeAdminRepository(),
                 telemetry: telemetry,
+                downloads: downloads,
                 preferences: FakePreferencesRepository()
-            )
+            ),
+            downloads: DownloadCoordinator(downloads: downloads, servers: servers)
         )
     }
 

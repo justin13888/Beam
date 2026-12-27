@@ -4,12 +4,12 @@ import Foundation
 
 /// Every repository, over one `BeamClient`.
 ///
-/// One type rather than seven, because the seven protocols are seven views of
-/// one object and splitting the adapter would mean seven copies of the same
+/// One type rather than one each, because the protocols are views of one
+/// object and splitting the adapter would mean as many copies of the same
 /// `mapping` helper. The protocols stay separate so a screen declares only the
 /// surface it uses and a fake only has to implement that much.
 public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRepository,
-    SessionRepository, AdminRepository, TelemetryRepository
+    SessionRepository, AdminRepository, TelemetryRepository, DownloadRepository
 {
     private let client: BeamClient
     private let registry = StoredRegistry()
@@ -154,10 +154,6 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         }
     }
 
-    public func playbackConfig(fileId: String) throws -> PlaybackHttpConfig {
-        try mappingSync { try client.playbackConfig(fileId: fileId) }
-    }
-
     public func playbackPlan(titleId: String?, fileId: String) async throws -> PlaybackPlan {
         try await mapping { try await client.playbackPlan(titleId: titleId, fileId: fileId) }
     }
@@ -211,6 +207,32 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
 
     public func history(first: UInt32?, after: String?) async throws -> HistoryPage {
         try await mapping { try await client.history(first: first, after: after) }
+    }
+
+    // MARK: - DownloadRepository
+
+    public func enqueueDownload(_ request: DownloadRequest) async throws -> DownloadRecord {
+        try await mapping { try await client.enqueueDownload(request: request) }
+    }
+
+    public func downloads() async throws -> [DownloadRecord] {
+        try await mapping { try await client.downloads() }
+    }
+
+    public func reportTransfers(_ reports: [TransferReport]) async throws -> [DownloadRecord] {
+        try await mapping { try await client.reportDownloadTransfers(reports: reports) }
+    }
+
+    public func removeDownload(fileId: String) async throws -> DownloadRecord? {
+        try await mapping { try await client.removeDownload(fileId: fileId) }
+    }
+
+    public func removeDownloads(serverId: String) async throws -> [DownloadRecord] {
+        try await mapping { try await client.removeServerDownloads(serverId: serverId) }
+    }
+
+    public func downloadConfig(serverId: String) throws -> ServerHttpConfig {
+        try mappingSync { try client.serverHttpConfigFor(serverId: serverId) }
     }
 
     // MARK: - SessionRepository

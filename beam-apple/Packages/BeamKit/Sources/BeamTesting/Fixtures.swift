@@ -252,13 +252,76 @@ public enum Fixtures {
         )
     }
 
-    /// The HTTP handoff for a file.
-    public static func playbackConfig(fileId: String = "file-1") -> PlaybackHttpConfig {
-        PlaybackHttpConfig(
-            url: "https://beam.invalid/v1/files/\(fileId)/stream",
-            headers: ["Cookie": "beam_session=opaque"],
-            trustedFingerprints: [],
-            pinnedHost: "beam.invalid"
+    /// What to transfer for a download: `parts`, or the one file, and the
+    /// subtitle files named by `subtitles` beside the first.
+    public static func downloadPlan(
+        fileId: String = "file-1",
+        serverId: String = "server-1",
+        parts: [String]? = nil,
+        subtitles: [String] = []
+    ) -> DownloadPlan {
+        let parts = parts ?? [fileId]
+        return DownloadPlan(
+            serverId: serverId,
+            titleId: "movie-1",
+            fileId: fileId,
+            episodeId: nil,
+            parts: parts.enumerated().map { index, part in
+                DownloadPart(
+                    fileId: part,
+                    partNumber: parts.count > 1 ? UInt32(index + 1) : nil,
+                    downloadUrl: "https://\(serverId).invalid/v1/files/\(part)/download",
+                    sizeBytes: nil,
+                    durationSecs: nil
+                )
+            },
+            subtitles: subtitles.map { sidecar in
+                DownloadSubtitle(
+                    sidecarId: sidecar,
+                    partFileId: parts[0],
+                    url: "https://\(serverId).invalid/v1/files/\(parts[0])/subtitles/\(sidecar)",
+                    codec: "subrip",
+                    language: "eng",
+                    title: nil,
+                    isDefault: false,
+                    isForced: false,
+                    isHearingImpaired: false
+                )
+            }
+        )
+    }
+
+    /// What a viewer asks to download.
+    public static func downloadRequest(fileId: String = "file-1") -> DownloadRequest {
+        DownloadRequest(
+            mediaId: "movie-1",
+            episodeId: nil,
+            fileId: fileId,
+            title: "The Third Man",
+            subtitle: nil,
+            artworkPath: nil
+        )
+    }
+
+    /// A download just queued.
+    public static func download(
+        _ request: DownloadRequest = downloadRequest(),
+        plan: DownloadPlan = downloadPlan()
+    ) -> DownloadRecord {
+        DownloadRecord(
+            fileId: request.fileId,
+            mediaId: request.mediaId,
+            episodeId: request.episodeId,
+            serverId: plan.serverId,
+            title: request.title,
+            subtitle: request.subtitle,
+            artworkPath: request.artworkPath,
+            state: .queued,
+            downloadedBytes: 0,
+            totalBytes: nil,
+            progress: nil,
+            failureMessage: nil,
+            plan: plan
         )
     }
 
