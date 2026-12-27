@@ -493,8 +493,14 @@ and `BeamAppShell`.
   future tvOS client can use it as it is. The cookie's domain is checked against the server's host,
   so a cookie set by an identity provider in the redirect chain is never mistaken for the server's.
 - **Removing a server**, from the sign-in screen or from Settings, forgets its session and its accepted
-  certificates in the core and deletes its downloads. `DownloadCoordinator` records each download's
-  server by origin for that.
+  certificates in the core and deletes its downloads.
+- **Downloads** are the core's records (`download/`), transferred by one background `URLSession` that
+  carries on while the app is suspended. `DownloadCoordinator` fetches each part and subtitle file a
+  record's plan names and reports what became of it. At launch it takes up the transfers still running.
+  A pause or a failure leaves its resume data on disk beside the file, and resuming continues from
+  that, or makes a new request with the server's current session where it cannot. `BeamAppDelegate`
+  owns the coordinator and passes on the events iOS wakes the app for. A device with no connection to
+  the server plays only the file that was chosen, without its other parts or subtitle files.
 
 **Testing:** hermetic tests under swift-testing, run on macOS and the iOS simulator, plus
 light-mode snapshot references on one pinned simulator. tvOS is not shipped: `aarch64-apple-tvos` is

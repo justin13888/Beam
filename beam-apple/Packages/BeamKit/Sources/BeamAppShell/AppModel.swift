@@ -35,21 +35,13 @@ public final class AppModel {
 
     /// The service graph.
     public let services: ServiceContainer
-    /// Offline downloads.
+    /// Offline downloads, which every window shares.
     public let downloads: DownloadCoordinator
 
-    /// Build the shell over a service graph.
-    ///
-    /// - Parameter downloads: another coordinator, for tests.
-    public init(services: ServiceContainer, downloads: DownloadCoordinator? = nil) {
+    /// Build the shell over a service graph and the app's downloads.
+    public init(services: ServiceContainer, downloads: DownloadCoordinator) {
         self.services = services
-        self.downloads =
-            downloads
-            ?? DownloadCoordinator(
-                playback: services.playback,
-                servers: services.servers,
-                allowsCellular: services.currentPreferences.allowCellularDownloads
-            )
+        self.downloads = downloads
     }
 
     /// Restore the registry and tell the core what this device is and can
@@ -61,7 +53,6 @@ public final class AppModel {
     public func start() async {
         let servers = (try? await services.servers.restore()) ?? []
         apply(servers)
-        downloads.attributeUnclaimedDownloads(amongServersAt: servers.map(\.baseUrl))
         services.telemetry.setClientKind(Self.clientKind)
         services.playback.setDeviceProfile(
             DeviceProfileFactory.make(
@@ -130,8 +121,13 @@ public final class AppModel {
     /// The core forgets the server before it writes anything, so keeping them
     /// could leave them behind under a server nothing lists.
     public func remove(_ server: ServerSummary) async throws {
-        defer { downloads.removeDownloads(fromServerAt: server.baseUrl) }
-        try await services.servers.removeServer(id: server.id)
+        do {
+            try await services.servers.removeServer(id: server.id)
+        } catch {
+            await downloads.removeDownloads(serverId: server.id)
+            throw error
+        }
+        await downloads.removeDownloads(serverId: server.id)
     }
 
     /// Push a route onto the current tab's stack.

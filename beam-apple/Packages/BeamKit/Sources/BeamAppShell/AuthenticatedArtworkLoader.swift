@@ -21,9 +21,8 @@ import Foundation
 /// The session is built from `serverHTTPConfig()`, not from any one image:
 /// the credential and the trust decision are properties of the *server*, and
 /// a session built from whichever image loaded first would apply that server's
-/// fingerprints to every later one. That is the same reasoning
-/// `DownloadCoordinator` records for its background session, and it is rebuilt
-/// when the active server changes rather than captured once at launch.
+/// fingerprints to every later one. It is rebuilt when the active server
+/// changes rather than captured once at launch.
 ///
 /// The headers are not part of the session: they are read for every image. The
 /// session cookie changes whenever the viewer signs in again, on a server that
@@ -50,8 +49,7 @@ public final class AuthenticatedArtworkLoader: ArtworkLoading, @unchecked Sendab
     ) {
         // Captured strongly: `PlaybackRepository` is `Sendable` rather than
         // class-bound, so it cannot be captured weakly, and the repository does
-        // not hold the loader, so there is no cycle to break. This mirrors
-        // `DownloadCoordinator`, which reads the same config the same way.
+        // not hold the loader, so there is no cycle to break.
         self.configure = { try? playback.serverHTTPConfig() }
         self.sessionConfiguration = sessionConfiguration
     }

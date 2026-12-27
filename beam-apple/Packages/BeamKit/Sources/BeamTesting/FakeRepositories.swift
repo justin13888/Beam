@@ -638,12 +638,6 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         }
     }
 
-    public func playbackConfig(fileId: String) throws -> PlaybackHttpConfig {
-        try state.withLock {
-            try $0.check(); return Fixtures.playbackConfig(fileId: fileId)
-        }
-    }
-
     public func serverHTTPConfig() throws -> ServerHttpConfig {
         try state.withLock { state in
             try state.check()
@@ -704,6 +698,158 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
                 hasNextPage: end < state.history.count
             )
         }
+    }
+}
+
+/// A `DownloadRepository` that keeps its records, as the core does.
+///
+/// Shared between coordinators in a test, it is what a relaunch reads back.
+public final class FakeDownloadRepository: DownloadRepository, @unchecked Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    private struct State: FailureHolding {
+        var serverId = "server-1"
+        var plans: [String: DownloadPlan] = [:]
+        var downloads: [(record: DownloadRecord, transfers: [String: TransferReport])] = []
+        var signedOut: Set<String> = []
+        var failure: BeamFailure?
+        var reportFailure: BeamFailure?
+        var reportCount = 0
+    }
+
+    /// No downloads.
+    public init() {}
+
+    /// Make every call fail, or `nil` to stop failing.
+    public func fail(with failure: BeamFailure?) {
+        state.withLock { $0.failure = failure }
+    }
+
+    /// Make only recording what became of an item fail, or `nil` to stop.
+    public func failReporting(with failure: BeamFailure?) {
+        state.withLock { $0.reportFailure = failure }
+    }
+
+    /// Make `serverId` the one downloads are queued on.
+    public func setServer(id serverId: String) {
+        state.withLock { $0.serverId = serverId }
+    }
+
+    /// End the session with `serverId`.
+    public func signOut(serverId: String) {
+        state.withLock { _ = $0.signedOut.insert(serverId) }
+    }
+
+    /// Provide the plan for `fileId`; any other file is planned on its own.
+    public func setPlan(_ plan: DownloadPlan, for fileId: String) {
+        state.withLock { $0.plans[fileId] = plan }
+    }
+
+    /// How many times transfers were reported.
+    public func reportCount() -> Int {
+        state.withLock { $0.reportCount }
+    }
+
+    public func enqueueDownload(_ request: DownloadRequest) async throws -> DownloadRecord {
+        try state.withLock { state in
+            try state.check()
+            if let held = state.downloads.first(where: { $0.record.fileId == request.fileId }) {
+                return held.record
+            }
+            let record = Fixtures.download(
+                request,
+                plan: state.plans[request.fileId]
+                    ?? Fixtures.downloadPlan(fileId: request.fileId, serverId: state.serverId)
+            )
+            state.downloads.append((record, [:]))
+            return record
+        }
+    }
+
+    public func downloads() async throws -> [DownloadRecord] {
+        try state.withLock { state in
+            try state.check()
+            return state.downloads.map(\.record)
+        }
+    }
+
+    public func reportTransfers(_ reports: [TransferReport]) async throws -> [DownloadRecord] {
+        try state.withLock { state in
+            try state.check()
+            if let failure = state.reportFailure { throw failure }
+            state.reportCount += 1
+            for report in reports {
+                for index in state.downloads.indices {
+                    let plan = state.downloads[index].record.plan
+                    guard Self.items(of: plan).contains(report.itemId) else { continue }
+                    state.downloads[index].transfers[report.itemId] = report
+                    state.downloads[index].record = Self.record(
+                        state.downloads[index].record,
+                        after: state.downloads[index].transfers
+                    )
+                }
+            }
+            return state.downloads.map(\.record)
+        }
+    }
+
+    public func removeDownload(fileId: String) async throws -> DownloadRecord? {
+        try state.withLock { state in
+            try state.check()
+            guard let index = state.downloads.firstIndex(where: { $0.record.fileId == fileId })
+            else { return nil }
+            return state.downloads.remove(at: index).record
+        }
+    }
+
+    public func removeDownloads(serverId: String) async throws -> [DownloadRecord] {
+        try state.withLock { state in
+            try state.check()
+            let removed = state.downloads.map(\.record).filter { $0.serverId == serverId }
+            state.downloads.removeAll { $0.record.serverId == serverId }
+            return removed
+        }
+    }
+
+    public func downloadConfig(serverId: String) throws -> ServerHttpConfig {
+        try state.withLock { state in
+            try state.check()
+            if state.signedOut.contains(serverId) {
+                throw BeamFailure(message: "Sign in to continue.", requiresSignIn: true)
+            }
+            return ServerHttpConfig(
+                baseUrl: "https://\(serverId).invalid",
+                headers: ["Cookie": "beam_session=\(serverId)"],
+                trustedFingerprints: [],
+                host: "\(serverId).invalid"
+            )
+        }
+    }
+
+    private static func items(of plan: DownloadPlan) -> [String] {
+        plan.parts.map(\.fileId) + plan.subtitles.map(\.sidecarId)
+    }
+
+    /// `record` once its items have reported `transfers`, by the core's rules.
+    private static func record(
+        _ record: DownloadRecord,
+        after transfers: [String: TransferReport]
+    ) -> DownloadRecord {
+        let states = items(of: record.plan).map { transfers[$0]?.state ?? .queued }
+        let blocking: [DownloadState] = [.failed, .paused, .waitingForNetwork]
+        var updated = record
+        if let state = blocking.first(where: states.contains) {
+            updated.state = state
+        } else if states.allSatisfy({ $0 == .completed }) {
+            updated.state = .completed
+        } else {
+            updated.state = states.allSatisfy { $0 == .queued } ? .queued : .downloading
+        }
+        updated.downloadedBytes = record.plan.parts.reduce(0) { sum, part in
+            sum + (transfers[part.fileId]?.downloadedBytes ?? 0)
+        }
+        updated.failureMessage = transfers.values.compactMap(\.failureMessage).first
+        return updated
     }
 }
 

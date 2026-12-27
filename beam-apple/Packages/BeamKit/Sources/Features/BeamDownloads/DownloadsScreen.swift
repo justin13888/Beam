@@ -1,6 +1,6 @@
 import BeamCore
 import BeamDesignSystem
-import BeamModel
+import BeamFFI
 import BeamPlayback
 import BeamUI
 import SwiftUI
@@ -48,13 +48,13 @@ public struct DownloadsScreen: View {
     private func section(_ title: String, records: [DownloadRecord]) -> some View {
         if !records.isEmpty {
             Section(title) {
-                ForEach(records) { record in
+                ForEach(records, id: \.fileId) { record in
                     DownloadRow(
                         record: record,
                         onPlay: { onPlay(record) },
-                        onPause: { coordinator.pause(fileId: record.fileId) },
-                        onResume: { coordinator.resume(fileId: record.fileId) },
-                        onRemove: { coordinator.remove(fileId: record.fileId) }
+                        onPause: { Task { await coordinator.pause(fileId: record.fileId) } },
+                        onResume: { Task { await coordinator.resume(fileId: record.fileId) } },
+                        onRemove: { Task { await coordinator.remove(fileId: record.fileId) } }
                     )
                 }
             }
@@ -68,17 +68,14 @@ public struct DownloadsScreen: View {
     private var inProgress: [DownloadRecord] {
         coordinator.records.filter { record in
             switch record.state {
-            case .queued, .downloading, .paused: true
-            default: false
+            case .queued, .downloading, .paused, .waitingForNetwork: true
+            case .completed, .failed: false
             }
         }
     }
 
     private var failed: [DownloadRecord] {
-        coordinator.records.filter { record in
-            if case .failed = record.state { return true }
-            return false
-        }
+        coordinator.records.filter { $0.state == .failed }
     }
 }
 
@@ -126,15 +123,21 @@ struct DownloadRow: View {
         case .queued:
             Text("Waiting").font(.caption)
                 .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
-        case .downloading(let fraction), .paused(let fraction):
-            ProgressView(value: fraction ?? record.fraction)
+        case .waitingForNetwork:
+            Text("Waiting for a network").font(.caption)
+                .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
+        case .downloading, .paused:
+            ProgressView(value: record.progress)
                 .progressViewStyle(.linear)
                 .tint(BeamTheme.Colors.accent)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(BeamTheme.Colors.caution)
-                .lineLimit(2)
+        case .failed:
+            Label(
+                record.failureMessage ?? "The download stopped.",
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(.caption)
+            .foregroundStyle(BeamTheme.Colors.caution)
+            .lineLimit(2)
         }
     }
 
@@ -143,7 +146,7 @@ struct DownloadRow: View {
         switch record.state {
         case .completed:
             Button("Play", action: onPlay).buttonStyle(.glass)
-        case .downloading:
+        case .downloading, .waitingForNetwork:
             Button {
                 onPause()
             } label: {
