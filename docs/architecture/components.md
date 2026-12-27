@@ -434,8 +434,8 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
   `core:ui`'s `RemoteFocus.kt` decides where the remote starts on each screen: on the first thing
   worth pressing once that has loaded, unless the viewer has already moved. A text field opens the
   keyboard for the centre button only (`RemoteTextInput`). In the player `PlayerRemote.kt` maps the
-  keys, media keys included, and leaving the app pauses. Downloads, administration and the colour
-  setting are not offered there.
+  keys, media keys included, and leaving the app pauses, so there is no picture-in-picture.
+  Downloads, administration and the colour setting are not offered there.
 
   The launcher entry that makes a television list the app is in `app/src/debug` alone, so no
   release build has it until the app has been tried on a real television

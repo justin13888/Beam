@@ -48,6 +48,11 @@ class RemoteActionTest {
     }
 
     @Test
+    fun `the next key asks for the next episode`() {
+        assertEquals(RemoteAction.PlayNext, overPicture(Key.MediaNext))
+    }
+
+    @Test
     fun `back and volume are nobody's here`() {
         assertEquals(null, overPicture(Key.Back))
         assertEquals(null, overPicture(Key.VolumeUp))

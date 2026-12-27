@@ -57,14 +57,18 @@ public fun PlayerRoute(
 
     // Where the picture sits on screen, for the shrink into a window to start from.
     var videoBounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
-    PictureInPicture(
-        isPlaying = state.playback.isPlaying,
-        sourceRectHint = videoBounds,
-        onModeChanged = viewModel::setInPictureInPicture,
-        onDismissed = viewModel::onPictureInPictureDismissed,
-    )
-
     val isTelevision = LocalIsTelevision.current
+    // Not on a television, where leaving the app pauses: a film in a window is
+    // still on screen, so nothing would stop it.
+    if (!isTelevision) {
+        PictureInPicture(
+            isPlaying = state.playback.isPlaying,
+            sourceRectHint = videoBounds,
+            onModeChanged = viewModel::setInPictureInPicture,
+            onDismissed = viewModel::onPictureInPictureDismissed,
+        )
+    }
+
     val focus = remember { PlayerFocus() }
 
     // Controls fade out on their own while playing, and stay put while paused

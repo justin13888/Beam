@@ -85,6 +85,13 @@ internal class PlayerFocus {
 
     /** Whether the controls came up for a seek, and so open on the seek bar. */
     var isSeeking = false
+
+    /**
+     * The key that brought the controls up, while it is still held. The rest
+     * of that press is ignored: its repeats and release would otherwise go to
+     * the button the remote has just been put on, and press it.
+     */
+    var openingKey: Key? = null
 }
 
 /**
@@ -130,7 +137,7 @@ internal fun Modifier.playerRemote(
     }
 
     BackHandler(
-        enabled = state.areControlsVisible && state.playback.isPlaying && !hasFailed && !state.isOfferingNext,
+        enabled = state.areControlsVisible && !hasFailed && !state.isOfferingNext,
     ) { viewModel.setControlsVisible(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pause() }
@@ -139,8 +146,16 @@ internal fun Modifier.playerRemote(
         .onPreviewKeyEvent { event ->
             val isPress = event.type == KeyEventType.KeyDown
             if (isPress) focus.presses++
+            // A key down that is not a repeat is a new press, whatever became
+            // of the last one's release.
+            if (isPress && event.nativeKeyEvent.repeatCount == 0) focus.openingKey = null
+            if (event.key == focus.openingKey) {
+                if (!isPress) focus.openingKey = null
+                return@onPreviewKeyEvent true
+            }
             val action = remoteAction(event.key, hasControls, isRightToLeft) ?: return@onPreviewKeyEvent false
             if (isPress) {
+                if (action == RemoteAction.ShowControls) focus.openingKey = event.key
                 if (!hasControls) focus.isSeeking = action == RemoteAction.Rewind || action == RemoteAction.FastForward
                 viewModel.onRemote(action)
             }

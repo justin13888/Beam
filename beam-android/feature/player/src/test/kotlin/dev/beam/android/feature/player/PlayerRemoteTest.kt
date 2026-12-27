@@ -48,31 +48,7 @@ import org.robolectric.shadows.ShadowDialog
 
 /** The player on a television, driven by the remote's keys alone (#65). */
 @OptIn(ExperimentalTestApi::class)
-@RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w960dp-h540dp-xhdpi")
-class PlayerRemoteTest {
-    /** Before the activity opens, which is when a window learns whether it is in touch mode. */
-    @get:Rule(order = 0)
-    val television =
-        object : ExternalResource() {
-            override fun before() {
-                val application = ApplicationProvider.getApplicationContext<Application>()
-                shadowOf(application.packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
-                InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
-            }
-        }
-
-    @get:Rule(order = 1)
-    val compose = createAndroidComposeRule<ComponentActivity>()
-
-    private val exoPlayer: ExoPlayer by lazy { ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build() }
-    private val player = FakeBeamPlayer()
-    private val preferences = FakePreferencesRepository()
-    private lateinit var model: PlayerViewModel
-
-    @After
-    fun tearDown() = exoPlayer.release()
-
+class PlayerRemoteTest : TelevisionPlayerTest() {
     @OptIn(ExperimentalRoborazziApi::class)
     @Test
     fun `the controls open on pause, and the centre button pauses`() {
@@ -154,16 +130,45 @@ class PlayerRemoteTest {
     }
 
     @Test
-    fun `back clears the picture before it leaves`() {
+    fun `the next key plays the next episode`() {
         play()
+        press(Key.MediaNext)
+        assertEquals("file-2", player.played.last().fileId)
+    }
 
-        back()
+    @Test
+    fun `holding the centre button over the bare picture only brings the controls up`() {
+        play()
+        hideControls()
 
-        compose.onNodeWithContentDescription("Close the player").assertDoesNotExist()
-        assertFalse("the first back stays in the player", compose.activity.isFinishing)
+        compose.onRoot().performKeyInput {
+            keyDown(Key.DirectionCenter)
+            // Past the wait before a held key repeats, and several repeats on.
+            advanceEventTime(1_000)
+        }
+        compose.waitForIdle()
+        control("Pause").assertIsFocused()
+        compose.onRoot().performKeyInput {
+            advanceEventTime(1_000)
+            keyUp(Key.DirectionCenter)
+        }
+        compose.waitForIdle()
+        assertTrue(player.state.value.isPlaying)
 
-        back()
-        assertTrue("the second is the player's own way out", compose.activity.isFinishing)
+        press(Key.DirectionCenter)
+        assertFalse("the next press is the button's", player.state.value.isPlaying)
+    }
+
+    @Test
+    fun `each press keeps the controls up a while longer`() {
+        play()
+        compose.mainClock.advanceTimeBy(3_000)
+        press(Key.DirectionUp)
+        compose.mainClock.advanceTimeBy(3_000)
+        control("Close the player").assertExists()
+
+        compose.mainClock.advanceTimeBy(1_000)
+        control("Close the player").assertDoesNotExist()
     }
 
     @Test
@@ -219,50 +224,6 @@ class PlayerRemoteTest {
         compose.waitForIdle()
 
         control("Close the player").assertIsFocused()
-    }
-
-    @Test
-    fun `leaving the app pauses`() {
-        play()
-
-        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-
-        assertFalse(player.state.value.isPlaying)
-    }
-
-    private fun play() {
-        model =
-            viewModel(
-                player = player,
-                preferences = preferences,
-                playerProvider =
-                    object : PlayerProvider {
-                        override fun exoPlayer(): ExoPlayer = exoPlayer
-                    },
-            )
-        compose.setScreen { PlayerRoute(request = request(), onClose = {}, viewModel = model) }
-        compose.waitForIdle()
-    }
-
-    /** As the wait does; the tests' clock runs only while there is something to wait for. */
-    private fun hideControls() {
-        model.setControlsVisible(false)
-        compose.waitForIdle()
-    }
-
-    private fun control(description: String) = compose.onNode(hasContentDescription(description) and hasClickAction())
-
-    private fun press(
-        key: Key,
-        on: SemanticsMatcher = isRoot(),
-    ) {
-        compose.onNode(on).performKeyInput { pressKey(key) }
-        compose.waitForIdle()
-    }
-
-    private fun back() {
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitForIdle()
     }
 
     private companion object {
