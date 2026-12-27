@@ -3,17 +3,25 @@ package dev.beam.android.feature.player
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.swipeDown
 import androidx.lifecycle.Lifecycle
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
@@ -36,6 +44,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** The player on a television, driven by the remote's keys alone (#65). */
 @OptIn(ExperimentalTestApi::class)
@@ -158,6 +167,36 @@ class PlayerRemoteTest {
     }
 
     @Test
+    fun `the settings open in full, the remote reaches the last of them, and back closes them`() {
+        val settings = isRoot() and hasAnyDescendant(hasText("Subtitles"))
+        play()
+        press(Key.DirectionUp)
+        press(Key.DirectionRight)
+        control("Playback settings").assertIsFocused()
+
+        press(Key.DirectionCenter)
+        compose.onNode(hasText("Off") and hasClickAction()).assertIsFocused()
+        // What a scroll inside the sheet would otherwise do on a device, where
+        // it stops the sheet half open (see BeamBottomSheet).
+        compose.onNodeWithText("Subtitles").performTouchInput { swipeDown(endY = bottom + 2_000f) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Subtitles").assertIsDisplayed()
+
+        repeat(PLAYBACK_SPEEDS.size) { press(Key.DirectionDown, on = settings) }
+        compose.onNodeWithText("${PLAYBACK_SPEEDS.last()}x").assertIsFocused().assertIsDisplayed()
+
+        // The sheet is a window of its own, and back goes to it.
+        compose.runOnUiThread {
+            (ShadowDialog.getLatestDialog() as ComponentDialog)
+                .onBackPressedDispatcher
+                .onBackPressed()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Subtitles").assertDoesNotExist()
+        assertFalse("back closes only the settings", compose.activity.isFinishing)
+    }
+
+    @Test
     fun `the offered episode takes the remote`() {
         runBlocking { preferences.update { it.copy(autoPlayNext = false) } }
         play()
@@ -213,8 +252,11 @@ class PlayerRemoteTest {
 
     private fun control(description: String) = compose.onNode(hasContentDescription(description) and hasClickAction())
 
-    private fun press(key: Key) {
-        compose.onRoot().performKeyInput { pressKey(key) }
+    private fun press(
+        key: Key,
+        on: SemanticsMatcher = isRoot(),
+    ) {
+        compose.onNode(on).performKeyInput { pressKey(key) }
         compose.waitForIdle()
     }
 
