@@ -2761,8 +2761,16 @@ description = "Render the Helm chart for every CI scenario and validate the mani
 # Operator's ServiceMonitor and PrometheusRule are not Kubernetes kinds, so
 # their schemas come from the datree CRDs catalog, which publishes one per
 # CRD version; a kind found in neither fails, rather than passing unchecked.
+#
+# kubeconform spends its own three download attempts within a second, so a
+# brief outage would fail a valid chart (#658). A run that reports a failed
+# download is repeated after a delay, up to four runs in all; schemas already
+# fetched come from the cache. An invalid manifest or a kind without a schema
+# is not a failed download, and fails at once.
 run = '''
 set -eu
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/beam/kubeconform"
 mkdir -p "$cache"
 # raw: mise renders this script through Tera, which would read kubeconform's
@@ -2771,9 +2779,22 @@ crds='{% raw %}https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.G
 for kube in 1.29.0 1.37.0; do
   for values in charts/beam/ci/*-values.yaml; do
     echo "== $values against Kubernetes $kube"
-    helm template beam charts/beam -f "$values" --kube-version "$kube" \
-      | kubeconform -strict -summary -kubernetes-version "$kube" -cache "$cache" \
-          -schema-location default -schema-location "$crds"
+    helm template beam charts/beam -f "$values" --kube-version "$kube" > "$out/manifests.yaml"
+    for delay in 5 15 30 0; do
+      status=0
+      kubeconform -strict -summary -kubernetes-version "$kube" -cache "$cache" \
+        -schema-location default -schema-location "$crds" \
+        < "$out/manifests.yaml" > "$out/report" 2>&1 || status=$?
+      cat "$out/report"
+      if [ "$status" -eq 0 ]; then
+        break
+      fi
+      if [ "$delay" -eq 0 ] || ! grep -q 'failed downloading schema' "$out/report"; then
+        exit "$status"
+      fi
+      echo "A schema download failed; trying again in ${delay}s"
+      sleep "$delay"
+    done
   done
 done
 '''
