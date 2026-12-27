@@ -272,9 +272,9 @@ pub fn displaced_from(path: &std::path::Path) -> Option<PathBuf> {
 ///
 /// A row without them ([`MediaFile::is_probed`]) is one whose probe has not
 /// succeeded, and the indexer probes it again on every visit (FR-218). So a
-/// failed probe of changed content must [`ProbeUpdate::Clear`] them: kept, the old content's
-/// results would describe a file that is gone and the row would never be
-/// probed again.
+/// failed probe of changed content must [`ProbeUpdate::Clear`] them: kept,
+/// the old content's results would describe a file that is gone and the row
+/// would never be probed again.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProbeUpdate {
     /// Leave them as they are.
