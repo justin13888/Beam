@@ -326,7 +326,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         guard item != nil else { return }
         // Before anything is made of a wait: one that began where the system's
         // own controls moved to is that seek's.
-        observePosition(player.currentTime().seconds)
+        let position = observed(position: player.currentTime().seconds)
         switch player.timeControlStatus {
         case .playing:
             activity.play()
@@ -341,19 +341,24 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         @unknown default:
             break
         }
-        update()
+        update { $0.position = position }
     }
 
-    private func observe(time seconds: Double) {
-        observePosition(seconds)
+    /// The clock ticked. Not private, so a test can tick it without media.
+    func observe(time seconds: Double) {
+        let position = observed(position: seconds)
         if hasLoadedTracks, surface.isReadyForDisplay() { activity.showedPicture() }
-        update()
+        update { $0.position = position }
     }
 
-    private func observePosition(_ seconds: Double) {
-        guard seconds.isFinite, !activity.isSeeking else { return }
+    /// Take in where the clock is, and answer the position to show for it.
+    ///
+    /// The caller sets it inside `update`, which announces only what changes
+    /// there: on a plain tick the position is all that does.
+    private func observed(position seconds: Double) -> Double {
+        guard seconds.isFinite, !activity.isSeeking else { return snapshot.position }
         activity.observe(position: seconds)
-        snapshot.position = seconds
+        return seconds
     }
 
     private func fail(with error: (any Error)?) {
