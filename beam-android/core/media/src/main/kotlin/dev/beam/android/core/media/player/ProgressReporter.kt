@@ -28,6 +28,9 @@ internal class ProgressReporter(
 ) {
     private var ticker: Job? = null
 
+    /** Whether positions are being sampled: from [start] until [stop]. */
+    val isRunning: Boolean get() = ticker != null
+
     /** Begin sampling [position] until [stop] is called. */
     fun start(
         fileId: String,

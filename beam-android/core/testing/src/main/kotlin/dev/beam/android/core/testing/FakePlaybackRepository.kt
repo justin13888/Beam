@@ -139,11 +139,15 @@ public class FakePlaybackRepository : PlaybackRepository {
     /** Every `(titleId, fileId)` [playbackPlan] was asked for, in order. */
     public val planRequests: MutableList<Pair<String?, String>> = mutableListOf()
 
+    /** When set, [playbackPlan] holds its answer until this completes. */
+    public var planHold: CompletableDeferred<Unit>? = null
+
     override suspend fun playbackPlan(
         titleId: String?,
         fileId: String,
     ): PlaybackPlan {
         planRequests += titleId to fileId
+        planHold?.await()
         failWith?.let { throw it }
         return plans[fileId] ?: Fixtures.plan(listOf(Fixtures.part(fileId)))
     }

@@ -8,6 +8,8 @@
 package dev.beam.android.core.media.di
 
 import android.content.Context
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -36,7 +38,9 @@ import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.http.ServerCallFactory
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.ExoBeamPlayer
+import dev.beam.android.core.media.session.PlaybackSessionConnector
 import dev.beam.android.core.media.session.PlayerProvider
+import dev.beam.android.core.media.session.ServicePlaybackSessionConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import okhttp3.OkHttpClient
@@ -112,6 +116,18 @@ internal object MediaModule {
                     .setExtensionRendererMode(
                         DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
                     ).setEnableDecoderFallback(true),
+            ).setAudioAttributes(
+                AudioAttributes
+                    .Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .setUsage(C.USAGE_MEDIA)
+                    .build(),
+                // Handle audio focus: pause for a phone call rather than
+                // talking over it, and duck for a navigation prompt. Set on
+                // the player itself, so it holds from the first play and does
+                // not wait for the playback service.
+                // handleAudioFocus =
+                true,
             ).setHandleAudioBecomingNoisy(true)
             .build()
 
@@ -128,6 +144,12 @@ internal object MediaModule {
 
     @Provides
     @Singleton
+    fun playbackSessionConnector(
+        @ApplicationContext context: Context,
+    ): PlaybackSessionConnector = ServicePlaybackSessionConnector(context)
+
+    @Provides
+    @Singleton
     fun beamPlayer(
         @ApplicationContext context: Context,
         player: ExoPlayer,
@@ -137,6 +159,7 @@ internal object MediaModule {
         downloadCache: Cache,
         completedDownloads: CompletedDownloads,
         scope: CoroutineScope,
+        sessions: PlaybackSessionConnector,
     ): BeamPlayer =
         ExoBeamPlayer(
             context = context,
@@ -147,6 +170,7 @@ internal object MediaModule {
             downloadCache = downloadCache,
             completedDownloads = completedDownloads,
             scope = scope,
+            sessions = sessions,
         )
 
     @Provides
