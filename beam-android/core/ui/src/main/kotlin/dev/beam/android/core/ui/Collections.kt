@@ -22,6 +22,7 @@ import androidx.window.core.layout.WindowSizeClass
 import androidx.window.core.layout.computeWindowSizeClass
 import dev.beam.android.core.designsystem.BeamSizes
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.LocalIsTelevision
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import uniffi.beam_client_core.MediaSummary
@@ -35,7 +36,7 @@ public fun MediaRow(
     modifier: Modifier = Modifier,
 ) {
     LazyRow(
-        modifier = modifier,
+        modifier = modifier.remoteRow(),
         contentPadding = PaddingValues(horizontal = BeamSpacing.Medium),
         horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Compact),
     ) {
@@ -55,7 +56,9 @@ public fun MediaRow(
  * Columns are counted by the width class of the room the grid is given --
  * [mediaGridColumns] -- so a phone, an unfolded foldable and a tablet each get
  * a deliberate number of columns rather than the same posters stretched, or as
- * many minimum-width ones as happen to fit.
+ * many minimum-width ones as happen to fit. A television gets those: its window
+ * is as wide as a tablet's and much shorter, and the size classes' columns
+ * would put little more than one row on it.
  *
  * @param onLoadMore called once when the end comes into view. Paging is driven
  *   from scroll position rather than from an "end of list" item so the next
@@ -91,7 +94,7 @@ public fun MediaGrid(
     }
 
     LazyVerticalGrid(
-        columns = SizeClassColumns,
+        columns = if (LocalIsTelevision.current) TelevisionColumns else SizeClassColumns,
         modifier = modifier,
         state = state,
         contentPadding = contentPadding,
@@ -107,6 +110,8 @@ public fun MediaGrid(
         }
     }
 }
+
+private val TelevisionColumns = GridCells.Adaptive(BeamSizes.GridPosterMinWidth)
 
 private const val PrefetchDistance = 8
 

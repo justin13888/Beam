@@ -48,15 +48,21 @@ private val bottomInsets: WindowInsets
  * Lets the lists in [content] run under the system navigation bar and still
  * bring their last row clear of it, through [listContentPadding].
  *
+ * @param margin what the lists keep clear of besides the system's own bars:
+ *   the edge a television may cut off.
  * @param content is given the modifier that measures what is left to clear,
  *   and must put it on the layout holding the lists.
  */
 @Composable
-public fun ProvideListInsets(content: @Composable (Modifier) -> Unit) {
+public fun ProvideListInsets(
+    margin: WindowInsets = NoInsets,
+    content: @Composable (Modifier) -> Unit,
+) {
     // Unknown until the modifier is attached, and until then nothing is added:
     // a phone's list must not start with a gap and lose it a frame later.
     var consumed by remember { mutableStateOf<WindowInsets?>(null) }
-    val remaining = consumed?.let { bottomInsets.exclude(it) } ?: NoInsets
+    val bottom = bottomInsets.union(margin.only(WindowInsetsSides.Bottom))
+    val remaining = consumed?.let { bottom.exclude(it) } ?: NoInsets
     CompositionLocalProvider(LocalListInsets provides remaining) {
         content(Modifier.onConsumedWindowInsetsChanged { consumed = it })
     }

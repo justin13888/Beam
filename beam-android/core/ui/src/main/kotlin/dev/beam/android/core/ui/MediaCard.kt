@@ -1,6 +1,5 @@
 package dev.beam.android.core.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,13 +57,13 @@ public fun MediaCard(
         // grid wants to fill its cell.
         modifier =
             modifier
-                .clickable(role = Role.Button, onClick = onClick)
+                .tileClickable(onClick)
                 .semantics(mergeDescendants = true) {
                     contentDescription =
                         listOf(media.title, subtitle)
                             .filter { it.isNotBlank() }
                             .joinToString(", ")
-                }.padding(bottom = BeamSpacing.Small),
+                }.padding(tilePadding()),
     ) {
         Box(contentAlignment = Alignment.BottomStart) {
             Artwork(url = media.posterUrl, aspectRatio = BeamSizes.PosterAspectRatio)

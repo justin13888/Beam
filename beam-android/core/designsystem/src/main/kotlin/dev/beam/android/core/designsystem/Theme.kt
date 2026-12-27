@@ -4,10 +4,14 @@ import android.os.Build
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalRippleThemeConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -25,9 +29,15 @@ import androidx.compose.ui.unit.LayoutDirection
  * In a right-to-left layout each paragraph reads in the direction of its own
  * words, so English copy with no translation there keeps its order.
  *
+ * On a television whatever the remote is on wears a ring: the tint a phone puts
+ * on a focused control cannot be made out from across a room, and there it is
+ * the only sign of where the viewer is. The palette is always Beam's own, as a
+ * television has no wallpaper to derive one from.
+ *
  * @param darkTheme whether to render the dark scheme.
  * @param dynamicColor whether to derive the palette from the wallpaper. Only
- *   honoured on Android 12 and later, where the platform can supply one.
+ *   honoured on Android 12 and later, where the platform can supply one, and
+ *   never on a television.
  */
 @Composable
 public fun BeamTheme(
@@ -36,10 +46,12 @@ public fun BeamTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val isTelevision = remember(context) { context.isTelevision() }
+    val isDynamic = dynamicColor && supportsDynamicColor && !isTelevision
     val colorScheme =
         when {
-            dynamicColor && supportsDynamicColor && darkTheme -> dynamicDarkColorScheme(context)
-            dynamicColor && supportsDynamicColor -> dynamicLightColorScheme(context)
+            isDynamic && darkTheme -> dynamicDarkColorScheme(context)
+            isDynamic -> dynamicLightColorScheme(context)
             darkTheme -> BeamDarkColors
             else -> BeamLightColors
         }
@@ -52,8 +64,18 @@ public fun BeamTheme(
                 LayoutDirection.Ltr -> BeamTypography
                 LayoutDirection.Rtl -> BeamRtlTypography
             },
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalIsTelevision provides isTelevision,
+            LocalRippleThemeConfiguration provides
+                if (isTelevision) {
+                    RippleDefaults.InsetFocusRingThemeConfiguration
+                } else {
+                    RippleDefaults.ThemeConfiguration
+                },
+            content = content,
+        )
+    }
 }
 
 /**
