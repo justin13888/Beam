@@ -109,6 +109,7 @@ echo "Checking OIDC Auth Configuration (see ADR-0003):"
 check_var "BEAM_OIDC_ISSUER"
 check_var "BEAM_OIDC_CLIENT_ID"
 check_secret "BEAM_OIDC_CLIENT_SECRET"
+check_secret "BEAM_OIDC_CLIENT_KEY"
 check_var "BEAM_OIDC_CLIENT_AUTH_METHOD"
 check_var "BEAM_OIDC_SCOPES"
 check_var "BEAM_WEB_URL"
@@ -118,16 +119,20 @@ check_var "BEAM_OIDC_ADMIN_VALUE"
 check_var "BEAM_COOKIE_SECURE"
 check_var "BEAM_SESSION_IDLE_DAYS"
 check_var "BEAM_SESSION_MAX_DAYS"
-# All three must be set together; a partial set is the most common
-# misconfiguration and the server treats it as "not configured".
+# Issuer, client id and a credential must be set together; a partial set is
+# the most common misconfiguration and the server treats it as "not configured".
+if [ -n "$BEAM_OIDC_CLIENT_SECRET" ] && [ -n "$BEAM_OIDC_CLIENT_KEY" ]; then
+    echo "❌ BEAM_OIDC_CLIENT_SECRET and BEAM_OIDC_CLIENT_KEY are both set -- the server refuses to start"
+    ERRORS=$((ERRORS + 1))
+fi
 OIDC_SET=0
 [ -n "$BEAM_OIDC_ISSUER" ] && OIDC_SET=$((OIDC_SET + 1))
 [ -n "$BEAM_OIDC_CLIENT_ID" ] && OIDC_SET=$((OIDC_SET + 1))
-[ -n "$BEAM_OIDC_CLIENT_SECRET" ] && OIDC_SET=$((OIDC_SET + 1))
+[ -n "$BEAM_OIDC_CLIENT_SECRET$BEAM_OIDC_CLIENT_KEY" ] && OIDC_SET=$((OIDC_SET + 1))
 if [ "$OIDC_SET" -eq 0 ]; then
     echo "⚠️  OIDC is not configured -- login will be disabled"
 elif [ "$OIDC_SET" -lt 3 ]; then
-    echo "❌ OIDC is partially configured ($OIDC_SET of 3): issuer, client_id, and client_secret must all be set -- login will be disabled"
+    echo "❌ OIDC is partially configured ($OIDC_SET of 3): issuer, client id, and a client secret or key must all be set -- login will be disabled"
     ERRORS=$((ERRORS + 1))
 fi
 # The method Beam's client is registered with at the IdP (ADR-0017 D151-9);

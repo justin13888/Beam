@@ -531,24 +531,48 @@ fn missing_file_grace_days_are_converted_to_a_duration() {
     assert_eq!(grace(0), std::time::Duration::ZERO);
 }
 
-#[test]
-fn oidc_is_configured_only_when_all_three_settings_are_present() {
-    // Any one of them missing means discovery cannot succeed; treating a
-    // partial configuration as complete turns a clear "not configured"
-    // startup message into a discovery failure at first login.
-    let all = |issuer, client_id, secret| ServerConfig {
-        oidc_issuer: issuer,
-        oidc_client_id: client_id,
-        oidc_client_secret: secret,
-        ..Default::default()
-    };
-    let set = || Some("x".to_string());
+/// RFC 8037 appendix A's private key, which protects nothing.
+const PUBLISHED_KEY: &str = "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g";
 
-    assert!(all(set(), set(), set()).oidc_configured());
-    assert!(!all(None, set(), set()).oidc_configured());
-    assert!(!all(set(), None, set()).oidc_configured());
-    assert!(!all(set(), set(), None).oidc_configured());
-    assert!(!all(None, None, None).oidc_configured());
+fn with_credentials(secret: Option<&str>, key: Option<&str>) -> ServerConfig {
+    ServerConfig {
+        oidc_client_secret: secret.map(str::to_string),
+        oidc_client_key: key.map(|key| ClientKey::try_from(key.to_string()).unwrap()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_client_secret_and_a_client_key_together_are_a_startup_error() {
+    for (secret, key) in [
+        (None, None),
+        (Some("secret"), None),
+        (None, Some(PUBLISHED_KEY)),
+        // `BEAM_OIDC_CLIENT_SECRET=` left in an environment file.
+        (Some(""), Some(PUBLISHED_KEY)),
+    ] {
+        assert!(with_credentials(secret, key).validate_values().is_ok());
+    }
+
+    let error = with_credentials(Some("secret"), Some(PUBLISHED_KEY))
+        .validate_values()
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConfigError::InvalidValue(name, why)
+            if name == "BEAM_OIDC_CLIENT_KEY" && why.contains("BEAM_OIDC_CLIENT_SECRET")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn debug_output_names_the_client_key_without_revealing_it() {
+    let output = format!("{:?}", with_credentials(None, Some(PUBLISHED_KEY)));
+    assert!(
+        output.contains(
+            "oidc_client_key: Some(<redacted kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k>)"
+        ),
+        "output: {output}"
+    );
 }
 
 #[test]

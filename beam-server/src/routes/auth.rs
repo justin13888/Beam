@@ -143,6 +143,8 @@ pub struct CallbackQuery {
     pub code: Option<String>,
     pub error: Option<String>,
     pub error_description: Option<String>,
+    /// The issuer that answered (RFC 9207), compared with the one asked.
+    pub iss: Option<String>,
 }
 
 /// The two answers a device-login poll can give.
@@ -733,7 +735,7 @@ pub async fn oidc_login(
         .map(|raw| AppChallenge::parse(raw).ok_or(LoginStartError::AppChallengeInvalid))
         .transpose()?;
 
-    let begin = oidc_client.begin_auth().map_err(|e| {
+    let begin = oidc_client.begin_auth().await.map_err(|e| {
         LoginStartError::OidcUnavailable(ServerFault::new(format_args!(
             "OIDC login unavailable: {e}"
         )))
@@ -892,7 +894,12 @@ pub async fn oidc_callback(
         // them: openidconnect's verifier reports it as a claims failure like any
         // other, so it needs no answer of its own.
         let identity = match oidc_client
-            .exchange_code(&code, &pending.pkce_verifier, &pending.nonce)
+            .exchange_code(
+                &code,
+                &pending.pkce_verifier,
+                &pending.nonce,
+                query.iss.as_deref(),
+            )
             .await
         {
             Ok(identity) => identity,

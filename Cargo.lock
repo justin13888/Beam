@@ -568,6 +568,7 @@ dependencies = [
  "beam-entity",
  "beam-test-support",
  "chrono",
+ "ed25519-dalek",
  "mutants",
  "openidconnect",
  "rand 0.10.5",

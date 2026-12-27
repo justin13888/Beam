@@ -21087,6 +21087,15 @@
             }
           },
           {
+            "name": "iss",
+            "in": "query",
+            "description": "The issuer that answered (RFC 9207), compared with the one asked.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "__Host-beam_oidc_state",
             "in": "cookie",
             "description": "The CSRF state cookie set when the login round-trip began, on a\ndeployment served over HTTPS.",

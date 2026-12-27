@@ -18,6 +18,8 @@ pub struct FakeOidcClient {
     device_grant: (u64, u64),
     device_polls: Mutex<u64>,
     device_begins: Mutex<u64>,
+    /// The issuer the last callback named.
+    callback_issuer: Mutex<Option<String>>,
     /// Every device code the server polled with, in order.
     polled_codes: Mutex<Vec<String>>,
 }
@@ -33,6 +35,7 @@ impl Default for FakeOidcClient {
             device_grant: (FAKE_DEVICE_EXPIRES_IN_SECS, FAKE_DEVICE_INTERVAL_SECS),
             device_polls: Mutex::new(0),
             device_begins: Mutex::new(0),
+            callback_issuer: Mutex::new(None),
             polled_codes: Mutex::new(Vec::new()),
         }
     }
@@ -67,6 +70,11 @@ impl FakeOidcClient {
     /// values back (or deliberately tampered ones).
     pub fn last_begin(&self) -> Option<BeginAuth> {
         self.last_begin.lock().unwrap().clone()
+    }
+
+    /// The `iss` the last `exchange_code` was given.
+    pub fn last_callback_issuer(&self) -> Option<String> {
+        self.callback_issuer.lock().unwrap().clone()
     }
 
     /// Scripts what successive device-token polls answer, errors
@@ -107,7 +115,7 @@ impl FakeOidcClient {
 
 #[async_trait]
 impl OidcClient for FakeOidcClient {
-    fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
+    async fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
         let mut counter = self.begin_counter.lock().unwrap();
         *counter += 1;
         let begin = BeginAuth {
@@ -125,7 +133,9 @@ impl OidcClient for FakeOidcClient {
         _code: &str,
         pkce_verifier: &str,
         nonce: &str,
+        callback_issuer: Option<&str>,
     ) -> Result<OidcIdentity, OidcError> {
+        *self.callback_issuer.lock().unwrap() = callback_issuer.map(str::to_owned);
         if let Some(begin) = self.last_begin.lock().unwrap().as_ref() {
             if begin.nonce != nonce {
                 // What `DiscoveredOidcClient` answers: openidconnect's

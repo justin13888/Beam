@@ -140,6 +140,7 @@ export default defineConfig({
 								{ slug: "operate/providers/keycloak" },
 								{ slug: "operate/providers/authelia" },
 								{ slug: "operate/providers/pocket-id" },
+								{ slug: "operate/providers/symbolon" },
 							],
 						},
 						{ slug: "operate/metadata", label: "Metadata and artwork" },

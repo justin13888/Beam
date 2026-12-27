@@ -753,6 +753,32 @@ pub(crate) mod tests {
         );
     }
 
+    /// The client decides whether the issuer is the right one, so it has to
+    /// hear which the callback named, or that it named none (RFC 9207).
+    #[tokio::test]
+    async fn the_issuer_a_callback_names_reaches_the_oidc_client() {
+        for (query, expected) in [
+            ("&iss=https%3A%2F%2Fdex.test", Some("https://dex.test")),
+            ("", None),
+        ] {
+            let harness = make_harness(FakeOidcClient::with_identity(identity(
+                "user@example.com",
+                true,
+            )));
+            let (state_cookie, _) = do_login(&harness, None).await;
+            let state = harness.oidc_client.last_begin().unwrap().state;
+
+            do_callback(&harness, &state_cookie, &format!("{state}{query}"))
+                .await
+                .assert_status(StatusCode::FOUND);
+
+            assert_eq!(
+                harness.oidc_client.last_callback_issuer().as_deref(),
+                expected
+            );
+        }
+    }
+
     #[tokio::test]
     async fn callback_second_login_reuses_existing_user() {
         let harness = make_harness(FakeOidcClient::with_identity(identity(

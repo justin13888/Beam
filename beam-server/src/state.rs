@@ -415,7 +415,7 @@ impl AppServices {
         let app_login_store: Arc<dyn AppLoginStore> =
             Arc::new(SqlAppLoginStore::with_clock(db.clone(), clock.clone()));
 
-        let oidc_client = connect_oidc(config, clock.clone()).await;
+        let oidc_client = connect_oidc(config, clock.clone()).await?;
 
         let oidc_config = OidcRuntimeConfig {
             web_url: config.web_url.clone(),
@@ -717,29 +717,27 @@ pub(crate) fn wake_enrichment_from_indexer(
 
 /// The OIDC client `config` asks for.
 ///
-/// With issuer, client id and secret all set, a [`RefreshingOidcClient`] and
-/// the background task that keeps it current: an IdP that is down now, or
-/// rotates its keys later, needs no restart. Otherwise a client whose every
-/// call says which settings are missing -- sign-in is simply unavailable,
-/// never a panic.
+/// With issuer, client id and a credential all set, a [`RefreshingOidcClient`]
+/// and the task that keeps it current: an IdP that is down now, or rotates its
+/// keys later, needs no restart. One that cannot take the configured client key
+/// is an error. Otherwise a client whose every call names what is missing.
 pub(crate) async fn connect_oidc(
     config: &ServerConfig,
     clock: Arc<dyn Clock>,
-) -> Arc<dyn OidcClient> {
-    let (Some(issuer), Some(client_id), Some(client_secret)) = (
+) -> eyre::Result<Arc<dyn OidcClient>> {
+    let (Some(issuer), Some(client_id), Some(credential)) = (
         config.oidc_issuer.clone(),
         config.oidc_client_id.clone(),
-        config.oidc_client_secret.clone(),
+        config.oidc_credential()?,
     ) else {
-        return Arc::new(NotConfiguredOidcClient::new(
-            "OIDC not configured (set BEAM_OIDC_ISSUER, BEAM_OIDC_CLIENT_ID, BEAM_OIDC_CLIENT_SECRET)",
-        ));
+        return Ok(Arc::new(NotConfiguredOidcClient::new(
+            "OIDC not configured (set BEAM_OIDC_ISSUER, BEAM_OIDC_CLIENT_ID, and BEAM_OIDC_CLIENT_SECRET or BEAM_OIDC_CLIENT_KEY)",
+        )));
     };
     let settings = OidcSettings {
         issuer,
         client_id,
-        client_secret,
-        auth_method: config.oidc_client_auth_method,
+        credential,
         redirect_url: config.oidc_redirect_url(),
         scopes: config
             .oidc_scopes
@@ -747,10 +745,10 @@ pub(crate) async fn connect_oidc(
             .map(str::to_string)
             .collect(),
     };
-    let client = Arc::new(RefreshingOidcClient::connect(settings, clock).await);
+    let client = Arc::new(RefreshingOidcClient::connect(settings, clock).await?);
     let refreshing = client.clone();
     tokio::spawn(async move { refreshing.run().await });
-    client
+    Ok(client)
 }
 
 /// Decide which [`EnrichmentProvider`] the configuration asks for.

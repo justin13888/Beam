@@ -8,25 +8,28 @@ async fn connect(idp: &FakeIdp, clock: &Arc<TestClock>) -> Arc<RefreshingOidcCli
             OidcSettings {
                 issuer: idp.issuer.clone(),
                 client_id: CLIENT_ID.to_owned(),
-                client_secret: CLIENT_SECRET.to_owned(),
-                auth_method: ClientAuthMethod::ClientSecretBasic,
+                credential: ClientCredential::Secret {
+                    secret: CLIENT_SECRET.to_owned(),
+                    method: ClientAuthMethod::ClientSecretBasic,
+                },
                 redirect_url: "http://127.0.0.1/v1/auth/callback".to_owned(),
                 scopes: vec!["openid".to_owned()],
             },
             clock.clone(),
         )
-        .await,
+        .await
+        .expect("a client secret asks nothing of the IdP"),
     )
 }
 
 /// A whole browser sign-in, for a token signed with whatever key the IdP
 /// signs with now.
 async fn sign_in(idp: &FakeIdp, client: &RefreshingOidcClient) -> Result<OidcIdentity, OidcError> {
-    let begin = client.begin_auth()?;
+    let begin = client.begin_auth().await?;
     let code = idp.authorize(&begin.auth_url).await;
     idp.will_issue(idp.id_token(&idp.issuer, CLIENT_ID, Some(&begin.nonce)));
     client
-        .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+        .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
         .await
 }
 
@@ -43,7 +46,7 @@ async fn an_idp_down_at_boot_signs_users_in_once_it_is_back() {
     let idp = FakeIdp::start(ClientAuthMethod::ClientSecretBasic).await;
     idp.set_down(true);
     let client = connect(&idp, &clock).await;
-    let refused = client.begin_auth();
+    let refused = client.begin_auth().await;
     assert!(
         matches!(refused, Err(OidcError::Discovery(ref reason)) if reason.contains("keeps trying")),
         "{refused:?}"
@@ -55,7 +58,7 @@ async fn an_idp_down_at_boot_signs_users_in_once_it_is_back() {
     until_waiting(&clock).await;
     clock.advance(Duration::from_secs(5));
     until_waiting(&clock).await;
-    assert!(client.begin_auth().is_err());
+    assert!(client.begin_auth().await.is_err());
     idp.set_down(false);
     clock.advance(Duration::from_secs(10));
     until_waiting(&clock).await;
@@ -126,12 +129,12 @@ async fn a_token_refused_for_anything_but_its_key_fetches_no_keys() {
     let clock = Arc::new(TestClock::new());
     let idp = FakeIdp::start(ClientAuthMethod::ClientSecretBasic).await;
     let client = connect(&idp, &clock).await;
-    let begin = client.begin_auth().unwrap();
+    let begin = client.begin_auth().await.unwrap();
     let code = idp.authorize(&begin.auth_url).await;
     idp.will_issue(idp.id_token(&idp.issuer, "another-client", Some(&begin.nonce)));
 
     let refused = client
-        .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+        .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
         .await;
 
     assert!(

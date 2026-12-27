@@ -374,7 +374,9 @@ error, or the token exchange did not verify. On a device login the flow ends wit
 **What to do.** Read the server log for the provider's own message. A nonce mismatch here usually
 means two sign-ins raced in the same browser. An `invalid_client` means the provider refused how
 Beam presented its secret: set `BEAM_OIDC_CLIENT_AUTH_METHOD` to the method Beam's client is
-registered with there.
+registered with there. With a client key, it means the public key registered there is not the one
+Beam logged when it started, or the two servers' clocks disagree. *The sign-in response names
+another issuer* means the answer came from a provider other than `BEAM_OIDC_ISSUER`.
 
 ### app-challenge-invalid
 
@@ -406,11 +408,12 @@ same thing for each, and which one it was helps only somebody holding a code tha
 a sign-in flow, or could not reach the identity provider to finish one.
 
 **What to do.** Beam needs `BEAM_OIDC_ISSUER`, `BEAM_OIDC_CLIENT_ID` and `BEAM_OIDC_CLIENT_SECRET`
-**all three** set, and must be able to reach the issuer's `.well-known/openid-configuration`. This
+(or `BEAM_OIDC_CLIENT_KEY`) **all three** set, and must be able to reach the issuer's `.well-known/openid-configuration`. This
 is a 503 rather than a 500 because the server is working and the identity provider is not. A device
 login that meets it mid-flow is kept: poll again after the interval. If the server log shows
 `invalid_client`, the provider refused how Beam presented its secret: set
-`BEAM_OIDC_CLIENT_AUTH_METHOD` to the method Beam's client is registered with there.
+`BEAM_OIDC_CLIENT_AUTH_METHOD` to the method Beam's client is registered with there, or, with a
+client key, register the public key Beam logs when it starts.
 
 ### device-login-unsupported
 

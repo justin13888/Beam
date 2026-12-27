@@ -14,7 +14,11 @@ strength. Each requirement is independently testable. See `product.md` for narra
 - **FR-102**: The server MUST implement the OIDC Authorization Code flow with PKCE, performed
   entirely server-side. The browser MUST NOT receive, store, or handle ID tokens, access tokens, or
   refresh tokens at any point. The same holds for a native client signing in by the device
-  authorization grant (FR-111): no client ever receives an IdP token.
+  authorization grant (FR-111): no client ever receives an IdP token. Configured with a client key
+  in place of a client secret, the server MUST follow the FAPI 2.0 Security Profile towards the IdP:
+  `private_key_jwt`, pushed authorization requests, DPoP-bound tokens, and a callback refused without
+  the right `iss`; and it MUST refuse to start against an IdP that does not support them
+  ([ADR-0026](../architecture/decisions/ADR-0026-fapi-2-client-key.md)).
 - **FR-103**: On successful OIDC authentication, the server MUST establish a session identified by an
   opaque session credential. A browser receives it as a cookie, which MUST be `httpOnly` and MUST
   use `SameSite=Lax`, and which MUST be the `__Host-`-prefixed `__Host-beam_session` wherever it is

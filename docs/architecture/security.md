@@ -55,6 +55,27 @@ A phone app signs in through the system browser and collects the same credential
    useless after logout) and clears the cookie; `POST /v1/logout-all` and
    `DELETE /v1/sessions/{id}` revoke other sessions.
 
+### With a client key
+
+An operator whose IdP supports the FAPI 2.0 Security Profile sets `BEAM_OIDC_CLIENT_KEY` in place of
+the client secret ([ADR-0026](decisions/ADR-0026-fapi-2-client-key.md)). `StrictClient`
+(`beam-auth/src/utils/oidc/fapi.rs`) then makes every authenticated request to the IdP, and the flow
+above differs so:
+
+- **Client authentication** is a `private_key_jwt` assertion signed with Ed25519: the issuer as its
+  only `aud`, a fresh `jti`, one minute to live. Nothing replayable is sent.
+- **Login** pushes the authorization request to the IdP first (RFC 9126), and the browser is sent
+  there with `client_id` and `request_uri` only. It cannot read or change the scope, redirect URI,
+  `state`, nonce or PKCE challenge.
+- **The callback** must carry the configured issuer as `iss` (RFC 9207); otherwise the code is sent
+  nowhere. With a client secret, a wrong `iss` is refused and a missing one is not, as many IdPs
+  send none.
+- **The code and the tokens** are bound to a DPoP key (RFC 9449), derived from the client key so that
+  every replica has the same one. A token that comes back unbound is refused. A request refused with
+  `use_dpop_nonce` is sent once more with the nonce the IdP gave.
+- **Startup** fails where the IdP's discovery document does not list all of this. An IdP that cannot
+  be reached is retried, as above.
+
 ## Media grants
 
 A client Beam does not drive -- an AirPlay or Cast receiver, an external player such as VLC -- is
@@ -93,7 +114,7 @@ behalf:
    `OidcHttpClient`. Both device requests authenticate as the code exchange does, with the one
    method `BEAM_OIDC_CLIENT_AUTH_METHOD` names -- `client_secret_basic` (the default, with
    `client_id` repeated in the form) or `client_secret_post` -- and a refusal is never retried with
-   the other. Discovery's `token_endpoint_auth_methods_supported` is not consulted: it lists what
+   the other. With a client key they carry an assertion instead, and the poll a DPoP proof. Discovery's `token_endpoint_auth_methods_supported` is not consulted: it lists what
    the IdP can accept, not the method Beam's client is registered with (ADR-0017 D151-9). The start and every `200`/`202`
    poll answer carry `Cache-Control: no-store` and `Pragma: no-cache` (RFC 6749 section 5.1). On
    approval the ID token is verified (signature, issuer, audience, expiry — there is no nonce in

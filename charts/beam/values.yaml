@@ -115,7 +115,7 @@ database:
   existingSecretKey: url
 
 # OIDC login (bring your own IdP, FR-101). Login is disabled with a clear
-# error until issuer, clientId and a client secret are all set.
+# error until issuer, clientId and a client secret or key are all set.
 oidc:
   issuer: ""
   clientId: ""
@@ -127,6 +127,12 @@ oidc:
   # at the IdP, client_secret_basic or client_secret_post. Empty leaves it
   # unset, which means client_secret_basic.
   clientAuthMethod: ""
+  # BEAM_OIDC_CLIENT_KEY: an Ed25519 private key in PEM, in place of the client
+  # secret, for a provider that supports FAPI 2.0. Name an existing Secret that
+  # holds it; the chart never takes the key inline. The server logs the public
+  # key to register when it starts.
+  clientKeyExistingSecret: ""
+  clientKeyExistingSecretKey: client-key
   scopes: "openid profile email"
   # BEAM_OIDC_ADMIN_CLAIM / BEAM_OIDC_ADMIN_VALUE: admin is granted by an
   # IdP-asserted ID-token claim, e.g. claim `groups`, value `beam-admin`.

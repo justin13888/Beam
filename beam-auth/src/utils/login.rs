@@ -333,10 +333,17 @@ pub async fn poll_device_login(
         Err(
             e @ (OidcError::Discovery(_)
             | OidcError::Exchange(_)
+            | OidcError::Push(_)
+            | OidcError::CallbackIssuer(_)
+            | OidcError::Unsupported(_)
             | OidcError::DeviceFlowUnsupported),
         ) => return Err(DevicePollError::IdpUnavailable(e)),
         // An answer that did not verify will not verify on a retry.
-        Err(e @ (OidcError::MissingIdToken | OidcError::ClaimsVerification(_))) => {
+        Err(
+            e @ (OidcError::MissingIdToken
+            | OidcError::UnboundToken
+            | OidcError::ClaimsVerification(_)),
+        ) => {
             device_auth_store.consume(&handle_hash).await?;
             return Err(DevicePollError::LoginFailed(e));
         }
