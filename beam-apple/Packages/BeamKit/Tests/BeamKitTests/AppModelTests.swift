@@ -50,7 +50,7 @@ struct AppModelTests {
         return (app, following)
     }
 
-    @Test("launching with a stored session needs no sign-in")
+    @Test("launching with a stored session needs no sign-in, and says which client this is")
     func storedSessionIsRestored() async throws {
         let home = try await addServer()
         try await signIn(to: home)
@@ -60,7 +60,11 @@ struct AppModelTests {
 
         #expect(app.isSignedIn)
         #expect(app.hasRestored)
-        #expect(telemetry.clientKind() != nil)
+        #if os(macOS)
+        #expect(telemetry.clientKind() == .appleMacos)
+        #else
+        #expect(telemetry.clientKind() == .appleIos)
+        #endif
     }
 
     @Test("signing in shows the app without any screen saying so")
