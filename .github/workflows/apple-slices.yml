@@ -1,0 +1,75 @@
+name: Apple slices
+
+# Every Apple slice of beam-client-core, built in release, with its size in the
+# job's log (#620). ci.yml's Apple jobs build only what an Apple silicon runner
+# needs, macOS and the simulator, so the iPhone device slice and the Intel ones
+# are not built there. On demand, after a change to what the core links: not a
+# merge gate, and ci-ok in ci.yml must not depend on it.
+#
+# As with ci.yml, the job body is a `mise run <task>`; the commands live in
+# mise.toml (ADR-0009).
+
+on:
+  workflow_dispatch:
+  # Temporary, for measuring before this file is on the default branch.
+  push:
+    branches: [docs/620-hybrid-key-exchange-android-versions]
+    paths: [.github/workflows/apple-slices.yml]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apple-slices:
+    name: Every Apple slice of the client core
+    runs-on: macos-26
+    # As ci.yml's Apple jobs: a backstop, so a hang does not hold a scarce
+    # macOS runner for the six-hour default.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.0"
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - run: mise run core:apple:slices
+
+  # Temporary: the iPhone slice either side of the move from ring to aws-lc-rs.
+  provider-size:
+    name: iPhone slice with ${{ matrix.provider }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: ring
+            ref: cc7d1d279e7344008cfcf66f0282492c336cebf2
+          - provider: aws-lc-rs
+            ref: 6842848086a6ed57b152333e0376f05af0e27e27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.0"
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - run: |
+          set -eu
+          IPHONEOS_DEPLOYMENT_TARGET="$(mise exec -- printenv BEAM_IOS_DEPLOYMENT_TARGET)"
+          export IPHONEOS_DEPLOYMENT_TARGET
+          mise exec -- cargo tree -p beam-client-core --target aarch64-apple-ios -e normal -i ${{ matrix.provider }} | head -5
+          mise exec -- cargo build -p beam-client-core --lib --target aarch64-apple-ios --release
+          cd target/aarch64-apple-ios/release
+          xcrun strip -x -o stripped.dylib libbeam_client_core.dylib
+          xcrun strip -S -x -o stripped.a libbeam_client_core.a
+          stat -f '%N %z' libbeam_client_core.a stripped.a libbeam_client_core.dylib stripped.dylib
+          gzip -9 -k stripped.dylib && stat -f '%N %z' stripped.dylib.gz
