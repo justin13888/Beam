@@ -57,7 +57,7 @@ first build to take a long time.** Later builds reuse the layer cache.
    | `C_STREAM_SERVER_URL` | The API URL baked into the **web app**. See the warning below. |
    | `BEAM_OIDC_ISSUER` | Your identity provider's issuer URL. |
    | `BEAM_OIDC_CLIENT_ID` | The client ID you registered for Beam. |
-   | `BEAM_OIDC_CLIENT_SECRET` | That client's secret. |
+   | `BEAM_OIDC_CLIENT_SECRET` | That client's secret. A provider that supports FAPI 2.0 can take [a key](/operate/identity-and-access/#use-a-key-instead-of-a-client-secret) in `BEAM_OIDC_CLIENT_KEY` instead. |
    | `BEAM_OIDC_ADMIN_CLAIM` | The ID-token claim that marks a user as an admin. |
 
    <Aside type="caution" title="C_STREAM_SERVER_URL is baked in at build time">

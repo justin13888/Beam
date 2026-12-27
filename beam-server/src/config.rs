@@ -1,4 +1,4 @@
-use beam_auth::utils::oidc::ClientAuthMethod;
+use beam_auth::utils::oidc::{ClientAuthMethod, ClientCredential, ClientKey};
 use confique::Config;
 use kynos::http::forwarded::{Network, ProxyHeader, TrustedProxies};
 use std::fmt;
@@ -214,8 +214,7 @@ pub struct ServerConfig {
 
     /// OIDC issuer URL (e.g. the opt-in dev Dex: `http://dex.beam.localhost:5556/dex`). OIDC
     /// login is disabled -- returning a clear error rather than panicking --
-    /// unless this, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` are all set
-    /// (see ADR-0003).
+    /// unless this, a client id, and a client secret or key are set (ADR-0003).
     #[config(env = "BEAM_OIDC_ISSUER")]
     pub oidc_issuer: Option<String>,
 
@@ -225,14 +224,13 @@ pub struct ServerConfig {
     #[config(env = "BEAM_OIDC_CLIENT_SECRET")]
     pub oidc_client_secret: Option<String>,
 
-    /// How Beam's client authenticates to the IdP, as its registration there
-    /// names it: `client_secret_basic` (HTTP Basic, the default) or
-    /// `client_secret_post` (the secret in the form body) -- RFC 7591's
-    /// `token_endpoint_auth_method` values. Applies to the authorization-code
-    /// exchange and both device-grant requests alike. An IdP accepts only the
-    /// method a client is registered with and publishes that nowhere, so it
-    /// is set here rather than guessed (ADR-0017). Any other value is a
-    /// startup error; an empty one is unset, so it means the default.
+    /// Beam's Ed25519 private key, in place of the secret. Turns on FAPI 2.0
+    /// (ADR-0026). Anything but such a key, or both set, is a startup error.
+    #[config(env = "BEAM_OIDC_CLIENT_KEY")]
+    pub oidc_client_key: Option<ClientKey>,
+
+    /// How Beam's client presents its secret: the RFC 7591 method registered
+    /// at the IdP, which publishes it nowhere, so it is not guessed (ADR-0017).
     #[config(env = "BEAM_OIDC_CLIENT_AUTH_METHOD", default = "client_secret_basic")]
     pub oidc_client_auth_method: ClientAuthMethod,
 
@@ -437,6 +435,7 @@ impl fmt::Debug for ServerConfig {
             oidc_issuer,
             oidc_client_id,
             oidc_client_secret,
+            oidc_client_key,
             oidc_client_auth_method,
             oidc_scopes,
             oidc_admin_claim,
@@ -493,6 +492,7 @@ impl fmt::Debug for ServerConfig {
             .field("oidc_issuer", oidc_issuer)
             .field("oidc_client_id", oidc_client_id)
             .field("oidc_client_secret", &redact_option(oidc_client_secret))
+            .field("oidc_client_key", oidc_client_key)
             .field("oidc_client_auth_method", oidc_client_auth_method)
             .field("oidc_scopes", oidc_scopes)
             .field("oidc_admin_claim", oidc_admin_claim)
@@ -713,12 +713,14 @@ impl ServerConfig {
         }
     }
 
-    /// Whether enough OIDC configuration is present to attempt discovery.
-    /// All three of issuer/client_id/client_secret are required together.
-    pub fn oidc_configured(&self) -> bool {
-        self.oidc_issuer.is_some()
-            && self.oidc_client_id.is_some()
-            && self.oidc_client_secret.is_some()
+    /// How Beam proves itself to the IdP: with the secret or the key, never both.
+    pub fn oidc_credential(&self) -> Result<Option<ClientCredential>, ConfigError> {
+        let (secret, key) = (
+            self.oidc_client_secret.clone(),
+            self.oidc_client_key.clone(),
+        );
+        ClientCredential::choose(secret, self.oidc_client_auth_method, key)
+            .map_err(|e| ConfigError::InvalidValue("BEAM_OIDC_CLIENT_KEY".into(), e.to_string()))
     }
 
     /// Load configuration from environment variables and validate it.
@@ -833,6 +835,7 @@ impl ServerConfig {
         self.scan_path_policy()?;
         self.trusted_proxy_policy()?;
         self.response_headers.validate()?;
+        self.oidc_credential()?;
 
         // An expected admin-claim value is meaningless without the claim to
         // read it from -- reject the half-configured combination up front

@@ -437,10 +437,13 @@ async fn a_scan_that_queues_a_title_wakes_the_enrichment_worker_build_wires() {
 #[tokio::test]
 async fn an_unreachable_idp_is_retried_in_the_background_and_a_missing_one_is_not() {
     let clock = Arc::new(beam_domain::services::TestClock::new());
-    let missing = connect_oidc(&ServerConfig::default(), clock.clone()).await;
+    let missing = connect_oidc(&ServerConfig::default(), clock.clone())
+        .await
+        .unwrap();
     assert!(
         missing
             .begin_auth()
+            .await
             .unwrap_err()
             .to_string()
             .contains("BEAM_OIDC_ISSUER")
@@ -462,8 +465,63 @@ async fn an_unreachable_idp_is_retried_in_the_background_and_a_missing_one_is_no
         },
         clock.clone(),
     )
-    .await;
-    assert!(unreachable.begin_auth().is_err());
+    .await
+    .unwrap();
+    assert!(unreachable.begin_auth().await.is_err());
     tokio::task::yield_now().await;
     assert_eq!(clock.waiter_count(), 1, "the retry is scheduled");
+}
+
+/// Issue #630: a provider that answers and cannot take the client key stops
+/// the server, naming what it lacks, where an unreachable one does not.
+#[tokio::test]
+async fn an_idp_that_cannot_take_the_client_key_stops_startup() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let document = serde_json::json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/auth"),
+        "token_endpoint": format!("{issuer}/token"),
+        "jwks_uri": format!("{issuer}/keys"),
+        "response_types_supported": ["code"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "keys": [],
+    })
+    .to_string();
+    // The discovery document, whatever is asked: read as a key set, it is an
+    // empty one.
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.read(&mut [0; 4096]).await;
+            let _ = stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{document}",
+                        document.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+    // RFC 8037 appendix A's private key, which protects nothing.
+    let key = "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g";
+    let config = ServerConfig {
+        oidc_issuer: Some(issuer),
+        oidc_client_id: Some("beam".to_string()),
+        oidc_client_key: Some(key.to_string().try_into().unwrap()),
+        ..Default::default()
+    };
+
+    let refused = connect_oidc(&config, Arc::new(RealClock)).await;
+
+    let message = refused.unwrap_err().to_string();
+    assert!(
+        message.contains("EdDSA in token_endpoint_auth_signing_alg_values_supported"),
+        "{message}"
+    );
 }

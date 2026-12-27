@@ -13,14 +13,15 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use beam_domain::services::Clock;
+use beam_domain::services::{Clock, UuidGenerator};
 use openidconnect::Nonce;
 use openidconnect::core::CoreIdToken;
 use tracing::{info, warn};
 
 use super::discovered::{DeviceRedemption, DiscoveredOidcClient, VerifyError};
 use super::{
-    BeginAuth, ClientAuthMethod, DeviceAuthStart, DevicePoll, OidcClient, OidcError, OidcIdentity,
+    BeginAuth, ClientAuthMethod, ClientKey, DeviceAuthStart, DevicePoll, OidcClient, OidcError,
+    OidcIdentity,
 };
 
 /// How long a successful discovery is relied on before it is repeated.
@@ -42,49 +43,76 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 /// keys once per sign-in.
 pub const UNKNOWN_KEY_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
+/// How Beam proves itself to the identity provider.
+#[derive(Clone)]
+pub enum ClientCredential {
+    /// A shared secret, sent with each request the way `method` says.
+    Secret {
+        secret: String,
+        method: ClientAuthMethod,
+    },
+    /// A private key, which also turns on the rest of FAPI 2.0 (ADR-0026).
+    Key(ClientKey),
+}
+
+/// Both a client secret and a client key are configured.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "cannot be set beside BEAM_OIDC_CLIENT_SECRET: a secret next to the key would give up what the key protects"
+)]
+pub struct TwoCredentials;
+
+impl ClientCredential {
+    /// The credential configured, if any. A blank secret is none.
+    pub fn choose(
+        secret: Option<String>,
+        method: ClientAuthMethod,
+        key: Option<ClientKey>,
+    ) -> Result<Option<Self>, TwoCredentials> {
+        match (secret.filter(|secret| !secret.trim().is_empty()), key) {
+            (Some(_), Some(_)) => Err(TwoCredentials),
+            (None, Some(key)) => Ok(Some(Self::Key(key))),
+            (Some(secret), None) => Ok(Some(Self::Secret { secret, method })),
+            (None, None) => Ok(None),
+        }
+    }
+}
+
+/// Hand-written so the client secret never reaches a log line.
+impl fmt::Debug for ClientCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Secret { secret: _, method } => f
+                .debug_struct("Secret")
+                .field("secret", &"<redacted>")
+                .field("method", method)
+                .finish(),
+            Self::Key(key) => f.debug_tuple("Key").field(key).finish(),
+        }
+    }
+}
+
 /// How Beam is registered at the identity provider: everything a discovery
 /// is made from.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct OidcSettings {
     pub issuer: String,
     pub client_id: String,
-    pub client_secret: String,
-    pub auth_method: ClientAuthMethod,
+    pub credential: ClientCredential,
     pub redirect_url: String,
     pub scopes: Vec<String>,
 }
 
-/// Hand-written so the client secret never reaches a log line.
-impl fmt::Debug for OidcSettings {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            issuer,
-            client_id,
-            client_secret: _,
-            auth_method,
-            redirect_url,
-            scopes,
-        } = self;
-        f.debug_struct("OidcSettings")
-            .field("issuer", issuer)
-            .field("client_id", client_id)
-            .field("client_secret", &"<redacted>")
-            .field("auth_method", auth_method)
-            .field("redirect_url", redirect_url)
-            .field("scopes", scopes)
-            .finish()
-    }
-}
-
 impl OidcSettings {
-    async fn discover(&self) -> Result<DiscoveredOidcClient, OidcError> {
+    async fn discover(&self, clock: Arc<dyn Clock>) -> Result<DiscoveredOidcClient, OidcError> {
         DiscoveredOidcClient::discover(
             &self.issuer,
             &self.client_id,
-            &self.client_secret,
-            self.auth_method,
+            &self.credential,
             &self.redirect_url,
             self.scopes.clone(),
+            clock,
+            Arc::new(UuidGenerator),
         )
         .await
     }
@@ -97,7 +125,7 @@ pub struct RefreshingOidcClient {
     clock: Arc<dyn Clock>,
     /// The last discovery that succeeded, or why none has yet. A later
     /// failure never replaces a success: keys an hour old still verify.
-    current: RwLock<Result<Arc<DiscoveredOidcClient>, String>>,
+    current: RwLock<Result<Arc<DiscoveredOidcClient>, OidcError>>,
     /// When an unknown key last caused a discovery. Held across that
     /// discovery, so sign-ins that meet the same new key share one.
     unknown_key_refresh: tokio::sync::Mutex<Option<Instant>>,
@@ -115,19 +143,34 @@ impl fmt::Debug for RefreshingOidcClient {
 impl RefreshingOidcClient {
     /// A client of the IdP `settings` names, after one attempt at discovery.
     ///
-    /// Never fails: with the IdP unreachable every sign-in is refused, saying
-    /// so, until [`Self::run`] reaches it.
-    pub async fn connect(settings: OidcSettings, clock: Arc<dyn Clock>) -> Self {
-        let current = settings.discover().await.map(Arc::new).map_err(|error| {
-            warn!(%error, issuer = %settings.issuer, "OIDC discovery failed; sign-in is off until a retry succeeds");
-            error.to_string()
-        });
-        Self {
+    /// An IdP that cannot be reached is not an error: every sign-in is
+    /// refused, saying so, until [`Self::run`] reaches it. One that answers
+    /// and does not support Beam's client key is, as
+    /// [`OidcError::Unsupported`]: no retry would help.
+    ///
+    /// Logs the public half of a client key, for the operator to register.
+    pub async fn connect(settings: OidcSettings, clock: Arc<dyn Clock>) -> Result<Self, OidcError> {
+        if let ClientCredential::Key(key) = &settings.credential {
+            info!(
+                client_id = %settings.client_id,
+                public_key = %key.public_jwk(),
+                "signing in to the identity provider with a client key; register this public key there"
+            );
+        }
+        let current = match settings.discover(clock.clone()).await {
+            Ok(client) => Ok(Arc::new(client)),
+            Err(error @ OidcError::Unsupported(_)) => return Err(error),
+            Err(error) => {
+                warn!(%error, issuer = %settings.issuer, "OIDC discovery failed; sign-in is off until a retry succeeds");
+                Err(error)
+            }
+        };
+        Ok(Self {
             settings,
             clock,
             current: RwLock::new(current),
             unknown_key_refresh: tokio::sync::Mutex::new(None),
-        }
+        })
     }
 
     /// Keep the client current, forever: retry a failed discovery with
@@ -152,11 +195,15 @@ impl RefreshingOidcClient {
 
     /// Discover again, and use the result from now on.
     async fn refresh(&self) -> Result<Arc<DiscoveredOidcClient>, OidcError> {
-        let discovered = self.settings.discover().await.map(Arc::new);
+        let discovered = self
+            .settings
+            .discover(self.clock.clone())
+            .await
+            .map(Arc::new);
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
         match &discovered {
             Ok(client) => *current = Ok(client.clone()),
-            Err(error) if current.is_err() => *current = Err(error.to_string()),
+            Err(error) if current.is_err() => *current = Err(error.clone()),
             Err(_) => {}
         }
         discovered
@@ -168,10 +215,12 @@ impl RefreshingOidcClient {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .map_err(|reason| {
-                OidcError::Discovery(format!(
-                    "the identity provider has not been reached yet, and Beam keeps trying: {reason}"
-                ))
+            .map_err(|error| match error {
+                // It was reached, and says itself what is wrong.
+                OidcError::Unsupported(_) => error,
+                error => OidcError::Discovery(format!(
+                    "no attempt has succeeded yet, and Beam keeps trying: {error}"
+                )),
             })
     }
 
@@ -234,8 +283,8 @@ fn next_attempt_in(failures: u32) -> Duration {
 
 #[async_trait]
 impl OidcClient for RefreshingOidcClient {
-    fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
-        self.current()?.begin_auth()
+    async fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
+        self.current()?.begin_auth().await
     }
 
     async fn exchange_code(
@@ -243,9 +292,12 @@ impl OidcClient for RefreshingOidcClient {
         code: &str,
         pkce_verifier: &str,
         nonce: &str,
+        callback_issuer: Option<&str>,
     ) -> Result<OidcIdentity, OidcError> {
         let client = self.current()?;
-        let id_token = client.redeem_code(code, pkce_verifier).await?;
+        let id_token = client
+            .redeem_code(code, pkce_verifier, callback_issuer)
+            .await?;
         let nonce = Nonce::new(nonce.to_owned());
         self.verify(&client, &id_token, Some(&nonce)).await
     }

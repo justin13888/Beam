@@ -52,8 +52,9 @@ Almost always the session cookie not surviving the round trip.
 Beam cannot start a sign-in flow.
 
 <Steps>
-1. `BEAM_OIDC_ISSUER`, `BEAM_OIDC_CLIENT_ID` and `BEAM_OIDC_CLIENT_SECRET` must **all three** be
-   set. Any missing one means OIDC counts as unconfigured.
+1. `BEAM_OIDC_ISSUER`, `BEAM_OIDC_CLIENT_ID` and `BEAM_OIDC_CLIENT_SECRET` (or
+   `BEAM_OIDC_CLIENT_KEY`) must **all three** be set. Any missing one means OIDC counts as
+   unconfigured.
 2. Check none of them is set to an empty string — comment them out instead.
 3. From the server, confirm the issuer's `.well-known/openid-configuration` is reachable.
 4. Check the redirect URI registered with your provider is exactly

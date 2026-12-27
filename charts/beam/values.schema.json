@@ -188,6 +188,7 @@
                 "BEAM_OIDC_ISSUER",
                 "BEAM_OIDC_CLIENT_ID",
                 "BEAM_OIDC_CLIENT_SECRET",
+                "BEAM_OIDC_CLIENT_KEY",
                 "BEAM_OIDC_CLIENT_AUTH_METHOD",
                 "BEAM_OIDC_SCOPES",
                 "BEAM_OIDC_ADMIN_CLAIM",
@@ -238,6 +239,8 @@
         "clientSecret": { "type": "string" },
         "existingSecret": { "type": "string" },
         "existingSecretKey": { "$ref": "#/definitions/nonEmptyString" },
+        "clientKeyExistingSecret": { "type": "string" },
+        "clientKeyExistingSecretKey": { "$ref": "#/definitions/nonEmptyString" },
         "clientAuthMethod": {
           "type": "string",
           "enum": ["", "client_secret_basic", "client_secret_post"]
@@ -247,11 +250,29 @@
         "adminValue": { "type": "string" }
       },
       "not": {
-        "properties": {
-          "clientSecret": { "minLength": 1 },
-          "existingSecret": { "minLength": 1 }
-        },
-        "required": ["clientSecret", "existingSecret"]
+        "anyOf": [
+          {
+            "properties": {
+              "clientSecret": { "minLength": 1 },
+              "existingSecret": { "minLength": 1 }
+            },
+            "required": ["clientSecret", "existingSecret"]
+          },
+          {
+            "properties": {
+              "clientSecret": { "minLength": 1 },
+              "clientKeyExistingSecret": { "minLength": 1 }
+            },
+            "required": ["clientSecret", "clientKeyExistingSecret"]
+          },
+          {
+            "properties": {
+              "existingSecret": { "minLength": 1 },
+              "clientKeyExistingSecret": { "minLength": 1 }
+            },
+            "required": ["existingSecret", "clientKeyExistingSecret"]
+          }
+        ]
       }
     },
     "tmdb": {

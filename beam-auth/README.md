@@ -19,7 +19,9 @@ Feature flags:
 - **`utils`** -- Core domain types and trait abstractions: `UserRepository`, `SessionStore`,
   `PendingAuthStore`, `DeviceAuthStore`, `OidcClient`, plus their sea-orm-backed (`Sql*`) and
   `InMemory*` fake implementations.
-- **`oidc`** (the default) -- real discovery and token exchange via `openidconnect` + `reqwest`.
+- **`oidc`** (the default) -- real discovery and token exchange via `openidconnect` + `reqwest`, and
+  the FAPI 2.0 requests a client key turns on (`utils/oidc/fapi.rs`,
+  [ADR-0026](../docs/architecture/decisions/ADR-0026-fapi-2-client-key.md)).
 - **`test-utils`** -- `FakeOidcClient` and the in-memory doubles, with no HTTP client.
 
 `beam-server` links `beam-auth` and calls it in process; there is no network call between them. The
@@ -34,7 +36,7 @@ See [ADR-0003](../docs/architecture/decisions/ADR-0003-oidc-bff-auth.md) for the
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/v1/auth/login` | Begins the Authorization Code + PKCE flow: redirects to the IdP. Accepts a `redirect` query param (sanitized to a same-origin-relative path) for where to send the browser after a successful login. |
-| `GET` | `/v1/auth/callback` | IdP redirects back here with `code`/`state`. Verifies state/nonce/PKCE, exchanges the code, JIT-provisions the user, mints a session, and redirects into the web app. |
+| `GET` | `/v1/auth/callback` | IdP redirects back here with `code`/`state` (and `iss`, from an IdP that names itself). Verifies state/nonce/PKCE, exchanges the code, JIT-provisions the user, mints a session, and redirects into the web app. |
 | `POST` | `/v1/auth/device` | Begins a device-authorization-grant sign-in (RFC 8628) for a client with no browser: returns a user code, a verification URI and an opaque device handle. `501` when the IdP has no device endpoint. |
 | `POST` | `/v1/auth/device/token` | Polls a device sign-in by its handle; on approval mints the same session the browser callback does and returns it in the body. |
 | `GET` | `/v1/me` | Returns the current session's user (id, email, display name, avatar, admin status). |

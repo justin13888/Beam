@@ -1,0 +1,9 @@
+# Signing in with a client key (FAPI 2.0) in place of a client secret.
+server:
+  publicUrl: https://beam.example.test
+database:
+  url: postgres://beam:password@postgres.example.test:5432/beam
+oidc:
+  issuer: https://auth.example.test
+  clientId: beam
+  clientKeyExistingSecret: beam-oidc

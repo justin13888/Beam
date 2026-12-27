@@ -31,6 +31,7 @@ utils = [
 # need `FakeOidcClient` (under `test-utils`) don't need this.
 oidc = [
     "utils",
+    "dep:ed25519-dalek",
     "dep:openidconnect",
     "dep:reqwest",
     "dep:tokio",
@@ -60,6 +61,9 @@ base64 = { version = "0.23.1", optional = true }
 beam-domain = { path = "../beam-domain", optional = true }
 beam-entity = { path = "../beam-entity", optional = true }
 chrono = { workspace = true, features = ["serde"], optional = true }
+# Signs client assertions and DPoP proofs (ADR-0026). Already in the build graph
+# through `openidconnect`, which verifies with it, so this adds no crate.
+ed25519-dalek = { version = "3", features = ["pkcs8"], optional = true }
 # Default features off: they select oauth2's built-in `AsyncHttpClient` impl,
 # which exists only for reqwest 0.12 (openidconnect 4.1.0 and oauth2 5.0.0 are
 # the latest releases). `OidcHttpClient` in `src/utils/oidc/discovered.rs` is the same

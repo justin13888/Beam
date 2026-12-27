@@ -148,6 +148,13 @@ spec:
                   key: oidc-client-secret
                   {{- end }}
             {{- end }}
+            {{- with .Values.oidc.clientKeyExistingSecret }}
+            - name: BEAM_OIDC_CLIENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: {{ $.Values.oidc.clientKeyExistingSecretKey }}
+            {{- end }}
             {{- with .Values.oidc.clientAuthMethod }}
             - name: BEAM_OIDC_CLIENT_AUTH_METHOD
               value: {{ . | quote }}

@@ -1,7 +1,10 @@
+use super::fapi::{self, StrictClient};
 use super::{
-    BeginAuth, ClientAuthMethod, DeviceAuthStart, DevicePoll, OidcClient, OidcError, OidcIdentity,
+    BeginAuth, ClientAuthMethod, ClientCredential, DeviceAuthStart, DevicePoll, OidcClient,
+    OidcError, OidcIdentity,
 };
 use async_trait::async_trait;
+use beam_domain::services::{Clock, IdGenerator};
 use openidconnect::core::{
     CoreAuthDisplay, CoreAuthenticationFlow, CoreClaimName, CoreClaimType, CoreClient,
     CoreClientAuthMethod, CoreDeviceAuthorizationResponse, CoreGrantType, CoreIdToken,
@@ -22,6 +25,7 @@ use openidconnect::{
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The HTTP client `openidconnect` makes discovery, JWKS, and token
@@ -121,24 +125,32 @@ type DiscoveredCoreClient = CoreClient<
     EndpointMaybeSet,
 >;
 
-/// The one discovery field `CoreProviderMetadata` drops that Beam reads:
-/// RFC 8628's `device_authorization_endpoint` (RFC 8414 section 2
-/// registers it in the discovery document). Optional, because plenty of
-/// IdPs do not offer the grant -- its absence turns the device login off,
-/// not discovery.
+/// The discovery fields `CoreProviderMetadata` drops that Beam reads. All
+/// optional: a missing one turns off what needs it, not discovery.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct DeviceAwareMetadata {
+pub(crate) struct ExtraMetadata {
+    /// RFC 8628's endpoint, without which there is no device login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_authorization_endpoint: Option<DeviceAuthorizationUrl>,
+    /// Where RFC 9126's pushed requests go. This and the two below are read
+    /// only where Beam has a client key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pushed_authorization_request_endpoint: Option<String>,
+    /// What RFC 9449's proofs may be signed with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) dpop_signing_alg_values_supported: Option<Vec<String>>,
+    /// Whether the callback names the issuer (RFC 9207).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) authorization_response_iss_parameter_supported: Option<bool>,
 }
 
-impl AdditionalProviderMetadata for DeviceAwareMetadata {}
+impl AdditionalProviderMetadata for ExtraMetadata {}
 
-/// `CoreProviderMetadata` with [`DeviceAwareMetadata`] in place of
+/// `CoreProviderMetadata` with [`ExtraMetadata`] in place of
 /// `EmptyAdditionalProviderMetadata` -- the pattern openidconnect's own
 /// `okta_device_grant` example uses.
-pub(crate) type DeviceAwareProviderMetadata = ProviderMetadata<
-    DeviceAwareMetadata,
+pub(crate) type DiscoveryDocument = ProviderMetadata<
+    ExtraMetadata,
     CoreAuthDisplay,
     CoreClientAuthMethod,
     CoreClaimName,
@@ -153,9 +165,7 @@ pub(crate) type DeviceAwareProviderMetadata = ProviderMetadata<
 >;
 
 /// The device authorization endpoint a discovery document names, if any.
-pub(crate) fn device_endpoint(
-    metadata: &DeviceAwareProviderMetadata,
-) -> Option<DeviceAuthorizationUrl> {
+pub(crate) fn device_endpoint(metadata: &DiscoveryDocument) -> Option<DeviceAuthorizationUrl> {
     metadata
         .additional_metadata()
         .device_authorization_endpoint
@@ -176,80 +186,159 @@ pub struct DiscoveredOidcClient {
     scopes: Vec<String>,
     /// From discovery; `None` when the IdP does not offer the grant.
     device_url: Option<DeviceAuthorizationUrl>,
-    /// How every request carrying the client secret authenticates: the
-    /// code exchange (through `client`, whose auth type is set from it)
-    /// and both device-grant requests. The operator's setting, never
-    /// read from discovery -- see [`ClientAuthMethod`].
-    auth_method: ClientAuthMethod,
-    /// Kept for the device-token poll, which Beam sends itself (see
-    /// `poll_device_token`).
+    /// What a callback's `iss` must be.
+    issuer: String,
+    /// Kept for the requests Beam builds itself.
     client_id: String,
-    client_secret: String,
+    redirect_url: String,
+    auth: Auth,
+}
+
+/// How every request to the token and device endpoints authenticates.
+#[derive(Debug)]
+enum Auth {
+    /// With the client secret: the code exchange and the start of a device
+    /// grant through `client`, whose auth type is set from `method`, and the
+    /// device-token poll by Beam itself (see `redeem_device_code`). `method`
+    /// is the operator's setting, never read from discovery -- see
+    /// [`ClientAuthMethod`].
+    Secret {
+        secret: ClientSecret,
+        method: ClientAuthMethod,
+    },
+    /// With the client key, and everything else FAPI 2.0 asks for.
+    Key(Box<StrictClient>),
 }
 
 impl DiscoveredOidcClient {
     pub async fn discover(
         issuer: &str,
         client_id: &str,
-        client_secret: &str,
-        auth_method: ClientAuthMethod,
+        credential: &ClientCredential,
         redirect_url: &str,
         scopes: Vec<String>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGenerator>,
     ) -> Result<Self, OidcError> {
         let http_client = OidcHttpClient::new().map_err(|e| OidcError::Discovery(e.to_string()))?;
 
         let issuer_url =
             IssuerUrl::new(issuer.to_string()).map_err(|e| OidcError::Discovery(e.to_string()))?;
-        let provider_metadata =
-            DeviceAwareProviderMetadata::discover_async(issuer_url, &http_client)
-                .await
-                .map_err(|e| OidcError::Discovery(e.to_string()))?;
+        let provider_metadata = DiscoveryDocument::discover_async(issuer_url, &http_client)
+            .await
+            .map_err(|e| OidcError::Discovery(e.to_string()))?;
         let device_url = device_endpoint(&provider_metadata);
+        let discovered_issuer = provider_metadata.issuer().as_str().to_owned();
+        let auth = match credential {
+            ClientCredential::Secret { secret, method } => Auth::Secret {
+                secret: ClientSecret::new(secret.clone()),
+                method: *method,
+            },
+            ClientCredential::Key(key) => Auth::Key(Box::new(StrictClient::new(
+                &provider_metadata,
+                client_id,
+                key.clone(),
+                http_client.clone(),
+                clock,
+                ids,
+            )?)),
+        };
 
-        let redirect_url = RedirectUrl::new(redirect_url.to_string())
+        let redirect_uri = RedirectUrl::new(redirect_url.to_string())
             .map_err(|e| OidcError::Discovery(e.to_string()))?;
 
+        let (secret, auth_type) = match &auth {
+            Auth::Secret { secret, method } => (
+                Some(secret.clone()),
+                match method {
+                    ClientAuthMethod::ClientSecretBasic => openidconnect::AuthType::BasicAuth,
+                    // oauth2 puts `client_id` and `client_secret` in the form.
+                    ClientAuthMethod::ClientSecretPost => openidconnect::AuthType::RequestBody,
+                },
+            ),
+            // `client` builds the sign-in request and verifies ID tokens, and
+            // sends nothing.
+            Auth::Key(_) => (None, openidconnect::AuthType::RequestBody),
+        };
         let client = CoreClient::from_provider_metadata(
             provider_metadata,
             ClientId::new(client_id.to_string()),
-            Some(ClientSecret::new(client_secret.to_string())),
+            secret,
         )
-        .set_redirect_uri(redirect_url)
-        .set_auth_type(match auth_method {
-            ClientAuthMethod::ClientSecretBasic => openidconnect::AuthType::BasicAuth,
-            // oauth2 puts `client_id` and `client_secret` in the form.
-            ClientAuthMethod::ClientSecretPost => openidconnect::AuthType::RequestBody,
-        });
+        .set_redirect_uri(redirect_uri)
+        .set_auth_type(auth_type);
 
         Ok(Self {
             client,
             http_client,
             scopes,
             device_url,
-            auth_method,
+            issuer: discovered_issuer,
             client_id: client_id.to_owned(),
-            client_secret: client_secret.to_owned(),
+            redirect_url: redirect_url.to_owned(),
+            auth,
         })
     }
 
-    /// Redeems an authorization code for the ID token it buys, unverified.
+    /// Redeems an authorization code for the ID token it buys, unverified,
+    /// once the callback that brought it is known to be this IdP's.
     pub(super) async fn redeem_code(
         &self,
         code: &str,
         pkce_verifier: &str,
+        callback_issuer: Option<&str>,
     ) -> Result<CoreIdToken, OidcError> {
-        let token_response = self
-            .client
-            .exchange_code(AuthorizationCode::new(code.to_string()))
-            .map_err(|e| OidcError::Exchange(e.to_string()))?
-            .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier.to_string()))
-            .request_async(&self.http_client)
-            .await
-            .map_err(|e| OidcError::Exchange(e.to_string()))?;
+        self.check_callback_issuer(callback_issuer)?;
+        let token_response = match &self.auth {
+            Auth::Secret { .. } => self
+                .client
+                .exchange_code(AuthorizationCode::new(code.to_string()))
+                .map_err(|e| OidcError::Exchange(e.to_string()))?
+                .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier.to_string()))
+                .request_async(&self.http_client)
+                .await
+                .map_err(|e| OidcError::Exchange(e.to_string()))?,
+            Auth::Key(strict) => {
+                let form = [
+                    ("grant_type", "authorization_code"),
+                    ("code", code),
+                    ("redirect_uri", self.redirect_url.as_str()),
+                    ("code_verifier", pkce_verifier),
+                ];
+                let response = strict.request_token(&self.token_url()?, &form).await?;
+                if !response.status().is_success() {
+                    return Err(OidcError::Exchange(fapi::refusal(&response)));
+                }
+                let token: CoreTokenResponse = serde_json::from_slice(response.body())
+                    .map_err(|e| OidcError::Exchange(format!("unreadable response: {e}")))?;
+                fapi::require_bound(&token)?;
+                token
+            }
+        };
         token_response
             .id_token()
             .cloned()
             .ok_or(OidcError::MissingIdToken)
+    }
+
+    /// Whether a callback naming `issuer` may be answered with a code sent
+    /// here (RFC 9207 section 2.4).
+    fn check_callback_issuer(&self, issuer: Option<&str>) -> Result<(), OidcError> {
+        match (issuer, &self.auth) {
+            (Some(issuer), _) if issuer == self.issuer => Ok(()),
+            (Some(_), _) => Err(OidcError::CallbackIssuer("names another issuer")),
+            (None, Auth::Secret { .. }) => Ok(()),
+            (None, Auth::Key(_)) => Err(OidcError::CallbackIssuer("names no issuer")),
+        }
+    }
+
+    fn token_url(&self) -> Result<String, OidcError> {
+        self.client
+            .token_uri()
+            .map(|url| url.to_string())
+            .ok_or_else(|| {
+                OidcError::Exchange("the identity provider has no token endpoint".to_owned())
+            })
     }
 
     /// Verifies `id_token` against the keys this discovery found: signature,
@@ -298,20 +387,29 @@ impl DiscoveredOidcClient {
         if self.device_url.is_none() {
             return Err(OidcError::DeviceFlowUnsupported);
         }
-        let token_url = self
-            .client
-            .token_uri()
-            .ok_or_else(|| {
-                OidcError::Exchange("the identity provider has no token endpoint".to_owned())
-            })?
-            .to_string();
-
-        let request = self.device_token_request(&token_url, device_code)?;
-        let response = self
-            .http_client
-            .call(request)
-            .await
-            .map_err(|e| OidcError::Exchange(e.to_string()))?;
+        let token_url = self.token_url()?;
+        let response = match &self.auth {
+            Auth::Secret { secret, method } => {
+                let request = device_token_request(
+                    &token_url,
+                    &self.client_id,
+                    secret.secret(),
+                    device_code,
+                    *method,
+                )?;
+                self.http_client
+                    .call(request)
+                    .await
+                    .map_err(|e| OidcError::Exchange(e.to_string()))?
+            }
+            Auth::Key(strict) => {
+                let form = [
+                    ("grant_type", DEVICE_CODE_GRANT),
+                    ("device_code", device_code),
+                ];
+                strict.request_token(&token_url, &form).await?
+            }
+        };
 
         let waiting = match classify_device_token_response(response.status(), response.body())? {
             DeviceTokenOutcome::Pending => DevicePoll::Pending,
@@ -319,6 +417,9 @@ impl DiscoveredOidcClient {
             DeviceTokenOutcome::Denied => DevicePoll::Denied,
             DeviceTokenOutcome::Expired => DevicePoll::Expired,
             DeviceTokenOutcome::Issued(token) => {
+                if matches!(self.auth, Auth::Key(_)) {
+                    fapi::require_bound(&token)?;
+                }
                 return token
                     .id_token()
                     .cloned()
@@ -327,22 +428,6 @@ impl DiscoveredOidcClient {
             }
         };
         Ok(DeviceRedemption::NotIssued(waiting))
-    }
-
-    /// The one form POST RFC 8628 section 3.4 describes, authenticated
-    /// with the configured method.
-    fn device_token_request(
-        &self,
-        token_url: &str,
-        device_code: &str,
-    ) -> Result<HttpRequest, OidcError> {
-        device_token_request(
-            token_url,
-            &self.client_id,
-            &self.client_secret,
-            device_code,
-            self.auth_method,
-        )
     }
 }
 
@@ -385,7 +470,8 @@ pub(super) enum DeviceRedemption {
     NotIssued(DevicePoll),
 }
 
-/// Builds the device-code poll. Free-standing so a test can read exactly
+/// The one form POST RFC 8628 section 3.4 describes, authenticated with the
+/// client secret. Free-standing so a test can read exactly
 /// what goes on the wire without an IdP.
 pub(crate) fn device_token_request(
     token_url: &str,
@@ -509,7 +595,7 @@ fn identity_from(id_token: &CoreIdToken, claims: &CoreIdTokenClaims) -> OidcIden
 
 #[async_trait]
 impl OidcClient for DiscoveredOidcClient {
-    fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
+    async fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
         let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
 
         let mut auth_request = self.client.authorize_url(
@@ -521,9 +607,13 @@ impl OidcClient for DiscoveredOidcClient {
             auth_request = auth_request.add_scope(Scope::new(scope.clone()));
         }
         let (auth_url, csrf_token, nonce) = auth_request.set_pkce_challenge(pkce_challenge).url();
+        let auth_url = match &self.auth {
+            Auth::Secret { .. } => auth_url.to_string(),
+            Auth::Key(strict) => strict.push(&auth_url).await?,
+        };
 
         Ok(BeginAuth {
-            auth_url: auth_url.to_string(),
+            auth_url,
             state: csrf_token.secret().clone(),
             nonce: nonce.secret().clone(),
             pkce_verifier: pkce_verifier.secret().clone(),
@@ -535,8 +625,11 @@ impl OidcClient for DiscoveredOidcClient {
         code: &str,
         pkce_verifier: &str,
         nonce: &str,
+        callback_issuer: Option<&str>,
     ) -> Result<OidcIdentity, OidcError> {
-        let id_token = self.redeem_code(code, pkce_verifier).await?;
+        let id_token = self
+            .redeem_code(code, pkce_verifier, callback_issuer)
+            .await?;
         let nonce = Nonce::new(nonce.to_owned());
         Ok(self.verify(&id_token, Some(&nonce))?)
     }
@@ -551,28 +644,40 @@ impl OidcClient for DiscoveredOidcClient {
             .clone()
             .ok_or(OidcError::DeviceFlowUnsupported)?;
 
-        // `client`'s auth type is already the configured method.
-        let client = self.client.clone().set_device_authorization_url(device_url);
-        let mut request = client.exchange_device_code();
-        if self.auth_method == ClientAuthMethod::ClientSecretBasic {
-            // `client_id` in the form as well as in the Basic header: RFC
-            // 8628 section 3.1 makes it optional for an authenticated
-            // client, but some IdPs (Dex) read it from the form only. It
-            // is an identifier, not a second authentication method.
-            request = request.add_extra_param("client_id", self.client_id.clone());
-        }
-        // `openid` is skipped because openidconnect already adds it.
-        for scope in self
+        // `openid` is always asked for, so it is left out here.
+        let scopes = self
             .scopes
             .iter()
-            .filter(|scope| scope.as_str() != "openid")
-        {
-            request = request.add_scope(Scope::new(scope.clone()));
-        }
-        let details: CoreDeviceAuthorizationResponse = request
-            .request_async(&self.http_client)
-            .await
-            .map_err(|e| OidcError::Exchange(e.to_string()))?;
+            .filter(|scope| scope.as_str() != "openid");
+        let details: CoreDeviceAuthorizationResponse = match &self.auth {
+            Auth::Secret { method, .. } => {
+                // `client`'s auth type is already the configured method.
+                let client = self.client.clone().set_device_authorization_url(device_url);
+                let mut request = client.exchange_device_code();
+                if *method == ClientAuthMethod::ClientSecretBasic {
+                    // `client_id` in the form as well as in the Basic header:
+                    // RFC 8628 section 3.1 makes it optional for an
+                    // authenticated client, but some IdPs (Dex) read it from
+                    // the form only. It is an identifier, not a second
+                    // authentication method.
+                    request = request.add_extra_param("client_id", self.client_id.clone());
+                }
+                request
+                    .add_scopes(scopes.map(|scope| Scope::new(scope.clone())))
+                    .request_async(&self.http_client)
+                    .await
+                    .map_err(|e| OidcError::Exchange(e.to_string()))?
+            }
+            Auth::Key(strict) => {
+                let scope = scopes.fold("openid".to_owned(), |all, scope| format!("{all} {scope}"));
+                let response = strict.post(&device_url, &[("scope", &scope)], None).await?;
+                if !response.status().is_success() {
+                    return Err(OidcError::Exchange(fapi::refusal(&response)));
+                }
+                serde_json::from_slice(response.body())
+                    .map_err(|e| OidcError::Exchange(format!("unreadable response: {e}")))?
+            }
+        };
 
         Ok(DeviceAuthStart {
             device_code: details.device_code().secret().clone(),
@@ -618,7 +723,7 @@ pub(crate) fn decode_claims_payload(compact: &str) -> serde_json::Value {
 }
 
 #[cfg(test)]
-mod http_client_tests {
+pub(super) mod http_client_tests {
     use super::{CONNECT_TIMEOUT, OidcHttpClient, REQUEST_TIMEOUT, into_http_response};
     use openidconnect::http::{self, Method, StatusCode, Version, header::LOCATION};
     use openidconnect::{AsyncHttpClient, HttpClientError};
@@ -638,7 +743,7 @@ mod http_client_tests {
 
     /// Reads one HTTP/1.1 request (head plus a `Content-Length` body)
     /// off `stream` and returns it raw.
-    pub(super) async fn read_request(stream: &mut TcpStream) -> String {
+    pub(in crate::utils::oidc) async fn read_request(stream: &mut TcpStream) -> String {
         let mut raw = Vec::new();
         let mut chunk = [0u8; 1024];
         loop {
@@ -809,8 +914,8 @@ mod http_client_tests {
 #[cfg(test)]
 mod device_grant_tests {
     use super::{
-        DeviceAwareProviderMetadata, DeviceTokenOutcome, classify_device_token_response,
-        device_endpoint, device_token_request,
+        DeviceTokenOutcome, DiscoveryDocument, classify_device_token_response, device_endpoint,
+        device_token_request,
     };
     use crate::utils::oidc::{ClientAuthMethod, OidcError};
     use base64::Engine as _;
@@ -818,7 +923,7 @@ mod device_grant_tests {
     use openidconnect::http::{Method, StatusCode, header};
     use serde_json::{Value, json};
 
-    fn discovery(extra: Value) -> DeviceAwareProviderMetadata {
+    fn discovery(extra: Value) -> DiscoveryDocument {
         let mut document = json!({
             "issuer": "https://idp.test",
             "authorization_endpoint": "https://idp.test/auth",
@@ -1046,9 +1151,10 @@ pub(super) mod wire_tests {
     use super::DiscoveredOidcClient;
     use super::http_client_tests::read_request;
     use crate::utils::oidc::{
-        ClientAuthMethod, DeviceAuthStart, DevicePoll, OidcClient, OidcError,
+        ClientAuthMethod, ClientCredential, DeviceAuthStart, DevicePoll, OidcClient, OidcError,
     };
     use base64::Engine as _;
+    use beam_domain::services::{RealClock, UuidGenerator};
     use openidconnect::core::{
         CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm,
         CoreRsaPrivateSigningKey,
@@ -1085,6 +1191,13 @@ pub(super) mod wire_tests {
             Some(JsonWebKeyId::new(key_id.to_owned())),
         )
         .expect("the test key parses")
+    }
+
+    fn secret(method: ClientAuthMethod) -> ClientCredential {
+        ClientCredential::Secret {
+            secret: CLIENT_SECRET.to_owned(),
+            method,
+        }
     }
 
     /// The method a client is not configured with.
@@ -1273,10 +1386,11 @@ pub(super) mod wire_tests {
             DiscoveredOidcClient::discover(
                 &self.issuer,
                 CLIENT_ID,
-                CLIENT_SECRET,
-                method,
+                &secret(method),
                 "http://127.0.0.1/v1/auth/callback",
                 vec!["openid".to_owned(), "email".to_owned()],
+                Arc::new(RealClock),
+                Arc::new(UuidGenerator),
             )
             .await
             .expect("discovery against the fake IdP")
@@ -1535,7 +1649,10 @@ pub(super) mod wire_tests {
         idp: &FakeIdp,
         client: &DiscoveredOidcClient,
     ) -> (crate::utils::oidc::BeginAuth, String) {
-        let begin = client.begin_auth().expect("a discovered client begins");
+        let begin = client
+            .begin_auth()
+            .await
+            .expect("a discovered client begins");
         let code = idp.authorize(&begin.auth_url).await;
         (begin, code)
     }
@@ -1549,7 +1666,7 @@ pub(super) mod wire_tests {
             idp.will_issue(idp.id_token(&idp.issuer, CLIENT_ID, Some(&begin.nonce)));
 
             let identity = client
-                .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+                .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
                 .await;
 
             assert!(
@@ -1594,7 +1711,7 @@ pub(super) mod wire_tests {
             let client = idp.client(configured).await;
 
             let identity = client
-                .exchange_code("the-code", PKCE_VERIFIER, "the-nonce")
+                .exchange_code("the-code", PKCE_VERIFIER, "the-nonce", None)
                 .await;
 
             assert!(
@@ -1751,7 +1868,7 @@ pub(super) mod wire_tests {
         let idp = FakeIdp::start(method).await;
         let client = idp.client(method).await;
 
-        let begin = client.begin_auth().unwrap();
+        let begin = client.begin_auth().await.unwrap();
 
         let url = openidconnect::url::Url::parse(&begin.auth_url).unwrap();
         assert_eq!(
@@ -1783,7 +1900,7 @@ pub(super) mod wire_tests {
 
         // Every login mints its own: a reused state, nonce or verifier
         // would let one captured login replay another.
-        let again = client.begin_auth().unwrap();
+        let again = client.begin_auth().await.unwrap();
         assert_ne!(again.state, begin.state);
         assert_ne!(again.nonce, begin.nonce);
         assert_ne!(again.pkce_verifier, begin.pkce_verifier);
@@ -1800,7 +1917,7 @@ pub(super) mod wire_tests {
         idp.will_issue(idp.id_token(&idp.issuer, CLIENT_ID, Some(&begin.nonce)));
 
         let identity = client
-            .exchange_code(&code, PKCE_VERIFIER, &begin.nonce)
+            .exchange_code(&code, PKCE_VERIFIER, &begin.nonce, None)
             .await;
 
         assert!(
@@ -1822,7 +1939,7 @@ pub(super) mod wire_tests {
             idp.will_issue(idp.id_token(&idp.issuer, CLIENT_ID, nonce));
 
             let identity = client
-                .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+                .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
                 .await;
 
             assert!(
@@ -1846,7 +1963,7 @@ pub(super) mod wire_tests {
             idp.will_issue(idp.id_token(&issuer, &audience, Some(&begin.nonce)));
 
             let identity = client
-                .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+                .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
                 .await;
 
             assert!(
@@ -1866,7 +1983,7 @@ pub(super) mod wire_tests {
         let (begin, code) = authorized(&idp, &client).await;
         idp.will_issue(token_without_id_token());
         let identity = client
-            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
             .await;
         assert!(
             matches!(identity, Err(OidcError::MissingIdToken)),
@@ -1907,7 +2024,7 @@ pub(super) mod wire_tests {
         );
 
         let identity = client
-            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
             .await
             .unwrap();
 
@@ -1935,7 +2052,7 @@ pub(super) mod wire_tests {
         idp.will_issue(idp.id_token(&idp.issuer, CLIENT_ID, Some(&begin.nonce)));
 
         let identity = client
-            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
             .await
             .unwrap();
 
@@ -1998,7 +2115,7 @@ pub(super) mod wire_tests {
         let (begin, code) = authorized(&idp, &client).await;
         idp.will_issue(idp.id_token(&idp.issuer, CLIENT_ID, Some(&begin.nonce)));
         client
-            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce)
+            .exchange_code(&code, &begin.pkce_verifier, &begin.nonce, None)
             .await
             .expect("the code flow still works");
     }
@@ -2026,10 +2143,11 @@ pub(super) mod wire_tests {
         DiscoveredOidcClient::discover(
             issuer,
             CLIENT_ID,
-            CLIENT_SECRET,
-            ClientAuthMethod::ClientSecretBasic,
+            &secret(ClientAuthMethod::ClientSecretBasic),
             redirect_url,
             vec!["openid".to_owned()],
+            Arc::new(RealClock),
+            Arc::new(UuidGenerator),
         )
         .await
         .map(drop)

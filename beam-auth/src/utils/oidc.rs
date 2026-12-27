@@ -2,6 +2,9 @@
 //! grant, behind a trait so beam-server's login flows never touch the
 //! `openidconnect` crate directly (see ADR-0003 and ADR-0017).
 //!
+//! A provider that enforces FAPI 2.0 gets the `fapi` module's requests in place
+//! of ones carrying a client secret (ADR-0026).
+//!
 //! [`DiscoveredOidcClient`] wraps a real IdP via one discovery, and
 //! [`RefreshingOidcClient`] keeps one current for a whole process;
 //! [`FakeOidcClient`] (test-utils only) is a programmable double for subcutaneous tests that
@@ -81,12 +84,31 @@ pub enum DevicePoll {
     Complete(OidcIdentity),
 }
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum OidcError {
     #[error("OIDC discovery failed: {0}")]
     Discovery(String),
     #[error("authorization code exchange failed: {0}")]
     Exchange(String),
+    /// The IdP did not take a sign-in request sent ahead of the browser
+    /// (RFC 9126).
+    #[error("pushing the sign-in request failed: {0}")]
+    Push(String),
+    /// The callback does not name the issuer the sign-in was sent to
+    /// (RFC 9207): its code may be another provider's.
+    #[error("the sign-in response {0}")]
+    CallbackIssuer(&'static str),
+    /// The IdP answered, and its discovery document says it cannot do what a
+    /// client key needs. Waiting does not change that; the configuration is
+    /// wrong.
+    #[error(
+        "BEAM_OIDC_CLIENT_KEY needs an identity provider that supports FAPI 2.0, and this one's discovery document does not list: {0}"
+    )]
+    Unsupported(String),
+    /// The IdP answered Beam's DPoP proof with a token that works for whoever
+    /// holds it (RFC 9449 section 5).
+    #[error("the IdP did not bind the token to Beam's DPoP key")]
+    UnboundToken,
     #[error("IdP response did not include an ID token")]
     MissingIdToken,
     #[error("ID token claims verification failed: {0}")]
@@ -131,20 +153,26 @@ pub enum ClientAuthMethod {
 #[async_trait]
 pub trait OidcClient: Send + Sync + std::fmt::Debug {
     /// Begins an Authorization Code + PKCE flow: mints state/nonce/PKCE and
-    /// builds the redirect URL. The caller is responsible for persisting the
+    /// builds the redirect URL, sending the request itself to the IdP first
+    /// where Beam has a client key. The caller is responsible for persisting the
     /// returned `state`/`nonce`/`pkce_verifier` (e.g. in `pending_auths`)
     /// until the callback arrives. Errors if OIDC isn't configured/reachable
     /// -- there is no partial/degraded login to fall back to.
-    fn begin_auth(&self) -> Result<BeginAuth, OidcError>;
+    async fn begin_auth(&self) -> Result<BeginAuth, OidcError>;
 
     /// Exchanges an authorization code for tokens and verifies the ID
     /// token's claims (including that `nonce` matches what was minted by
     /// `begin_auth`).
+    ///
+    /// `callback_issuer` is the callback's `iss` (RFC 9207). A wrong one is
+    /// always refused, and a missing one where Beam has a client key, before
+    /// the code is sent anywhere.
     async fn exchange_code(
         &self,
         code: &str,
         pkce_verifier: &str,
         nonce: &str,
+        callback_issuer: Option<&str>,
     ) -> Result<OidcIdentity, OidcError>;
 
     /// Begins an RFC 8628 device authorization grant: asks the IdP's device
@@ -167,13 +195,19 @@ mod discovered;
 pub use discovered::DiscoveredOidcClient;
 
 #[cfg(feature = "oidc")]
+mod fapi;
+
+#[cfg(feature = "oidc")]
+pub use fapi::{ClientKey, InvalidClientKey};
+
+#[cfg(feature = "oidc")]
 mod refreshing;
 
 #[cfg(feature = "oidc")]
-pub use refreshing::{OidcSettings, RefreshingOidcClient};
+pub use refreshing::{ClientCredential, OidcSettings, RefreshingOidcClient, TwoCredentials};
 
 /// A production-usable stand-in for when OIDC isn't configured (missing
-/// issuer/client id/secret). Every call
+/// issuer, client id, or a secret or key). Every call
 /// returns a clear, descriptive error instead of panicking -- login is
 /// simply unavailable until the deployment is configured correctly.
 #[derive(Debug)]
@@ -191,7 +225,7 @@ impl NotConfiguredOidcClient {
 
 #[async_trait]
 impl OidcClient for NotConfiguredOidcClient {
-    fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
+    async fn begin_auth(&self) -> Result<BeginAuth, OidcError> {
         Err(OidcError::Discovery(self.reason.clone()))
     }
 
@@ -200,6 +234,7 @@ impl OidcClient for NotConfiguredOidcClient {
         _code: &str,
         _pkce_verifier: &str,
         _nonce: &str,
+        _callback_issuer: Option<&str>,
     ) -> Result<OidcIdentity, OidcError> {
         Err(OidcError::Discovery(self.reason.clone()))
     }

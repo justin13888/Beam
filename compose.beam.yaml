@@ -11,7 +11,7 @@ services:
     # resolves a truly-unset env var to `None`, but an *explicitly empty*
     # one only does that for types where empty fails to parse (e.g. bool) --
     # for `Option<String>` fields an empty string would incorrectly resolve
-    # to `Some("")`, which would make `oidc_configured()` wrongly report
+    # to `Some("")`, which would make `connect_oidc` wrongly report
     # OIDC as configured against an empty issuer URL. Effective defaults
     # (from beam-server/src/config.rs) are documented below for reference;
     # override any of these in your shell or a `.env` file at the repo root.
@@ -94,10 +94,11 @@ services:
 
       # OIDC auth (see ADR-0003 / docs/architecture/security.md). Login is
       # disabled with a clear error -- not a crash -- until issuer,
-      # client_id, and client_secret are all set. Beam is bring-your-own-IdP
-      # (FR-101): point these at Keycloak/Authentik/Authelia/a hosted IdP.
+      # client_id, and a client secret or key are all set. Beam is
+      # bring-your-own-IdP (FR-101): point these at Keycloak/Authentik/
+      # Authelia/a hosted IdP.
       #
-      # These three deliberately have no default, and must not acquire one.
+      # These four deliberately have no default, and must not acquire one.
       # The bundled dev Dex is opt-in behind the `dev-idp` compose profile, so
       # a default pointing at it would aim a profile-less stack at an IdP that
       # is not running -- turning a clear "OIDC not configured" into a
@@ -106,6 +107,8 @@ services:
       - BEAM_OIDC_ISSUER
       - BEAM_OIDC_CLIENT_ID
       - BEAM_OIDC_CLIENT_SECRET
+      # In place of the secret, never beside it (ADR-0026).
+      - BEAM_OIDC_CLIENT_KEY
       # How the client is registered to authenticate at the IdP:
       # client_secret_basic (the default) or client_secret_post. An empty value
       # means the default, like any optional setting's (see the header above);

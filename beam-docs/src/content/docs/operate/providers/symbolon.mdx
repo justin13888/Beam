@@ -1,0 +1,70 @@
+---
+title: symbolon
+description: Sign Beam in with a key instead of a secret, at a passkey-only provider.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+[symbolon](https://github.com/justin13888/symbolon) is a small OpenID Connect provider where people
+sign in with passkeys only. It enforces FAPI 2.0, so Beam uses a
+[client key](/operate/identity-and-access/#use-a-key-instead-of-a-client-secret) with it and needs
+none of its `legacy_` settings. Tested with symbolon v0.6.1. Follow its own documentation to deploy
+it; it must be reachable from both your browser and the Beam server.
+
+<Steps>
+
+1. **Make a key for Beam.** This prints the private key, and the line to configure in symbolon:
+
+   ```sh
+   symbolon keygen app
+   ```
+
+2. **Add Beam to symbolon's configuration**, with that line as its `keys`:
+
+   ```toml
+   [[app]]
+   id = "beam"
+   name = "Beam"
+   keys = ['{"kty":"OKP","crv":"Ed25519","x":"<public key>"}']
+   redirect_uris = ["<BEAM_SERVER_URL>/v1/auth/callback"]
+   ```
+
+   Leave out `secret_sha256`, `id_token_algorithm` and every `legacy_` setting.
+
+3. **Give people access.** In each person's account, list `beam` under the apps they may use. For
+   somebody who should administer Beam, add the group `beam-admin` to it:
+
+   ```toml
+   [apps]
+   beam = ["beam-admin"]
+   ```
+
+4. **Configure Beam.** The key is the line that `keygen` printed between `BEGIN` and `END`:
+
+   ```sh
+   BEAM_OIDC_ISSUER=https://<symbolon-host>
+   BEAM_OIDC_CLIENT_ID=beam
+   BEAM_OIDC_CLIENT_KEY=<private key>
+   BEAM_OIDC_ADMIN_CLAIM=groups
+   BEAM_OIDC_ADMIN_VALUE=beam-admin
+   ```
+
+   Do not set `BEAM_OIDC_CLIENT_SECRET`. The default scopes are enough: symbolon sends `groups`
+   without a scope for it.
+
+5. **Check it.** Restart Beam, sign in as a member of `beam-admin`, then open
+   `<BEAM_SERVER_URL>/v1/me` in the same browser. It should show `"is_admin": true`.
+
+</Steps>
+
+<Aside type="caution" title="No sign-in with a code">
+symbolon does not offer the device authorization grant, so a device without a browser, such as a TV,
+cannot sign in.
+</Aside>
+
+If sign-in fails with `invalid_client`, compare the `x` in symbolon's `keys` with the one in the
+public key Beam logs when it starts.
+
+See [Identity and admin access](/operate/identity-and-access/) for how admin is recalculated and
+revoked, and [troubleshooting](/help/troubleshooting/#i-am-not-an-admin) if `is_admin` stays
+`false`.
