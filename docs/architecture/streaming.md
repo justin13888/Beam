@@ -19,7 +19,7 @@ around them.
 | Scenario | Trigger | Endpoint | Behavior |
 |---|---|---|---|
 | (a) Full download | User explicitly requests a file for offline use | `GET /v1/files/{fileId}/download` | Streams the file as-is with `Content-Disposition: attachment; filename="…"` (sanitized original name). Range-capable, so downloads are resumable. |
-| (b) Direct-play streaming (the default) | User presses play | `GET /v1/files/{fileId}/stream` | Serves byte ranges inline as the player (Vidstack in `beam-web`) seeks/buffers; the browser's native decoding handles the source container/codec. |
+| (b) Direct-play streaming (the default) | User presses play | `GET /v1/files/{fileId}/stream` | Serves byte ranges inline as the player (Vidstack in `beam-web`) seeks/buffers; the browser's native decoding handles the source container/codec, or, for a Matroska file it cannot open, only the codec ([below](#matroska-in-the-browser)). |
 | (c) Source-quality selection | User (or client, on observed network conditions) picks a different existing version of the title | Same `/stream` endpoint, different `fileId` | A full direct-play against a smaller file that already exists on disk — never a server-generated bitrate. |
 
 For (c): a logical title (`movie_entries` row or `episodes` row) can have multiple `files` rows —
@@ -160,6 +160,38 @@ reported once, as a preflight failure of its primary source.
 
 Both endpoints authenticate via the session cookie like every other request; no tokens in URLs (see
 `security.md`).
+
+## Matroska in the browser
+
+Where a browser refuses a Matroska file, `beam-web` gives its media element the same file as
+fragmented MP4 ([ADR-0025](decisions/ADR-0025-browser-matroska-playback.md)). Nothing is decoded and
+nothing changes at the server, which answers byte ranges of the original file:
+
+1. `judgeSource` (`beam-web/src/lib/playback-capability.ts`) finds that the browser refuses the file
+   but accepts its video, and one of its audio tracks, as MP4 through Media Source Extensions.
+2. A worker (`beam-web/src/lib/matroska/worker.ts`) reads the file over range requests, from 128 KiB
+   to 4 MiB each, and runs `beam-demux`, the demuxer the native clients use, as WebAssembly. The
+   worker and the module are downloaded only now.
+3. `MatroskaPlayback` (`playback.ts`) appends the segments to one buffer per track. It keeps thirty
+   seconds behind the viewer and thirty ahead, and less when the browser says its buffer is full. A
+   seek outside that starts again at the keyframe before it.
+
+The player is the same one, so progress, resuming, downgrades and failure notices work as for any
+file. The viewer also gets what a browser does not offer by itself:
+
+- **Audio.** Every track, in a menu. One the browser cannot decode (DTS, TrueHD, often AC-3) is
+  listed, disabled, with the reason. Playback starts on the track the server chose for the viewer
+  (`default_audio_track_index`), or on the nearest that plays: the same language, then any.
+- **Subtitles inside the file.** SubRip, WebVTT and ASS, in the captions menu. ASS keeps its text and
+  loses its styling. PGS and VobSub are pictures; the page names them as not shown.
+- **Tracks the demuxer cannot read**, such as ones stored compressed or encrypted. The server lists
+  them by codec alone, so this is known once the file is open: the subtitles leave the captions menu
+  and are named under the player, and the audio is disabled in its menu, each with the reason.
+
+A read that fails is tried again five times over sixteen seconds, and a `4xx` is not. So is a worker
+whose script does not load, each time as a new worker. The viewer is
+told once what was already read has played, so a damaged file plays up to the damage. A truncated one
+whose index was at its end, where most writers put it, is refused at once.
 
 ## Range requests and caching
 

@@ -38,4 +38,6 @@ targets = [
     "aarch64-apple-ios",
     "aarch64-apple-ios-sim",
     "x86_64-apple-ios",
+    # beam-demux, which beam-web loads as a WebAssembly module (ADR-0025).
+    "wasm32-unknown-unknown",
 ]

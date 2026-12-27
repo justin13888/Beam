@@ -16,6 +16,12 @@ import {
 	defaultLayoutIcons,
 } from "@vidstack/react/player/layouts/default";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type Caption,
+	MatroskaPlayback,
+	type RefusedTracks,
+} from "@/lib/matroska/playback";
+import type { MatroskaFile } from "@/lib/matroska/protocol";
 import { MEDIA_ERR_SRC_NOT_SUPPORTED } from "@/lib/playbackFailure";
 import {
 	type PlaybackListener,
@@ -28,6 +34,7 @@ import {
 } from "@/lib/playerPreferences";
 import {
 	type AudioTrackListLike,
+	type EmbeddedTextTrack,
 	enableAudioTrack,
 	enabledAudioTrack,
 	type SidecarTextTrack,
@@ -67,6 +74,15 @@ export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
 	src: string;
 	/** The file's container MIME type, as the capability check accepted it. */
 	type?: string;
+	/** The file, where the browser cannot open it itself and gets it repackaged
+	 * (`lib/matroska/`). `src` still names it. */
+	matroska?: Omit<MatroskaFile, "url"> | null;
+	/** Which audio track of a repackaged file to play. */
+	audioIndex?: number | null;
+	/** The browser refused that one, and plays this one. */
+	onAudioIndexChange?: (audioIndex: number | null) => void;
+	/** The demuxer cannot read these tracks of a repackaged file. */
+	onRefusedTracks?: (refused: RefusedTracks) => void;
 	poster?: string | null;
 	/** Identifies one request to start somewhere: a new one restarts the same
 	 * `src` at `startTime`. */
@@ -79,8 +95,9 @@ export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
 	onStarted?: (audioTrackIndex: number | null) => void;
 	/** The source failed, with `MediaError`'s code where there is one. */
 	onError?: (mediaErrorCode: number | undefined) => void;
-	/** The subtitle files beside the file (`lib/startTracks.ts`). */
-	textTracks?: SidecarTextTrack[];
+	/** The subtitle files beside the file, and those inside a repackaged one
+	 * (`lib/startTracks.ts`). */
+	textTracks?: (SidecarTextTrack | EmbeddedTextTrack)[];
 	/** Which of the file's audio tracks to start on, as the server named it. */
 	defaultAudioTrackIndex?: number | null;
 	/** Speed, volume and captions, kept from one source to the next. */
@@ -94,7 +111,9 @@ export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
  * layout (keyboard shortcuts, buffering states, fullscreen/PiP) -- see
  * ADR-0005 (player) and F5 in the engineering plan. Never live-transcodes:
  * `src` always points straight at a pre-existing file's direct-play stream
- * endpoint (see ADR-0004).
+ * endpoint (see ADR-0004). Where the browser cannot open that file's container,
+ * the element is given the same file through Media Source Extensions instead
+ * (ADR-0025); `src` stays its name.
  *
  * One player plays every source in turn: a new `src` is loaded into the same
  * element rather than mounting another, which is what keeps fullscreen. What
@@ -103,6 +122,10 @@ export function VideoPlayer({
 	title,
 	src,
 	type,
+	matroska = null,
+	audioIndex = null,
+	onAudioIndexChange,
+	onRefusedTracks,
 	poster,
 	startKey,
 	startTime,
@@ -136,7 +159,8 @@ export function VideoPlayer({
 	useEffect(() => {
 		latest.current = {
 			...listener,
-			onStarted: () => onStarted?.(enabledAudioTrack(audioTracks())),
+			onStarted: () =>
+				onStarted?.(matroska ? audioIndex : enabledAudioTrack(audioTracks())),
 		};
 	});
 	useEffect(() => {
@@ -176,6 +200,82 @@ export function VideoPlayer({
 		};
 	}, [controller]);
 
+	const [playback, setPlayback] = useState<MatroskaPlayback | null>(null);
+	const captions = useRef<Caption[]>([]);
+	const showCaption = useRef<(caption: Caption) => void>(() => {});
+	const playedAudio = useRef<(audioIndex: number | null) => void>(() => {});
+	const refusedTracks = useRef<(refused: RefusedTracks) => void>(() => {});
+	useEffect(() => {
+		refusedTracks.current = (refused) => onRefusedTracks?.(refused);
+		playedAudio.current = (played) => {
+			if (played !== audioIndex) onAudioIndexChange?.(played);
+		};
+		showCaption.current = (caption) => {
+			const track = textTracks.find(
+				(track) =>
+					"subtitleIndex" in track &&
+					track.subtitleIndex === caption.subtitleIndex,
+			);
+			if (!track) return;
+			const cue = new VTTCue(caption.start, caption.end, caption.text);
+			// Vidstack leaves out a cue whose id it has: reading the same
+			// stretch again brings the same subtitles.
+			cue.id = `${caption.start}/${caption.end}/${caption.text}`;
+			player.current?.textTracks.getById(track.id)?.addCue(cue);
+		};
+	});
+	const isRepackaged = matroska !== null;
+	const sizeBytes = matroska?.sizeBytes ?? 0;
+	const durationSecs = matroska?.durationSecs ?? null;
+	const firstAudioIndex = useRef(audioIndex);
+	useEffect(() => {
+		firstAudioIndex.current = audioIndex;
+		playback?.selectAudio(audioIndex);
+	}, [playback, audioIndex]);
+	useEffect(() => {
+		if (!isRepackaged) return;
+		captions.current = [];
+		const playback = new MatroskaPlayback(
+			{ url: src, sizeBytes, durationSecs },
+			firstAudioIndex.current,
+			() => player.current?.el?.querySelector("video") ?? null,
+			{
+				onCaption: (caption) => {
+					captions.current.push(caption);
+					showCaption.current(caption);
+				},
+				onRefusedTracks: (refused) => refusedTracks.current(refused),
+				onAudioTrack: (played) => playedAudio.current(played),
+				onError: (code) => failed.current(code),
+			},
+		);
+		setPlayback(playback);
+		return () => {
+			playback.destroy();
+			setPlayback(null);
+		};
+	}, [isRepackaged, src, sizeBytes, durationSecs]);
+	// The player makes a new track where one's name changes, without the cues
+	// the old one had.
+	useEffect(() => {
+		const list = player.current?.textTracks;
+		if (!list || !isRepackaged) return;
+		const fill = () => {
+			for (const caption of captions.current) showCaption.current(caption);
+		};
+		list.addEventListener("add", fill);
+		return () => list.removeEventListener("add", fill);
+	}, [isRepackaged]);
+
+	// What the element was last given stays until there is something else to
+	// give it: with nothing in between, the player would let go of the element,
+	// and of fullscreen with it.
+	const [given, setGiven] = useState<string | undefined>(
+		isRepackaged ? undefined : src,
+	);
+	const next = isRepackaged ? playback?.src : src;
+	if (next !== undefined && next !== given) setGiven(next);
+
 	// Vidstack is told which subtitle to show rather than handed a `default`:
 	// it keeps the first default it sees across sources.
 	const caption = startCaption(textTracks, preferences.captionPick)?.id;
@@ -195,7 +295,11 @@ export function VideoPlayer({
 		<MediaPlayer
 			ref={player}
 			title={title}
-			src={{ src, type: providerType(type) } as PlayerSrc}
+			src={
+				given === undefined
+					? undefined
+					: ({ src: given, type: providerType(type) } as PlayerSrc)
+			}
 			autoPlay={autoPlay}
 			storage={preferences}
 			// The subtitle files are session-authenticated, and Vidstack fetches
@@ -234,8 +338,7 @@ export function VideoPlayer({
 					<Track
 						key={track.id}
 						id={track.id}
-						src={track.src}
-						type={track.type}
+						{...("src" in track && { src: track.src, type: track.type })}
 						kind="subtitles"
 						label={track.label}
 						language={track.language}

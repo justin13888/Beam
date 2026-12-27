@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { components } from "@/api.gen";
 import {
+	embeddedTextTracks,
 	enableAudioTrack,
 	enabledAudioTrack,
+	imageSubtitles,
+	refusedSubtitles,
 	sidecarTextTracks,
 	subtitleLabel,
 } from "./startTracks";
@@ -85,6 +88,58 @@ describe("sidecarTextTracks", () => {
 				absolute,
 			),
 		).toEqual([]);
+	});
+});
+
+describe("subtitles inside the file", () => {
+	const inFile = { origin: "embedded" as const, sidecar_id: null, url: null };
+	const tracks = [
+		track({
+			...inFile,
+			codec: "hdmv_pgs_subtitle",
+			title: null,
+			language: "eng",
+			is_text: false,
+		}),
+		track({ ...inFile, codec: "ass", title: "Signs", language: "eng" }),
+		track(),
+		track({ ...inFile, codec: "subrip", title: "Deutsch", language: "ger" }),
+	];
+
+	it("offers the text ones by their place among all the file's own", () => {
+		expect(embeddedTextTracks(tracks, 3, "file", new Map())).toEqual([
+			{
+				id: "file/1",
+				label: "Signs",
+				language: "eng",
+				isDefault: false,
+				subtitleIndex: 1,
+			},
+			{
+				id: "file/2",
+				label: "Deutsch",
+				language: "ger",
+				isDefault: true,
+				subtitleIndex: 2,
+			},
+		]);
+	});
+
+	it("names the text ones the demuxer refuses, in place of offering them", () => {
+		const refused = new Map([
+			[0, "its subtitles are pictures, not text"],
+			[2, "its frames are stored compressed"],
+		]);
+		expect(
+			embeddedTextTracks(tracks, 3, "file", refused).map(({ id }) => id),
+		).toEqual(["file/1"]);
+		expect(refusedSubtitles(tracks, refused)).toEqual([
+			"Deutsch (its frames are stored compressed)",
+		]);
+	});
+
+	it("names the ones that are pictures", () => {
+		expect(imageSubtitles(tracks)).toEqual(["English (PGS)"]);
 	});
 });
 

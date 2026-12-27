@@ -27,9 +27,10 @@ that same version, on `master`, with `gh workflow run release.yml -f tag=vX.Y.Z-
 the tag again and replaces what was published. Images it replaces keep their tag and get a new
 digest.
 
-Building the `web` image locally requires `mise run codegen:openapi` first: it takes
-`beam-web/openapi.json` from the build context rather than compiling the Rust workspace to generate
-it. The build fails with an explicit message if the spec is absent.
+Building the `web` image needs nothing but the clone. It takes the committed `beam-web/openapi.json`
+from the build context rather than compiling the Rust workspace to generate it, so after changing the
+API run `mise run codegen:openapi` first. The Matroska demuxer is not committed; a stage of the image
+builds it ([ADR-0025](../architecture/decisions/ADR-0025-browser-matroska-playback.md)).
 
 ## Compose topology
 

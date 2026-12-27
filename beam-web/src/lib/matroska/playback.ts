@@ -1,0 +1,564 @@
+/**
+ * Plays a Matroska file through Media Source Extensions.
+ *
+ * The browser gets the file as fragmented MP4 from a demuxer in a worker
+ * (`protocol.ts`), a second at a time and never far ahead of the viewer, so
+ * what is held does not grow with the file. The media element is left to the
+ * player it belongs to: this only feeds it, and follows where it goes.
+ *
+ * What is buffered is always one stretch. A seek outside it empties the
+ * buffers and starts again from the keyframe before, rather than keeping
+ * islands whose gaps would have to be found and filled later.
+ */
+import {
+	DemuxError,
+	type MatroskaDescription,
+	type MatroskaTrack,
+} from "./demuxer";
+import {
+	type MatroskaFile,
+	type RemoteDemuxer,
+	startDemuxer,
+} from "./protocol";
+import { cueText } from "./subtitles";
+
+/** `MediaError`'s codes, which is how the player hears of a failure. */
+const MEDIA_ERR_NETWORK = 2;
+const MEDIA_ERR_DECODE = 3;
+const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+
+/** How far ahead of the viewer to read. */
+const AHEAD_SECS = 30;
+/** How much of what was watched to keep, for a short step back. */
+const BEHIND_SECS = 30;
+/** What both come down to when the browser says its buffer is full. */
+const TIGHT_SECS = 5;
+
+/** Two stretches this close are one to a browser, which bridges a frame or
+ * two. */
+const BRIDGED_SECS = 0.2;
+/** A picture that starts this much later than the film is jumped to. */
+const LATE_START_SECS = 0.5;
+
+/** How long to wait before each new attempt at a read that failed. */
+const RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
+
+export interface Caption {
+	/** Which of the file's subtitle tracks, counting from 0. */
+	subtitleIndex: number;
+	start: number;
+	end: number;
+	/** WebVTT cue text. */
+	text: string;
+}
+
+/** The tracks the demuxer cannot read out of a file, each with why, by its
+ * place among the file's tracks of that kind, counting from 0. */
+export interface RefusedTracks {
+	audio: ReadonlyMap<number, string>;
+	subtitles: ReadonlyMap<number, string>;
+}
+
+export interface MatroskaPlaybackEvents {
+	/** What the server could not know from the codecs alone: told once, when the
+	 * file has been read. */
+	onRefusedTracks(refused: RefusedTracks): void;
+	/** A subtitle was read. The same one comes again when the viewer goes back
+	 * over it. */
+	onCaption(caption: Caption): void;
+	/** Which audio track plays, counting from 0: told once the file has been
+	 * read, and whenever the browser refuses the one asked for. */
+	onAudioTrack(audioIndex: number | null): void;
+	/** Playback cannot go on, with `MediaError`'s code. Told once everything
+	 * read before the failure has been played. */
+	onError(mediaErrorCode: number): void;
+}
+
+/** One track's buffer. */
+interface Lane {
+	kind: "video" | "audio";
+	track: MatroskaTrack;
+	buffer: SourceBuffer;
+	/** The track whose initialisation segment the buffer has. */
+	described: MatroskaTrack | null;
+}
+
+/** Reading has to begin somewhere else. */
+interface Restart {
+	at: number;
+	/** Whether what is buffered stays, because reading goes on from its end. */
+	keepsBuffer: boolean;
+	/** Whether to seek the element to where it already is. One that has lost
+	 * what it was playing goes on only after a seek. */
+	reseats: boolean;
+}
+
+export class MatroskaPlayback {
+	/** What to give the media element. */
+	readonly src: string;
+
+	readonly #file: MatroskaFile;
+	readonly #media: () => HTMLMediaElement | null;
+	readonly #events: MatroskaPlaybackEvents;
+	readonly #mediaSource = new MediaSource();
+	readonly #listeners = new AbortController();
+	readonly #demuxer: RemoteDemuxer;
+
+	#audioIndex: number | null;
+	#description: MatroskaDescription | null = null;
+	#lanes: Lane[] = [];
+	#restart: Restart | null = { at: 0, keepsBuffer: false, reseats: false };
+	/** Where a seek is waiting for its first data. */
+	#awaited: number | null = null;
+	/** When each keyframe buffered is shown. */
+	#keyframes: number[] = [];
+	/** What the browser had no room for. */
+	#held: { lane: Lane; bytes: Uint8Array<ArrayBuffer> } | null = null;
+	#aheadSecs = AHEAD_SECS;
+	#isAtEnd = false;
+	#isBusy = false;
+	#attempts = 0;
+	#retry: ReturnType<typeof setTimeout> | null = null;
+	#failure: number | null = null;
+	#hasToldFailure = false;
+	#isDestroyed = false;
+
+	/** `media` finds the element `src` was given to, once it has been. */
+	constructor(
+		file: MatroskaFile,
+		audioIndex: number | null,
+		media: () => HTMLMediaElement | null,
+		events: MatroskaPlaybackEvents,
+		start: () => RemoteDemuxer = startDemuxer,
+	) {
+		this.#file = file;
+		this.#audioIndex = audioIndex;
+		this.#media = media;
+		this.#events = events;
+		this.#demuxer = start();
+		this.src = URL.createObjectURL(this.#mediaSource);
+		this.#mediaSource.addEventListener("sourceopen", () => this.#attached(), {
+			once: true,
+		});
+	}
+
+	/** Play another of the file's audio tracks from here on. */
+	selectAudio(audioIndex: number | null): void {
+		if (audioIndex === this.#audioIndex) return;
+		this.#audioIndex = audioIndex;
+		const lane = this.#lanes.find((lane) => lane.kind === "audio");
+		const playable = this.#playableAudio();
+		if (!lane || !playable) return;
+		this.#audioIndex = playable.index;
+		if (playable.index !== audioIndex) {
+			this.#events.onAudioTrack(playable.index);
+		}
+		if (playable.track === lane.track) return;
+		lane.track = playable.track;
+		this.#restartAt(this.#now(), { reseats: true });
+	}
+
+	destroy(): void {
+		this.#isDestroyed = true;
+		if (this.#retry !== null) clearTimeout(this.#retry);
+		this.#listeners.abort();
+		this.#demuxer.close();
+		URL.revokeObjectURL(this.src);
+	}
+
+	#attached(): void {
+		const media = this.#media();
+		if (!media || this.#isDestroyed) return;
+		const { signal } = this.#listeners;
+		media.addEventListener("seeking", () => this.#sought(), { signal });
+		media.addEventListener("waiting", () => this.#wake(), { signal });
+		media.addEventListener("timeupdate", () => this.#wake(), { signal });
+		this.#wake();
+	}
+
+	#now(): number {
+		return this.#media()?.currentTime ?? 0;
+	}
+
+	#sought(): void {
+		const now = this.#now();
+		if (this.#aheadOf(now) === null && now !== this.#awaited) {
+			this.#restartAt(now, {});
+		}
+		this.#wake();
+	}
+
+	/** Begin again at `at`, whatever went wrong elsewhere in the file. */
+	#restartAt(at: number, how: Partial<Restart>): void {
+		this.#restart = { at, keepsBuffer: false, reseats: false, ...how };
+		if (this.#retry !== null) clearTimeout(this.#retry);
+		this.#retry = null;
+		this.#attempts = 0;
+		this.#failure = null;
+		this.#wake();
+	}
+
+	/** Something may have changed: read on if there is reason to. */
+	#wake(): void {
+		if (this.#isDestroyed) return;
+		this.#tellFailure();
+		if (this.#isBusy || this.#retry !== null || this.#failure !== null) return;
+		this.#isBusy = true;
+		void this.#run().finally(() => {
+			this.#isBusy = false;
+		});
+	}
+
+	async #run(): Promise<void> {
+		try {
+			while (!this.#isDestroyed && (await this.#step()));
+		} catch (error) {
+			this.#failed(error);
+		}
+	}
+
+	/** Do the next thing there is to do; false when there is nothing. */
+	async #step(): Promise<boolean> {
+		if (!this.#description) {
+			await this.#open();
+			return true;
+		}
+		if (this.#restart) {
+			await this.#begin(this.#restart);
+			return true;
+		}
+		if (this.#held) {
+			const { lane, bytes } = this.#held;
+			this.#held = null;
+			return this.#append(lane, bytes);
+		}
+		if (this.#isAtEnd) return false;
+		this.#mendGap();
+		if (this.#restart) return true;
+		if ((this.#aheadOf(this.#now()) ?? 0) >= this.#aheadSecs) {
+			return false;
+		}
+
+		const output = await this.#demuxer.next();
+		// The viewer went elsewhere meanwhile, and this is from before.
+		if (this.#restart || this.#isDestroyed) return true;
+		switch (output.type) {
+			case "end":
+				this.#isAtEnd = true;
+				this.#mediaSource.endOfStream();
+				return true;
+			case "caption":
+				this.#tellCaption(output);
+				return true;
+			case "segment": {
+				const lane = this.#lanes.find(
+					({ track }) => track.number === output.track,
+				);
+				if (!lane) return true;
+				if (lane.kind === "video") this.#keyframes.push(...output.keyframes);
+				await this.#evict(BEHIND_SECS);
+				const isTaken = await this.#append(lane, output.bytes);
+				this.#skipLateStart();
+				return isTaken;
+			}
+		}
+	}
+
+	async #open(): Promise<void> {
+		const description = await this.#demuxer.open(this.#file);
+		if (this.#isDestroyed) return;
+		const video = description.tracks.find((track) =>
+			isPlayable(track, "video"),
+		);
+		if (!video) throw new UnsupportedError();
+		this.#description = description;
+		if (description.duration) {
+			this.#mediaSource.duration = description.duration;
+		}
+		const audio = this.#playableAudio();
+		this.#audioIndex = audio?.index ?? null;
+		this.#lanes = [video, audio?.track]
+			.filter((track) => track !== undefined)
+			.map((track) => ({
+				kind: track === video ? "video" : "audio",
+				track,
+				buffer: this.#mediaSource.addSourceBuffer(mimeType(track)),
+				described: null,
+			}));
+		this.#events.onRefusedTracks({
+			audio: refusedTracks(description, "audio"),
+			subtitles: refusedTracks(description, "subtitle"),
+		});
+		this.#events.onAudioTrack(this.#audioIndex);
+	}
+
+	/** The audio track asked for, or the first the browser plays. */
+	#playableAudio(): { index: number; track: MatroskaTrack } | null {
+		const audio = (this.#description?.tracks ?? [])
+			.filter((track) => track.kind === "audio")
+			.map((track, index) => ({ index, track }));
+		const playable = audio.filter(({ track }) => isPlayable(track, "audio"));
+		return (
+			playable.find(({ index }) => index === this.#audioIndex) ??
+			playable[0] ??
+			null
+		);
+	}
+
+	async #begin(restart: Restart): Promise<void> {
+		this.#held = null;
+		this.#isAtEnd = false;
+		if (!restart.keepsBuffer) {
+			this.#keyframes = [];
+			this.#awaited = restart.at;
+			for (const { buffer } of this.#lanes) {
+				if (buffer.buffered.length === 0) continue;
+				await settled(buffer, () => buffer.remove(0, Number.POSITIVE_INFINITY));
+			}
+		}
+		const number = (kind: Lane["kind"]) =>
+			this.#lanes.find((lane) => lane.kind === kind)?.track.number ?? null;
+		await this.#demuxer.select(number("video") ?? 0, number("audio"));
+		await this.#demuxer.seek(restart.at);
+		// Unless the viewer asked for somewhere else meanwhile. Only now, so that
+		// a read that fails begins all of it again.
+		if (this.#restart !== restart) return;
+		this.#restart = null;
+		const media = this.#media();
+		if (restart.reseats && media) {
+			this.#awaited = media.currentTime;
+			media.currentTime = this.#awaited;
+		}
+	}
+
+	/** Hand bytes to a track's buffer; false when there is no room for them
+	 * until the viewer has watched some more. */
+	async #append(lane: Lane, bytes: Uint8Array<ArrayBuffer>): Promise<boolean> {
+		const { buffer, track } = lane;
+		if (lane.described !== track) {
+			const description = await this.#demuxer.initSegment(track.number);
+			if (this.#restart || this.#isDestroyed) return true;
+			if (lane.described) buffer.changeType(mimeType(track));
+			await settled(buffer, () => buffer.appendBuffer(description));
+			lane.described = track;
+		}
+		const append = () => settled(buffer, () => buffer.appendBuffer(bytes));
+		try {
+			await append();
+		} catch (error) {
+			if (!isFull(error)) throw error;
+			this.#aheadSecs = Math.max(this.#aheadSecs / 2, TIGHT_SECS);
+			if (await this.#evict(TIGHT_SECS)) {
+				this.#held = { lane, bytes };
+				return true;
+			}
+			this.#held = { lane, bytes };
+			return false;
+		}
+		this.#attempts = 0;
+		if (this.#aheadOf(this.#now()) !== null) this.#awaited = null;
+		return true;
+	}
+
+	/** Let go of what was watched more than `keepSecs` ago; whether there was
+	 * any. Only up to a keyframe: a browser drops every frame that depends on
+	 * one it drops, which could reach the viewer. */
+	async #evict(keepSecs: number): Promise<boolean> {
+		const limit = this.#now() - keepSecs;
+		const cut = this.#keyframes.filter((time) => time <= limit).at(-1) ?? 0;
+		const lanes = this.#lanes.filter(({ buffer: { buffered } }) => {
+			return buffered.length > 0 && buffered.start(0) < cut - BRIDGED_SECS;
+		});
+		for (const { buffer } of lanes) {
+			await settled(buffer, () => buffer.remove(0, cut));
+		}
+		this.#keyframes = this.#keyframes.filter((time) => time >= cut);
+		return lanes.length > 0;
+	}
+
+	/** How much is buffered after `time`, or null where nothing is there. */
+	#aheadOf(time: number): number | null {
+		let ahead = Number.POSITIVE_INFINITY;
+		if (this.#lanes.length === 0) return null;
+		for (const { buffer } of this.#lanes) {
+			let end: number | null = null;
+			for (let i = 0; i < buffer.buffered.length; i++) {
+				const reached = end ?? time;
+				if (
+					buffer.buffered.start(i) <= reached + BRIDGED_SECS &&
+					buffer.buffered.end(i) >= reached - BRIDGED_SECS
+				) {
+					end = buffer.buffered.end(i);
+				}
+			}
+			if (end === null) return null;
+			ahead = Math.min(ahead, end - time);
+		}
+		return ahead;
+	}
+
+	/** Playback stands where nothing is buffered though no seek took it there:
+	 * a browser may drop what it holds for reasons of its own. */
+	#mendGap(): void {
+		const media = this.#media();
+		if (!media || media.seeking || media.paused || this.#awaited !== null) {
+			return;
+		}
+		if (media.readyState > HAVE_CURRENT_DATA) return;
+		const isStarting = this.#lanes.some(
+			({ buffer }) => buffer.buffered.length === 0,
+		);
+		if (isStarting || this.#aheadOf(media.currentTime) !== null) return;
+		this.#restart = {
+			at: media.currentTime,
+			keepsBuffer: false,
+			reseats: true,
+		};
+	}
+
+	/** A film whose first picture comes later than its beginning has nothing to
+	 * show there, and a browser waits for it for good. */
+	#skipLateStart(): void {
+		const media = this.#media();
+		const first = this.#keyframes[0];
+		if (!media || first === undefined || this.#awaited === null) return;
+		if (first <= media.currentTime + LATE_START_SECS) return;
+		this.#awaited = first;
+		media.currentTime = first;
+	}
+
+	#tellCaption(output: {
+		track: number;
+		start: number;
+		end: number;
+		bytes: Uint8Array;
+	}): void {
+		const subtitles = (this.#description?.tracks ?? []).filter(
+			(track) => track.kind === "subtitle",
+		);
+		const subtitleIndex = subtitles.findIndex(
+			(track) => track.number === output.track,
+		);
+		const format = subtitles[subtitleIndex]?.text;
+		if (!format) return;
+		const text = cueText(format, new TextDecoder().decode(output.bytes));
+		const { start, end } = output;
+		if (text !== "" && end > start) {
+			this.#events.onCaption({ subtitleIndex, start, end, text });
+		}
+	}
+
+	#failed(error: unknown): void {
+		if (this.#isDestroyed) return;
+		// The element failed of its own accord, and has said so itself.
+		if (this.#media()?.error) return;
+		const canRetry =
+			error instanceof DemuxError &&
+			error.kind === "source" &&
+			!isRefusal(error.status);
+		const delay = canRetry ? RETRY_DELAYS_MS[this.#attempts] : undefined;
+		if (delay !== undefined) {
+			this.#attempts += 1;
+			this.#retry = setTimeout(() => {
+				this.#retry = null;
+				this.#resume();
+			}, delay);
+			return;
+		}
+		this.#failure =
+			error instanceof UnsupportedError
+				? MEDIA_ERR_SRC_NOT_SUPPORTED
+				: error instanceof DemuxError && error.kind === "source"
+					? MEDIA_ERR_NETWORK
+					: MEDIA_ERR_DECODE;
+		this.#hasToldFailure = false;
+		this.#tellFailure();
+	}
+
+	/** Read on after a failure, from the end of what arrived before it. */
+	#resume(): void {
+		const now = this.#now();
+		const ahead = this.#aheadOf(now);
+		if (this.#description && !this.#restart) {
+			this.#restart = {
+				at: now + (ahead ?? 0),
+				keepsBuffer: ahead !== null,
+				reseats: false,
+			};
+		}
+		this.#wake();
+	}
+
+	/** Say that playback failed, once there is nothing left to play. */
+	#tellFailure(): void {
+		if (this.#failure === null || this.#hasToldFailure) return;
+		const RUN_OUT_SECS = 0.5;
+		if ((this.#aheadOf(this.#now()) ?? 0) > RUN_OUT_SECS) return;
+		this.#hasToldFailure = true;
+		this.#events.onError(this.#failure);
+	}
+}
+
+/** `HTMLMediaElement.HAVE_CURRENT_DATA`: there is a picture and no next one. */
+const HAVE_CURRENT_DATA = 2;
+
+/** The file has no video this browser decodes. */
+class UnsupportedError extends Error {}
+
+function refusedTracks(
+	{ tracks }: MatroskaDescription,
+	kind: MatroskaTrack["kind"],
+): ReadonlyMap<number, string> {
+	return new Map(
+		tracks
+			.filter((track) => track.kind === kind)
+			.flatMap(({ problem }, index) =>
+				problem === undefined ? [] : [[index, problem] as const],
+			),
+	);
+}
+
+function mimeType(track: MatroskaTrack): string {
+	return `${track.kind}/mp4; codecs="${track.codec}"`;
+}
+
+function isPlayable(track: MatroskaTrack, kind: Lane["kind"]): boolean {
+	return (
+		track.kind === kind &&
+		track.codec !== undefined &&
+		MediaSource.isTypeSupported(mimeType(track))
+	);
+}
+
+/** Whether the server refused the file, which asking again does not change. */
+function isRefusal(status: number | undefined): boolean {
+	return status !== undefined && status >= 400 && status < 500;
+}
+
+function isFull(error: unknown): boolean {
+	return error instanceof DOMException && error.name === "QuotaExceededError";
+}
+
+/** Start something on a buffer, and wait until the buffer is done with it. */
+function settled(buffer: SourceBuffer, act: () => void): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const listeners = new AbortController();
+		const { signal } = listeners;
+		const done = () => {
+			listeners.abort();
+			resolve();
+		};
+		const failed = () => {
+			listeners.abort();
+			reject(new DemuxError("malformed", "the browser refused the data"));
+		};
+		buffer.addEventListener("updateend", done, { signal });
+		buffer.addEventListener("error", failed, { signal });
+		try {
+			act();
+		} catch (error) {
+			listeners.abort();
+			reject(error);
+		}
+	});
+}

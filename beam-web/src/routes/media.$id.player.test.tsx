@@ -1,4 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { TextTrackList } from "@vidstack/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
@@ -7,6 +9,8 @@ import { BASE_URL } from "@/test/handlers";
 import { renderRoute } from "@/test/harness";
 import { problem } from "@/test/problem";
 import { server } from "@/test/server";
+
+type MediaSource = components["schemas"]["MediaSource"];
 
 // Unlike `media.$id.test.tsx`, this file mounts the real `VideoPlayer`, so it
 // asserts what the page puts on the media element itself rather than what it
@@ -24,7 +28,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function serveMovie() {
+function serveMovie(overrides: Partial<MediaSource> = {}) {
 	const movie = factory.movie({ id: "movie-1", file_id: "file-hd" });
 	server.use(
 		http.get(`${BASE_URL}/v1/media/:id`, () =>
@@ -46,6 +50,7 @@ function serveMovie() {
 								hdr_format: null,
 							},
 						],
+						...overrides,
 					}),
 				]),
 			),
@@ -84,6 +89,180 @@ describe("/media/$id (player element)", () => {
 			const video = container.querySelector("video");
 			expect(video).not.toBeNull();
 			expect(video).toHaveAttribute("crossorigin", "use-credentials");
+		});
+	});
+
+	describe("with a Matroska file the browser cannot open", () => {
+		/** What the page sent the demuxer's worker, which jsdom cannot run. */
+		let sent: { id: number; call: string; args: unknown[] }[];
+		let opened: EventTarget[];
+		let answer: (response: { id: number; result: unknown }) => void;
+
+		beforeEach(() => {
+			sent = [];
+			opened = [];
+			vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation(
+				(type) => (type.startsWith("video/mp4") ? "probably" : ""),
+			);
+			vi.stubGlobal(
+				"MediaSource",
+				class extends EventTarget {
+					static isTypeSupported = (type: string) =>
+						/^(video|audio)\/mp4/.test(type) && !/ac-3/.test(type);
+					addSourceBuffer = () => ({ buffered: { length: 0 } });
+					constructor() {
+						super();
+						opened.push(this);
+					}
+				},
+			);
+			vi.stubGlobal(
+				"Worker",
+				class {
+					onmessage: ((event: MessageEvent) => void) | null = null;
+					constructor() {
+						answer = (data) =>
+							this.onmessage?.(new MessageEvent("message", { data }));
+					}
+					postMessage(request: (typeof sent)[number]) {
+						sent.push(request);
+					}
+					terminate() {}
+				},
+			);
+			vi.stubGlobal(
+				"URL",
+				Object.assign(class extends URL {}, {
+					createObjectURL: () => "blob:film",
+					revokeObjectURL: () => {},
+				}),
+			);
+			const track = {
+				title: null,
+				channels: 2,
+				channel_layout: "stereo",
+				sample_rate: 48_000,
+				bit_rate: null,
+				is_default: false,
+				is_forced: false,
+			};
+			serveMovie({
+				container_format: "matroska,webm",
+				audio_tracks: [
+					{ ...track, index: 1, codec: "dts", language: "eng" },
+					{ ...track, index: 2, codec: "aac", language: "eng" },
+					{ ...track, index: 3, codec: "aac", language: "jpn" },
+				],
+				default_audio_track_index: 0,
+				subtitle_tracks: ["eng", "ger"].map((language, index) => ({
+					origin: "embedded" as const,
+					index: index + 4,
+					sidecar_id: null,
+					codec: "subrip",
+					language,
+					title: null,
+					is_default: false,
+					is_forced: false,
+					is_hearing_impaired: false,
+					is_text: true,
+					url: null,
+					webvtt_url: null,
+				})),
+			});
+		});
+
+		afterEach(() => {
+			vi.unstubAllGlobals();
+		});
+
+		it("offers each audio track, says which it cannot play, and starts beside the server's choice", async () => {
+			renderRoute("/media/movie-1");
+			const audio = await screen.findByRole("combobox", { name: "Audio" });
+
+			expect(
+				screen.getByRole("option", { name: /English \(DTS stereo\) — / }),
+			).toBeDisabled();
+			expect(audio).toHaveDisplayValue("English (AAC stereo)");
+			await userEvent.selectOptions(audio, "Japanese (AAC stereo)");
+			expect(audio).toHaveDisplayValue("Japanese (AAC stereo)");
+		});
+
+		it("hands the file to the demuxer once the element asks for it", async () => {
+			const { container } = renderRoute("/media/movie-1");
+			await waitFor(() => {
+				expect(container.querySelector("video")).not.toBeNull();
+				expect(opened.length).toBeGreaterThan(0);
+			});
+			expect(sent).toEqual([]);
+
+			opened.at(-1)?.dispatchEvent(new Event("sourceopen"));
+			await waitFor(() => expect(sent).toHaveLength(1));
+			expect(sent[0]).toMatchObject({
+				call: "open",
+				args: [
+					{
+						url: `${BASE_URL}/v1/files/file-hd/stream`,
+						sizeBytes: expect.any(Number),
+					},
+				],
+			});
+		});
+
+		it("stops offering the tracks the demuxer cannot read, and says why", async () => {
+			const listed = new Set<string>();
+			const { add, remove } = TextTrackList.prototype;
+			vi.spyOn(TextTrackList.prototype, "add").mockImplementation(function (
+				this: TextTrackList,
+				track,
+			) {
+				listed.add(track.label ?? "");
+				return add.call(this, track);
+			});
+			vi.spyOn(TextTrackList.prototype, "remove").mockImplementation(function (
+				this: TextTrackList,
+				track,
+			) {
+				listed.delete(track.label);
+				return remove.call(this, track);
+			});
+			renderRoute("/media/movie-1");
+			await waitFor(() => expect(opened.length).toBeGreaterThan(0));
+			await waitFor(() => expect([...listed]).toEqual(["English", "German"]));
+			opened.at(-1)?.dispatchEvent(new Event("sourceopen"));
+			await waitFor(() => expect(sent).toHaveLength(1));
+
+			answer({
+				id: sent[0].id,
+				result: {
+					duration: 60,
+					tracks: [
+						{ number: 1, kind: "video", codec: "avc1.64001F" },
+						{ number: 2, kind: "audio", problem: "A_DTS is not supported" },
+						{ number: 3, kind: "audio", codec: "mp4a.40.2" },
+						{
+							number: 4,
+							kind: "audio",
+							problem: "its frames are stored encrypted",
+						},
+						{
+							number: 5,
+							kind: "subtitle",
+							problem: "its frames are stored compressed",
+						},
+						{ number: 6, kind: "subtitle", text: "subrip" },
+					],
+				},
+			});
+
+			expect(
+				await screen.findByText(/^Subtitles in this file that can't be read:/),
+			).toHaveTextContent("English (its frames are stored compressed)");
+			expect([...listed]).toEqual(["German"]);
+			expect(
+				screen.getByRole("option", {
+					name: "Japanese (AAC stereo) — its frames are stored encrypted",
+				}),
+			).toBeDisabled();
 		});
 	});
 });

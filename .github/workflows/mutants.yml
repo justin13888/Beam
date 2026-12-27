@@ -46,13 +46,21 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------
-  # Pull requests: mutate only what this branch changed. Minutes, not hours.
+  # Pull requests: mutate only what this branch changed. Minutes for most; a
+  # branch that adds a crate takes hours.
   # ---------------------------------------------------------------------
   diff:
     name: Mutants (changed code)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      # A branch that changes a lot of Rust runs for as long as a shard does,
+      # so it gets a shard's disk space. See `full`, below.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v7
         with:
           # rust:mutants:diff needs the merge base, so the full history and the
@@ -75,6 +83,9 @@ jobs:
         id: mutants
         # Advisory: exit 2 (survivors) and 3 (timeouts) must not fail the job.
         continue-on-error: true
+        # Below the job's 6 h cap, as in `full`: a branch with several hundred
+        # mutants reports the ones it reached instead of failing.
+        timeout-minutes: 320
         env:
           MUTANTS_BASE: ${{ github.event.pull_request.base.sha }}
         run: mise run rust:mutants:diff

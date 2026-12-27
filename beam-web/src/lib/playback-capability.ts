@@ -24,7 +24,13 @@ type MediaSource = components["schemas"]["MediaSource"];
 type AudioTrack = components["schemas"]["AudioTrack"];
 
 /** Whether the browser can play a MIME type, `codecs` parameter included. */
-export type MediaTypeSupport = (type: string) => boolean;
+export interface MediaTypeSupport {
+	(type: string): boolean;
+	/** The same of what a page feeds it through Media Source Extensions, which
+	 * is how a Matroska file it cannot open reaches it (`lib/matroska/`, ADR-0025).
+	 * Absent where the browser lacks a part that needs. */
+	repackaged?: (type: string) => boolean;
+}
 
 /**
  * The browser's own answer. `canPlayType` is the authority for a `<video
@@ -41,8 +47,12 @@ export function browserTypeSupport(
 		| { isTypeSupported(type: string): boolean }
 		| undefined = globalThis.MediaSource,
 ): MediaTypeSupport {
-	return (type) =>
+	const support: MediaTypeSupport = (type) =>
 		video.canPlayType(type) !== "" || (mse?.isTypeSupported(type) ?? false);
+	if (mse && "WebAssembly" in globalThis && "Worker" in globalThis) {
+		support.repackaged = (type) => mse.isTypeSupported(type);
+	}
+	return support;
 }
 
 /** Why a source cannot be played here, mirroring the core's `RejectionReason`
@@ -65,6 +75,9 @@ export type SourceVerdict =
 			/** The audio track the browser plays (the first it decodes) and its
 			 * RFC 6381 string; null for a file with no audio. */
 			audio: { track: AudioTrack; codec: string } | null;
+			/** The browser cannot open the file itself, and gets it repackaged as
+			 * the MP4 `mimeType` names. */
+			isRepackaged?: true;
 	  }
 	| { playable: false; reason: RejectionReason; detail: string };
 
@@ -127,6 +140,11 @@ export function containerOf(source: MediaSource): Container {
 	return { kind: "unknown", label: names[0] || "unknown" };
 }
 
+/** What Matroska can hold that `beam-demux` puts into MP4. A browser may
+ * decode others, VP8 and Vorbis among them, but not out of MP4. */
+const REPACKAGED_VIDEO = new Set(["h264", "hevc", "av1", "vp9"]);
+const REPACKAGED_AUDIO = new Set(["aac", "mp3", "opus", "flac", "ac3", "eac3"]);
+
 const CONTAINER_LABEL = {
 	mp4: "MP4",
 	matroska: "MKV",
@@ -175,9 +193,157 @@ function normaliseAudio(codec: string): string {
 	return name;
 }
 
-/** Judge one source against this browser, in the core's order: container,
- * then video, then audio. */
+/**
+ * Judge one source against this browser: as the file is, and, where the
+ * browser cannot open a Matroska file, repackaged. A file it plays itself
+ * stays with it, which needs nothing downloaded and nothing copied.
+ */
 export function judgeSource(
+	source: MediaSource,
+	canPlay: MediaTypeSupport,
+): SourceVerdict {
+	const asStored = judgeFile(source, canPlay);
+	if (asStored.playable || !canPlay.repackaged || source.disc_structure) {
+		return asStored;
+	}
+	if (containerOf(source).kind !== "matroska") return asStored;
+	return judgeRepackaged(source, canPlay.repackaged) ?? asStored;
+}
+
+/** The verdict on a Matroska file repackaged as MP4, or null for one without
+ * video, which is refused as it stands. */
+function judgeRepackaged(
+	source: MediaSource,
+	canPlay: (type: string) => boolean,
+): SourceVerdict | null {
+	const video = source.video_tracks[0];
+	if (!video) return null;
+	const name = normaliseVideo(video.codec);
+	const videoCodec = videoCodecString(video);
+	if (
+		!videoCodec ||
+		!REPACKAGED_VIDEO.has(name) ||
+		!canPlay(withCodecs("video/mp4", [videoCodec]))
+	) {
+		return videoUnsupported(video.codec);
+	}
+	const playable = (
+		audio: Extract<SourceVerdict, { playable: true }>["audio"],
+	): SourceVerdict => ({
+		playable: true,
+		mimeType: "video/mp4",
+		videoCodec,
+		audio,
+		isRepackaged: true,
+	});
+	if (source.audio_tracks.length === 0) return playable(null);
+	const track = source.audio_tracks.find((t) => repackagedAudio(t, canPlay));
+	return track
+		? playable({ track, codec: AUDIO_CODECS[normaliseAudio(track.codec)] })
+		: audioUnsupported(source.audio_tracks);
+}
+
+/** Whether an audio track plays out of a Matroska file repackaged as MP4. */
+function repackagedAudio(
+	track: AudioTrack,
+	canPlay: (type: string) => boolean,
+): boolean {
+	const name = normaliseAudio(track.codec);
+	return (
+		REPACKAGED_AUDIO.has(name) &&
+		canPlay(withCodecs("audio/mp4", [AUDIO_CODECS[name]]))
+	);
+}
+
+/** An audio track the viewer can or cannot choose. */
+export interface AudioChoice {
+	track: AudioTrack;
+	/** Why it cannot be played, for one that cannot. */
+	problem: string | null;
+}
+
+/** Every audio track of a repackaged source, in the server's order. `refused`
+ * holds why the demuxer cannot read the ones it cannot, by that order. */
+export function audioChoices(
+	source: MediaSource,
+	canPlay: MediaTypeSupport,
+	refused: ReadonlyMap<number, string>,
+): AudioChoice[] {
+	return source.audio_tracks.map((track, index) => ({
+		track,
+		problem:
+			canPlay.repackaged && repackagedAudio(track, canPlay.repackaged)
+				? (refused.get(index) ?? null)
+				: `this browser cannot decode ${track.codec.toUpperCase()}`,
+	}));
+}
+
+/** What the viewer picked in the audio menu, to be found again in the next
+ * episode or version. */
+export type AudioPick = Pick<AudioTrack, "index" | "language" | "title">;
+
+/**
+ * Which of `choices` to play: the viewer's pick, else the one the server named
+ * for them, else one in that one's language, else the first that plays.
+ */
+export function startAudio(
+	choices: readonly AudioChoice[],
+	serverIndex: number | null | undefined,
+	pick: AudioPick | null,
+): number | null {
+	const named = choices[serverIndex ?? -1]?.track;
+	const wanted: ((track: AudioTrack, index: number) => boolean)[] = [
+		(track) => isNamedAs(track, pick) && track.index === pick?.index,
+		(track) => isNamedAs(track, pick),
+		(track) => !!pick?.language && track.language === pick.language,
+		(_, index) => index === serverIndex,
+		(track) => !!named?.language && track.language === named.language,
+		() => true,
+	];
+	for (const isWanted of wanted) {
+		const found = choices.findIndex(
+			({ track, problem }, index) => problem === null && isWanted(track, index),
+		);
+		if (found !== -1) return found;
+	}
+	return null;
+}
+
+function isNamedAs(track: AudioTrack, pick: AudioPick | null): boolean {
+	return (
+		pick !== null &&
+		track.language === pick.language &&
+		track.title === pick.title
+	);
+}
+
+function videoCodecString(
+	video: MediaSource["video_tracks"][number],
+): string | undefined {
+	const strings = VIDEO_CODECS[normaliseVideo(video.codec)];
+	return video.hdr_format ? strings?.hdr : strings?.sdr;
+}
+
+function videoUnsupported(codec: string): SourceVerdict {
+	return {
+		playable: false,
+		reason: "video_codec_unsupported",
+		detail: `This browser cannot decode ${codec.toUpperCase()} video`,
+	};
+}
+
+function audioUnsupported(tracks: readonly AudioTrack[]): SourceVerdict {
+	const names = tracks.map((track) => track.codec.toUpperCase());
+	return {
+		playable: false,
+		reason: "audio_codec_unsupported",
+		detail: `This browser cannot decode this file's audio (${[...new Set(names)].join(", ")})`,
+	};
+}
+
+/** Judge a file opened by the browser itself, in the core's order: container,
+ * then video, then audio. */
+function judgeFile(
 	source: MediaSource,
 	canPlay: MediaTypeSupport,
 ): SourceVerdict {
@@ -223,18 +389,14 @@ export function judgeSource(
 		};
 	}
 	const videoName = normaliseVideo(video.codec);
-	const videoUnsupported: SourceVerdict = {
-		playable: false,
-		reason: "video_codec_unsupported",
-		detail: `This browser cannot decode ${video.codec.toUpperCase()} video`,
-	};
-	const videoStrings = VIDEO_CODECS[videoName];
-	if (!videoStrings) return videoUnsupported;
-	const videoCodec = video.hdr_format ? videoStrings.hdr : videoStrings.sdr;
+	const videoCodec = videoCodecString(video);
+	if (!videoCodec) return videoUnsupported(video.codec);
 
 	const videoMime = containerMime(container.kind, videoName, null);
 	if (!canPlay(videoMime)) return containerUnsupported;
-	if (!canPlay(withCodecs(videoMime, [videoCodec]))) return videoUnsupported;
+	if (!canPlay(withCodecs(videoMime, [videoCodec]))) {
+		return videoUnsupported(video.codec);
+	}
 
 	if (source.audio_tracks.length === 0) {
 		return { playable: true, mimeType: videoMime, videoCodec, audio: null };
@@ -261,12 +423,7 @@ export function judgeSource(
 		if (mime !== videoMime && !canPlay(mime)) containerRefused = true;
 	}
 	if (containerRefused) return containerUnsupported;
-	const names = source.audio_tracks.map((t) => t.codec.toUpperCase());
-	return {
-		playable: false,
-		reason: "audio_codec_unsupported",
-		detail: `This browser cannot decode this file's audio (${[...new Set(names)].join(", ")})`,
-	};
+	return audioUnsupported(source.audio_tracks);
 }
 
 /**
@@ -321,7 +478,7 @@ export function decodingConfiguration(
 	if (!bitrate) return null;
 
 	const configuration: MediaDecodingConfiguration = {
-		type: "file",
+		type: verdict.isRepackaged ? "media-source" : "file",
 		video: {
 			contentType: withCodecs(verdict.mimeType, [verdict.videoCodec]),
 			width: video.width,

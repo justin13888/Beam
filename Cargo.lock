@@ -589,11 +589,11 @@ version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "beam-demux",
  "bytes",
  "futures-core",
  "http",
  "http-body",
- "matroska-demuxer",
  "mutants",
  "proptest",
  "rcgen",
@@ -613,6 +613,18 @@ dependencies = [
  "uuid",
  "webpki-roots",
  "x509-parser",
+]
+
+[[package]]
+name = "beam-demux"
+version = "0.2.0-rc.1"
+dependencies = [
+ "matroska-demuxer",
+ "mutants",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -3337,9 +3349,9 @@ checksum = "8863b587001c1b9a8a4e36008cebc6b3612cb1226fe2de94858e06092687b608"
 
 [[package]]
 name = "matroska-demuxer"
-version = "0.8.1"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cbf36668475a45a46bf8710e927e7458b7c387e7c46ddb5457ae0c71cf5e817"
+checksum = "fe5b098392ed5d11731f526fe0c5f4bd807488f964754e3a0a7b84dc735272da"
 
 [[package]]
 name = "md-5"

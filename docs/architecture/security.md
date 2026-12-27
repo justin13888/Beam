@@ -380,8 +380,10 @@ and a second copy of a policy is one more to keep in agreement.
   For the API alone the strict choice is `default-src 'none'; frame-ancestors 'none'`.
 - **The web client's CSP is not a toggle.** The `beam-web` image's Caddy configuration always sends
   `Content-Security-Policy` (scripts and styles from its own origin only, connections, images and
-  media to its own origin and any other API origin it was built against, no framing), with `X-Content-Type-Options`,
-  `X-Frame-Options: DENY` and `Referrer-Policy`. The published image is built against none: the
+  media to its own origin and any other API origin it was built against, no framing). It also admits
+  compiling WebAssembly, though not `eval`, and media the page's own script supplies as a `blob:`, both
+  for Matroska playback ([ADR-0025](decisions/ADR-0025-browser-matroska-playback.md)). With it go
+  `X-Content-Type-Options`, `X-Frame-Options: DENY` and `Referrer-Policy`. The published image is built against none: the
   bundle calls the origin the page came from, and the policy is `'self'` alone. An image built with
   `C_STREAM_SERVER_URL` takes both from that one argument, so the policy cannot disagree with what
   the bundle requests. It sends no HSTS: Caddy there serves plain HTTP behind the proxy.

@@ -31,7 +31,6 @@ beam-android/feature/player/src/test/kotlin/dev/beam/android/feature/player/Play
 beam-android/feature/settings/src/main/kotlin/dev/beam/android/feature/settings/SettingsScreen.kt
 beam-auth/src/utils/oidc/discovered.rs
 beam-client-core/src/capability/select.rs
-beam-client-core/src/demux/mkv.rs
 beam-client-core/src/ffi/mod.rs
 beam-client-core/src/ffi/tests/mod.rs
 beam-client-core/src/telemetry.rs

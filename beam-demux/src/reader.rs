@@ -11,8 +11,9 @@
 //! through clusters, punctuated by a seek) is served exactly as well by one
 //! window.
 
+use crate::byte_source::ByteSource;
 use crate::error::ByteSourceError;
-use crate::ports::byte_source::ByteSource;
+use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex};
 
@@ -33,15 +34,39 @@ pub type FaultLog = Arc<Mutex<Option<ByteSourceError>>>;
 /// enough that a seek does not pull a megabyte that is immediately discarded.
 const WINDOW_BYTES: u32 = 128 * 1024;
 
+/// How many windows to keep.
+///
+/// Opening a file goes from its start to the index at its end and back, and a
+/// seek passes through both again; each trip should not be another request.
+const WINDOWS_KEPT: usize = 4;
+
 /// A seekable reader over bytes the platform fetches.
-#[derive(Debug)]
+///
+/// A clone starts where the original is, with the windows it holds, and reports
+/// to the same fault log.
+#[derive(Debug, Clone)]
 pub struct ByteSourceReader {
     source: Arc<dyn ByteSource>,
     len: u64,
     position: u64,
-    window: Vec<u8>,
-    window_start: u64,
+    /// What was fetched last, the window in use first.
+    windows: VecDeque<Window>,
     fault: FaultLog,
+}
+
+/// A stretch of the file.
+#[derive(Debug, Clone)]
+struct Window {
+    start: u64,
+    bytes: Arc<Vec<u8>>,
+}
+
+impl Window {
+    /// The bytes from `position` on, unless it lies outside.
+    fn from(&self, position: u64) -> Option<&[u8]> {
+        let offset = usize::try_from(position.checked_sub(self.start)?).ok()?;
+        self.bytes.get(offset..).filter(|bytes| !bytes.is_empty())
+    }
 }
 
 impl ByteSourceReader {
@@ -53,8 +78,7 @@ impl ByteSourceReader {
             source,
             len,
             position: 0,
-            window: Vec::new(),
-            window_start: 0,
+            windows: VecDeque::new(),
             fault: FaultLog::default(),
         }
     }
@@ -80,10 +104,28 @@ impl ByteSourceReader {
         self.len == 0
     }
 
-    /// Whether `self.position` currently falls inside the loaded window.
-    fn window_contains_position(&self) -> bool {
-        let end = self.window_start.saturating_add(self.window.len() as u64);
-        self.position >= self.window_start && self.position < end
+    /// The current position.
+    pub(crate) fn position(&self) -> u64 {
+        self.position
+    }
+
+    /// Put the window holding the current position first, fetching it if none
+    /// does.
+    fn load_window(&mut self) -> Result<(), ByteSourceError> {
+        let held = self
+            .windows
+            .iter()
+            .position(|window| window.from(self.position).is_some());
+        match held {
+            Some(0) => Ok(()),
+            Some(index) => {
+                if let Some(window) = self.windows.remove(index) {
+                    self.windows.push_front(window);
+                }
+                Ok(())
+            }
+            None => self.refill(),
+        }
     }
 
     /// Fetch a window starting at the current position.
@@ -93,15 +135,13 @@ impl ByteSourceReader {
         // return the tail.
         let remaining = self.len.saturating_sub(self.position);
         let wanted = u32::try_from(remaining.min(u64::from(WINDOW_BYTES))).unwrap_or(WINDOW_BYTES);
-        if wanted == 0 {
-            self.window.clear();
-            self.window_start = self.position;
-            return Ok(());
-        }
         match self.source.read_at(self.position, wanted) {
             Ok(bytes) => {
-                self.window = bytes;
-                self.window_start = self.position;
+                self.windows.truncate(WINDOWS_KEPT - 1);
+                self.windows.push_front(Window {
+                    start: self.position,
+                    bytes: Arc::new(bytes),
+                });
                 Ok(())
             }
             Err(error) => {
@@ -121,21 +161,18 @@ impl Read for ByteSourceReader {
             return Ok(0);
         }
 
-        if !self.window_contains_position() {
-            self.refill().map_err(std::io::Error::other)?;
-        }
+        self.load_window().map_err(std::io::Error::other)?;
 
-        // A source that returned fewer bytes than asked for would leave the
-        // window short; treating that as EOF rather than looping forever is
-        // the only safe reading of it.
-        let offset = usize::try_from(self.position - self.window_start)
-            .map_err(|_| std::io::Error::other("window offset exceeds usize"))?;
-        let Some(available) = self.window.get(offset..) else {
+        // A source that returned fewer bytes than asked for leaves the window
+        // empty; treating that as EOF rather than looping forever is the only
+        // safe reading of it.
+        let Some(available) = self
+            .windows
+            .front()
+            .and_then(|window| window.from(self.position))
+        else {
             return Ok(0);
         };
-        if available.is_empty() {
-            return Ok(0);
-        }
 
         let count = available.len().min(out.len());
         out[..count].copy_from_slice(&available[..count]);
@@ -175,7 +212,7 @@ impl Seek for ByteSourceReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::byte_source::InMemoryByteSource;
+    use crate::byte_source::InMemoryByteSource;
 
     fn reader_over(bytes: Vec<u8>) -> ByteSourceReader {
         ByteSourceReader::new(Arc::new(InMemoryByteSource::new(bytes)))
@@ -326,7 +363,7 @@ mod tests {
 #[cfg(test)]
 mod proptests {
     use super::*;
-    use crate::ports::byte_source::InMemoryByteSource;
+    use crate::byte_source::InMemoryByteSource;
     use proptest::prelude::*;
 
     /// Bytes that differ at every offset a test could confuse with another:

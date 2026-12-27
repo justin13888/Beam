@@ -98,9 +98,9 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
   ([#151](https://github.com/justin13888/beam/issues/151)); tvOS is further held back by
   `aarch64-apple-tvos` being a Tier 3 Rust target.
 - Browser playback reach beyond what the browser decodes natively: a per-browser capability matrix
-  for direct play ([#139](https://github.com/justin13888/beam/issues/139)) and client-side
-  Matroska demux in `beam-web` ([#140](https://github.com/justin13888/beam/issues/140)), the
-  browser counterpart of the Apple client's sample-buffer engine.
+  for direct play ([#139](https://github.com/justin13888/beam/issues/139)), and software decoders for
+  the audio a browser lacks (DTS, TrueHD, often AC-3). `beam-web` plays Matroska the browser cannot
+  open ([ADR-0025](../architecture/decisions/ADR-0025-browser-matroska-playback.md)).
 
 ## Non-goals
 

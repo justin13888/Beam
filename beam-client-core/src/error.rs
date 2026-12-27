@@ -8,6 +8,10 @@
 
 use crate::trust::{CertificateDetails, ClientCertificateProblem};
 
+// `beam-demux`'s own errors. Their shape is declared to UniFFI below, which is
+// what puts them in the bindings beside this crate's.
+pub use beam_demux::{ByteSourceError, ExtractorError};
+
 /// A failure the foreign caller can act on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum BeamError {
@@ -277,17 +281,15 @@ pub enum StorageError {
 /// unrelated reasons and the UI response differs: a locked keystore is a
 /// device problem the user can fix, while a byte source that stops mid-file is
 /// a network or disk problem that interrupts playback.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+#[uniffi::remote(Error)]
 pub enum ByteSourceError {
     /// The bytes could not be fetched at all.
-    #[error("byte source unavailable: {detail}")]
     Unavailable {
         /// The foreign side's explanation.
         detail: String,
     },
 
     /// The requested range lies beyond the end of the source.
-    #[error("byte source range out of bounds: offset {offset}, length {length}")]
     OutOfBounds {
         /// Where the read started.
         offset: u64,
@@ -304,13 +306,9 @@ pub enum ByteSourceError {
 /// viewer needs told, exactly as an undecodable codec is.
 ///
 /// [ADR-0004]: ../../docs/architecture/decisions/ADR-0004-never-transcode.md
-// No `Eq`: the `Seek` variant carries the requested position as an `f64`, which
-// is the unit every caller already speaks. Deriving `Eq` would mean rounding the
-// position to something integral purely to satisfy a trait no caller uses.
-#[derive(Debug, Clone, PartialEq, thiserror::Error, uniffi::Error)]
+#[uniffi::remote(Error)]
 pub enum ExtractorError {
     /// The bytes are not a container this extractor understands.
-    #[error("not a readable Matroska container: {detail}")]
     Malformed {
         /// What the parser objected to.
         detail: String,
@@ -318,35 +316,24 @@ pub enum ExtractorError {
 
     /// The container is well-formed but uses a feature the extractor does not
     /// implement.
-    #[error("unsupported container feature: {detail}")]
     Unsupported {
         /// The feature that was refused.
         detail: String,
     },
 
     /// The underlying byte source failed.
-    #[error("byte source failed: {detail}")]
     Source {
         /// The byte source's own explanation.
         detail: String,
     },
 
     /// A seek was requested to a position the container cannot reach.
-    #[error("cannot seek to {seconds}s: {detail}")]
     Seek {
         /// The requested position.
         seconds: f64,
         /// Why it could not be reached.
         detail: String,
     },
-}
-
-impl From<ByteSourceError> for ExtractorError {
-    fn from(error: ByteSourceError) -> Self {
-        Self::Source {
-            detail: error.to_string(),
-        }
-    }
 }
 
 impl From<StorageError> for BeamError {

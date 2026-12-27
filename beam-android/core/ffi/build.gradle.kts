@@ -78,6 +78,21 @@ abstract class MiseTask
         }
     }
 
+// The core is built from beam-demux as well (ADR-0025), so a change there
+// invalidates every output above it.
+tasks.withType<MiseTask>().configureEach {
+    inputs
+        .dir(
+            File(repoRoot, "beam-demux/src"),
+        ).withPropertyName("demuxSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .file(
+            File(repoRoot, "beam-demux/Cargo.toml"),
+        ).withPropertyName("demuxManifest")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 val uniffiBindgen =
     tasks.register<MiseTask>("uniffiBindgen") {
         group = "beam"
