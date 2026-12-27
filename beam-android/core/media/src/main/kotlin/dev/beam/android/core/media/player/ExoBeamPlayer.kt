@@ -173,15 +173,19 @@ internal class ExoBeamPlayer(
 
     override fun resume() {
         exoPlayer.playWhenReady = true
-        currentFileId?.let { reporter.start(it, ::sample) }
+        // Dismissing the notification and a media stop key both stop the
+        // player with its title still loaded, and a stopped player plays
+        // nothing until it is prepared again. One stopped by an error stays
+        // so: the screen offers a retry, which loads the title afresh.
+        if (exoPlayer.playbackState == Player.STATE_IDLE && mutableState.value.error == null) {
+            exoPlayer.prepare()
+        }
     }
 
     override fun pause() {
         exoPlayer.playWhenReady = false
         // A paused viewer is not waiting on the network.
         endStall()
-        reporter.stop()
-        forceReport()
         recorder.flush()
     }
 
@@ -359,6 +363,7 @@ internal class ExoBeamPlayer(
         currentFileId = startPart.fileId
         loadedParts = plan.parts
         startTracksAppliedTo = null
+        reporter.stop()
         exoPlayer.setMediaSources(sources, startIndex, startOffsetMs)
         exoPlayer.prepare()
 
@@ -374,7 +379,7 @@ internal class ExoBeamPlayer(
                 partIndex = startIndex,
                 partCount = plan.parts.size,
             )
-        reporter.start(startPart.fileId, ::sample)
+        followWithReports()
         startPositionTicker()
         return true
     }
@@ -628,6 +633,27 @@ internal class ExoBeamPlayer(
         reporter.forceReport(fileId, sample)
     }
 
+    /**
+     * Report progress exactly while the title plays or fills its buffer, and
+     * force the position out the moment that ends.
+     *
+     * Read from the player rather than from [resume] and [pause], because the
+     * media session (notification, headset, audio focus) plays, pauses and
+     * stops the player without going through either.
+     */
+    private fun followWithReports() {
+        val state = exoPlayer.playbackState
+        val isUnderWay =
+            exoPlayer.playWhenReady && (state == Player.STATE_BUFFERING || state == Player.STATE_READY)
+        if (isUnderWay == reporter.isRunning) return
+        if (isUnderWay) {
+            currentFileId?.let { reporter.start(it, ::sample) }
+        } else {
+            reporter.stop()
+            forceReport()
+        }
+    }
+
     // --- Player.Listener -------------------------------------------------
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -650,6 +676,7 @@ internal class ExoBeamPlayer(
         } else if (exoPlayer.playbackState == Player.STATE_BUFFERING) {
             startStall()
         }
+        followWithReports()
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -669,6 +696,12 @@ internal class ExoBeamPlayer(
                 endStall()
             }
 
+            Player.STATE_IDLE -> {
+                // Whoever prepares it next, that buffering is the first fill.
+                isFillingOnPurpose = true
+                endStall()
+            }
+
             else -> {
                 endStall()
             }
@@ -676,13 +709,10 @@ internal class ExoBeamPlayer(
         if (playbackState == Player.STATE_READY) {
             refreshPosition()
         }
-        if (playbackState == Player.STATE_ENDED) {
-            // A finished title is reported at its real position rather than
-            // its duration: the server decides what counts as watched, and
-            // rounding up here would take that decision away from it.
-            reporter.stop()
-            forceReport()
-        }
+        // A finished title is reported at its real position rather than its
+        // duration: the server decides what counts as watched, and rounding
+        // up here would take that decision away from it.
+        followWithReports()
     }
 
     override fun onTracksChanged(tracks: Tracks) {
@@ -714,7 +744,7 @@ internal class ExoBeamPlayer(
                 isRebufferingSustained = false,
             )
         }
-        reporter.start(fileId, ::sample)
+        followWithReports()
     }
 
     override fun onRenderedFirstFrame() {

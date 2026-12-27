@@ -94,7 +94,6 @@ class ExoBeamPlayerConnectionTest {
             player.stop()
         }
 
-    /** A monitor that never judges rebuffering sustained; the rule is the core's, tested there. */
     private companion object {
         val LOST = PlaybackException("lost", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         val REQUEST =

@@ -38,6 +38,12 @@ internal class ServiceHost(
 
     fun notification() = service?.let { shadowOf(it).lastForegroundNotification }
 
+    /** The viewer swipes the notification away. */
+    fun dismissNotification() {
+        val dismissal = checkNotNull(notification()).deleteIntent
+        checkNotNull(service).onStartCommand(shadowOf(dismissal).savedIntent, 0, 1)
+    }
+
     override fun getApplicationContext(): Context = this
 
     override fun bindService(

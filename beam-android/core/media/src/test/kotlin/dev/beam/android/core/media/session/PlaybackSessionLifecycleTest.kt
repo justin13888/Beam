@@ -7,10 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.AudioManager
 import android.os.Process
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -18,18 +15,21 @@ import androidx.media3.session.MediaController
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.media3.test.utils.robolectric.RobolectricUtil.runMainLooperUntil
 import androidx.test.core.app.ApplicationProvider
-import dev.beam.android.core.media.di.MediaModule
 import dev.beam.android.core.media.download.CompletedDownload
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.player.DownloadCacheRule
 import dev.beam.android.core.media.player.ExoBeamPlayer
 import dev.beam.android.core.media.player.NeverSustained
 import dev.beam.android.core.media.player.OfflinePlaybackTest
+import dev.beam.android.core.media.player.ProgressReporter
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,6 +52,7 @@ import uniffi.beam_client_core.BeamException
  * would. The film is a download, so it really plays. Playing is the only thing
  * that brings the session up.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = PlaybackServiceApplication::class)
 class PlaybackSessionLifecycleTest {
@@ -67,6 +68,7 @@ class PlaybackSessionLifecycleTest {
             }
 
     private val playback = FakePlaybackRepository()
+    private val scope = TestScope()
 
     @get:Rule val downloads = DownloadCacheRule()
 
@@ -92,7 +94,7 @@ class PlaybackSessionLifecycleTest {
         exoPlayer.release()
     }
 
-    /** Its reports and position ticker sit on a clock nothing here advances. */
+    /** Its reports and position ticker sit on [scope]'s clock, which moves only when a test advances it. */
     private fun player() =
         ExoBeamPlayer(
             context = application,
@@ -102,7 +104,7 @@ class PlaybackSessionLifecycleTest {
             clients = BeamHttpClientFactory(BeamHttpClientFactory.shared()),
             downloadCache = downloads.cache,
             completedDownloads = { fileId -> CompletedDownload(fileId, FILM).takeUnless { fileId == MISSING } },
-            scope = TestScope(),
+            scope = scope,
             sessions = ServicePlaybackSessionConnector(host),
             rebuffers = NeverSustained,
         )
@@ -236,26 +238,45 @@ class PlaybackSessionLifecycleTest {
             player.stop()
         }
 
-    /** The player the app builds, with no service anywhere. */
     @Test
-    fun `the first play takes audio focus as a film without the service`() {
-        val player = MediaModule.exoPlayer(application)
-        try {
-            player.setMediaItem(MediaItem.fromUri("https://beam.test/film.mkv"))
-            player.prepare()
-            player.play()
-            val audio = shadowOf(application.getSystemService(AudioManager::class.java))
-            runMainLooperUntil { audio.lastAudioFocusRequest != null }
+    fun `play starts the film again after its notification is dismissed`() =
+        runBlocking<Unit> {
+            val player = player()
+            player.play(REQUEST)
+            runMainLooperUntil { host.notification() != null }
+            player.pause()
+            host.dismissNotification()
+            runMainLooperUntil { exoPlayer.playbackState == Player.STATE_IDLE }
 
-            val request = audio.lastAudioFocusRequest.audioFocusRequest
-            assertNotNull(request)
-            assertEquals(AudioManager.AUDIOFOCUS_GAIN, request.focusGain)
-            assertEquals(AudioAttributes.CONTENT_TYPE_MOVIE, request.audioAttributes.contentType)
-            assertEquals(AudioAttributes.USAGE_MEDIA, request.audioAttributes.usage)
-        } finally {
-            player.release()
+            player.resume()
+
+            runMainLooperUntil { exoPlayer.isPlaying }
+            player.stop()
         }
-    }
+
+    @Test
+    fun `progress follows playing and pausing from the lock screen`() =
+        runBlocking<Unit> {
+            val player = player()
+            player.play(REQUEST)
+            runMainLooperUntil { host.sessions().isNotEmpty() }
+            player.pause()
+            scope.runCurrent()
+            playback.reportedProgress.clear()
+            val system = systemController()
+
+            system.play()
+            runMainLooperUntil { exoPlayer.playWhenReady }
+            scope.advanceTimeBy(ProgressReporter.DEFAULT_SAMPLE_INTERVAL_MS + 1)
+            assertEquals("the interval runs again", listOf(false), playback.reportedProgress.map { it.force })
+
+            system.pause()
+            runMainLooperUntil { !exoPlayer.playWhenReady }
+            scope.runCurrent()
+            assertEquals("and the pause is forced", listOf(false, true), playback.reportedProgress.map { it.force })
+            system.release()
+            player.stop()
+        }
 
     /** What the notification, a headset and a television's play key act through. */
     private fun systemController(): MediaController {

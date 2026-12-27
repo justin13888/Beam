@@ -201,7 +201,6 @@ class ExoBeamPlayerStartTracksTest {
             booleanArrayOf(false),
         )
 
-    /** A monitor that never judges rebuffering sustained; the rule is the core's, tested there. */
     private companion object {
         const val FILE_ID = "file-1"
         const val NEXT_FILE_ID = "file-2"

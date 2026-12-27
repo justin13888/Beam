@@ -286,7 +286,6 @@ class ExoBeamPlayerTest {
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
         )
 
-    /** A monitor that never judges rebuffering sustained; the rule is the core's, tested there. */
     private companion object {
         const val FILE_ID = "file-1"
         const val WHOLE_FILE_ID = "whole-file"
