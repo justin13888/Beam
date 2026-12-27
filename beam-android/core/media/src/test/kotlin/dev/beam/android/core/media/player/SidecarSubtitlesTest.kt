@@ -35,8 +35,24 @@ class SidecarSubtitlesTest {
     }
 
     @Test
-    fun `a sidecar with nothing ExoPlayer can render is left out`() {
+    fun `a sidecar with nothing ExoPlayer can render is not loaded`() {
         assertNull(sidecarSubtitle(Fixtures.sidecar(codec = "hdmv_pgs_subtitle", webvtt = false), resources))
+    }
+
+    @Test
+    fun `the picker lists only the files ExoPlayer cannot render, as unsupported`() {
+        val pictures = Fixtures.sidecar(id = "disc", codec = "hdmv_pgs_subtitle", title = "Signs", language = "eng")
+        val unnamed = Fixtures.sidecar(id = "unnamed", codec = "dvd_subtitle", language = null)
+
+        val listed = listOf(Fixtures.sidecar(id = "plain"), pictures, unnamed).unsupportedOptions(resources)
+
+        assertEquals(
+            listOf(
+                TrackOption(id = "sidecar:disc", label = "Signs", language = "eng", isSupported = false),
+                TrackOption(id = "sidecar:unnamed", label = "Track 2", isSupported = false),
+            ),
+            listed,
+        )
     }
 
     @Test

@@ -43,8 +43,8 @@ internal data class SidecarSubtitle(
  * The file as stored where ExoPlayer parses its format -- SubRip, WebVTT and
  * SSA are all native to it -- since that keeps styling the WebVTT conversion
  * would drop. Anything else is loaded as its WebVTT conversion where the
- * server offers one. An image-based sidecar has neither and is left out:
- * listing a track that renders nothing would be worse than not listing it.
+ * server offers one. An image-based sidecar has neither and is not loaded;
+ * the picker lists it as unsupported (see [unsupportedOptions]).
  */
 internal fun sidecarSubtitle(
     track: SubtitleTrackView,
@@ -62,7 +62,7 @@ internal fun sidecarSubtitle(
     if (track.isForced) selection = selection or C.SELECTION_FLAG_FORCED
     val roles = if (track.isHearingImpaired) C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND else 0
     return SidecarSubtitle(
-        id = "sidecar:${track.sidecarId ?: url}",
+        id = sidecarTrackId(track.sidecarId ?: url),
         url = url,
         mimeType = mimeType,
         language = track.language,
@@ -71,6 +71,9 @@ internal fun sidecarSubtitle(
         roleFlags = roles,
     )
 }
+
+/** The identity a subtitle file's track goes by, in the player and the picker. */
+internal fun sidecarTrackId(sidecarId: String): String = "sidecar:$sidecarId"
 
 /**
  * What the picker calls a track: its own title where it has one, then its

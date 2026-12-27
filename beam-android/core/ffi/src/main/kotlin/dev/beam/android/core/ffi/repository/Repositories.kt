@@ -199,12 +199,15 @@ public interface PlaybackRepository {
      * start in, and the headers and pins to fetch them with.
      *
      * [titleId] is the movie or episode the file belongs to; null, or a
-     * lookup that fails, plans [fileId] alone.
+     * lookup that fails, plans the download holding [fileId], or it alone.
      */
     public suspend fun playbackPlan(
         titleId: String?,
         fileId: String,
     ): PlaybackPlan
+
+    /** The recorded plan of the download holding [fileId], read with no session or server; null without one. */
+    public suspend fun downloadedPlaybackPlan(fileId: String): PlaybackPlan?
 
     /**
      * Ask the active server for a sign of life, so that a stream the player

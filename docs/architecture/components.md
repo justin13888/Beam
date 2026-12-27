@@ -370,6 +370,9 @@ which does not cross-compile to Android.
   with its display fields and a local artwork path, the six states, and progress, which is `None`
   until a total is known. Records are kept per server through `KeyValueStore`, so they render
   offline and signed out; the platform transfers what the plan names and reports each item back.
+  The same record is what plays offline: when a title's sources cannot be listed,
+  `playback_plan` answers every part of the download holding the file, in order, with its
+  subtitle files, and `downloaded_playback_plan` answers that with no session and no server.
 
 - **`ffi/`** — the UniFFI surface, a façade over the modules above. `BeamClient` lives in
   `ffi/mod.rs` with the server registry, sign-in and the shared request plumbing; each resource
@@ -406,10 +409,10 @@ plugins in `build-logic/`: `core/{model,ffi,designsystem,ui,media,testing}` and
   player's upstream is a read-only `CacheDataSource` over that cache,
   so a cached span is read from disk and streaming writes nothing to it. Each part of the core's
   playback plan that has a completed download plays from the URL its download was fetched from,
-  the key its bytes are cached under, while the plan's other parts and sidecar subtitles stay the
-  core's. Where the core cannot plan at all -- signed out, or the session expired -- a completed
-  download still plays from its download record alone: a download holds one file, so that plan is
-  the file alone, without sidecar subtitles or later parts.
+  the key its bytes are cached under. Where the core cannot plan at all -- signed out, or the
+  session expired -- a completed download plays from the core's plan of its record, every part
+  with the subtitle files that were downloaded; while one of its parts is missing, the file asked
+  for plays alone. A subtitle file the player cannot draw is listed as unsupported.
 - **Auth** opens the system browser in a Custom Tab on a phone, where passkeys work, and is opened
   again by `net.justinchung.beam://sign-in` with a code the core exchanges for the session
   ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)). A server trusted by its certificate's
@@ -499,8 +502,9 @@ and `BeamAppShell`.
   record's plan names and reports what became of it. At launch it takes up the transfers still running.
   A pause or a failure leaves its resume data on disk beside the file, and resuming continues from
   that, or makes a new request with the server's current session where it cannot. `BeamAppDelegate`
-  owns the coordinator and passes on the events iOS wakes the app for. A device with no connection to
-  the server plays only the file that was chosen, without its other parts or subtitle files.
+  owns the coordinator and passes on the events iOS wakes the app for. A download plays offline from
+  the core's plan of its record, every part in order. Downloaded SubRip and WebVTT files are drawn
+  from disk, and styled ones, which the player cannot draw, are listed as unsupported.
 
 **Testing:** hermetic tests under swift-testing, run on macOS and the iOS simulator, plus
 light-mode snapshot references on one pinned simulator. tvOS is not shipped: `aarch64-apple-tvos` is

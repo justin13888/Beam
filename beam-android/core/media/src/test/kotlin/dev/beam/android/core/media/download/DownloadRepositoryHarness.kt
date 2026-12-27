@@ -28,6 +28,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okio.Buffer
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -77,6 +78,9 @@ abstract class DownloadRepositoryHarness {
 
     /** JSON the server answers the core with, by request path, whatever the session. */
     protected val canned = ConcurrentHashMap<String, String>()
+
+    /** The bytes the server serves [FRESH] at each request path; [BODY] at any other. */
+    protected val bytes = ConcurrentHashMap<String, ByteArray>()
 
     /** Run on the server's thread whenever it refuses a request. */
     @Volatile
@@ -167,6 +171,9 @@ abstract class DownloadRepositoryHarness {
         }
     }
 
+    /** Take the server away: every connection to it is refused from here. */
+    protected fun goOffline() = beam.close()
+
     /** Queue [fileId] with [on] as the active server, which is where the core queues it. */
     protected suspend fun enqueue(
         fileId: String,
@@ -229,7 +236,8 @@ abstract class DownloadRepositoryHarness {
                 onRefused()
                 return MockResponse.Builder().code(401).build()
             }
-            return MockResponse.Builder().body(BODY).build()
+            val body = bytes[request.url.encodedPath] ?: BODY.toByteArray()
+            return MockResponse.Builder().body(Buffer().write(body)).build()
         }
     }
 

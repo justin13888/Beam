@@ -97,6 +97,9 @@ internal class DemoPlaybackRepository
             )
         }
 
+        /** Nothing in the demo is downloaded. */
+        override suspend fun downloadedPlaybackPlan(fileId: String): PlaybackPlan? = null
+
         override suspend fun probeActiveServer() = Unit
 
         override suspend fun markWatched(id: String) = worlds.world.mark(id, isWatched = true)

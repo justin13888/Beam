@@ -76,7 +76,7 @@ public interface DownloadRepository {
     public suspend fun isDownloaded(fileId: String): Boolean
 }
 
-/** A file downloaded in full: what the player needs to play it with no network. */
+/** A media or subtitle file downloaded in full: what the player needs to read it with no network. */
 public data class CompletedDownload(
     val fileId: String,
     /**
@@ -94,7 +94,7 @@ public data class CompletedDownload(
  * manager behind it.
  */
 public fun interface CompletedDownloads {
-    /** [fileId]'s download, where it has completed; `null` otherwise. */
+    /** [fileId]'s download, where it has completed; `null` otherwise. A subtitle file goes by its own id. */
     public suspend fun completed(fileId: String): CompletedDownload?
 }
 
