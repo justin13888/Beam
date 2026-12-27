@@ -41,7 +41,10 @@ the job it replaced:
   cannot drift: `cargo-deny` comes from `mise.toml`'s pin and Biome from `package.json`'s.
   `rust.advisories` is not baselined, so an advisory the base branch already has still blocks.
 - **The repository's own gates:** each `[[repo.command]]` names a mise task, so its command is still
-  defined once. A new check that is static, or that only runs cargo, is added this way.
+  defined once. A new check that is static, or that only runs cargo, is added this way, provided a
+  filter in the job's `if:` matches every file it reads. Otherwise a change to such a file skips the
+  check while `CI` stays green. A check no filter can cover gets a job of its own without an `if:`,
+  as `file-size` has.
 
 These stay jobs of their own, because vibe-check would be weaker, or costlier for the same result:
 

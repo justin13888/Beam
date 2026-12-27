@@ -6,7 +6,10 @@ name: CI
 #
 # The one exception is the `vibe-check` job, whose checks are vibe-check.toml's
 # (ADR-0009). A new check that is cheap or only runs cargo goes there, as a
-# `[[repo.command]]` naming its mise task.
+# `[[repo.command]]` naming its mise task. That job is path-filtered: a filter
+# in its `if:` must match every file the check reads, or a change to one skips
+# the check while `CI` stays green. A check no filter can cover gets a job of
+# its own without an `if:`, as `file-size` has.
 
 on:
   push:

@@ -60,7 +60,7 @@ jobs:
   # Bumping [workspace.package].version invalidates the six beam-* entries in
   # Cargo.lock, and release-please's `simple` strategy has no Cargo updater.
   # Refresh the lockfile on the release branch so `cargo metadata --locked`
-  # (the rust-lockfile job in ci.yml) passes on the release pull request.
+  # (vibe-check's `rust-lockfile` command in ci.yml) passes on the release pull request.
   #
   # It bumps the OpenAPI document's `info.version` too, which is
   # CARGO_PKG_VERSION (#190), so both committed copies are regenerated here

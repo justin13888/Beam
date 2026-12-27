@@ -163,6 +163,10 @@ In CI, the `vibe-check` job runs formatting, clippy, `cargo-deny`, Biome and mos
 `vibe-check.toml` lists them. Add a static or cargo-only gate there as a `[[repo.command]]` naming its
 mise task, and to the `ci` task. `mise run ci` runs the same gates locally without vibe-check.
 
+That job is path-filtered. Every file a new gate reads must match a filter in the job's `if:` in
+`.github/workflows/ci.yml`; otherwise a change to that file skips the gate while `CI` stays green. Extend
+a filter to cover it, or give the gate its own job without an `if:`, as `file-size` has.
+
 ```
 mise run ci        # everything CI enforces, except coverage and image builds
 mise tasks         # list every task
