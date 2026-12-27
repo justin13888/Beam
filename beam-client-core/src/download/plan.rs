@@ -6,7 +6,7 @@
 //! core names every item once, at enqueue, and the platform transfers exactly
 //! what it names.
 
-use crate::capability::select::{MediaSourceView, SubtitleOrigin, SubtitleTrackView};
+use crate::capability::select::{MediaSourceView, PlaybackPart, SubtitleOrigin, SubtitleTrackView};
 use crate::error::BeamError;
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,36 @@ impl DownloadPlan {
             .iter()
             .map(|part| part.file_id.as_str())
             .chain(self.subtitles.iter().map(|sub| sub.sidecar_id.as_str()))
+    }
+
+    /// What a player queues to play this download starting from `file_id`:
+    /// every part in order, each with the subtitle files that time it, and
+    /// which part to start in. `None` when it holds no such part.
+    ///
+    /// Each part and subtitle file is named by the URL it was fetched from,
+    /// which the server also serves in ranges, so one that is not on the
+    /// device can still be streamed. No start tracks are named: the server
+    /// chooses those, and this plan is for when it was not asked.
+    #[must_use]
+    pub fn playback_parts(&self, file_id: &str) -> Option<(Vec<PlaybackPart>, u32)> {
+        let start = self.parts.iter().position(|part| part.file_id == file_id)?;
+        let parts = self
+            .parts
+            .iter()
+            .map(|part| PlaybackPart {
+                file_id: part.file_id.clone(),
+                url: part.download_url.clone(),
+                duration_secs: part.duration_secs,
+                sidecar_subtitles: self
+                    .subtitles
+                    .iter()
+                    .filter(|subtitle| subtitle.part_file_id == part.file_id)
+                    .map(DownloadSubtitle::to_track)
+                    .collect(),
+                start_tracks: None,
+            })
+            .collect();
+        Some((parts, u32::try_from(start).ok()?))
     }
 }
 
@@ -77,6 +107,42 @@ pub struct DownloadSubtitle {
     pub is_forced: bool,
     /// Subtitles for the deaf and hard of hearing (SDH).
     pub is_hearing_impaired: bool,
+}
+
+/// FFmpeg's names for the subtitle formats that are pictures.
+const IMAGE_SUBTITLE_CODECS: [&str; 4] =
+    ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"];
+
+impl DownloadSubtitle {
+    /// The track a player offers for it: the file as stored, with no WebVTT
+    /// conversion, which only the server makes and nothing downloads.
+    fn to_track(&self) -> SubtitleTrackView {
+        let Self {
+            sidecar_id,
+            part_file_id: _,
+            url,
+            codec,
+            language,
+            title,
+            is_default,
+            is_forced,
+            is_hearing_impaired,
+        } = self;
+        SubtitleTrackView {
+            origin: SubtitleOrigin::Sidecar,
+            index: None,
+            sidecar_id: Some(sidecar_id.clone()),
+            codec: codec.clone(),
+            language: language.clone(),
+            title: title.clone(),
+            is_default: *is_default,
+            is_forced: *is_forced,
+            is_hearing_impaired: *is_hearing_impaired,
+            is_text: !IMAGE_SUBTITLE_CODECS.contains(&codec.as_str()),
+            url: Some(url.clone()),
+            webvtt_url: None,
+        }
+    }
 }
 
 /// The plan for `file_id`, from the source among `sources` that holds it.

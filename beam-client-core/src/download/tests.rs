@@ -696,3 +696,34 @@ async fn a_storage_failure_is_an_error() {
     storage.set_failure(FailureMode::FailReads);
     assert!(store_over(&storage).all().await.is_err());
 }
+
+/// A picture format is a track no client draws as text, whatever holds it.
+#[test]
+fn a_downloaded_subtitle_is_text_unless_its_format_is_pictures() {
+    let subtitle = |id: &str, codec: &str| DownloadSubtitle {
+        sidecar_id: id.to_owned(),
+        part_file_id: "whole".to_owned(),
+        url: format!("https://beam.test/{id}"),
+        codec: codec.to_owned(),
+        language: None,
+        title: None,
+        is_default: false,
+        is_forced: false,
+        is_hearing_impaired: false,
+    };
+    let mut plan = plan_download("server-1", None, None, "whole", &[], |id| Ok(id.to_owned()))
+        .expect("a plan of one file");
+    plan.subtitles = vec![
+        subtitle("styled", "ass"),
+        subtitle("disc", "hdmv_pgs_subtitle"),
+    ];
+
+    let (parts, _) = plan.playback_parts("whole").expect("held");
+
+    let texts: Vec<bool> = parts[0]
+        .sidecar_subtitles
+        .iter()
+        .map(|track| track.is_text)
+        .collect();
+    assert_eq!(texts, vec![true, false]);
+}

@@ -1,5 +1,6 @@
 use super::*;
 use crate::download::{DownloadRequest, DownloadState, TransferReport};
+use crate::ffi::playback::PlaybackPlan;
 
 const CD1: &str = "c1c1c1c1-0000-4000-8000-000000000001";
 const CD2: &str = "c2c2c2c2-0000-4000-8000-000000000002";
@@ -250,4 +251,186 @@ async fn removing_a_download_answers_it_once() {
             .expect("removed")
             .is_empty()
     );
+}
+
+// -- playing a download ------------------------------------------------
+
+/// `storage`'s client with the two-clip film queued from the second clip.
+async fn client_holding_the_film(
+    storage: &Arc<InMemoryKeyValueStore>,
+) -> (Arc<BeamClient>, String) {
+    let (client, id, _) = client_with_sources(storage).await;
+    client.enqueue_download(request(CD2)).await.expect("queued");
+    (client, id)
+}
+
+/// Both clips in order from the URLs their bytes were fetched from, each with
+/// its length, and the subtitle file beside the second alone.
+fn assert_the_whole_film(plan: &PlaybackPlan) {
+    let parts: Vec<(&str, &str, Option<f64>)> = plan
+        .parts
+        .iter()
+        .map(|part| (part.file_id.as_str(), part.url.as_str(), part.duration_secs))
+        .collect();
+    let url = |file: &str| format!("https://beam.test/v1/files/{file}/download");
+    assert_eq!(
+        parts,
+        vec![
+            (CD1, url(CD1).as_str(), Some(3000.0)),
+            (CD2, url(CD2).as_str(), Some(2800.0)),
+        ]
+    );
+    assert!(plan.parts[0].sidecar_subtitles.is_empty());
+    let [sidecar] = plan.parts[1].sidecar_subtitles.as_slice() else {
+        panic!("one subtitle file beside the second clip: {plan:?}");
+    };
+    assert_eq!(sidecar.sidecar_id.as_deref(), Some(SIDECAR));
+    assert_eq!(
+        sidecar.url,
+        Some(format!(
+            "https://beam.test/v1/files/{CD2}/subtitles/{SIDECAR}"
+        ))
+    );
+    assert_eq!(sidecar.codec, "subrip");
+    assert_eq!(sidecar.language.as_deref(), Some("spa"));
+    assert!(sidecar.is_forced && sidecar.is_text);
+}
+
+/// With the server unreachable, a two-clip download is planned whole from its
+/// record, starting in the clip asked for, under the session still held.
+#[tokio::test(start_paused = true)]
+async fn an_unreachable_server_leaves_a_download_its_whole_plan() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    let (client, id) = client_holding_the_film(&storage).await;
+    client
+        .use_transport(&id, Arc::new(crate::transport::SilentBackend))
+        .expect("the server is registered");
+
+    for (file, start) in [(CD1, 0), (CD2, 1)] {
+        let plan = client
+            .playback_plan(Some(MEDIA_ID.to_owned()), file.to_owned())
+            .await
+            .expect("planned from the record");
+
+        assert_the_whole_film(&plan);
+        assert_eq!(plan.start_part_index, start);
+        assert_eq!(plan.base_url, "https://beam.test");
+        assert_eq!(
+            plan.headers.get("Cookie").map(String::as_str),
+            Some("__Host-beam_session=opaque-value")
+        );
+    }
+}
+
+/// The lookup is refused as expired, which withdraws the session: that play
+/// and every later one still have the whole download to plan from.
+#[tokio::test]
+async fn an_expired_session_leaves_a_download_its_whole_plan() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    let (client, id) = client_holding_the_film(&storage).await;
+    client
+        .use_transport(
+            &id,
+            Arc::new(CannedBackend::answering(
+                401,
+                "application/problem+json",
+                r#"{"type":"about:blank","status":401,"detail":"session expired"}"#,
+            )),
+        )
+        .expect("the server is registered");
+
+    let as_it_expires = client
+        .playback_plan(Some(MEDIA_ID.to_owned()), CD2.to_owned())
+        .await
+        .expect("planned from the record");
+    assert_the_whole_film(&as_it_expires);
+
+    let refused = client
+        .playback_plan(Some(MEDIA_ID.to_owned()), CD2.to_owned())
+        .await;
+    assert!(
+        matches!(refused, Err(BeamError::Unauthenticated)),
+        "{refused:?}"
+    );
+    let afterwards = client
+        .downloaded_playback_plan(CD2.to_owned())
+        .await
+        .expect("read")
+        .expect("held");
+    assert_the_whole_film(&afterwards);
+    assert_eq!(afterwards.start_part_index, 1);
+    assert!(afterwards.headers.is_empty(), "there is no session to send");
+}
+
+/// A cold start with no server at all still plans it, and a file no download
+/// holds has no such plan.
+#[tokio::test]
+async fn a_download_is_planned_with_no_server_and_nothing_else_is() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    client_holding_the_film(&storage).await;
+    let offline = BeamClient::new(Arc::clone(&storage) as Arc<dyn KeyValueStore>);
+
+    let plan = offline
+        .downloaded_playback_plan(CD1.to_owned())
+        .await
+        .expect("read")
+        .expect("held");
+    assert_the_whole_film(&plan);
+    assert_eq!(plan.start_part_index, 0);
+
+    assert_eq!(
+        offline
+            .downloaded_playback_plan(LONE.to_owned())
+            .await
+            .expect("read"),
+        None
+    );
+}
+
+/// The active server does not know a file downloaded from another one. Its
+/// plan goes under the session of the server it came from: the active one's
+/// must never be sent there.
+#[tokio::test]
+async fn a_download_from_another_server_is_planned_under_its_own_session() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    let (client, _) = client_holding_the_film(&storage).await;
+    let cabin = sign_in_to(&client, "https://cabin.beam.test", "cabin-cookie").await;
+    client
+        .use_transport(
+            &cabin,
+            Arc::new(CannedBackend::answering(200, JSON, NO_SOURCES)),
+        )
+        .expect("the server is registered");
+
+    let plan = client
+        .playback_plan(Some(MEDIA_ID.to_owned()), CD1.to_owned())
+        .await
+        .expect("planned from the record");
+
+    assert_the_whole_film(&plan);
+    assert_eq!(plan.base_url, "https://beam.test");
+    assert_eq!(plan.pinned_host, "beam.test");
+    assert_eq!(
+        plan.headers.get("Cookie").map(String::as_str),
+        Some("__Host-beam_session=opaque-value")
+    );
+}
+
+/// What the server lists wins over the record, which it may have outgrown,
+/// and names the start tracks a record does not know.
+#[tokio::test]
+async fn a_listed_source_is_planned_from_the_server() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    let (client, _) = client_holding_the_film(&storage).await;
+
+    let plan = client
+        .playback_plan(Some(MEDIA_ID.to_owned()), CD1.to_owned())
+        .await
+        .expect("planned from the sources");
+
+    assert_eq!(
+        plan.parts[0].url,
+        format!("https://beam.test/v1/files/{CD1}/stream")
+    );
+    assert!(plan.parts[0].start_tracks.is_some());
 }
