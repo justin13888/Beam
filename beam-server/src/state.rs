@@ -589,7 +589,7 @@ impl AppServices {
         );
         // Writes only to the database: a file's audio is read through its
         // open handle, and nothing is kept on disk (FR-202).
-        let markers = Arc::new(MarkerService::new(MarkerDependencies {
+        let markers = MarkerService::new(MarkerDependencies {
             libraries: library_repo.clone(),
             files: file_repo.clone(),
             shows: show_repo.clone(),
@@ -597,7 +597,8 @@ impl AppServices {
             markers: marker_repo,
             fingerprinter: Arc::new(beam_index::services::LocalAudioFingerprinter),
             clock: clock.clone(),
-        }));
+        })
+        .with_config(config.markers);
 
         let telemetry = Arc::new(LibraryReportService::new(
             config.library_report_config(),
@@ -691,7 +692,7 @@ impl AppServices {
             telemetry,
             playback_telemetry,
             trickplay,
-            markers,
+            markers: Arc::new(markers),
         };
 
         Ok(BuiltServices {

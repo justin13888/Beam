@@ -672,7 +672,9 @@ strength. Each requirement is independently testable. See `product.md` for narra
   (recap, intro, credits, preview), at most one of each kind: the one an administrator set, else
   the one Beam detected from the audio a season's episodes share, else the one read from the
   file's chapter titled for it. Detection MUST decode only the opening and ending of the file's
-  main audio track, in the background, writing nothing beside the library's files.
+  main audio track, in the background, writing nothing beside the library's files. An operator MUST
+  be able to turn detection off, which MUST keep what was already detected and leave chapters' and
+  administrators' markers working.
 
 ## FR-6xx — Administration
 

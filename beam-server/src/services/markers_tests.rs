@@ -9,7 +9,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use super::*;
-use beam_domain::models::chapter::{StoredMarker, StoredMarkerSource};
+use beam_domain::models::chapter::{Chapter, StoredMarker, StoredMarkerSource};
 use beam_domain::models::file::CreateMediaFile;
 use beam_domain::models::{CreateEpisode, CreateLibrary, CreateShow, FileStatus};
 use beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository;
@@ -324,6 +324,59 @@ async fn a_changed_file_is_heard_again_and_an_administrators_marker_survives_it(
             .get(&one.id),
         Some(&99)
     );
+}
+
+#[tokio::test]
+async fn turned_off_nothing_is_listened_to_and_every_kind_of_marker_still_works() {
+    let mut h = Harness::new().await;
+    let season = Season::new();
+    let one = h
+        .episode_file(1, FakeListen::Heard(season.episode(11, 10_000, 50_000)))
+        .await;
+    h.episode_file(2, FakeListen::Heard(season.episode(12, 60_000, 30_000)))
+        .await;
+    h.service.run_pass().await.unwrap();
+    let detected = h.kept(&one).await;
+    assert_eq!(detected.len(), 2, "{detected:?}");
+    let asked = h.listener.asked().len();
+
+    h.service = h.service.with_config(MarkersConfig { enabled: false });
+    let new = h
+        .episode_file(3, FakeListen::Heard(season.episode(13, 0, 70_000)))
+        .await;
+    h.service
+        .chapters
+        .replace_for_file(
+            new.id,
+            vec![Chapter {
+                index: 0,
+                start_ms: 0,
+                end_ms: 30_000,
+                title: Some("Intro".into()),
+            }],
+        )
+        .await
+        .unwrap();
+    // The worker ends rather than resting between passes. The bound only
+    // turns one that does not into a failure instead of a hang.
+    tokio::time::timeout(Duration::from_secs(30), h.service.run())
+        .await
+        .expect("a worker turned off returns");
+
+    assert_eq!(h.listener.asked().len(), asked, "nothing more is heard");
+    assert_eq!(h.kept(&one).await, detected, "what was detected is kept");
+    assert_eq!(h.kept(&new).await, []);
+    let from_chapter = h.service.markers(new.id).await.unwrap();
+    assert_eq!(from_chapter.len(), 1, "{from_chapter:?}");
+    assert_eq!(from_chapter[0].marker.kind, MarkerKind::Intro);
+    let credits = PlaybackMarker {
+        kind: MarkerKind::Credits,
+        start_ms: 1_200_000,
+        end_ms: 1_260_000,
+    };
+    let after = h.service.set(new.id, credits).await.unwrap();
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after[1].marker, credits);
 }
 
 #[tokio::test]

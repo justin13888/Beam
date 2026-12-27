@@ -1233,3 +1233,45 @@ fn a_duplicated_library_fails_loading() {
         .expect_err("a library declared twice is refused");
     assert!(err.to_string().contains("BEAM_LIBRARIES"), "{err}");
 }
+
+/// `BEAM_MARKERS_ENABLED=false` reaches the setting the marker worker reads
+/// (issue #650), through the real env source in a child process.
+#[test]
+fn marker_detection_is_turned_off_from_the_environment() {
+    let mut child =
+        std::process::Command::new(std::env::current_exe().expect("the test binary's own path"));
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("BEAM_") {
+            child.env_remove(key);
+        }
+    }
+    let output = child
+        .env("BEAM_MARKERS_ENABLED", "false")
+        .args([
+            "--exact",
+            "config::tests::marker_detection_loaded_off_from_the_environment",
+            "--ignored",
+            "--test-threads=1",
+        ])
+        .output()
+        .expect("the test binary re-executes");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // An exact filter that matched nothing would also exit 0.
+    assert!(stdout.contains("1 passed"), "stdout: {stdout}");
+}
+
+/// The child half of [`marker_detection_is_turned_off_from_the_environment`].
+#[test]
+#[ignore = "run by marker_detection_is_turned_off_from_the_environment in a child process"]
+fn marker_detection_loaded_off_from_the_environment() {
+    let config = ServerConfig::builder()
+        .env()
+        .load()
+        .expect("the configuration loads");
+    assert!(!config.markers.enabled);
+}

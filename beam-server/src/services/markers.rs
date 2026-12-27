@@ -46,6 +46,18 @@ pub const PASS_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// nearest by number, which most likely share its intro.
 pub const PARTNERS: usize = 3;
 
+/// Whether skip markers are detected in the background (issue #650).
+///
+/// Nested in [`crate::config::ServerConfig`] as `markers`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, confique::Config)]
+pub struct MarkersConfig {
+    /// Whether to listen to episodes for the intros and credits they share.
+    /// Off, no file is listened to; what was already detected is kept, and
+    /// chapters' and administrators' markers work as before.
+    #[config(env = "BEAM_MARKERS_ENABLED", default = true)]
+    pub enabled: bool,
+}
+
 /// What the service is built from.
 #[derive(Debug, Clone)]
 pub struct MarkerDependencies {
@@ -88,6 +100,7 @@ pub enum MarkerError {
 #[derive(Debug)]
 pub struct MarkerService {
     spec: FingerprintSpec,
+    config: MarkersConfig,
     libraries: Arc<dyn LibraryRepository>,
     files: Arc<dyn FileRepository>,
     shows: Arc<dyn ShowRepository>,
@@ -122,6 +135,8 @@ enum Heard {
 }
 
 impl MarkerService {
+    /// A service that detects markers when [run](Self::run), until
+    /// [`Self::with_config`] says otherwise.
     pub fn new(dependencies: MarkerDependencies) -> Self {
         let MarkerDependencies {
             libraries,
@@ -134,6 +149,7 @@ impl MarkerService {
         } = dependencies;
         Self {
             spec: FingerprintSpec::default(),
+            config: MarkersConfig { enabled: true },
             libraries,
             files,
             shows,
@@ -142,6 +158,12 @@ impl MarkerService {
             fingerprinter,
             clock,
         }
+    }
+
+    /// Detect markers in the background, or not, as `config` says.
+    pub fn with_config(mut self, config: MarkersConfig) -> Self {
+        self.config = config;
+        self
     }
 
     /// The file `file_id`'s markers -- each kept one, else the one its
@@ -210,7 +232,13 @@ impl MarkerService {
 
     /// Run passes forever, [`PASS_INTERVAL`] apart. A pass that fails to
     /// read the catalogue is logged and the next one tries again.
+    ///
+    /// Turned off, it returns at once, having run none.
     pub async fn run(&self) {
+        if !self.config.enabled {
+            info!("Skip-marker detection is off (BEAM_MARKERS_ENABLED)");
+            return;
+        }
         loop {
             match self.run_pass().await {
                 Ok(report) if report == PassReport::default() => {

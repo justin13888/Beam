@@ -392,6 +392,10 @@ pub struct ServerConfig {
     /// Whether scrub previews are made, and the disk they must leave free.
     #[config(nested)]
     pub trickplay: crate::services::trickplay::TrickplayConfig,
+
+    /// Whether skip markers are detected in the background.
+    #[config(nested)]
+    pub markers: crate::services::markers::MarkersConfig,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -454,6 +458,7 @@ impl fmt::Debug for ServerConfig {
             libraries,
             response_headers,
             trickplay,
+            markers,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -525,6 +530,7 @@ impl fmt::Debug for ServerConfig {
             .field("libraries", libraries)
             .field("response_headers", response_headers)
             .field("trickplay", trickplay)
+            .field("markers", markers)
             .finish()
     }
 }
@@ -802,25 +808,17 @@ impl ServerConfig {
             ));
         }
 
-        if self.rate_limit_auth_per_minute == 0 {
-            return Err(ConfigError::InvalidValue(
-                "BEAM_RATE_LIMIT_AUTH_PER_MINUTE".to_string(),
-                "must be at least 1".to_string(),
-            ));
-        }
-
-        if self.rate_limit_search_per_minute == 0 {
-            return Err(ConfigError::InvalidValue(
-                "BEAM_RATE_LIMIT_SEARCH_PER_MINUTE".to_string(),
-                "must be at least 1".to_string(),
-            ));
-        }
-
-        if self.rate_limit_device_poll_per_minute == 0 {
-            return Err(ConfigError::InvalidValue(
-                "BEAM_RATE_LIMIT_DEVICE_POLL_PER_MINUTE".to_string(),
-                "must be at least 1".to_string(),
-            ));
+        for (name, per_minute) in [
+            ("AUTH", self.rate_limit_auth_per_minute),
+            ("SEARCH", self.rate_limit_search_per_minute),
+            ("DEVICE_POLL", self.rate_limit_device_poll_per_minute),
+        ] {
+            if per_minute == 0 {
+                return Err(ConfigError::InvalidValue(
+                    format!("BEAM_RATE_LIMIT_{name}_PER_MINUTE"),
+                    "must be at least 1".to_string(),
+                ));
+            }
         }
 
         // Zero would poll in a tight loop, walking every polled library
