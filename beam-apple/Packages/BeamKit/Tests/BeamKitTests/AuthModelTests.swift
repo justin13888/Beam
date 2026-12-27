@@ -293,6 +293,28 @@ struct AuthModelTests {
         #expect(!isSignedInAtServer)
     }
 
+    @Test(
+        "a code approved late ends its own sign-in, unless the viewer signed in there meanwhile",
+        arguments: [("server-1", true), ("server-2", false)])
+    func lateCodeAfterAnotherSignIn(
+        signedInTo chosen: String, keepsTheCodesServer: Bool
+    ) async throws {
+        let (model, waiting) = await showingCode()
+        model.cancelSignIn()
+        _ = try await servers.addServer(baseURL: "other.example.com", displayName: nil)
+        await model.completeSignIn(serverId: chosen, cookie: "opaque")
+
+        servers.decideDeviceLogin(serverId: Self.serverId)
+        await waiting.value
+
+        #expect(model.phase == .signedIn)
+        #expect(isSignedInAtServer == keepsTheCodesServer)
+        guard case .authenticated = try servers.sessionState(serverId: chosen) else {
+            Issue.record("the server the viewer signed in to was signed out")
+            return
+        }
+    }
+
     // MARK: - Removing a server
 
     @Test("a pinned server that was removed signs in through the system browser")

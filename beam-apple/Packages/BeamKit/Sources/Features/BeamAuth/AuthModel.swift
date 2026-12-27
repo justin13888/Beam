@@ -54,6 +54,8 @@ public final class AuthModel {
     @ObservationIgnored private var pendingServerId: String?
     /// How, which outlives a certificate decision on the way.
     @ObservationIgnored private var pendingMethod: Method = .browser
+    /// The server `Phase.signedIn` is about.
+    @ObservationIgnored private var signedInServerId: String?
 
     private enum Method {
         case browser
@@ -166,12 +168,12 @@ public final class AuthModel {
         guard phase == .inSystemBrowser(url: url) else { return }
         phase = .connecting
         do {
-            guard try await registry.completeBrowserLogin(link: link.absoluteString) != nil else {
+            guard let signIn = try await registry.completeBrowserLogin(link: link.absoluteString)
+            else {
                 phase = .failed("The browser came back without signing you in. Try again.")
                 return
             }
-            servers = (try? registry.listServers()) ?? servers
-            phase = .signedIn
+            finishSignIn(to: signIn.serverId)
         } catch {
             handle(error)
         }
@@ -181,8 +183,7 @@ public final class AuthModel {
     public func completeSignIn(serverId: String, cookie: String) async {
         do {
             _ = try await registry.completeLogin(serverId: serverId, sessionCookie: cookie)
-            servers = (try? registry.listServers()) ?? servers
-            phase = .signedIn
+            finishSignIn(to: serverId)
         } catch {
             phase = .failed(BeamFailure.from(error).message)
         }
@@ -236,15 +237,21 @@ public final class AuthModel {
         }
         switch phase {
         case .awaitingApproval(prompt):
-            servers = (try? registry.listServers()) ?? servers
-            phase = .signedIn
-        case .signedIn:
+            finishSignIn(to: serverId)
+        case .signedIn where signedInServerId == serverId:
             break
         default:
-            // Approved after the viewer gave up here. The core's wait cannot
-            // be called off, so what it signed in to is ended instead.
+            // Approved after the viewer gave up here, or signed in to another
+            // server instead. The core's wait cannot be called off, so what it
+            // signed in to is ended instead.
             try? await registry.logout(serverId: serverId)
         }
+    }
+
+    private func finishSignIn(to serverId: String) {
+        servers = (try? registry.listServers()) ?? servers
+        signedInServerId = serverId
+        phase = .signedIn
     }
 
     private func beginInBrowser(serverId: String) async {
