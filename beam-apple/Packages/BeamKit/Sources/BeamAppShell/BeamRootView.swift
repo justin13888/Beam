@@ -187,7 +187,10 @@ public struct BeamRootView: View {
             // A library is the catalogue filtered, not a screen of its own --
             // the same reuse `beam-android` makes of its Explore screen.
             ExploreScreen(
-                model: ExploreModel(catalog: model.services.catalog),
+                model: ExploreModel(
+                    catalog: model.services.catalog,
+                    libraryId: libraryId
+                ),
                 title: name,
                 onOpenTitle: { model.navigate(to: .mediaDetail(mediaId: $0)) }
             )

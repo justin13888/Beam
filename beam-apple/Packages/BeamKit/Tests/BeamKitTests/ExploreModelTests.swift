@@ -111,14 +111,41 @@ struct ExploreModelTests {
 
     @Test("an initial genre is applied to the first request")
     func initialGenre() async {
-        // A library opens as the catalogue filtered, so the filter has to be in
-        // the very first query -- loading everything and then narrowing would
-        // fetch the whole library first.
+        // The filter has to be in the very first query: loading everything and
+        // then narrowing would fetch the whole catalogue first.
         let catalog = catalog()
         let model = ExploreModel(catalog: catalog, initialGenre: "Documentary")
 
         await model.load()
 
         #expect(catalog.lastQuery()?.genre == "Documentary")
+    }
+
+    @Test("a library's every request stays within it")
+    func libraryIsBrowsedAlone() async {
+        let catalog = catalog()
+        let model = ExploreModel(
+            catalog: catalog,
+            libraryId: "library-1",
+            searchDebounce: .zero
+        )
+
+        await model.load()
+        #expect(catalog.lastQuery()?.libraryId == "library-1")
+
+        model.searchText = "Third"
+        await model.pendingWork?.value
+        #expect(catalog.lastQuery()?.query == "Third")
+        #expect(catalog.lastQuery()?.libraryId == "library-1")
+    }
+
+    @Test("exploring everything names no library")
+    func exploreIsNotFilteredByLibrary() async {
+        let catalog = catalog()
+
+        await ExploreModel(catalog: catalog).load()
+
+        #expect(catalog.lastQuery() != nil)
+        #expect(catalog.lastQuery()?.libraryId == nil)
     }
 }
