@@ -1356,6 +1356,47 @@ async fn a_changed_file_that_states_no_duration_loses_the_old_one() {
     assert_eq!(row.status, FileStatus::Known);
 }
 
+/// A probed file with no duration that older rules could not classify is
+/// classified by the current ones, from its stored row: it is neither
+/// rehashed nor probed again.
+#[tokio::test]
+async fn an_unclassified_file_with_no_duration_is_reclassified_by_newer_rules() {
+    let h = Harness::settled().await;
+    let path = h.write("Heat (1995).mkv");
+    let (size_bytes, mtime) = read_fs_meta(path.parent().unwrap(), &path).unwrap();
+    h.file_repo
+        .create(CreateMediaFile {
+            library_id: h.library.id,
+            path: path.clone(),
+            hash: 1,
+            size_bytes,
+            mtime,
+            identity: None,
+            mime_type: None,
+            duration: None,
+            container_format: Some("matroska,webm".to_string()),
+            content: None,
+            status: FileStatus::Unknown,
+            classifier_version: CLASSIFIER_VERSION - 1,
+            container_tags: None,
+        })
+        .await
+        .unwrap();
+
+    h.scan().await;
+
+    let row = h.row(&path).await.unwrap();
+    assert!(
+        matches!(row.content, Some(MediaFileContent::Movie { .. })),
+        "{:?}",
+        row.content
+    );
+    assert_eq!(row.status, FileStatus::Known);
+    assert_eq!(row.classifier_version, CLASSIFIER_VERSION);
+    assert_eq!(row.duration, None);
+    assert_eq!((h.hashes(), h.probes()), (0, 0));
+}
+
 /// Change the content of `path`, last modified at [`written_at`] still.
 fn rewrite(path: &Path) {
     std::fs::write(path, b"a rewrite of another size").unwrap();
