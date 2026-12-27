@@ -114,8 +114,11 @@ behalf:
    `OidcHttpClient`. Both device requests authenticate as the code exchange does, with the one
    method `BEAM_OIDC_CLIENT_AUTH_METHOD` names -- `client_secret_basic` (the default, with
    `client_id` repeated in the form) or `client_secret_post` -- and a refusal is never retried with
-   the other. With a client key they carry an assertion instead, and the poll a DPoP proof. Discovery's `token_endpoint_auth_methods_supported` is not consulted: it lists what
-   the IdP can accept, not the method Beam's client is registered with (ADR-0017 D151-9). The start and every `200`/`202`
+   the other. For a client secret, discovery's `token_endpoint_auth_methods_supported` is not
+   consulted: it lists what the IdP can accept, not the method Beam's client is registered with
+   (ADR-0017 D151-9). With a client key both requests carry an assertion instead, and the poll a
+   DPoP proof; Beam then does read that list, and does not start with an IdP that answers without
+   `private_key_jwt` in it. The start and every `200`/`202`
    poll answer carry `Cache-Control: no-store` and `Pragma: no-cache` (RFC 6749 section 5.1). On
    approval the ID token is verified (signature, issuer, audience, expiry — there is no nonce in
    this grant), the flow row is deleted

@@ -94,8 +94,9 @@ services:
 
       # OIDC auth (see ADR-0003 / docs/architecture/security.md). Login is
       # disabled with a clear error -- not a crash -- until issuer,
-      # client_id, and client_secret are all set. Beam is bring-your-own-IdP
-      # (FR-101): point these at Keycloak/Authentik/Authelia/a hosted IdP.
+      # client_id, and a client secret or key are all set. Beam is
+      # bring-your-own-IdP (FR-101): point these at Keycloak/Authentik/
+      # Authelia/a hosted IdP.
       #
       # These four deliberately have no default, and must not acquire one.
       # The bundled dev Dex is opt-in behind the `dev-idp` compose profile, so

@@ -134,8 +134,9 @@ stored `v0.2.0-rc.1` database with data in it ([`beam-migration`](../../beam-mig
      own address rather than the proxy's. Left empty, every request is attributed to its socket
      peer -- the proxy -- and no `X-Forwarded-For` a client sends is ever believed.
    - Configure `BEAM_OIDC_ISSUER`/`BEAM_OIDC_CLIENT_ID`/`BEAM_OIDC_CLIENT_SECRET` against a real
-     OIDC provider; register `<BEAM_SERVER_URL>/v1/auth/callback` as the redirect URI. Settle the
-     issuer URL first: accounts are keyed by it, so changing it later gives every user a new, empty
+     OIDC provider (one that supports FAPI 2.0 can take `BEAM_OIDC_CLIENT_KEY` in place of the
+     secret, see [`configuration.md`](configuration.md)); register
+     `<BEAM_SERVER_URL>/v1/auth/callback` as the redirect URI. Settle the issuer URL first: accounts are keyed by it, so changing it later gives every user a new, empty
      account. The server itself must reach the issuer, without a client certificate. Dex's
      static users are for local development only — never enable the `dev-idp` profile in
      production.
