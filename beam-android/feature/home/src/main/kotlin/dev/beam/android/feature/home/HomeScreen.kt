@@ -12,6 +12,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -66,7 +70,10 @@ internal fun HomeScreen(
     // populated screen with a spinner on every refresh is a worse experience
     // than a moment of slightly stale content.
     val content = state.valueOrNull
-    val entry = rememberEntryFocus()
+    // Started again by each "Try again": a retry that works takes that button
+    // away, and the content then has the remote to place.
+    var retries by remember { mutableIntStateOf(0) }
+    val entry = key(retries) { rememberEntryFocus() }
 
     when {
         content != null && !content.isEmpty -> {
@@ -81,7 +88,11 @@ internal fun HomeScreen(
         state is LoadState.Failure -> {
             BeamErrorState(
                 message = state.message.asString(),
-                onRetry = onRetry.takeIf { state.retryable },
+                onRetry =
+                    {
+                        retries++
+                        onRetry()
+                    }.takeIf { state.retryable },
                 modifier = modifier.clearOfNavigationBar().entryFocus(entry),
             )
         }

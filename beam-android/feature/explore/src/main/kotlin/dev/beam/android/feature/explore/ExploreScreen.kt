@@ -23,6 +23,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,7 +89,10 @@ internal fun ExploreScreen(
     onOpenMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val entry = rememberEntryFocus()
+    // Started again by each "Try again": a retry that works takes that button
+    // away, and the content then has the remote to place.
+    var retries by remember { mutableIntStateOf(0) }
+    val entry = key(retries) { rememberEntryFocus() }
     Column(modifier = modifier.fillMaxSize()) {
         SearchField(query = state.query, onQueryChange = onQueryChange)
 
@@ -124,7 +129,10 @@ internal fun ExploreScreen(
                 state.error != null -> {
                     BeamErrorState(
                         message = state.error.asString(),
-                        onRetry = onRetry,
+                        onRetry = {
+                            retries++
+                            onRetry()
+                        },
                         modifier = Modifier.clearOfNavigationBar().entryFocus(entry),
                     )
                 }
