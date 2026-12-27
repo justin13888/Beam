@@ -91,6 +91,9 @@ internal class SwitchedPlaybackRepository
             fileId: String,
         ): PlaybackPlan = sideOf(fileId).playbackPlan(titleId, fileId)
 
+        override suspend fun downloadedPlaybackPlan(fileId: String): PlaybackPlan? =
+            sideOf(fileId).downloadedPlaybackPlan(fileId)
+
         override suspend fun probeActiveServer() = shown.probeActiveServer()
 
         override suspend fun markWatched(id: String) = shown.markWatched(id)

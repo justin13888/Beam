@@ -314,9 +314,9 @@ internal class ExoBeamPlayer(
             try {
                 withDownloads(repository.playbackPlan(titleId, request.fileId))
             } catch (failure: BeamException) {
-                // Signed out, the session expired, or no server: a file
-                // downloaded in full still plays, from disk and alone.
-                completedDownloads.completed(request.fileId)?.let(::downloadedPlan) ?: run {
+                // Signed out, the session expired, or no server: what is
+                // downloaded in full still plays, from disk.
+                downloadedPlan(request.fileId) ?: run {
                     mutableState.update {
                         it.copy(request = request, error = failure.toFailure().asPlaybackFailure())
                     }
@@ -396,9 +396,9 @@ internal class ExoBeamPlayer(
      * later parts. A downloaded part plays from the URL its download was
      * fetched from, which is the key its bytes are cached under: the core's
      * URL for it names the active server, which after a server switch is not
-     * the one the download came from. Offline, the core's lookup of the
-     * source's other parts fails and the plan is the one file, which then
-     * plays from disk.
+     * the one the download came from. Offline, the core plans the download
+     * from its record, whose parts and subtitle files are already named by
+     * those URLs, so all of it plays from disk.
      */
     private suspend fun withDownloads(plan: PlaybackPlan): PlaybackPlan =
         plan.copy(
@@ -409,18 +409,54 @@ internal class ExoBeamPlayer(
         )
 
     /**
-     * The plan for a file downloaded in full, built from its download alone,
-     * for when the core cannot plan it.
+     * The plan for a file downloaded in full, for when the core cannot plan it
+     * from a server; null when the file is not downloaded.
      *
      * The core's plan needs a session and a server, and a download is played
      * exactly when there may be neither -- after the session has expired, or
-     * signed out. A download holds one file, so the plan is that file alone,
-     * with no sidecar subtitles, which are not downloaded; it plays from the
-     * URL the download was fetched from, which is the key its bytes are
-     * cached under. No session goes with it: every byte is on disk, and the
-     * server is never asked for one.
+     * signed out. Its record still names every part and subtitle file, so all
+     * of it plays. While a part of it is not here, what is played is the one
+     * file asked for: its other parts could not be fetched.
      */
-    private fun downloadedPlan(download: CompletedDownload): PlaybackPlan =
+    private suspend fun downloadedPlan(fileId: String): PlaybackPlan? {
+        val download = completedDownloads.completed(fileId) ?: return null
+        return completeDownloadPlan(fileId) ?: fileAlone(download)
+    }
+
+    /**
+     * The core's plan of the download holding [fileId], where every part of
+     * it is downloaded; null otherwise. A subtitle file that is not
+     * downloaded is left out, since there is nothing to fetch it with.
+     */
+    private suspend fun completeDownloadPlan(fileId: String): PlaybackPlan? {
+        val plan =
+            try {
+                repository.downloadedPlaybackPlan(fileId)
+            } catch (_: BeamException) {
+                // The records cannot be read; the file itself still can.
+                null
+            } ?: return null
+        val parts =
+            plan.parts.map { part ->
+                val download = completedDownloads.completed(part.fileId) ?: return null
+                part.copy(
+                    url = download.uri,
+                    sidecarSubtitles =
+                        part.sidecarSubtitles.filter { sidecar ->
+                            sidecar.sidecarId?.let { completedDownloads.completed(it) } != null
+                        },
+                )
+            }
+        return plan.copy(parts = parts)
+    }
+
+    /**
+     * [download] as a plan of one part. It plays from the URL the download was
+     * fetched from, which is the key its bytes are cached under. No session
+     * goes with it: every byte is on disk, and the server is never asked for
+     * one.
+     */
+    private fun fileAlone(download: CompletedDownload): PlaybackPlan =
         PlaybackPlan(
             parts =
                 listOf(
@@ -739,6 +775,9 @@ internal class ExoBeamPlayer(
         rebuffers.reset()
         isStalled = false
         val index = exoPlayer.currentMediaItemIndex
+        // The subtitle files listed are the part's own, and one that cannot be
+        // drawn is no track the player would announce a change of.
+        publishTracks(exoPlayer.currentTracks)
         mutableState.update {
             it.copy(
                 partIndex = index,
@@ -830,10 +869,13 @@ internal class ExoBeamPlayer(
     }
 
     private fun publishTracks(tracks: Tracks) {
+        val sidecars = loadedParts?.getOrNull(exoPlayer.currentMediaItemIndex)?.sidecarSubtitles.orEmpty()
         mutableState.update {
             it.copy(
                 audioTracks = tracks.optionsOfType(C.TRACK_TYPE_AUDIO, context.resources),
-                subtitleTracks = tracks.optionsOfType(C.TRACK_TYPE_TEXT, context.resources),
+                subtitleTracks =
+                    tracks.optionsOfType(C.TRACK_TYPE_TEXT, context.resources) +
+                        sidecars.unsupportedOptions(context.resources),
             )
         }
     }

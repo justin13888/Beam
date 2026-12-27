@@ -3,17 +3,18 @@
 //! with.
 
 use super::{BeamClient, parse_uuid};
+use crate::capability::select::{PlaybackPart, plan_parts};
 use crate::capability::{
     DeviceProfile, MediaSourceView, QualityPolicy, RebufferDetector, SourceSelection,
 };
-use crate::error::BeamError;
+use crate::error::{BeamError, StorageError};
 use crate::transport::ABOUT_BLANK;
 use secrecy::ExposeSecret;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// How long [`BeamClient::playback_plan`] waits for a title's sources before
-/// it plays the file alone.
+/// it plans without them.
 ///
 /// The lookup runs before every start, a downloaded file's included, and the
 /// shared HTTP client sets no timeout of its own: on a network that drops
@@ -99,7 +100,7 @@ pub struct PlaybackHttpConfig {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlaybackPlan {
     /// The files to queue, in order. Never empty.
-    pub parts: Vec<crate::capability::select::PlaybackPart>,
+    pub parts: Vec<PlaybackPart>,
     /// Which part to start in: the one the request named, which for a resume
     /// is the part the viewer was last in.
     pub start_part_index: u32,
@@ -381,30 +382,27 @@ impl BeamClient {
     /// of its source: every part, in order, and which to start in.
     ///
     /// `title_id` is the movie or episode the file belongs to, which is where
-    /// its source -- and so its parts -- are listed. Without one, or when the
-    /// lookup fails or takes longer than three seconds,
-    /// the plan is the file alone: a downloaded file played
-    /// with no connection is exactly that, and a failed lookup must not stop
-    /// a file that would play from playing.
+    /// its source -- and so its parts -- are listed. Without one, when the
+    /// lookup fails or takes longer than three seconds, or when it does not
+    /// list the file, the plan is the download that holds the file: every
+    /// part it was given when it was queued, with their subtitle files, and
+    /// the credential of the server it came from. Where nothing downloaded
+    /// holds the file, the plan is the file alone. A failed lookup must not
+    /// stop a file that would play from playing.
     ///
     /// # Errors
     ///
-    /// As [`Self::playback_config`]. A failed or slow source lookup is not an
-    /// error: the plan is then the file alone.
+    /// As [`Self::playback_config`]; without a session, a download is planned
+    /// by [`Self::downloaded_playback_plan`]. A failed or slow source lookup
+    /// is not an error.
     pub async fn playback_plan(
         &self,
         title_id: Option<String>,
         file_id: String,
     ) -> Result<PlaybackPlan, BeamError> {
-        let PlaybackHttpConfig {
-            url,
-            headers,
-            trusted_fingerprints,
-            pinned_host,
-            client_certificate_alias,
-            client_certificate_needs_tls12,
-        } = self.playback_config(file_id.clone())?;
-        let base_url = self.server_http_config()?.base_url;
+        let single_url = self.playback_config(file_id.clone())?.url;
+        let server = self.server_http_config()?;
+        let server_id = self.require_active()?;
 
         let sources = match title_id {
             Some(title_id) => {
@@ -412,13 +410,13 @@ impl BeamClient {
                 match tokio::time::timeout(PLAYBACK_PLAN_LOOKUP_TIMEOUT, lookup).await {
                     Ok(Ok(sources)) => sources,
                     Ok(Err(error)) => {
-                        tracing::warn!(%error, "playing one file alone: its source could not be listed");
+                        tracing::warn!(%error, "planning without the server: the source could not be listed");
                         Vec::new()
                     }
                     Err(_elapsed) => {
                         tracing::warn!(
                             timeout_secs = PLAYBACK_PLAN_LOOKUP_TIMEOUT.as_secs(),
-                            "playing one file alone: listing its source timed out"
+                            "planning without the server: listing the source timed out"
                         );
                         Vec::new()
                     }
@@ -426,18 +424,52 @@ impl BeamClient {
             }
             None => Vec::new(),
         };
-        let (parts, start_part_index) =
-            crate::capability::select::plan_parts(&sources, &file_id, url);
-        Ok(PlaybackPlan {
-            parts,
-            start_part_index,
-            headers,
-            trusted_fingerprints,
-            pinned_host,
-            base_url,
-            client_certificate_alias,
-            client_certificate_needs_tls12,
+
+        let held = if sources.iter().any(|source| source.contains_file(&file_id)) {
+            None
+        } else {
+            // Records that cannot be read plan nothing, as if there were none.
+            self.download_parts(&file_id).await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "planning without the downloads: they could not be read");
+                None
+            })
+        };
+        Ok(match held {
+            // The lookup may have withdrawn this server's session. The one it
+            // was asked with is kept, so a part that is not on the device is
+            // refused as expired rather than as untrusted.
+            Some((from, parts, start)) if from == server_id => plan_over(server, parts, start),
+            Some((from, parts, start)) => plan_over(self.download_http_config(&from), parts, start),
+            None => {
+                let (parts, start) = plan_parts(&sources, &file_id, single_url);
+                plan_over(server, parts, start)
+            }
         })
+    }
+
+    /// The plan of the download holding `file_id`, from its record alone:
+    /// every part in order, starting in `file_id`, each with its downloaded
+    /// subtitle files. `None` when no download holds the file.
+    ///
+    /// For when [`Self::playback_plan`] cannot answer: signed out, the
+    /// session expired, or no server. It asks nothing of a server and needs
+    /// no session. The credential is that of the server the download came
+    /// from where there is one, and otherwise empty.
+    ///
+    /// The record says what the download is made of. Whether each item is on
+    /// the device is the platform's to check, since it holds the bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::Storage`] when the records cannot be read.
+    pub async fn downloaded_playback_plan(
+        &self,
+        file_id: String,
+    ) -> Result<Option<PlaybackPlan>, BeamError> {
+        Ok(self
+            .download_parts(&file_id)
+            .await?
+            .map(|(from, parts, start)| plan_over(self.download_http_config(&from), parts, start)))
     }
 
     /// The credential and trust decision for the active server.
@@ -493,7 +525,59 @@ impl BeamClient {
     }
 }
 
+/// `parts` as a plan, fetched with what `server` asks for.
+fn plan_over(
+    server: ServerHttpConfig,
+    parts: Vec<PlaybackPart>,
+    start_part_index: u32,
+) -> PlaybackPlan {
+    let ServerHttpConfig {
+        base_url,
+        headers,
+        trusted_fingerprints,
+        host,
+        client_certificate_alias,
+        client_certificate_needs_tls12,
+    } = server;
+    PlaybackPlan {
+        parts,
+        start_part_index,
+        headers,
+        trusted_fingerprints,
+        pinned_host: host,
+        base_url,
+        client_certificate_alias,
+        client_certificate_needs_tls12,
+    }
+}
+
 impl BeamClient {
+    /// The download with `file_id` among its parts, from whichever server:
+    /// that server, the parts to queue, and which of them `file_id` is.
+    async fn download_parts(
+        &self,
+        file_id: &str,
+    ) -> Result<Option<(String, Vec<PlaybackPart>, u32)>, StorageError> {
+        Ok(self.downloads.all().await?.into_iter().find_map(|held| {
+            let (parts, start) = held.plan.playback_parts(file_id)?;
+            Some((held.plan.server_id, parts, start))
+        }))
+    }
+
+    /// The credential for the server a download came from, or an empty one
+    /// where it has no session: a complete download asks nothing of it.
+    fn download_http_config(&self, server_id: &str) -> ServerHttpConfig {
+        self.server_http_config_for(server_id.to_owned())
+            .unwrap_or_else(|_signed_out| ServerHttpConfig {
+                base_url: String::new(),
+                headers: HashMap::new(),
+                trusted_fingerprints: Vec::new(),
+                host: String::new(),
+                client_certificate_alias: None,
+                client_certificate_needs_tls12: false,
+            })
+    }
+
     fn require_device_profile(&self) -> Result<DeviceProfile, BeamError> {
         self.device_profile
             .read()

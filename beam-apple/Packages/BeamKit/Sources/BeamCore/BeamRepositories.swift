@@ -158,6 +158,10 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         try await mapping { try await client.playbackPlan(titleId: titleId, fileId: fileId) }
     }
 
+    public func downloadedPlaybackPlan(fileId: String) async throws -> PlaybackPlan? {
+        try await mapping { try await client.downloadedPlaybackPlan(fileId: fileId) }
+    }
+
     public func downgradeSource(
         titleId: String,
         currentFileId: String

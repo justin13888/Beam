@@ -43,6 +43,9 @@ internal class BeamPlaybackRepository
             fileId: String,
         ): PlaybackPlan = client.playbackPlan(titleId, fileId)
 
+        override suspend fun downloadedPlaybackPlan(fileId: String): PlaybackPlan? =
+            client.downloadedPlaybackPlan(fileId)
+
         override suspend fun probeActiveServer() {
             client.listServers().firstOrNull { it.isActive }?.let { client.probeServer(it.id) }
         }

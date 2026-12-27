@@ -152,6 +152,14 @@ public class FakePlaybackRepository : PlaybackRepository {
         return plans[fileId] ?: Fixtures.plan(listOf(Fixtures.part(fileId)))
     }
 
+    /**
+     * Plans [downloadedPlaybackPlan] answers, keyed by the file asked for. Not
+     * subject to [failWith]: they are read with no session and no server.
+     */
+    public val downloadedPlans: MutableMap<String, PlaybackPlan> = mutableMapOf()
+
+    override suspend fun downloadedPlaybackPlan(fileId: String): PlaybackPlan? = downloadedPlans[fileId]
+
     /** What stands between the app and the server, thrown by [probeActiveServer]; null while it answers. */
     public var unreachableBecause: BeamException? = null
 

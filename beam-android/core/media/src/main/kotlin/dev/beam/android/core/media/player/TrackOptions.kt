@@ -3,6 +3,7 @@ package dev.beam.android.core.media.player
 import android.content.res.Resources
 import androidx.media3.common.Tracks
 import dev.beam.android.core.media.R
+import uniffi.beam_client_core.SubtitleTrackView
 
 /** Stable identity for one track within a group. */
 internal fun trackId(
@@ -37,4 +38,20 @@ internal fun Tracks.optionsOfType(
                 isSupported = group.isTrackSupported(index),
             )
         }
+    }
+
+/**
+ * The subtitle files among these that the player cannot draw, listed as
+ * unsupported so a viewer who knows a file is there can see why it is not
+ * offered. The rest are the player's own tracks, listed by [optionsOfType].
+ */
+internal fun List<SubtitleTrackView>.unsupportedOptions(resources: Resources): List<TrackOption> =
+    filter { sidecarSubtitle(it, resources) == null }.mapIndexed { index, track ->
+        TrackOption(
+            id = sidecarTrackId(track.sidecarId ?: "unsupported-$index"),
+            label = subtitleLabel(track, resources) ?: resources.getString(R.string.media_track_numbered, index + 1),
+            language = track.language,
+            isSelected = false,
+            isSupported = false,
+        )
     }

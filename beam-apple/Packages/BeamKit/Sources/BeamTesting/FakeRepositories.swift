@@ -483,6 +483,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var reports: [(fileId: String, position: Double, forced: Bool)] = []
         var profile: DeviceProfile?
         var plans: [String: PlaybackPlan] = [:]
+        var downloadedPlans: [String: PlaybackPlan] = [:]
         var planned: [(titleId: String?, fileId: String)] = []
         var whilePlanning: (@MainActor @Sendable () -> Void)?
         var downgrades: [String: SourceSelection] = [:]
@@ -581,6 +582,12 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         state.withLock { $0.plans[fileId] = plan }
     }
 
+    /// Provide the plan of the download holding `fileId`. It is answered even
+    /// while every other call fails, as the core reads it off the device.
+    public func setDownloadedPlan(_ plan: PlaybackPlan, for fileId: String) {
+        state.withLock { $0.downloadedPlans[fileId] = plan }
+    }
+
     /// Do `work` while each plan is being made, before it is answered.
     public func setWhilePlanning(_ work: @escaping @MainActor @Sendable () -> Void) {
         state.withLock { $0.whilePlanning = work }
@@ -625,6 +632,10 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
             return state.plans[fileId]
                 ?? Fixtures.plan(parts: [Fixtures.part(fileId: fileId, durationSecs: nil)])
         }
+    }
+
+    public func downloadedPlaybackPlan(fileId: String) async throws -> PlaybackPlan? {
+        state.withLock { $0.downloadedPlans[fileId] }
     }
 
     public func downgradeSource(
