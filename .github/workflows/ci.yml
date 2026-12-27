@@ -428,13 +428,17 @@ jobs:
   # suite changes under it. An infrastructure tier, so like rust-test-pg it
   # stays out of `mise run ci` (NFR-201) and has a job of its own. It reads the
   # server and the compose topology (Postgres and Dex come from
-  # compose.dependencies.yaml), so either filter runs it.
+  # compose.dependencies.yaml), so either filter runs it. `!cancelled()` because
+  # `ffmpeg` is skipped on a compose-only change, as for vibe-check above;
+  # setup-ffmpeg then builds FFmpeg here if the cache has none.
   server-e2e:
     name: Server end-to-end tier
     needs: [changes, ffmpeg]
     if: >-
-      needs.changes.outputs.rust == 'true' ||
-      needs.changes.outputs.compose == 'true'
+      !cancelled() && (
+        needs.changes.outputs.rust == 'true' ||
+        needs.changes.outputs.compose == 'true'
+      )
     runs-on: ubuntu-latest
     # A backstop for a run that hangs, which would otherwise hold the runner
     # for GitHub's six-hour default.
