@@ -15,7 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -70,7 +73,10 @@ internal fun HistoryScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val opening = rememberEntryFocus()
+    // Started again by each "Try again": a retry that works takes that button
+    // away, and the content then has the remote to place.
+    var retries by remember { mutableIntStateOf(0) }
+    val opening = key(retries) { rememberEntryFocus() }
     when {
         state.entries.isNotEmpty() -> {
             val listState = rememberLazyListState()
@@ -109,7 +115,10 @@ internal fun HistoryScreen(
         state.error != null -> {
             BeamErrorState(
                 message = state.error.asString(),
-                onRetry = onRetry,
+                onRetry = {
+                    retries++
+                    onRetry()
+                },
                 modifier = modifier.clearOfNavigationBar().entryFocus(opening),
             )
         }
