@@ -17,12 +17,20 @@ import Foundation
 /// what the server refused.
 @MainActor
 public final class TelemetryRecorder {
+    /// How far one start has got.
+    private struct Start {
+        var fileId: String
+        /// Whether it has been reported, as made or as failed.
+        var hasBeenReported = false
+        var hasShownAFrame = false
+    }
+
     private let telemetry: any TelemetryRepository
-    /// The file being played, or `nil` between files.
-    private var fileId: String?
-    /// Whether this start has been reported, as made or as failed.
-    private var hasReportedStart = false
-    private var hasStarted = false
+    /// The start being played, or `nil` between files.
+    private var current: Start?
+    /// The start left for one that has not opened a file yet, to go back to if
+    /// it never does.
+    private var left: Start?
     /// The send under way, for a test to await.
     public private(set) var pendingFlush: Task<Void, Never>?
 
@@ -33,35 +41,46 @@ public final class TelemetryRecorder {
 
     /// The viewer, or the app for them, is about to start `fileId`.
     public func begin(fileId: String) {
-        self.fileId = fileId
-        hasReportedStart = false
-        hasStarted = false
+        // A second attempt before anything opened leaves the same file.
+        left = left ?? current
+        current = Start(fileId: fileId)
     }
 
-    /// Playback moved to another part of the same source.
+    /// What was last begun opened nothing, and playback is back with the file
+    /// before it. Not a new start of that file, which goes on where it was.
+    public func returned() {
+        guard let left else { return }
+        current = left
+        self.left = nil
+    }
+
+    /// A part of the source is being opened, whether its first or a later one.
     ///
     /// Not a new start: the viewer pressed play once. Later stalls are counted
     /// against the file that is playing.
     public func partChanged(fileId: String) {
-        self.fileId = fileId
+        left = nil
+        current?.fileId = fileId
     }
 
     /// The first frame is on screen.
     public func firstFrame(audioTrackIndex: UInt32?) {
-        guard let fileId, !hasReportedStart else { return }
-        hasReportedStart = true
-        hasStarted = true
-        record { try telemetry.recordStart(fileId: fileId, audioTrackIndex: audioTrackIndex) }
+        guard let start = current, !start.hasBeenReported else { return }
+        current?.hasBeenReported = true
+        current?.hasShownAFrame = true
+        record {
+            try telemetry.recordStart(fileId: start.fileId, audioTrackIndex: audioTrackIndex)
+        }
     }
 
     /// Playback failed. Reported only before the first frame: a failure
     /// mid-film is not a failure to start, and the server has no other kind.
     public func failed(_ failure: PlaybackFailure, audioTrackIndex: UInt32?) {
-        guard let fileId, !hasReportedStart else { return }
-        hasReportedStart = true
+        guard let start = current, !start.hasBeenReported else { return }
+        current?.hasBeenReported = true
         record {
             try telemetry.recordStartFailure(
-                fileId: fileId,
+                fileId: start.fileId,
                 cause: failure.isConnectionLoss ? .network : .other,
                 audioTrackIndex: audioTrackIndex
             )
@@ -70,8 +89,10 @@ public final class TelemetryRecorder {
 
     /// A stall of `milliseconds` ended.
     public func stalled(milliseconds: UInt64) {
-        guard let fileId, hasStarted, milliseconds > 0 else { return }
-        record { try telemetry.recordRebuffer(fileId: fileId, durationMs: milliseconds) }
+        guard let current, current.hasShownAFrame, milliseconds > 0 else { return }
+        record {
+            try telemetry.recordRebuffer(fileId: current.fileId, durationMs: milliseconds)
+        }
     }
 
     /// Playback is moving to another source.
@@ -88,7 +109,8 @@ public final class TelemetryRecorder {
 
     /// Playback stopped: forget the file, and send what is waiting.
     public func end() {
-        fileId = nil
+        current = nil
+        left = nil
         flush()
     }
 

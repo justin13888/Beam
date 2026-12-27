@@ -717,6 +717,103 @@ struct PlayerModelTests {
         #expect(model.snapshot.status == .playing)
     }
 
+    @Test("after a version that cannot be planned, the last file's stalls are its own again")
+    func failedSwitchKeepsTelemetry() async {
+        twoParts(container: "mp4")
+        let model = await playing(Self.part("part-1"))
+        playback.fail(with: BeamFailure(message: "The server had a problem"))
+        for _ in 1...2 {
+            model.switchVersion(to: "file-2")
+            await model.pendingWork?.value
+        }
+        playback.fail(with: nil)
+
+        model.play()
+        stall(for: 700)
+        #expect(
+            startsAndStalls() == [
+                .start(fileId: "part-1", audioTrackIndex: 0),
+                .rebuffer(fileId: "part-1", durationMs: 700),
+            ]
+        )
+
+        // Left again, this time by seeking into the other part.
+        playback.fail(with: BeamFailure(message: "The server had a problem"))
+        model.switchVersion(to: "file-2")
+        await model.pendingWork?.value
+        model.seek(to: 4000)
+        await model.pendingWork?.value
+        engine.simulate { $0.hasRenderedFirstFrame = true }
+        stall(for: 300)
+
+        #expect(loadedFiles == ["part-1", "part-2"])
+        #expect(
+            startsAndStalls() == [
+                .start(fileId: "part-1", audioTrackIndex: 0),
+                .rebuffer(fileId: "part-1", durationMs: 700),
+                .rebuffer(fileId: "part-2", durationMs: 300),
+            ]
+        )
+    }
+
+    /// What was reported of files that played.
+    private func startsAndStalls() -> [FakeTelemetryRepository.Event] {
+        telemetry.events().filter {
+            switch $0 {
+            case .start, .rebuffer: true
+            case .startFailure, .sourceSwitch: false
+            }
+        }
+    }
+
+    @Test(
+        "a version left while it was opening is there to go back to, before it opens or after",
+        arguments: [false, true])
+    func versionLeftWhileOpeningCanBeReturnedTo(playsBeforeItOpens: Bool) async {
+        twoParts(container: "mp4")
+        let model = await playing()
+        let failure = BeamFailure(message: "The server had a problem")
+        engine.whileLoading = { [playback, engine] in
+            playback.fail(with: failure)
+            model.switchVersion(to: "file-2")
+            await model.pendingWork?.value
+            playback.fail(with: nil)
+            #expect(model.snapshot.status == .failed(PlaybackFailure.from(failure)))
+            if playsBeforeItOpens {
+                model.play()
+                #expect(model.snapshot.status == .loading)
+                #expect(engine.snapshot.status != .playing, "the file before started again")
+            }
+        }
+
+        model.switchVersion(to: "part-1")
+        await model.pendingWork?.value
+        if !playsBeforeItOpens {
+            #expect(engine.snapshot.status == .paused, "a version that was left started playing")
+            model.play()
+        }
+        #expect(model.snapshot.status == .playing)
+        engine.simulate { $0.hasRenderedFirstFrame = true }
+        #expect(startsAndStalls().last == .start(fileId: "part-1", audioTrackIndex: 0))
+
+        engine.simulate { $0.position = 640 }
+        model.pause()
+        await eventually {
+            playback.reports().contains {
+                $0.fileId == "part-1" && $0.position == 640 && $0.forced
+            }
+        }
+
+        model.play()
+        engine.simulate {
+            $0.position = 3000
+            $0.status = .ended
+        }
+        await model.pendingWork?.value
+        #expect(loadedFiles == ["file-1", "part-1", "part-2"])
+        #expect(model.snapshot.status == .playing)
+    }
+
     @Test("a version that was planned but did not open has no place to report")
     func unopenedVersionIsNotReported() async {
         offerSmallerVersion()

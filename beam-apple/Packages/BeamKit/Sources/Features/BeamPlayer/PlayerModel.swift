@@ -110,11 +110,11 @@ public final class PlayerModel {
     /// Counts the files opened, so an answer that arrives after a later one
     /// can be told apart.
     @ObservationIgnored private var opened = 0
-    /// Whether the part's file has been opened, so its position means anything.
-    @ObservationIgnored private var hasOpenedPart = false
-    /// Whether the engine still holds that part, opened and not yet followed by
-    /// the next, while another version is being planned or could not be.
-    @ObservationIgnored private var engineHoldsPart = false
+    /// What the engine holds of the part being played.
+    @ObservationIgnored private var enginePart = EnginePart.none
+    /// Whether that part was left for another version, which is being planned
+    /// or could not be.
+    @ObservationIgnored private var hasLeftPart = false
     @ObservationIgnored private var stallBegan: UInt64?
     @ObservationIgnored private var stallWatch: Task<Void, Never>?
     /// The file a smaller one was last asked for, so one verdict asks once.
@@ -188,8 +188,7 @@ public final class PlayerModel {
         engine?.onSnapshotChange = nil
         engine?.stop()
         engine = nil
-        hasOpenedPart = false
-        engineHoldsPart = false
+        enginePart = .none
         plan = nil
         recorder.end()
         if let last { await reporter.flush(last) }
@@ -270,11 +269,25 @@ public final class PlayerModel {
     /// one, and opening starts the new one itself.
     private func resumeEngine() {
         guard let engine, hasOpenedPart || engineState.status != .loading else { return }
+        listen(to: engine)
         // A version that could not be planned leaves the last one to go back to,
         // which has a place to report and an end to act on again.
-        if engineHoldsPart { hasOpenedPart = true }
-        listen(to: engine)
+        if hasLeftPart, enginePart != .none {
+            returnToPart()
+            if case .loading = enginePart {
+                // Opening it starts it, as it would have if never left.
+                engineState.status = .loading
+                publish()
+                return
+            }
+        }
         engine.play()
+    }
+
+    /// Go back to the part left for a version that opened nothing.
+    private func returnToPart() {
+        hasLeftPart = false
+        recorder.returned()
     }
 
     // MARK: - Tracks
@@ -446,6 +459,9 @@ public final class PlayerModel {
         return plan.parts.allSatisfy { $0.durationSecs != nil }
     }
 
+    /// Whether the part's file has been opened, so its position means anything.
+    private var hasOpenedPart: Bool { enginePart == .open && !hasLeftPart }
+
     private var currentFileId: String? {
         guard let plan, plan.parts.indices.contains(partIndex) else { return nil }
         return plan.parts[partIndex].fileId
@@ -478,7 +494,7 @@ public final class PlayerModel {
         // Until the new file is loading, whatever else the engine says is of
         // the last one.
         engine?.onSnapshotChange = nil
-        hasOpenedPart = false
+        hasLeftPart = true
         recorder.begin(fileId: fileId)
         engineState.status = .loading
         engineState.hasRenderedFirstFrame = false
@@ -499,8 +515,10 @@ public final class PlayerModel {
         }
         guard current == opened else { return }
         self.plan = plan
-        // What the engine holds is no longer part of the plan.
-        engineHoldsPart = false
+        // What the engine holds is no longer part of the plan, so there is
+        // nothing to go back to.
+        enginePart = .none
+        hasLeftPart = false
         nowPlaying.configureArtworkAccess(
             headers: plan.headers,
             trustedFingerprints: plan.trustedFingerprints,
@@ -560,8 +578,10 @@ public final class PlayerModel {
         endStall()
         // Another file, which the last one's stalls say nothing about.
         services.stalls.reset()
-        hasOpenedPart = false
-        engineHoldsPart = false
+        // A seek can leave a version that opened nothing for another part of
+        // the last one.
+        if hasLeftPart { returnToPart() }
+        enginePart = .none
         partIndex = index
         engineState.status = .loading
         engineState.hasRenderedFirstFrame = false
@@ -575,14 +595,18 @@ public final class PlayerModel {
         picks.reapply()
 
         let engine = engine(EngineSelector.engine(for: item))
+        enginePart = .loading(current)
         do {
             try await engine.load(item)
-            guard current == opened else { return }
-            hasOpenedPart = true
-            engineHoldsPart = true
-            if wantsToPlay { engine.play() }
+            // Still the part to play, even if another version has been asked
+            // for since: that one may never open.
+            guard enginePart == .loading(current) else { return }
+            enginePart = .open
+            if !hasLeftPart, wantsToPlay { engine.play() }
         } catch {
-            if current == opened { fail(PlaybackFailure.from(error)) }
+            guard enginePart == .loading(current) else { return }
+            enginePart = .none
+            if !hasLeftPart { fail(PlaybackFailure.from(error)) }
         }
     }
 
@@ -644,8 +668,7 @@ public final class PlayerModel {
         case .ended where before != .ended && hasOpenedPart:
             report()
             if hasNextPart {
-                hasOpenedPart = false
-                engineHoldsPart = false
+                enginePart = .none
                 wantsToPlay = true
                 pendingWork = Task { [weak self, next = partIndex + 1] in
                     await self?.openPart(next, at: 0)
@@ -801,6 +824,17 @@ extension PlaybackStatus {
         if case .buffering = self { return true }
         return false
     }
+}
+
+/// What the engine holds of the part a plan is playing.
+private enum EnginePart: Equatable {
+    /// Nothing: it has yet to be loaded, would not load, or has ended with
+    /// another to come.
+    case none
+    /// It is being loaded, by the opening of this number.
+    case loading(Int)
+    /// It has been opened.
+    case open
 }
 
 /// The tracks the viewer chose, to choose again in the next file.
