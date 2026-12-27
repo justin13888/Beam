@@ -28,12 +28,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.designsystem.component.BeamEmptyState
 import dev.beam.android.core.designsystem.component.BeamErrorState
 import dev.beam.android.core.designsystem.component.BeamLoading
@@ -86,29 +89,7 @@ internal fun ExploreScreen(
 ) {
     val entry = rememberEntryFocus()
     Column(modifier = modifier.fillMaxSize()) {
-        RemoteTextInput { fieldModifier ->
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                placeholder = { Text(stringResource(R.string.explore_search_placeholder)) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.explore_clear_search),
-                            )
-                        }
-                    }
-                },
-                modifier =
-                    fieldModifier
-                        .fillMaxWidth()
-                        .padding(horizontal = BeamSpacing.Medium, vertical = BeamSpacing.Small),
-            )
-        }
+        SearchField(query = state.query, onQueryChange = onQueryChange)
 
         FilterBar(
             state = state,
