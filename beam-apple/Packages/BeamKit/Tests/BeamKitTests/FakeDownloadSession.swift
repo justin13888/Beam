@@ -89,9 +89,19 @@ final class FakeDownloadSession: DownloadSession {
     /// Let all of an item arrive.
     func finish(_ itemId: String) throws {
         guard let transfer = take(itemId) else { return }
+        try deliver(transfer)
+    }
+
+    /// Let all of an item arrive though its transfer was cancelled, as when the
+    /// two crossed.
+    func finishLate(_ itemId: String) throws {
+        try deliver(DownloadTransfer(id: lastId, itemId: itemId))
+    }
+
+    private func deliver(_ transfer: DownloadTransfer) throws {
         let arrived = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try Data("film".utf8).write(to: arrived)
-        try files.store(arrived, as: itemId, fileName: "film.mp4")
+        try files.store(arrived, as: transfer.itemId, fileName: "film.mp4")
         sink.yield(.finished(transfer))
     }
 

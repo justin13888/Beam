@@ -160,6 +160,23 @@ struct DownloadCoordinatorTests {
         }
     }
 
+    @Test("what the core could not record goes with the next report")
+    func unrecordedReportsAreSentAgain() async throws {
+        try await withFiles { files in
+            let app = launch(files)
+            await app.coordinator.enqueue(Fixtures.downloadRequest())
+            store.failReporting(with: BeamFailure(message: "The keychain is locked"))
+            try app.session.finish("file-1")
+            await settle()
+            #expect(app.states == [.queued])
+            store.failReporting(with: nil)
+
+            await app.coordinator.enqueue(Fixtures.downloadRequest(fileId: "file-2"))
+
+            #expect(app.states == [.completed, .queued])
+        }
+    }
+
     // MARK: - Stopping and carrying on
 
     @Test("a pause keeps what to continue from, and a relaunch continues from it")
@@ -403,14 +420,28 @@ struct DownloadCoordinatorTests {
             files.keep(Data("place".utf8), for: "file-2")
 
             await app.coordinator.remove(fileId: "file-1")
-            // Arrived as it was being removed.
-            app.session.receive(1, of: 2, for: "file-2")
             await settle()
 
             #expect(app.coordinator.records.isEmpty)
             #expect(app.session.underWay.isEmpty)
             #expect(files.url(for: "file-1") == nil)
             #expect(files.resumeData(for: "file-2") == nil)
+        }
+    }
+
+    @Test("a file that finishes after its download was removed is deleted")
+    func lateArrivalIsDeleted() async throws {
+        try await withFiles { files in
+            let app = launch(files)
+            await app.coordinator.enqueue(Fixtures.downloadRequest())
+            await app.coordinator.remove(fileId: "file-1")
+
+            // The system had all of it before it heard of the removal.
+            try app.session.finishLate("file-1")
+            #expect(files.url(for: "file-1") != nil)
+
+            await eventually { files.url(for: "file-1") == nil }
+            #expect(app.coordinator.records.isEmpty)
         }
     }
 
