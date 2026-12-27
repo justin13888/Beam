@@ -1,15 +1,13 @@
 import Foundation
-import Security
 import Testing
 
 @testable import BeamPlayback
 
-/// The digest a user is asked to compare against their server.
+/// Which certificates a viewer's own decision admits, once the platform has
+/// refused them.
 ///
-/// A real certificate, generated with `openssl req -x509`, rather than a
-/// hand-built structure -- the same discipline `beam-client-core`'s `tls.rs`
-/// applies with `rcgen`. A fabricated input could not disagree with the
-/// implementation, which is the entire risk here.
+/// A real certificate, generated with `openssl req -x509`, judged by the core
+/// that is linked into the app: nothing here is a copy of its rule.
 @Suite("Certificate trust")
 struct CertificateTrustTests {
     /// A self-signed certificate for `beam.invalid`, DER, base64.
@@ -31,29 +29,70 @@ struct CertificateTrustTests {
     static let opensslFingerprint =
         "4C:B9:B8:C7:C7:18:06:27:89:5C:39:28:4B:A8:80:66:D1:93:DA:2F:0B:E2:0C:5F:61:EB:DB:98:D3:E9:DE:17"
 
-    @Test("the fingerprint is byte-for-byte what openssl prints")
-    func fingerprintMatchesOpenSSL() throws {
-        // A trust decision the user cannot independently verify is theatre, so
-        // the string Beam shows has to be the string their own tooling shows.
-        // This is the assertion that keeps that true.
+    /// 2027-01-15, inside the certificate's window.
+    private static let whileValid = Date(timeIntervalSince1970: 1_800_000_000)
+    /// 2026-01-01, before that window opens.
+    private static let beforeValid = Date(timeIntervalSince1970: 1_767_225_600)
+    /// 2037-01-01, after it has closed.
+    private static let afterExpiry = Date(timeIntervalSince1970: 2_114_380_800)
+
+    /// Whether the certificate is accepted from `presenter` at `date`, by a
+    /// viewer who accepted `fingerprints` for `host`.
+    private func accepted(
+        fingerprints: [String] = [opensslFingerprint],
+        for host: String = "beam.invalid",
+        from presenter: String = "beam.invalid",
+        at date: Date = whileValid
+    ) throws -> Bool {
         let der = try #require(Data(base64Encoded: Self.certificateDER))
-        let certificate = try #require(SecCertificateCreateWithData(nil, der as CFData))
-
-        let fingerprint = CertificateTrustEvaluator.fingerprint(of: certificate)
-
-        #expect(fingerprint == Self.opensslFingerprint)
+        return CertificateTrustEvaluator(
+            trustedFingerprints: fingerprints,
+            pinnedHost: host,
+            now: { date }
+        )
+        .accepts(leaf: der, from: presenter)
     }
 
-    @Test("the fingerprint is colon-grouped uppercase hex")
-    func fingerprintFormatting() throws {
-        let der = try #require(Data(base64Encoded: Self.certificateDER))
-        let certificate = try #require(SecCertificateCreateWithData(nil, der as CFData))
+    @Test("the certificate the viewer accepted is admitted from its own server")
+    func matchingCertificateIsAdmitted() throws {
+        #expect(try accepted())
+        #expect(try accepted(for: "Beam.Invalid", from: "BEAM.invalid"))
+    }
 
-        let fingerprint = CertificateTrustEvaluator.fingerprint(of: certificate)
-        let groups = fingerprint.split(separator: ":")
+    @Test("an accepted certificate is refused outside its validity window")
+    func expiredCertificateIsRefused() throws {
+        // The platform refuses it for being expired, and the viewer's pin must
+        // not bring it back: the core refuses it on every other connection.
+        #expect(try !accepted(at: Self.afterExpiry))
+        #expect(try !accepted(at: Self.beforeValid))
+    }
 
-        #expect(groups.count == 32, "SHA-256 is 32 bytes")
-        #expect(groups.allSatisfy { $0.count == 2 })
-        #expect(fingerprint == fingerprint.uppercased())
+    @Test("an accepted certificate is refused from any other host")
+    func wrongHostIsRefused() throws {
+        // Accepted for one server, presented by another.
+        #expect(try !accepted(from: "elsewhere.invalid"))
+        // Accepted for a server the certificate does name, by a pin that is
+        // for a different one.
+        #expect(try !accepted(for: "elsewhere.invalid"))
+        // Presented by the very host it was accepted for, which it does not
+        // name.
+        #expect(try !accepted(for: "elsewhere.invalid", from: "elsewhere.invalid"))
+    }
+
+    @Test("a certificate the viewer never accepted is refused")
+    func unknownCertificateIsRefused() throws {
+        let another = Self.opensslFingerprint.replacing("4C:B9", with: "4C:B8")
+        #expect(try !accepted(fingerprints: []))
+        #expect(try !accepted(fingerprints: [another]))
+    }
+
+    @Test("bytes that are not a certificate are refused")
+    func unreadableCertificateIsRefused() {
+        let evaluator = CertificateTrustEvaluator(
+            trustedFingerprints: [Self.opensslFingerprint],
+            pinnedHost: "beam.invalid",
+            now: { Self.whileValid }
+        )
+        #expect(!evaluator.accepts(leaf: Data("not a certificate".utf8), from: "beam.invalid"))
     }
 }

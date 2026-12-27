@@ -1,4 +1,4 @@
-import CryptoKit
+import BeamFFI
 import Foundation
 import Security
 
@@ -6,37 +6,40 @@ import Security
 ///
 /// A self-hosted server on a LAN routinely presents a self-signed certificate,
 /// so "the system trust store said no" cannot be the end of the story -- but
-/// nor can it be waved away. This mirrors `beam-client-core`'s `tls.rs`
-/// exactly, and the ordering is the whole point:
+/// nor can it be waved away. The ordering is the whole point:
 ///
 /// 1. The system trust store is consulted first, and **its acceptance is
-///    final**. A user pin can never override a rejection the platform did not
-///    make, and can never be consulted for a certificate the platform already
-///    accepted.
-/// 2. Only on failure is a user-accepted digest considered, and only when the
-///    whole-certificate SHA-256 matches one the user explicitly accepted for
-///    **this host**.
+///    final**. A user pin is never consulted for a certificate the platform
+///    already accepted.
+/// 2. Only on failure is a user-accepted certificate considered, only on the
+///    host it was accepted for, and only by the core's own rule
+///    (`pinnedCertificateAccepted`): one of the accepted fingerprints, issued
+///    for this host, and inside its validity window. Android's
+///    `TofuTrustManager` asks the same function.
 ///
 /// So a pin widens trust for exactly one certificate on one host. It cannot
-/// reject a publicly valid one and it never generalises.
-///
-/// The digest is the one `openssl x509 -fingerprint -sha256` prints, because a
-/// trust decision the user cannot independently verify is theatre.
+/// reject a publicly valid one, it never generalises, and it ends when the
+/// certificate does.
 public struct CertificateTrustEvaluator: Sendable {
-    private let trustedFingerprints: Set<String>
+    private let trustedFingerprints: [String]
     private let pinnedHost: String
+    private let now: @Sendable () -> Date
 
     /// Build an evaluator for one host.
     ///
     /// - Parameters:
-    ///   - fingerprints: whole-certificate SHA-256 digests, colon-grouped
-    ///     uppercase hex, as the core stores and displays them.
-    ///   - host: the host those digests apply to.
-    public init(trustedFingerprints: [String], pinnedHost: String) {
-        self.trustedFingerprints = Set(
-            trustedFingerprints.map { $0.uppercased().replacingOccurrences(of: " ", with: "") }
-        )
+    ///   - trustedFingerprints: whole-certificate SHA-256 digests, as the core
+    ///     stores them.
+    ///   - pinnedHost: the host those digests apply to.
+    ///   - now: the time a certificate must be valid at.
+    public init(
+        trustedFingerprints: [String],
+        pinnedHost: String,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.trustedFingerprints = trustedFingerprints
         self.pinnedHost = pinnedHost.lowercased()
+        self.now = now
     }
 
     /// Decide a server-trust challenge.
@@ -56,36 +59,32 @@ public struct CertificateTrustEvaluator: Sendable {
             return URLCredential(trust: trust)
         }
 
-        // Only now is a pin considered, and only for the host it was accepted
-        // for. Without this check a certificate trusted for one server would
-        // authenticate any server that presented it.
-        guard !trustedFingerprints.isEmpty,
-            challenge.protectionSpace.host.lowercased() == pinnedHost,
-            let leaf = leafCertificate(of: trust),
-            trustedFingerprints.contains(Self.fingerprint(of: leaf))
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+            let leaf = chain.first,
+            accepts(
+                leaf: SecCertificateCopyData(leaf) as Data,
+                from: challenge.protectionSpace.host
+            )
         else {
             return nil
         }
-
         return URLCredential(trust: trust)
     }
 
-    private func leafCertificate(of trust: SecTrust) -> SecCertificate? {
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else {
-            return nil
-        }
-        return chain.first
-    }
-
-    /// The whole-certificate SHA-256, colon-grouped uppercase hex.
+    /// Whether the viewer's own decision admits `leaf`, in DER, from `host`,
+    /// once the platform has refused it.
     ///
-    /// Formatted to match what the core produces and what `openssl` prints, so
-    /// the string a user compares against their server is the same string on
-    /// both sides.
-    public static func fingerprint(of certificate: SecCertificate) -> String {
-        let der = SecCertificateCopyData(certificate) as Data
-        let digest = SHA256.hash(data: der)
-        return digest.map { String(format: "%02X", $0) }.joined(separator: ":")
+    /// The host is compared here because the core is not told which server the
+    /// fingerprints belong to: without it, a certificate accepted for one
+    /// server would authenticate any other it also names.
+    func accepts(leaf: Data, from host: String) -> Bool {
+        host.lowercased() == pinnedHost
+            && pinnedCertificateAccepted(
+                der: leaf,
+                host: host,
+                trustedFingerprints: trustedFingerprints,
+                nowUnix: Int64(now().timeIntervalSince1970)
+            )
     }
 }
 
