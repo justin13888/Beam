@@ -129,8 +129,8 @@ type DiscoveredCoreClient = CoreClient<
 /// optional: a missing one turns off what needs it, not discovery.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct ExtraMetadata {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     /// RFC 8628's endpoint, without which there is no device login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     device_authorization_endpoint: Option<DeviceAuthorizationUrl>,
     /// Where RFC 9126's pushed requests go. This and the two below are read
     /// only where Beam has a client key.

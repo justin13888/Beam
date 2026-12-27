@@ -36,8 +36,10 @@ is nothing else to send a proof with.
 
 **Support is checked, not assumed.** The discovery document must list everything above. Where it does
 not, the server refuses to start and names what is missing. An IdP that cannot be reached is still
-retried in the background: only an answer that no retry would change is fatal. A later refresh that
-finds support gone is logged, and the last good discovery stays in use, as after any failed refresh.
+retried in the background: only an answer that no retry would change is fatal. Once the server runs,
+nothing found in a discovery document stops it. A provider first reached then, and found to lack
+support, leaves sign-in off and the reason logged. One that supported it before keeps its last good
+discovery, as after any failed refresh.
 
 **`EdDSA` only.** The profile allows PS256, ES256 and EdDSA with Ed25519. One algorithm leaves nothing
 to configure or to get wrong, and symbolon accepts no other.
