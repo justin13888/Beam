@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use beam_domain::services::{RealClock, UuidGenerator};
+use beam_domain::services::{RealClock, TestClock, UuidGenerator};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -30,6 +30,14 @@ async fn connect(
     idp: &StrictIdp,
     credential: ClientCredential,
 ) -> Result<RefreshingOidcClient, OidcError> {
+    connect_at(idp, credential, Arc::new(RealClock)).await
+}
+
+async fn connect_at(
+    idp: &StrictIdp,
+    credential: ClientCredential,
+    clock: Arc<dyn Clock>,
+) -> Result<RefreshingOidcClient, OidcError> {
     let settings = OidcSettings {
         issuer: idp.issuer.clone(),
         client_id: CLIENT_ID.to_owned(),
@@ -37,7 +45,7 @@ async fn connect(
         redirect_url: REDIRECT_URL.to_owned(),
         scopes: vec!["openid".to_owned(), "email".to_owned()],
     };
-    RefreshingOidcClient::connect(settings, Arc::new(RealClock)).await
+    RefreshingOidcClient::connect(settings, clock).await
 }
 
 async fn with_key(idp: &StrictIdp) -> RefreshingOidcClient {
@@ -378,6 +386,53 @@ async fn a_provider_that_cannot_do_it_is_refused_at_startup_by_name() {
         let lenient = connect(&idp, secret()).await.unwrap();
         assert!(lenient.begin_auth().await.is_ok(), "{member}");
     }
+}
+
+#[tokio::test]
+async fn a_provider_found_later_to_lack_support_is_not_called_unreached() {
+    let member = "pushed_authorization_request_endpoint";
+    let idp = StrictIdp::start_with(json!({ member: null })).await;
+    idp.set_down(true);
+    let clock = Arc::new(TestClock::new());
+    let client = connect_at(&idp, ClientCredential::Key(client_key()), clock.clone())
+        .await
+        .expect("a provider that is down does not stop the server");
+    let refused = client.begin_auth().await;
+    assert!(
+        matches!(refused, Err(OidcError::Discovery(_))),
+        "{refused:?}"
+    );
+
+    idp.set_down(false);
+    let client = Arc::new(client);
+    let running = client.clone();
+    let run = tokio::spawn(async move { running.run().await });
+    // To the first retry, and past it to the wait for the second.
+    for wait in [5, 0] {
+        while clock.waiter_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+        clock.advance(std::time::Duration::from_secs(wait));
+    }
+
+    let refused = client.begin_auth().await;
+    assert!(
+        matches!(refused, Err(OidcError::Unsupported(ref what)) if what == member),
+        "{refused:?}"
+    );
+    assert!(!run.is_finished(), "Beam keeps looking for support");
+    run.abort();
+}
+
+#[tokio::test]
+async fn a_provider_that_goes_quiet_fails_the_push_and_not_a_code_exchange() {
+    let idp = StrictIdp::start().await;
+    let client = with_key(&idp).await;
+    idp.set_down(true);
+
+    let begun = client.begin_auth().await;
+
+    assert!(matches!(begun, Err(OidcError::Push(_))), "{begun:?}");
 }
 
 #[tokio::test]

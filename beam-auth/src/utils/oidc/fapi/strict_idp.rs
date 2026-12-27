@@ -88,6 +88,8 @@ fn refused<T>(error: &'static str, why: impl Into<String>) -> Result<T, Refused>
 #[derive(Default)]
 struct State {
     issuer: String,
+    /// Hang up on every request instead of answering.
+    down: bool,
     /// Laid over the discovery document; `null` removes a member.
     changes: Value,
     /// What proofs must carry, if anything. Only the token endpoint says so.
@@ -134,11 +136,19 @@ impl StrictIdp {
                     return;
                 };
                 let request = Received::parse(&read_request(&mut stream).await);
+                if server.lock().unwrap().down {
+                    continue;
+                }
                 let response = server.lock().unwrap().respond(request);
                 let _ = stream.write_all(response.as_bytes()).await;
             }
         });
         Self { issuer, state }
+    }
+
+    /// Stop answering, or answer again.
+    pub(super) fn set_down(&self, down: bool) {
+        self.state.lock().unwrap().down = down;
     }
 
     /// Demand a nonce in every proof from now on, other than any before it.

@@ -84,7 +84,7 @@ pub enum DevicePoll {
     Complete(OidcIdentity),
 }
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum OidcError {
     #[error("OIDC discovery failed: {0}")]
     Discovery(String),

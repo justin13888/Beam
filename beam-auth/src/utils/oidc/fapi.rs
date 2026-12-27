@@ -103,7 +103,10 @@ impl StrictClient {
         let thumbprint = self.dpop_key.thumbprint();
         form.push(("dpop_jkt", &thumbprint));
 
-        let response = self.post(&self.push_url, &form, None).await?;
+        let response = self
+            .send(&self.push_url, &form, None)
+            .await
+            .map_err(OidcError::Push)?;
         if !response.status().is_success() {
             return Err(OidcError::Push(refusal(&response)));
         }
@@ -149,11 +152,21 @@ impl StrictClient {
         form: &[Field<'_>],
         proof: Option<String>,
     ) -> Result<HttpResponse, OidcError> {
-        let request = self.request(url, form, proof)?;
-        self.http
-            .call(request)
+        self.send(url, form, proof)
             .await
-            .map_err(|e| OidcError::Exchange(e.to_string()))
+            .map_err(OidcError::Exchange)
+    }
+
+    /// [`Self::post`], leaving it to the caller to say which step of a
+    /// sign-in failed when no answer comes back.
+    async fn send(
+        &self,
+        url: &str,
+        form: &[Field<'_>],
+        proof: Option<String>,
+    ) -> Result<HttpResponse, String> {
+        let request = self.request(url, form, proof)?;
+        self.http.call(request).await.map_err(|e| e.to_string())
     }
 
     fn request(
@@ -161,7 +174,7 @@ impl StrictClient {
         url: &str,
         form: &[Field<'_>],
         proof: Option<String>,
-    ) -> Result<HttpRequest, OidcError> {
+    ) -> Result<HttpRequest, String> {
         let body = form_urlencoded::Serializer::new(String::new())
             .extend_pairs(form.iter().filter(|(name, _)| *name != "client_id"))
             .append_pair("client_id", &self.client_id)
@@ -176,9 +189,7 @@ impl StrictClient {
         if let Some(proof) = proof {
             request = request.header("DPoP", proof);
         }
-        request
-            .body(body.into_bytes())
-            .map_err(|e| OidcError::Exchange(e.to_string()))
+        request.body(body.into_bytes()).map_err(|e| e.to_string())
     }
 
     /// Proof that a request is Beam's: good for a minute, at this provider

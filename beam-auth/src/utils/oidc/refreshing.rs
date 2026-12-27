@@ -125,7 +125,7 @@ pub struct RefreshingOidcClient {
     clock: Arc<dyn Clock>,
     /// The last discovery that succeeded, or why none has yet. A later
     /// failure never replaces a success: keys an hour old still verify.
-    current: RwLock<Result<Arc<DiscoveredOidcClient>, String>>,
+    current: RwLock<Result<Arc<DiscoveredOidcClient>, OidcError>>,
     /// When an unknown key last caused a discovery. Held across that
     /// discovery, so sign-ins that meet the same new key share one.
     unknown_key_refresh: tokio::sync::Mutex<Option<Instant>>,
@@ -162,7 +162,7 @@ impl RefreshingOidcClient {
             Err(error @ OidcError::Unsupported(_)) => return Err(error),
             Err(error) => {
                 warn!(%error, issuer = %settings.issuer, "OIDC discovery failed; sign-in is off until a retry succeeds");
-                Err(error.to_string())
+                Err(error)
             }
         };
         Ok(Self {
@@ -203,7 +203,7 @@ impl RefreshingOidcClient {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
         match &discovered {
             Ok(client) => *current = Ok(client.clone()),
-            Err(error) if current.is_err() => *current = Err(error.to_string()),
+            Err(error) if current.is_err() => *current = Err(error.clone()),
             Err(_) => {}
         }
         discovered
@@ -215,10 +215,12 @@ impl RefreshingOidcClient {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .map_err(|reason| {
-                OidcError::Discovery(format!(
-                    "the identity provider has not been reached yet, and Beam keeps trying: {reason}"
-                ))
+            .map_err(|error| match error {
+                // It was reached, and says itself what is wrong.
+                OidcError::Unsupported(_) => error,
+                error => OidcError::Discovery(format!(
+                    "no attempt has succeeded yet, and Beam keeps trying: {error}"
+                )),
             })
     }
 
