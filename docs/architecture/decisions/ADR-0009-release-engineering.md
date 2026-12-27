@@ -170,9 +170,12 @@ unless every job either succeeded or was skipped.
 **a GitHub App** installed on this repository only, with `contents: write` and
 `pull-requests: write`, its client ID in the `RELEASE_APP_CLIENT_ID` variable and its private key in
 the `RELEASE_APP_PRIVATE_KEY` secret. (Changed 2026-12-27; this was the `RELEASE_PLEASE_TOKEN` PAT.)
-Pull requests created with the default `GITHUB_TOKEN` do not trigger workflows, so without the app
-the release pull request would show zero status checks and branch protection would block its merge.
-The `Cargo.lock` sync push needs it for the same reason. Tagging and releasing use `GITHUB_TOKEN`.
+Pull requests created with the default `GITHUB_TOKEN` do not trigger workflows, so one opened that
+way would show zero status checks and branch protection would block its merge. The `Cargo.lock` sync
+push needs the app for the same reason. While `RELEASE_APP_CLIENT_ID` is unset, the workflow opens
+and refreshes no release pull request, and says so in a warning annotation and a job-summary line;
+the run still succeeds. Tagging and releasing use `GITHUB_TOKEN` in a separate job, so a bad app key
+fails the release pull request but not the publishing of a release already tagged.
 
 No bootstrap tag is needed. (Corrected — issue #564; this ADR used to ask for a `v0.1.0` tag.)
 release-please takes its baseline version from `.release-please-manifest.json`. A `v0.1.0` tag on a
