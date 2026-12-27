@@ -24,10 +24,13 @@ import dev.beam.android.core.designsystem.BeamAlpha
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.designsystem.component.SheetDragHandle
+import dev.beam.android.core.designsystem.component.rememberBeamSheetState
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.TrackOption
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.joinMetadata
+import dev.beam.android.core.ui.rememberEntryFocus
 import uniffi.beam_client_core.MediaSourceView
 
 /** The speeds the sheet offers, slowest first. */
@@ -52,7 +55,11 @@ internal fun PlayerSettingsSheet(
     onSpeed: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, dragHandle = { SheetDragHandle() }) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBeamSheetState(),
+        dragHandle = { SheetDragHandle() },
+    ) {
         PlayerSettingsContent(
             playback = playback,
             sources = sources,
@@ -77,7 +84,7 @@ internal fun PlayerSettingsContent(
 ) {
     val playingFile = playback.request?.fileId
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().entryFocus(rememberEntryFocus()),
         contentPadding = PaddingValues(bottom = BeamSpacing.ExtraLarge),
     ) {
         item(key = "subtitles-header") { SectionHeader(title = stringResource(R.string.player_subtitles)) }

@@ -184,6 +184,12 @@ public class PlayerViewModel
             if (mutableState.value.playback.isPlaying) player.pause() else player.resume()
         }
 
+        /** Play, whether or not it already is. */
+        public fun resume(): Unit = player.resume()
+
+        /** Pause, whether or not it already is. */
+        public fun pause(): Unit = player.pause()
+
         /** Seek to an absolute position. */
         public fun seekTo(positionMs: Long): Unit = player.seekTo(positionMs)
 
@@ -349,7 +355,7 @@ public class PlayerViewModel
             player.stop()
         }
 
-        private companion object {
+        internal companion object {
             const val SKIP_BACK_MS = 10_000L
             const val SKIP_FORWARD_MS = 30_000L
         }

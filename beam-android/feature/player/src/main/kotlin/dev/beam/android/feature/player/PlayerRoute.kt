@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beam.android.core.designsystem.BeamVideoColors
+import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.model.PlaybackRequest
 import kotlinx.coroutines.delay
 
@@ -63,10 +64,14 @@ public fun PlayerRoute(
         onDismissed = viewModel::onPictureInPictureDismissed,
     )
 
+    val isTelevision = LocalIsTelevision.current
+    val focus = remember { PlayerFocus() }
+
     // Controls fade out on their own while playing, and stay put while paused
     // -- a viewer who paused is usually looking at the frame, not waiting for
-    // the chrome to disappear. Never while the settings sheet is open over them.
-    LaunchedEffect(state.areControlsVisible, state.playback.isPlaying, state.isSettingsOpen) {
+    // the chrome to disappear. Never while the settings sheet is open over them,
+    // and on a television not while the remote is moving among them.
+    LaunchedEffect(state.areControlsVisible, state.playback.isPlaying, state.isSettingsOpen, focus.presses) {
         if (state.areControlsVisible && state.playback.isPlaying && !state.isSettingsOpen) {
             delay(CONTROLS_TIMEOUT_MS)
             viewModel.setControlsVisible(false)
@@ -98,7 +103,7 @@ public fun PlayerRoute(
                     detectTapGestures(
                         onTap = { viewModel.setControlsVisible(!state.areControlsVisible) },
                     )
-                },
+                }.then(if (isTelevision) playerRemote(state, focus, viewModel) else Modifier),
         video = { videoModifier ->
             VideoSurface(
                 player = viewModel.exoPlayer,
@@ -133,6 +138,7 @@ public fun PlayerRoute(
                 onUndoDowngrade = viewModel::undoDowngrade,
                 modifier = controlsModifier,
                 posture = posture,
+                focus = focus,
             )
         },
     )

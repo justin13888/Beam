@@ -12,6 +12,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import dev.beam.android.core.designsystem.BeamSpacing
 
@@ -22,6 +24,7 @@ internal fun TransportRow(
     onTogglePlayPause: () -> Unit,
     onRewind: () -> Unit,
     onFastForward: () -> Unit,
+    playPauseFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -32,7 +35,7 @@ internal fun TransportRow(
         IconButton(onClick = onRewind) {
             Icon(Icons.Rounded.Replay10, contentDescription = stringResource(R.string.player_rewind))
         }
-        IconButton(onClick = onTogglePlayPause) {
+        IconButton(onClick = onTogglePlayPause, modifier = Modifier.focusRequester(playPauseFocus)) {
             Icon(
                 imageVector =
                     if (isPlaying) {
