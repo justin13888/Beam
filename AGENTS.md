@@ -159,6 +159,10 @@ Check the relevant doc there before making an architectural assumption.
 ([ADR-0009](docs/architecture/decisions/ADR-0009-release-engineering.md)). Do not add a check by
 writing a command into a workflow or a hook -- add a mise task and call it from both.
 
+In CI, the `vibe-check` job runs formatting, clippy, `cargo-deny`, Biome and most static gates, as
+`vibe-check.toml` lists them. Add a static or cargo-only gate there as a `[[repo.command]]` naming its
+mise task, and to the `ci` task. `mise run ci` runs the same gates locally without vibe-check.
+
 ```
 mise run ci        # everything CI enforces, except coverage and image builds
 mise tasks         # list every task

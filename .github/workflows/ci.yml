@@ -3,6 +3,10 @@ name: CI
 # Every job body is a `mise run <task>`. The commands themselves live in
 # mise.toml, which the git hooks (hk.pkl) invoke too, so CI and the hooks
 # cannot drift apart. Add a check by adding a task, not by adding a `run:`.
+#
+# The one exception is the `vibe-check` job, whose checks are vibe-check.toml's
+# (ADR-0009). A new check that is cheap or only runs cargo goes there, as a
+# `[[repo.command]]` naming its mise task.
 
 on:
   push:
@@ -36,6 +40,7 @@ jobs:
       e2e: ${{ steps.filter.outputs.e2e }}
       chart: ${{ steps.filter.outputs.chart }}
       hooks: ${{ steps.filter.outputs.hooks }}
+      vibe_check: ${{ steps.filter.outputs.vibe_check }}
       android: ${{ steps.filter.outputs.android }}
       apple: ${{ steps.filter.outputs.apple }}
     steps:
@@ -144,7 +149,8 @@ jobs:
               - 'beam-server/Containerfile'
               - 'beam-server/src/metrics.rs'
               - '.github/workflows/release-build.yml'
-              # check:release-plan, in the same job, bumps every file this lists.
+              # check:release-plan, beside it in vibe-check.toml, bumps every
+              # file this lists.
               - 'release-please-config.json'
             compose:
               - *tooling
@@ -178,6 +184,10 @@ jobs:
             hooks:
               - *tooling
               - 'hk.pkl'
+            # Not in *tooling: only the vibe-check job reads it, and *tooling
+            # would start the Android and Apple jobs too.
+            vibe_check:
+              - 'vibe-check.toml'
 
   commits:
     name: Conventional commits
@@ -200,8 +210,8 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: mise run commits:check-title
 
-  # Warms the shared /opt/ffmpeg cache so clippy, test, and openapi restore it
-  # rather than each building FFmpeg from source.
+  # Warms the shared /opt/ffmpeg cache so vibe-check and the Rust test jobs
+  # restore it rather than each building FFmpeg from source.
   ffmpeg:
     name: Build FFmpeg
     needs: [changes]
@@ -211,55 +221,54 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-ffmpeg
 
-  rust-fmt:
-    name: Rust formatting
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+  # Formatting, lints, the supply-chain audit, the lockfile, OpenAPI drift and
+  # the static invariant scripts, in one job. vibe-check.toml says which checks
+  # run and why the others are left to the jobs below; ADR-0009 has the split.
+  #
+  # It runs when any filter that one of its checks depends on matches, and then
+  # it runs all of them. `!cancelled()` because `ffmpeg` is skipped on a change
+  # that touches neither Rust nor TypeScript, and a skipped need would
+  # otherwise skip this job too.
+  vibe-check:
+    name: vibe-check
+    needs: [changes, ffmpeg]
+    if: >-
+      !cancelled() && (
+        needs.changes.outputs.rust == 'true' ||
+        needs.changes.outputs.ts == 'true' ||
+        needs.changes.outputs.ffmpeg == 'true' ||
+        needs.changes.outputs.build_commit == 'true' ||
+        needs.changes.outputs.compose == 'true' ||
+        needs.changes.outputs.hooks == 'true' ||
+        needs.changes.outputs.vibe_check == 'true'
+      )
     runs-on: ubuntu-latest
+    # A backstop for a run that hangs, which would otherwise hold the runner
+    # for GitHub's six-hour default.
+    timeout-minutes: 60
+    env:
+      # Link the system FFmpeg that setup-ffmpeg provides, rather than vendoring
+      # and statically compiling one (which is the local-dev default).
+      BEAM_CARGO_FEATURES: ""
     steps:
       - uses: actions/checkout@v7
+        with:
+          # vibe-check compares vibe-check.toml with the merge base's.
+          fetch-depth: 0
+          persist-credentials: false
+      # Before vibe-check, whose parallel checks would otherwise each start
+      # installing every tool in mise.toml.
       - uses: jdx/mise-action@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v2
-      - run: mise run rust:fmt
+        with:
+          # vibe-check's action caches the cargo registry and target/ itself.
+          cache: false
+      - uses: ./.github/actions/install-rust-build-deps
+      - uses: ./.github/actions/setup-ffmpeg
+      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
 
-  rust-lockfile:
-    name: Cargo.lock is current
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-      - run: mise run rust:lockfile
-
-  ffmpeg-version:
-    name: FFmpeg pinned consistently
-    needs: [changes]
-    if: needs.changes.outputs.ffmpeg == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - run: mise run check:ffmpeg-version
-
-  # The image builds pass the commit beam_build_info reports. Static: the image
-  # build that would prove it end to end needs a container runtime and the
-  # FFmpeg stage, and no job that builds the image scrapes /metrics.
-  build-commit:
-    name: Release wiring
-    needs: [changes]
-    if: needs.changes.outputs.build_commit == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - run: mise run check:build-commit
-      # Which tags a release publishes, and that a rehearsed version reaches
-      # every file release-please would write it to.
-      - run: mise run check:release-plan
-
-  # ffmpeg-version above only compares the pinned strings; it never compiles.
+  # vibe-check's `repo.command.ffmpeg-version` only compares the pinned
+  # strings; it never compiles.
   # A green run of this job asserts exactly one thing: that *the change to
   # beam-server/Containerfile in this pull request* still builds the FFmpeg
   # stage on `debian:trixie-slim`, a different distro and apt set from the
@@ -278,7 +287,7 @@ jobs:
   # what apt resolves that day, so the cache masks exactly that class.
   #
   # Only the ffmpeg-builder stage, not the whole image: the Rust build above it
-  # is already covered by rust-clippy and rust-test, and redoing it here would
+  # is already covered by vibe-check and rust-test, and redoing it here would
   # cost far more than it proves.
   ffmpeg-build:
     name: FFmpeg container stage builds
@@ -308,16 +317,6 @@ jobs:
 
       - run: mise run check:ffmpeg-build
 
-  compose-invariants:
-    name: Compose invariants
-    needs: [changes]
-    if: needs.changes.outputs.compose == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - run: mise run check:compose-invariants
-
   # The Helm chart's three gates, over every scenario in charts/beam/ci. Only
   # helm:template touches the network, to fill kubeconform's schema cache.
   helm-chart:
@@ -331,30 +330,6 @@ jobs:
       - run: mise run helm:lint
       - run: mise run helm:template
       - run: mise run check:chart-invariants
-
-  # Drives the real pre-push `hook-git-env` step through hk. The runner's
-  # checkout is a main checkout, so git itself would export no GIT_DIR to a
-  # hook here; the task sets it as a linked worktree's hook receives it, so
-  # this exercises the scrub in hk.pkl from any checkout (#204).
-  hook-git-env:
-    name: Hook steps run without GIT_DIR
-    needs: [changes]
-    if: needs.changes.outputs.hooks == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - run: mise run check:hook-git-env
-
-  mutants-skip-fakes:
-    name: Test doubles marked mutants::skip
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - run: mise run check:mutants-skip-fakes
 
   # Not path-filtered: it reads only tracked files and git, and a skip here
   # would let a file grow past its limit on a change no filter anticipated.
@@ -381,37 +356,6 @@ jobs:
           fetch-depth: 0
       - uses: jdx/mise-action@v4
       - run: mise run check:migrations-immutable
-
-  rust-deny:
-    name: Supply-chain audit
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-      - run: mise run rust:deny
-
-  rust-clippy:
-    name: Rust lint
-    needs: [changes, ffmpeg]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    env:
-      # Link the system FFmpeg that setup-ffmpeg provides, rather than vendoring
-      # and statically compiling one (which is the local-dev default).
-      BEAM_CARGO_FEATURES: ""
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-      - uses: ./.github/actions/install-rust-build-deps
-      - uses: ./.github/actions/setup-ffmpeg
-      - run: mise run rust:clippy
-      # The server end-to-end tier's feature, which rust:clippy never enables
-      # (#517). Compiling it needs none of the infrastructure running it does.
-      - run: mise run rust:check:e2e
 
   rust-test:
     name: Rust tests and coverage
@@ -507,53 +451,13 @@ jobs:
       - uses: ./.github/actions/setup-ffmpeg
       - run: mise run e2e:server
 
-  openapi:
-    name: OpenAPI spec is current
-    needs: [changes, ffmpeg]
-    # Also on Rust changes: the spec is generated from the server's route
-    # annotations, so a Rust-only change is exactly how it drifts.
-    if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    env:
-      BEAM_CARGO_FEATURES: ""
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-      - uses: ./.github/actions/install-rust-build-deps
-      - uses: ./.github/actions/setup-ffmpeg
-
-      # `beam-web/openapi.json` is committed, and it is the contract every
-      # client is generated from. Fail when it no longer matches what the
-      # server serves.
-      #
-      # Only the check runs. `codegen:openapi` used to run first, to build an
-      # artifact for ts-typecheck and ts-build -- but it rewrites the committed
-      # file from the same export the check compares it with, so the check
-      # could never fail. Those jobs now regenerate api.gen.ts from the
-      # committed document themselves (codegen:openapi:web), which is exactly
-      # what this check pins.
-      - run: mise run codegen:openapi:check
-
-  ts-check:
-    name: Biome check
-    needs: [changes]
-    if: needs.changes.outputs.ts == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-      - uses: ./.github/actions/bun-install
-      # biome.json excludes the generated api.gen.ts, so this needs no OpenAPI.
-      - run: mise run ts:check
-
   ts-typecheck:
     name: TypeScript type check
     needs: [changes]
     # ts:typecheck regenerates api.gen.ts from the committed openapi.json
     # (codegen:openapi:web), so this needs no Rust build and does not wait on
-    # the openapi job; that job's check is what pins the committed document to
-    # the server.
+    # vibe-check, whose `repo.command.openapi` is what pins the committed
+    # document to the server.
     if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -900,24 +804,14 @@ jobs:
       - changes
       - commits
       - ffmpeg
-      - rust-fmt
-      - rust-lockfile
-      - ffmpeg-version
-      - build-commit
+      - vibe-check
       - ffmpeg-build
-      - compose-invariants
       - helm-chart
-      - hook-git-env
-      - mutants-skip-fakes
       - file-size
       - migrations-immutable
-      - rust-deny
-      - rust-clippy
       - rust-test
       - rust-test-pg
       - server-e2e
-      - openapi
-      - ts-check
       - ts-typecheck
       - ts-test
       - demux-wasm
