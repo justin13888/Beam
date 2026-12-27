@@ -29,6 +29,35 @@ definition, as a mise task. CI (`.github/workflows/ci.yml`) and the git hooks (`
 deliberate exception: `rust-toolchain.toml` selects the toolchain (latest stable), because rustup and rust-analyzer already
 honor it and duplicating it in `mise.toml` would recreate the very drift this ADR removes.
 
+**[vibe-check](https://github.com/getkono/vibe-check) runs the checks it matches.** (Amended — issue
+#548.) One CI job, `vibe-check`, replaces the eleven that ran formatting, clippy, `cargo-deny`, Biome,
+the lockfile, OpenAPI drift and the static invariant scripts. `vibe-check.toml` lists its checks, and
+`ci-ok` requires the job like any other. A check moved only where vibe-check is at least as strict as
+the job it replaced:
+
+- **Built in:** `rust.fmt`, `rust.clippy`, `rust.deny`, `rust.advisories`, `js.install` and `js.biome`.
+  vibe-check owns these command lines, the second exception to the rule above. The mise tasks
+  (`rust:fmt`, `rust:clippy`, `rust:deny`, `ts:check`) remain what `mise run ci` runs. Tool versions
+  cannot drift: `cargo-deny` comes from `mise.toml`'s pin and Biome from `package.json`'s.
+  `rust.advisories` is not baselined, so an advisory the base branch already has still blocks.
+- **The repository's own gates:** each `[[repo.command]]` names a mise task, so its command is still
+  defined once. A new check that is static, or that only runs cargo, is added this way, provided a
+  filter in the job's `if:` matches every file it reads. Otherwise a change to such a file skips the
+  check while `CI` stays green. A check no filter can cover gets a job of its own without an `if:`,
+  as `file-size` has.
+
+These stay jobs of their own, because vibe-check would be weaker, or costlier for the same result:
+
+- `commits`: `repo.commits` accepts git's own revert messages, which `convco check` refuses, and
+  nothing in vibe-check reads the pull request title.
+- `rust-test`: vibe-check gates line coverage only, not regions and functions.
+- `file-size` and `migrations-immutable` run on every change, while `vibe-check` is path-filtered so
+  that a docs-only change does not compile the server.
+- `helm-chart` downloads Kubernetes schemas, which would let a network failure block every Rust or
+  web change.
+- The TypeScript type check, tests and builds, the docs build, the Postgres and end-to-end tiers,
+  and the Android and Apple jobs: vibe-check has no equivalent check.
+
 **`hk` runs the git hooks.** `pre-commit` is staged-file-scoped and auto-fixing; `commit-msg` runs
 `convco` so that non-Conventional Commits are rejected at authorship; `pre-push` approximates CI,
 omitting only coverage instrumentation and container builds. (Amended — issue #478 — `pre-push`
@@ -128,7 +157,7 @@ fails with an explicit message when the spec is absent.
 
 Bumping `[workspace.package].version` invalidates every `beam-*` entry in `Cargo.lock`, and
 release-please's `simple` strategy has no Cargo updater. `release.yml` therefore refreshes the
-lockfile on the release branch, and the `rust-lockfile` CI job is the tripwire if that ever
+lockfile on the release branch, and vibe-check's `rust-lockfile` command is the tripwire if that ever
 regresses. The alternative — release-please's `cargo-workspace` plugin — updates `Cargo.lock` for
 you but produces per-crate tags, contradicting the single-version decision above.
 

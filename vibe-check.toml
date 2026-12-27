@@ -1,0 +1,100 @@
+# What the `vibe-check` job in .github/workflows/ci.yml runs (ADR-0009).
+# `vibe-check schema` documents every key. Every option is spelled out: a check
+# that is off here is run by another ci.yml job, or by nothing in this
+# repository, and the comment beside it says which.
+version = 1
+
+# fuzz/ is its own nightly-only workspace, excluded from the root workspace.
+ignore-paths = ["fuzz"]
+
+# Checks see an allowlist of the job's environment. These are what
+# setup-ffmpeg and setup-rust-toolchain export, plus the switch that makes the
+# mise tasks link that system FFmpeg.
+[env]
+pass = [
+    "BEAM_CARGO_FEATURES",
+    "CARGO_INCREMENTAL",
+    "LD_LIBRARY_PATH",
+    "PKG_CONFIG_PATH",
+]
+
+[rust]
+fmt = true
+clippy = true
+# BEAM_CARGO_FEATURES is "" in CI: default features, system FFmpeg.
+features = "default"
+deny = true
+advisories = true
+# The `rust-test` job runs the suite under coverage. It also gates regions and
+# functions, and vibe-check has a line threshold only.
+test = "none"
+docs = false
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+
+[js]
+package-manager = "bun"
+# Runs the biome package.json pins, from node_modules.
+check = "biome"
+# The `ts-typecheck` job: tsc needs the generated, gitignored api.gen.ts.
+typecheck = "none"
+# The `ts-test` job, which also gates coverage.
+test = "none"
+
+[repo]
+# The `commits` job. This check exempts git's own revert messages, which
+# `commits:check` refuses.
+commits = "none"
+# No gate in this repository runs any of these.
+actions = []
+shell = []
+toml = "none"
+typos = false
+deps = "none"
+
+# `rust:deny` fails on every advisory, including one the base branch already
+# has. vibe-check's default would report that one without blocking.
+[baseline]
+"rust.advisories" = false
+
+# The repository's own gates. Each is the mise task `mise run ci` runs, so the
+# command stays defined once, in mise.toml.
+[[repo.command]]
+name = "rust-lockfile"
+command = ["mise", "run", "rust:lockfile"]
+
+[[repo.command]]
+name = "rust-check-e2e"
+command = ["mise", "run", "rust:check:e2e"]
+group = "cargo"
+
+[[repo.command]]
+name = "openapi"
+command = ["mise", "run", "codegen:openapi:check"]
+group = "cargo"
+
+[[repo.command]]
+name = "ffmpeg-version"
+command = ["mise", "run", "check:ffmpeg-version"]
+
+[[repo.command]]
+name = "build-commit"
+command = ["mise", "run", "check:build-commit"]
+
+[[repo.command]]
+name = "release-plan"
+command = ["mise", "run", "check:release-plan"]
+
+[[repo.command]]
+name = "compose-invariants"
+command = ["mise", "run", "check:compose-invariants"]
+
+[[repo.command]]
+name = "hook-git-env"
+command = ["mise", "run", "check:hook-git-env"]
+
+[[repo.command]]
+name = "mutants-skip-fakes"
+command = ["mise", "run", "check:mutants-skip-fakes"]
