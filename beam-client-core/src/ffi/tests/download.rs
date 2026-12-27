@@ -322,6 +322,47 @@ async fn an_unreachable_server_leaves_a_download_its_whole_plan() {
     }
 }
 
+/// Neither the server nor the records can say what the source is made of. The
+/// file still plays, alone and streamed: unreadable records must not stop it.
+#[tokio::test]
+async fn unreadable_download_records_leave_the_file_alone_to_play() {
+    let storage = Arc::new(InMemoryKeyValueStore::new());
+    let (client, id) = client_holding_the_film(&storage).await;
+    client
+        .use_transport(
+            &id,
+            Arc::new(CannedBackend::answering(
+                500,
+                "application/problem+json",
+                r#"{"type":"about:blank","status":500}"#,
+            )),
+        )
+        .expect("the server is registered");
+    storage.set_failure(FailureMode::FailReads);
+
+    let plan = client
+        .playback_plan(Some(MEDIA_ID.to_owned()), CD2.to_owned())
+        .await
+        .expect("planned without the server or the records");
+
+    let [part] = plan.parts.as_slice() else {
+        panic!("the file alone: {plan:?}");
+    };
+    assert_eq!(part.file_id, CD2);
+    assert_eq!(part.url, format!("https://beam.test/v1/files/{CD2}/stream"));
+    assert_eq!(plan.start_part_index, 0);
+    assert_eq!(
+        plan.headers.get("Cookie").map(String::as_str),
+        Some("__Host-beam_session=opaque-value")
+    );
+
+    let unread = client.downloaded_playback_plan(CD2.to_owned()).await;
+    assert!(
+        matches!(unread, Err(BeamError::Storage { .. })),
+        "the records were unreadable: {unread:?}"
+    );
+}
+
 /// The lookup is refused as expired, which withdraws the session: that play
 /// and every later one still have the whole download to plan from.
 #[tokio::test]
