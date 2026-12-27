@@ -214,16 +214,22 @@ impl Lane {
             _ => self.sound_ends,
         };
         let until = until.min(from.saturating_add(MAX_SILENCE_TICKS));
-        let (began, mut frames) = self.silent.unwrap_or((from, 0));
-        while began + silence.ticks(frames + 1) <= until {
+        let (began, written) = self.silent.unwrap_or((from, 0));
+        let mut frames = written;
+        // Bounded by the hole as well as by the frames' own length, so that a
+        // fault in working that out cannot take all the memory there is.
+        for frame in written..Silence::most_frames(until.saturating_sub(began)) {
+            if began + silence.ticks(frame + 1) > until {
+                break;
+            }
             self.timeline.push(Sample {
                 data: silence.frame.clone(),
-                presented_at: began + silence.ticks(frames),
+                presented_at: began + silence.ticks(frame),
                 is_keyframe: true,
             });
-            self.reached = Some(began + silence.ticks(frames));
+            self.reached = Some(began + silence.ticks(frame));
             self.has_samples = true;
-            frames += 1;
+            frames = frame + 1;
         }
         if frames > 0 {
             self.sound_ends = began + silence.ticks(frames);

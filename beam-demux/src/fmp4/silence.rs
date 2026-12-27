@@ -11,6 +11,12 @@ use super::timing::TIMESCALE;
 use crate::codec::AudioCodec;
 use crate::mkv::ExtractorTrack;
 
+/// The shortest a frame is believed to be, a millisecond. No codec here has
+/// frames so short at a rate sound is recorded at, but a damaged file can state
+/// a rate that makes them last no time at all, and no number of those covers a
+/// hole.
+const SHORTEST_FRAME_TICKS: u64 = TIMESCALE as u64 / 1000;
+
 /// What covers a hole in one audio track.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Silence {
@@ -44,11 +50,17 @@ impl Silence {
         };
         let (frame, samples, rate) =
             silent.or_else(|| Some((first_frame?.to_vec(), AAC_SAMPLES, track_rate)))?;
-        (samples > 0 && rate > 0).then_some(Self {
+        let silence = Self {
             frame,
             samples,
             rate,
-        })
+        };
+        (rate > 0 && silence.ticks(1) >= SHORTEST_FRAME_TICKS).then_some(silence)
+    }
+
+    /// More frames than a hole of `ticks` can take.
+    pub(super) fn most_frames(ticks: u64) -> u64 {
+        ticks / SHORTEST_FRAME_TICKS + 1
     }
 
     /// How long `count` frames last. Counted together, since one frame is
@@ -282,6 +294,18 @@ mod tests {
             assert_eq!(silence.frame, first);
             assert_eq!(Silence::of(&track, None), None);
         }
+    }
+
+    /// A hole would otherwise be filled with frames until memory ran out.
+    #[test]
+    fn a_rate_that_leaves_a_frame_no_length_gives_no_silence() {
+        let (mut track, first) = track(2);
+        for rate in [0, 200_000_000, u32::MAX] {
+            track.sample_rate = rate;
+            assert_eq!(Silence::of(&track, Some(&first)), None, "at {rate} Hz");
+        }
+        track.sample_rate = 192_000;
+        assert!(Silence::of(&track, Some(&first)).is_some());
     }
 
     #[test]
