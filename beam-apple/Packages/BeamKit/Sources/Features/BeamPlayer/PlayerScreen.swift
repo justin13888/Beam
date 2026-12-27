@@ -15,21 +15,25 @@ import SwiftUI
 /// and AirPlay, which `SampleBufferEngine` cannot offer.
 public struct PlayerScreen: View {
     @State private var model: PlayerModel
-    @State private var surface: AnyViewBox?
-    private let item: PlaybackItem
+    /// Where the scrubber is being dragged, until it is let go.
+    @State private var scrubbedTo: Double?
+    @Environment(\.scenePhase) private var scenePhase
     private let onClose: () -> Void
+    private let onFinished: () -> Void
     private let onPlayNext: (EpisodeSummary) -> Void
 
     /// Build the screen.
+    ///
+    /// - Parameter onFinished: called once playback has stopped and said where.
     public init(
         model: PlayerModel,
-        item: PlaybackItem,
         onClose: @escaping () -> Void,
+        onFinished: @escaping () -> Void,
         onPlayNext: @escaping (EpisodeSummary) -> Void
     ) {
         _model = State(wrappedValue: model)
-        self.item = item
         self.onClose = onClose
+        self.onFinished = onFinished
         self.onPlayNext = onPlayNext
     }
 
@@ -37,16 +41,18 @@ public struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if let surface {
-                surface.view
+            if let surface = model.surface {
+                // A version in another container can need the other engine,
+                // whose picture is another view.
+                surface.view.id(surface.id)
             }
 
             if let text = model.snapshot.activeSubtitleText {
                 subtitleOverlay(text)
             }
 
-            if case .failed(let message) = model.snapshot.status {
-                failure(message)
+            if case .failed(let reason) = model.snapshot.status {
+                failure(reason.message)
             } else if model.areControlsVisible {
                 controls
             }
@@ -54,13 +60,20 @@ public struct PlayerScreen: View {
             if model.shouldOfferUpNext, let next = model.upNext {
                 upNextCard(next)
             }
+
+            if let notice = model.notice {
+                noticeBanner(notice)
+            }
         }
-        .task {
-            surface = model.videoView()
-            await model.start(item: item)
-        }
+        .task { await model.start() }
         .onDisappear {
-            Task { await model.stop() }
+            Task {
+                await model.stop()
+                onFinished()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.enteredBackground() }
         }
         #if os(iOS)
         .statusBarHidden(!model.areControlsVisible)
@@ -90,8 +103,16 @@ public struct PlayerScreen: View {
                             .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
                             .lineLimit(1)
                     }
+                    if let part = model.partLabel {
+                        Text(part)
+                            .font(.caption)
+                            .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
+                    }
                 }
                 Spacer()
+                if model.snapshot.status.isWaiting {
+                    ProgressView()
+                }
                 trackMenu
             }
             .padding(BeamTheme.Spacing.regular)
@@ -114,19 +135,27 @@ public struct PlayerScreen: View {
         VStack(spacing: BeamTheme.Spacing.tight) {
             Slider(
                 value: Binding(
-                    get: { model.snapshot.position },
-                    set: { model.seek(to: $0) }
+                    get: { shownPosition },
+                    set: { scrubbedTo = $0 }
                 ),
-                in: 0...max(model.snapshot.duration ?? 1, 1)
+                in: 0...max(model.snapshot.duration ?? 1, 1),
+                // Only where it is let go: every moment on the way would be a
+                // seek of its own, and in a film in parts a file of its own.
+                onEditingChanged: { isScrubbing in
+                    if !isScrubbing, let target = scrubbedTo {
+                        model.seek(to: target)
+                        scrubbedTo = nil
+                    }
+                }
             )
             .disabled(!model.snapshot.isSeekable)
 
             HStack {
-                Text(BeamFormat.timecode(seconds: model.snapshot.position))
+                Text(BeamFormat.timecode(seconds: shownPosition))
                 Spacer()
                 if let duration = model.snapshot.duration {
                     Text(
-                        "-\(BeamFormat.timecode(seconds: max(0, duration - model.snapshot.position)))"
+                        "-\(BeamFormat.timecode(seconds: max(0, duration - shownPosition)))"
                     )
                 }
             }
@@ -147,7 +176,7 @@ public struct PlayerScreen: View {
             Button {
                 model.togglePlayPause()
             } label: {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                     .font(.title)
             }
             .buttonStyle(.glassProminent)
@@ -197,6 +226,9 @@ public struct PlayerScreen: View {
                     .disabled(!track.isPlayable)
                 }
             }
+            if model.sources.count > 1 {
+                Section("Version") { versionButtons }
+            }
             Section {
                 Text("Playing with \(engineName)")
             }
@@ -205,6 +237,53 @@ public struct PlayerScreen: View {
                 .labelStyle(.iconOnly)
         }
         .buttonStyle(.glass)
+    }
+
+    private var shownPosition: Double { scrubbedTo ?? model.snapshot.position }
+
+    private var versionButtons: some View {
+        ForEach(model.sources, id: \.fileId) { source in
+            Button {
+                model.switchVersion(to: source.fileId)
+            } label: {
+                Label(
+                    versionLabel(for: source),
+                    systemImage: source.fileId == model.currentSource?.fileId ? "checkmark" : ""
+                )
+            }
+        }
+    }
+
+    private func versionLabel(for source: MediaSourceView) -> String {
+        let details = [
+            BeamFormat.resolution(width: source.width, height: source.height),
+            source.hdrFormat,
+            source.videoCodec?.uppercased(),
+            BeamFormat.fileSize(bytes: source.sizeBytes),
+        ]
+        return details.compactMap { $0 }.joined(separator: " - ")
+    }
+
+    private func noticeBanner(_ notice: PlayerModel.Notice) -> some View {
+        VStack {
+            HStack(spacing: BeamTheme.Spacing.compact) {
+                Text(notice.message).font(.footnote)
+                if notice.undoFileId != nil {
+                    Button("Undo") { model.undoSwitch() }
+                        .buttonStyle(.glass)
+                }
+                Button {
+                    model.dismissNotice()
+                } label: {
+                    Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.glass)
+            }
+            .beamGlassPadding()
+            .beamGlassPanel()
+            .padding(.top, 80)
+            Spacer()
+        }
     }
 
     private func subtitleOverlay(_ text: String) -> some View {
@@ -229,6 +308,10 @@ public struct PlayerScreen: View {
         VStack(spacing: BeamTheme.Spacing.regular) {
             Image(systemName: "exclamationmark.triangle").font(.largeTitle)
             Text(message).multilineTextAlignment(.center)
+            if model.sources.count > 1 {
+                Menu("Try another version") { versionButtons }
+                    .buttonStyle(.glass)
+            }
             Button("Close", action: onClose).buttonStyle(.glass)
         }
         .foregroundStyle(.white)
@@ -254,11 +337,6 @@ public struct PlayerScreen: View {
             }
             .padding(BeamTheme.Spacing.loose)
         }
-    }
-
-    private var isPlaying: Bool {
-        if case .playing = model.snapshot.status { return true }
-        return false
     }
 
     private var engineName: String {

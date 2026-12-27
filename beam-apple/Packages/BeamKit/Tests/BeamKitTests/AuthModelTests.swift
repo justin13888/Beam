@@ -184,6 +184,137 @@ struct AuthModelTests {
         }
     }
 
+    // MARK: - With a code
+
+    /// A model showing a code, and the task that waits for its approval.
+    private func showingCode(
+        _ prompt: DeviceLoginPrompt = Fixtures.devicePrompt()
+    ) async -> (model: AuthModel, waiting: Task<Void, Never>) {
+        servers.setDeviceLogin(prompt)
+        let model = makeModel()
+        model.address = "beam.example.com"
+        let waiting = Task { await model.connectWithCode() }
+        await eventually { servers.isAwaitingDeviceLogin(serverId: Self.serverId) }
+        return (model, waiting)
+    }
+
+    private static let serverId = "server-1"
+
+    private var isSignedInAtServer: Bool {
+        if case .authenticated = try? servers.listServers().first?.state { return true }
+        return false
+    }
+
+    @Test("a code is shown until it is approved, which signs in")
+    func approvedCodeSignsIn() async {
+        let (model, waiting) = await showingCode()
+        #expect(model.phase == .awaitingApproval(Fixtures.devicePrompt()))
+
+        servers.decideDeviceLogin(serverId: Self.serverId)
+        await waiting.value
+
+        #expect(model.phase == .signedIn)
+        #expect(isSignedInAtServer)
+    }
+
+    @Test("a code can replace the browser being waited for")
+    func codeReplacesTheBrowser() async {
+        servers.setDeviceLogin(Fixtures.devicePrompt())
+        let model = await connected()
+
+        let waiting = Task { await model.signInWithCode() }
+        await eventually { model.phase == .awaitingApproval(Fixtures.devicePrompt()) }
+        // The browser goes away, which is not the viewer cancelling.
+        await model.signInInSystemBrowser(at: browserURL) { _ in
+            throw ASWebAuthenticationSessionError(.canceledLogin)
+        }
+
+        #expect(model.phase == .awaitingApproval(Fixtures.devicePrompt()))
+        await eventually { servers.isAwaitingDeviceLogin(serverId: Self.serverId) }
+        servers.decideDeviceLogin(serverId: Self.serverId)
+        await waiting.value
+    }
+
+    @Test(
+        "a code that cannot be approved says why",
+        arguments: [
+            (BeamFailure(message: "The server had a problem (410)", status: 410), "expired"),
+            (BeamFailure(message: "The request was refused", isForbidden: true), "refused"),
+        ])
+    func undecidedCodeIsExplained(failure: BeamFailure, reason: String) async {
+        let (model, waiting) = await showingCode()
+
+        servers.decideDeviceLogin(serverId: Self.serverId, failure: failure)
+        await waiting.value
+
+        #expect(self.failure(of: model)?.contains(reason) == true)
+    }
+
+    @Test("a server without the device grant sends the viewer to a browser")
+    func unofferedCodeIsExplained() async {
+        servers.setDeviceLogin(
+            nil,
+            failure: BeamFailure(message: "The server had a problem (501)", status: 501)
+        )
+        let model = makeModel()
+        model.address = "beam.example.com"
+
+        await model.connectWithCode()
+
+        #expect(failure(of: model)?.contains("Use your browser") == true)
+    }
+
+    @Test("accepting a certificate goes on with the code that was asked for")
+    func pinnedServerStillShowsACode() async {
+        servers.present(Self.certificate)
+        servers.setDeviceLogin(Fixtures.devicePrompt())
+        let model = makeModel()
+        model.address = "beam.example.com"
+        await model.connectWithCode()
+        #expect(model.pendingTrust?.details == Self.certificate)
+
+        let waiting = Task { await model.acceptPendingCertificate() }
+        await eventually { servers.isAwaitingDeviceLogin(serverId: Self.serverId) }
+
+        #expect(model.phase == .awaitingApproval(Fixtures.devicePrompt()))
+        servers.decideDeviceLogin(serverId: Self.serverId)
+        await waiting.value
+    }
+
+    @Test("a code approved after the viewer gave up leaves nobody signed in")
+    func abandonedCodeIsSignedOut() async {
+        let (model, waiting) = await showingCode()
+
+        model.cancelSignIn()
+        servers.decideDeviceLogin(serverId: Self.serverId)
+        await waiting.value
+
+        #expect(model.phase == .idle)
+        #expect(!isSignedInAtServer)
+    }
+
+    @Test(
+        "a code approved late ends its own sign-in, unless the viewer signed in there meanwhile",
+        arguments: [("server-1", true), ("server-2", false)])
+    func lateCodeAfterAnotherSignIn(
+        signedInTo chosen: String, keepsTheCodesServer: Bool
+    ) async throws {
+        let (model, waiting) = await showingCode()
+        model.cancelSignIn()
+        _ = try await servers.addServer(baseURL: "other.example.com", displayName: nil)
+        await model.completeSignIn(serverId: chosen, cookie: "opaque")
+
+        servers.decideDeviceLogin(serverId: Self.serverId)
+        await waiting.value
+
+        #expect(model.phase == .signedIn)
+        #expect(isSignedInAtServer == keepsTheCodesServer)
+        guard case .authenticated = try servers.sessionState(serverId: chosen) else {
+            Issue.record("the server the viewer signed in to was signed out")
+            return
+        }
+    }
+
     // MARK: - Removing a server
 
     @Test("a pinned server that was removed signs in through the system browser")

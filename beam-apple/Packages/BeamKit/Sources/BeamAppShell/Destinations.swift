@@ -70,10 +70,13 @@ public struct PlayerPresentation: Identifiable, Equatable {
     public let id = UUID()
     /// What to play.
     public let request: PlaybackRequest
+    /// Whether the viewer chose this file themselves.
+    public let isSourcePicked: Bool
 
     /// Present `request`.
-    public init(request: PlaybackRequest) {
+    public init(request: PlaybackRequest, isSourcePicked: Bool = false) {
         self.request = request
+        self.isSourcePicked = isSourcePicked
     }
 
     public static func == (lhs: PlayerPresentation, rhs: PlayerPresentation) -> Bool {

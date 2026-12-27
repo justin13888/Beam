@@ -17,9 +17,9 @@ extension BrowseQuery {
 
     /// A query with everything that was not asked for left unset.
     ///
-    /// `BrowseQuery` has eleven optional fields, and a struct literal spelling
+    /// `BrowseQuery` has twelve optional fields, and a struct literal spelling
     /// all of them appears in five screens. This is the only place the
-    /// defaults are written, so adding a twelfth filter does not mean editing
+    /// defaults are written, so adding another filter does not mean editing
     /// five call sites that never used it.
     public static func make(
         first: UInt32 = BrowseQuery.pageSize,
@@ -32,7 +32,8 @@ extension BrowseQuery {
         yearFrom: UInt32? = nil,
         yearTo: UInt32? = nil,
         query: String? = nil,
-        minRating: UInt32? = nil
+        minRating: UInt32? = nil,
+        libraryId: String? = nil
     ) -> BrowseQuery {
         BrowseQuery(
             first: first,
@@ -48,7 +49,8 @@ extension BrowseQuery {
             // match every title against an empty string rather than skipping
             // the filter, which is a different and much slower query.
             query: (query?.isEmpty ?? true) ? nil : query,
-            minRating: minRating
+            minRating: minRating,
+            libraryId: libraryId
         )
     }
 }

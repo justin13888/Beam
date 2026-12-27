@@ -168,17 +168,6 @@ public final class DownloadCoordinator: NSObject {
         localURL(for: fileId) != nil
     }
 
-    /// A playback item that reads from disk instead of the network.
-    public func offlineItem(for request: PlaybackRequest, container: String?) -> PlaybackItem? {
-        guard let url = localURL(for: request.fileId) else { return nil }
-        return PlaybackItem(
-            url: url,
-            container: container,
-            startPositionSeconds: request.startPositionSeconds,
-            request: request
-        )
-    }
-
     // MARK: - Internals
 
     private func remove(fileIds: Set<String>) {

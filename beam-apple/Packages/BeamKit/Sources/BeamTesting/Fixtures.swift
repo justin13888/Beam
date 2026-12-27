@@ -15,7 +15,9 @@ public enum Fixtures {
         id: String = "movie-1",
         title: String = "The Third Man",
         year: UInt32? = 1949,
-        posterUrl: String? = "https://example.invalid/poster.jpg"
+        posterUrl: String? = "https://example.invalid/poster.jpg",
+        played: Bool = false,
+        startPositionSecs: Double = 0
     ) -> MediaSummary {
         MediaSummary(
             id: id,
@@ -31,7 +33,9 @@ public enum Fixtures {
             tmdbRating: 82,
             fileId: "file-\(id)",
             seasonCount: 0,
-            episodeCount: 0
+            episodeCount: 0,
+            played: played,
+            startPositionSecs: startPositionSecs
         )
     }
 
@@ -60,6 +64,44 @@ public enum Fixtures {
         )
     }
 
+    /// One episode of a show.
+    public static func episode(
+        id: String = "episode-1",
+        number: UInt32 = 1,
+        fileId: String? = "file-1",
+        played: Bool = false,
+        startPositionSecs: Double = 0
+    ) -> EpisodeSummary {
+        EpisodeSummary(
+            id: id,
+            episodeNumber: number,
+            title: "Cold Start",
+            description: nil,
+            thumbnailUrl: nil,
+            airDate: nil,
+            durationSecs: 3000,
+            fileId: fileId,
+            played: played,
+            startPositionSecs: startPositionSecs
+        )
+    }
+
+    /// One season of a show.
+    public static func season(
+        id: String = "season-1",
+        number: UInt32 = 1,
+        episodes: [EpisodeSummary]
+    ) -> SeasonSummary {
+        SeasonSummary(
+            seasonNumber: number,
+            posterUrl: nil,
+            episodeRuntimeMinutes: 50,
+            genres: [],
+            episodes: episodes,
+            id: id
+        )
+    }
+
     /// One page of catalogue results.
     public static func page(_ items: [MediaSummary], hasNextPage: Bool = false) -> MediaPage {
         MediaPage(
@@ -76,7 +118,8 @@ public enum Fixtures {
         videoCodec: String? = "h264",
         width: UInt32? = 1920,
         height: UInt32? = 1080,
-        sizeBytes: UInt64 = 4_000_000_000
+        sizeBytes: UInt64 = 4_000_000_000,
+        audioLanguages: [String] = ["eng"]
     ) -> MediaSourceView {
         MediaSourceView(
             fileId: fileId,
@@ -89,9 +132,14 @@ public enum Fixtures {
             height: height,
             bitRate: 8_000_000,
             hdrFormat: nil,
-            audioTracks: [
-                AudioTrackView(codec: "aac", language: "eng", channels: 6, isDefault: true)
-            ],
+            audioTracks: audioLanguages.enumerated().map { index, language in
+                AudioTrackView(
+                    codec: "aac",
+                    language: language,
+                    channels: 6,
+                    isDefault: index == 0
+                )
+            },
             streamUrl: "https://beam.invalid/v1/files/\(fileId)/stream",
             downloadUrl: "https://beam.invalid/v1/files/\(fileId)/download"
         )
@@ -100,13 +148,14 @@ public enum Fixtures {
     /// A selection that resolved to hardware decoding.
     public static func selection(
         source: MediaSourceView? = nil,
-        rejected: [RejectedSource] = []
+        rejected: [RejectedSource] = [],
+        reason: SelectionReason = .highest
     ) -> SourceSelection {
         SourceSelection(
             source: source ?? Self.source(),
             playability: .hardware,
             audioTrackIndex: 0,
-            reason: .highest,
+            reason: reason,
             rejected: rejected
         )
     }
@@ -210,6 +259,113 @@ public enum Fixtures {
             headers: ["Cookie": "beam_session=opaque"],
             trustedFingerprints: [],
             pinnedHost: "beam.invalid"
+        )
+    }
+
+    /// One part of a playback plan.
+    public static func part(
+        fileId: String,
+        durationSecs: Double? = 3000,
+        sidecarSubtitles: [SubtitleTrackView] = []
+    ) -> PlaybackPart {
+        PlaybackPart(
+            fileId: fileId,
+            url: "https://beam.invalid/v1/files/\(fileId)/stream",
+            durationSecs: durationSecs,
+            sidecarSubtitles: sidecarSubtitles
+        )
+    }
+
+    /// A plan over `parts`, starting in the one at `startPartIndex`.
+    public static func plan(parts: [PlaybackPart], startPartIndex: UInt32 = 0) -> PlaybackPlan {
+        PlaybackPlan(
+            parts: parts,
+            startPartIndex: startPartIndex,
+            headers: ["Cookie": "beam_session=opaque"],
+            trustedFingerprints: [],
+            pinnedHost: "beam.invalid",
+            baseUrl: "https://beam.invalid"
+        )
+    }
+
+    /// A subtitle file beside a media file.
+    public static func sidecarSubtitle(
+        sidecarId: String = "sidecar-1",
+        codec: String = "subrip",
+        language: String? = "eng",
+        title: String? = nil,
+        isForced: Bool = false,
+        isHearingImpaired: Bool = false,
+        url: String? = "https://beam.invalid/v1/files/file-1/subtitles/sidecar-1",
+        webvttUrl: String? = "https://beam.invalid/v1/files/file-1/subtitles/sidecar-1/webvtt"
+    ) -> SubtitleTrackView {
+        SubtitleTrackView(
+            origin: .sidecar,
+            index: nil,
+            sidecarId: sidecarId,
+            codec: codec,
+            language: language,
+            title: title,
+            isDefault: false,
+            isForced: isForced,
+            isHearingImpaired: isHearingImpaired,
+            isText: webvttUrl != nil,
+            url: url,
+            webvttUrl: webvttUrl
+        )
+    }
+
+    /// What a drain of the progress queue answers. By default nothing is left.
+    public static func drain(retryInSecs: UInt64? = nil) -> ProgressDrain {
+        ProgressDrain(
+            sent: 0,
+            pending: retryInSecs == nil ? 0 : 1,
+            retryInSecs: retryInSecs,
+            expiredServerIds: []
+        )
+    }
+
+    /// A code to approve in a browser.
+    public static func devicePrompt(userCode: String = "WDJB-MJHT") -> DeviceLoginPrompt {
+        DeviceLoginPrompt(
+            deviceHandle: "handle-1",
+            userCode: userCode,
+            verificationUri: "https://id.example.com/device",
+            verificationUriComplete: nil,
+            expiresInSecs: 600,
+            intervalSecs: 5
+        )
+    }
+
+    /// An operator's playback telemetry, with something in every section.
+    public static func playbackTelemetry(enabled: Bool = true) -> PlaybackTelemetrySummary {
+        PlaybackTelemetrySummary(
+            enabled: enabled,
+            from: "2026-11-28",
+            to: "2026-12-27",
+            retentionDays: 365,
+            started: 96,
+            failed: 4,
+            rebuffers: 7,
+            rebufferTotalMs: 21_000,
+            sourceSwitches: 2,
+            byVideoCodec: [
+                FailureRateRow(label: "hevc", started: 46, failed: 4, failureRate: 0.08)
+            ],
+            byAudioCodec: [FailureRateRow(label: "aac", started: 96, failed: 4, failureRate: 0.04)],
+            byClient: [
+                FailureRateRow(label: "apple_ios", started: 96, failed: 4, failureRate: 0.04)
+            ],
+            rebufferHistogram: [RebufferBucketRow(bucket: .from1To3Secs, count: 7)],
+            switches: [
+                SourceSwitchRow(
+                    clientKind: "apple_ios",
+                    trigger: .auto,
+                    fromHeightClass: "uhd",
+                    toHeightClass: "fhd",
+                    count: 2
+                )
+            ]
         )
     }
 }

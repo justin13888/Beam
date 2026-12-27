@@ -53,6 +53,19 @@ public enum EngineSelector {
         return coreDemuxesContainer(container: candidate) ? .sampleBuffer : .avPlayer
     }
 
+    /// The container of a file on disk, where only the core can demux it.
+    ///
+    /// Read from the file because a download has to play with nobody to ask:
+    /// every Matroska file, WebM included, begins with the EBML magic number.
+    public static func container(ofFileAt url: URL) -> String? {
+        guard let file = try? FileHandle(forReadingFrom: url),
+            let start = try? file.read(upToCount: 4)
+        else {
+            return nil
+        }
+        return start == Data([0x1A, 0x45, 0xDF, 0xA3]) ? "matroska" : nil
+    }
+
     private static func normalise(_ value: String?) -> String? {
         guard let value else { return nil }
         var trimmed = value.trimmingCharacters(in: .whitespaces).lowercased()

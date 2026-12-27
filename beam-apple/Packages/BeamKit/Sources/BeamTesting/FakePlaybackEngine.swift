@@ -43,7 +43,7 @@ public final class FakePlaybackEngine: PlaybackEngine {
 
     public func load(_ item: PlaybackItem) async throws {
         if let loadFailure {
-            update { $0.status = .failed(String(describing: loadFailure)) }
+            update { $0.status = .failed(PlaybackFailure.from(loadFailure)) }
             throw loadFailure
         }
         loaded.append(item)
@@ -54,6 +54,8 @@ public final class FakePlaybackEngine: PlaybackEngine {
             $0.audioTracks = audioTracks
             $0.subtitleTracks = subtitleTracks
             $0.selectedAudioTrackID = audioTracks.first(where: \.isDefault)?.id
+            $0.selectedSubtitleTrackID = nil
+            $0.hasRenderedFirstFrame = false
         }
     }
 

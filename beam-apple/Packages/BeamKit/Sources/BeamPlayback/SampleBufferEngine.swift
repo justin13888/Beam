@@ -47,9 +47,11 @@ public final class SampleBufferEngine: PlaybackEngine {
     private var videoFormat: CMFormatDescription?
     private var audioFormat: CMFormatDescription?
     private var subtitleCues: [SubtitleCue] = []
-    private var timeObserver: Any?
-    private var byteSource: ByteSource?
-    private var loadedExtractor: MatroskaExtractor?
+    private var ticker: Task<Void, Never>?
+    private var activity = PlaybackActivity()
+    /// Counts loads and seeks, so work that finishes after a later one began
+    /// can tell.
+    private var generation = 0
 
     /// An engine with nothing loaded.
     public init() {
@@ -57,110 +59,126 @@ public final class SampleBufferEngine: PlaybackEngine {
         synchronizer.addRenderer(videoRenderer)
     }
 
+    deinit {
+        ticker?.cancel()
+    }
+
     public func makeVideoView() -> AnyView {
         AnyView(SampleBufferVideoView(displayLayer: displayLayer))
     }
 
     public func load(_ item: PlaybackItem) async throws {
-        stop()
-        update { $0.status = .loading }
+        detach()
+        snapshot = PlaybackSnapshot()
+        activity.load(at: item.startPositionSeconds)
+        update { $0.position = item.startPositionSeconds }
+        let current = generation
 
-        let source = try makeByteSource(for: item)
-        byteSource = source
-
-        // Opening reads the header, which is network I/O on a blocking byte
-        // source. Off the main actor, always.
-        let extractor: MatroskaExtractor = try await withCheckedThrowingContinuation {
-            continuation in
+        // Opening reads the length and then the header, which is network I/O
+        // on a blocking byte source. Off the main actor, always.
+        let opening: Result<OpenedFile, any Error> = await withCheckedContinuation { continuation in
             demuxQueue.async {
-                do {
-                    continuation.resume(returning: try MatroskaExtractor.open(source: source))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+                continuation.resume(returning: Result { try OpenedFile(item) })
             }
         }
+        // Another item was opened, or this one was stopped.
+        guard current == generation else { return }
+        let opened: OpenedFile
+        do {
+            opened = try opening.get()
+        } catch {
+            activity.fail(PlaybackFailure.from(error))
+            update()
+            throw error
+        }
 
-        let allTracks = extractor.tracks()
-        tracks = allTracks
-        videoTrack = Self.bestVideoTrack(in: allTracks)
-        audioTrack = Self.bestAudioTrack(in: allTracks, preferring: nil)
+        tracks = opened.tracks
+        videoTrack = Self.bestVideoTrack(in: tracks)
+        audioTrack = Self.bestAudioTrack(in: tracks, preferring: nil)
         subtitleTrack = nil
 
         guard let videoTrack, let format = SampleBufferFormats.videoFormat(for: videoTrack) else {
-            throw PlaybackEngineError.unsupportedVideo(
-                detail: Self.unsupportedVideoDetail(for: allTracks)
-            )
+            let failure = PlaybackFailure(message: Self.unsupportedVideoDetail(for: tracks))
+            activity.fail(failure)
+            update()
+            throw failure
         }
         videoFormat = format
 
         if let audioTrack {
             audioFormat = SampleBufferFormats.audioFormat(for: audioTrack)
-            if audioFormat != nil {
-                let renderer = AVSampleBufferAudioRenderer()
-                synchronizer.addRenderer(renderer)
-                audioRenderer = renderer
-            }
+            if audioFormat != nil { replaceAudioRenderer() }
         }
+        pump = opened.pump
 
-        let pump = DemuxPump(extractor: extractor)
-        self.pump = pump
-        loadedExtractor = extractor
-        extractor.selectTracks(tracks: selectedTrackNumbers())
-
+        activity.becameReady()
         update {
-            $0.duration = extractor.durationSeconds()
-            $0.audioTracks = Self.playbackTracks(from: allTracks, kind: .audio)
-            $0.subtitleTracks = Self.playbackTracks(from: allTracks, kind: .subtitle)
+            $0.duration = opened.duration
+            $0.audioTracks = Self.playbackTracks(from: self.tracks, kind: .audio)
+            $0.subtitleTracks = Self.playbackTracks(from: self.tracks, kind: .subtitle)
             $0.selectedAudioTrackID = self.audioTrack.map { String($0.number) }
             $0.isSeekable = true
-            $0.status = .paused
         }
 
-        if item.startPositionSeconds > 0 {
-            await seek(to: item.startPositionSeconds)
-        }
-        startFeeding()
-        observeTime()
+        await seek(to: item.startPositionSeconds)
+        guard pump === opened.pump else { return }
+        startTicking()
     }
 
     public func play() {
-        synchronizer.rate = 1
-        update { $0.status = .playing }
+        activity.play()
+        tick()
     }
 
     public func pause() {
+        activity.pause()
         synchronizer.rate = 0
-        update { $0.status = .paused }
+        update()
     }
 
     public func seek(to seconds: Double) async {
         guard let pump else { return }
+        generation += 1
+        let current = generation
+        let target = max(0, seconds)
 
-        // Remembered and restored: the renderers have to be stopped to be
-        // flushed, and leaving the rate at zero afterwards would turn every
-        // scrub during playback into a silent pause.
-        let rateBeforeSeek = synchronizer.rate
+        activity.beginSeek(to: target)
+        activity.clock(isRunning: false)
         synchronizer.rate = 0
-        videoRenderer.flush()
-        audioRenderer?.flush()
+        videoRenderer.stopRequestingMediaData()
+        audioRenderer?.stopRequestingMediaData()
+        update { $0.position = target }
 
+        let selected = selectedTrackNumbers()
+        let video = RendererBox(videoRenderer)
+        let audio = audioRenderer.map(RendererBox.init)
         let landed: Double? = await withCheckedContinuation { continuation in
             demuxQueue.async {
-                continuation.resume(returning: try? pump.seek(to: seconds))
+                // Here rather than before: a feed under way on this queue would
+                // otherwise add a frame of the old position after the flush.
+                video.value.flush()
+                audio?.value.flush()
+                continuation.resume(returning: pump.seek(to: target, selecting: selected))
             }
         }
+        // The item was replaced, and its activity with it.
+        guard pump === self.pump else { return }
 
         // The extractor lands on the keyframe at or before the request, so the
         // timeline is set to where it actually landed rather than to what was
         // asked for. Setting it to the request would make every subsequent
         // position report drift by the gap between them.
-        let position = landed ?? seconds
-        synchronizer.setRate(
-            rateBeforeSeek,
-            time: CMTime(seconds: position, preferredTimescale: 600)
-        )
-        update { $0.position = position }
+        let position = landed ?? target
+        activity.endSeek(at: position)
+        // A later seek has already moved on from here.
+        guard current == generation else { return }
+        subtitleCues = []
+        synchronizer.setRate(0, time: CMTime(seconds: position, preferredTimescale: 600))
+        update {
+            $0.position = position
+            $0.activeSubtitleText = nil
+        }
+        startFeeding()
     }
 
     public func selectAudioTrack(id: String) {
@@ -174,29 +192,32 @@ public final class SampleBufferEngine: PlaybackEngine {
         audioTrack = track
         audioFormat = format
 
+        replaceAudioRenderer()
+        update { $0.selectedAudioTrackID = id }
+
+        // The extractor yields nothing for a track it was not told to read, and
+        // the new renderer asks for nothing until it is fed. Seeking does both.
+        Task { await self.seek(to: self.snapshot.position) }
+    }
+
+    /// Put a fresh renderer in place for the chosen audio track.
+    private func replaceAudioRenderer() {
         // The old renderer stops being asked for data as well as being
         // removed: `requestMediaDataWhenReady` outlives `removeRenderer`, and a
         // block still pulling the previous track's samples would race the new
         // one for the pump and drain audio the new renderer needs.
-        if let existing = audioRenderer {
-            existing.stopRequestingMediaData()
-            existing.flush()
-            synchronizer.removeRenderer(existing, at: synchronizer.currentTime())
-        }
+        removeAudioRenderer()
         let renderer = AVSampleBufferAudioRenderer()
         synchronizer.addRenderer(renderer)
         audioRenderer = renderer
-        update { $0.selectedAudioTrackID = id }
+    }
 
-        Task {
-            // Both steps are required and neither is optional. The extractor
-            // yields nothing for an unselected track, so without the first the
-            // new track produces no samples at all; and the new renderer has no
-            // `requestMediaDataWhenReady` block, so without the second nothing
-            // would ever ask for them. Missing either is silence, not an error.
-            await self.reselectExtractorTracks()
-            self.startFeeding()
-        }
+    private func removeAudioRenderer() {
+        guard let audioRenderer else { return }
+        audioRenderer.stopRequestingMediaData()
+        audioRenderer.flush()
+        synchronizer.removeRenderer(audioRenderer, at: synchronizer.currentTime())
+        self.audioRenderer = nil
     }
 
     public func selectSubtitleTrack(id: String?) {
@@ -214,39 +235,30 @@ public final class SampleBufferEngine: PlaybackEngine {
 
         subtitleTrack = track
         subtitleCues = []
-        pump.map { $0.reset(track: number) }
         update { $0.selectedSubtitleTrackID = id }
 
         // Track selection is the extractor's, not just ours: an unselected
         // track yields no samples at all, so a subtitle chosen mid-playback
         // has to be re-selected there before any cue can arrive.
-        Task { await self.reselectExtractorTracks() }
-    }
-
-    /// Re-apply the track selection and resume from the current position.
-    private func reselectExtractorTracks() async {
-        guard let extractor = loadedExtractor else { return }
-        extractor.selectTracks(tracks: selectedTrackNumbers())
-        await seek(to: snapshot.position)
+        Task { await self.seek(to: self.snapshot.position) }
     }
 
     public func stop() {
-        if let timeObserver {
-            synchronizer.removeTimeObserver(timeObserver)
-            self.timeObserver = nil
-        }
+        detach()
+        activity = PlaybackActivity()
+        update()
+    }
+
+    /// Let go of the item, keeping the layer its picture is shown in.
+    private func detach() {
+        generation += 1
+        ticker?.cancel()
+        ticker = nil
         synchronizer.rate = 0
         videoRenderer.stopRequestingMediaData()
         videoRenderer.flush()
-        if let audioRenderer {
-            audioRenderer.stopRequestingMediaData()
-            audioRenderer.flush()
-            synchronizer.removeRenderer(audioRenderer, at: synchronizer.currentTime())
-        }
-        audioRenderer = nil
+        removeAudioRenderer()
         pump = nil
-        loadedExtractor = nil
-        byteSource = nil
         tracks = []
         videoTrack = nil
         audioTrack = nil
@@ -260,65 +272,99 @@ public final class SampleBufferEngine: PlaybackEngine {
 
     /// Install the `requestMediaDataWhenReady` loops that pull from the pump.
     ///
-    /// Idempotent for video: `requestMediaDataWhenReady` replaces any block
-    /// already installed on a renderer, so calling this again after an audio
-    /// track change re-arms both rather than stacking two video loops that
-    /// would race each other for the same samples.
+    /// After every seek, which removes them. Each also removes itself once
+    /// there is nothing left to give: a renderer that is ready and gets nothing
+    /// asks again at once, for as long as it is let.
     private func startFeeding() {
         guard let pump, let videoTrack, let videoFormat else { return }
-
-        let videoNumber = videoTrack.number
-        let renderer = RendererBox(videoRenderer)
-        renderer.value.requestMediaDataWhenReady(on: demuxQueue) {
-            while renderer.value.isReadyForMoreMediaData {
-                guard let sample = try? pump.next(track: videoNumber) else {
-                    // No sample means end of file or starvation. Stop asking
-                    // until the next callback; continuing would spin the queue
-                    // at full tilt for nothing.
-                    return
-                }
-                guard let buffer = Self.makeSampleBuffer(from: sample, format: videoFormat) else {
-                    continue
-                }
-                renderer.value.enqueue(buffer)
-            }
-        }
-
+        feed(
+            videoRenderer, track: videoTrack.number, format: videoFormat, from: pump, isVideo: true)
         if let audioRenderer, let audioFormat, let audioTrack {
-            let audioNumber = audioTrack.number
-            let renderer = RendererBox(audioRenderer)
-            renderer.value.requestMediaDataWhenReady(on: demuxQueue) {
-                while renderer.value.isReadyForMoreMediaData {
-                    guard let sample = try? pump.next(track: audioNumber) else { return }
-                    guard let buffer = Self.makeSampleBuffer(from: sample, format: audioFormat)
-                    else {
+            feed(
+                audioRenderer,
+                track: audioTrack.number,
+                format: audioFormat,
+                from: pump,
+                isVideo: false
+            )
+        }
+    }
+
+    private func feed(
+        _ renderer: any AVQueuedSampleBufferRendering,
+        track: UInt64,
+        format: CMFormatDescription,
+        from pump: DemuxPump,
+        isVideo: Bool
+    ) {
+        let renderer = RendererBox(renderer)
+        renderer.value.requestMediaDataWhenReady(on: demuxQueue) {
+            if isVideo { pump.setVideoSatisfied(false) }
+            while renderer.value.isReadyForMoreMediaData {
+                switch pump.next(track: track) {
+                case .sample(let sample):
+                    guard let buffer = Self.makeSampleBuffer(from: sample, format: format) else {
                         continue
                     }
                     renderer.value.enqueue(buffer)
+                    pump.fed(
+                        through: sample.ptsSeconds + (sample.durationSeconds ?? 0),
+                        isVideo: isVideo
+                    )
+                case .starved:
+                    if isVideo { pump.setVideoSatisfied(true) }
+                    return
+                case .exhausted:
+                    renderer.value.stopRequestingMediaData()
+                    return
                 }
+            }
+            if isVideo { pump.setVideoSatisfied(true) }
+        }
+    }
+
+    /// Look at the clock several times a second for as long as an item is open.
+    ///
+    /// A task rather than the synchronizer's own time observer, which stops
+    /// with the clock -- and a clock held for want of data has to be looked at
+    /// to be started again.
+    private func startTicking() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.tick()
+                try? await Task.sleep(for: .milliseconds(200))
             }
         }
     }
 
-    private func observeTime() {
-        timeObserver = synchronizer.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let seconds = time.seconds
-                self.drainSubtitles()
-                self.update {
-                    $0.position = seconds
-                    $0.activeSubtitleText = self.subtitleCues.first { $0.contains(seconds) }?.text
-                    if let duration = $0.duration, seconds >= duration - 0.25,
-                        self.pump?.isAtEnd == true
-                    {
-                        $0.status = .ended
-                    }
-                }
+    private func tick() {
+        guard let pump, !activity.isSeeking, !activity.status.isOver else {
+            update()
+            return
+        }
+        let progress = pump.progress
+        let seconds = synchronizer.currentTime().seconds
+
+        if !progress.canFeedMore, seconds >= (progress.fedThrough ?? 0) - 0.05 {
+            // Everything read has been shown.
+            synchronizer.rate = 0
+            if let failure = progress.failure { activity.fail(failure) } else { activity.end() }
+        } else if activity.wantsToPlay {
+            let mayRun = progress.allowsRunning(at: seconds, isRunning: activity.isFlowing)
+            if mayRun != activity.isFlowing {
+                synchronizer.rate = mayRun ? 1 : 0
+                activity.clock(isRunning: mayRun)
             }
+        }
+        activity.observe(position: seconds)
+        if displayLayer.isReadyForDisplay { activity.showedPicture() }
+
+        drainSubtitles()
+        update {
+            $0.position = seconds
+            $0.bufferedAhead = max(0, (progress.fedThrough ?? seconds) - seconds)
+            $0.activeSubtitleText = self.subtitleCues.first { $0.contains(seconds) }?.text
         }
     }
 
@@ -337,7 +383,7 @@ public final class SampleBufferEngine: PlaybackEngine {
         guard let pump, let subtitleTrack else { return }
         let format = subtitleTrack.subtitleFormat
         var added: [SubtitleCue] = []
-        while let sample = (try? pump.buffered(track: subtitleTrack.number)) ?? nil {
+        while let sample = pump.buffered(track: subtitleTrack.number) {
             if let cue = SubtitleCue.from(sample: sample, format: format) {
                 added.append(cue)
             }
@@ -353,23 +399,12 @@ public final class SampleBufferEngine: PlaybackEngine {
         [videoTrack?.number, audioTrack?.number, subtitleTrack?.number].compactMap { $0 }
     }
 
-    private func makeByteSource(for item: PlaybackItem) throws -> ByteSource {
-        if item.url.isFileURL {
-            return try FileByteSource(url: item.url)
-        }
-        return try HTTPByteSource(
-            url: item.url,
-            headers: item.headers,
-            evaluator: CertificateTrustEvaluator(
-                trustedFingerprints: item.trustedFingerprints,
-                pinnedHost: item.pinnedHost
-            )
-        )
-    }
-
-    private func update(_ mutate: (inout PlaybackSnapshot) -> Void) {
+    private func update(_ mutate: (inout PlaybackSnapshot) -> Void = { _ in }) {
+        let before = snapshot
         mutate(&snapshot)
-        onSnapshotChange?(snapshot)
+        snapshot.status = activity.status
+        snapshot.hasRenderedFirstFrame = activity.hasRenderedFirstFrame
+        if snapshot != before { onSnapshotChange?(snapshot) }
     }
 
     // MARK: - Track choice and buffer construction
@@ -598,15 +633,46 @@ private final class RendererBox<Renderer>: @unchecked Sendable {
     }
 }
 
-/// What can go wrong before a single frame is decoded.
-public enum PlaybackEngineError: Error, Equatable {
-    /// The container has no video track this engine can build a decoder for.
-    case unsupportedVideo(detail: String)
+/// A file whose header has been read.
+private struct OpenedFile: Sendable {
+    let pump: DemuxPump
+    let tracks: [ExtractorTrack]
+    let duration: Double?
 
-    /// A message fit to show.
-    public var message: String {
-        switch self {
-        case .unsupportedVideo(let detail): detail
+    /// Open `item`, blocking until its header has arrived.
+    init(_ item: PlaybackItem) throws {
+        let source: any ByteSource
+        let hasLostConnection: @Sendable () -> Bool
+        if item.url.isFileURL {
+            source = try FileByteSource(url: item.url)
+            hasLostConnection = { false }
+        } else {
+            let http = try HTTPByteSource(
+                url: item.url,
+                headers: item.headers,
+                evaluator: CertificateTrustEvaluator(
+                    trustedFingerprints: item.trustedFingerprints,
+                    pinnedHost: item.pinnedHost
+                )
+            )
+            source = http
+            hasLostConnection = { http.hasLostConnection }
+        }
+        let describe: @Sendable (any Error) -> PlaybackFailure = { _ in
+            hasLostConnection()
+                ? PlaybackFailure(
+                    message: "The connection to the server was lost.",
+                    isConnectionLoss: true
+                )
+                : PlaybackFailure(message: "This file could not be read.")
+        }
+        do {
+            let extractor = try MatroskaExtractor.open(source: source)
+            tracks = extractor.tracks()
+            duration = extractor.durationSeconds()
+            pump = DemuxPump(extractor: extractor, describe: describe)
+        } catch {
+            throw describe(error)
         }
     }
 }

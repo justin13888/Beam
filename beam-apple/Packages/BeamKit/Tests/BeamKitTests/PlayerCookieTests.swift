@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 
@@ -54,5 +55,20 @@ struct PlayerCookieTests {
     func malformedPairsAreSkipped() throws {
         let url = try #require(URL(string: "http://beam.local/api/v1/stream/abc"))
         #expect(AVPlayerEngine.cookies(from: "noequals; =v; k=; __Host-=v", url: url).isEmpty)
+    }
+
+    @Test("the loader is given the cookie by its public option, and nothing else")
+    func onlyCookiesReachTheLoader() throws {
+        let url = try #require(URL(string: "https://beam.example/v1/files/abc/stream"))
+
+        let options = AVPlayerEngine.assetOptions(
+            headers: ["cookie": "__Host-beam_session=opaque", "X-Other": "1"],
+            url: url
+        )
+
+        #expect(Array(options.keys) == [AVURLAssetHTTPCookiesKey])
+        let cookies = try #require(options[AVURLAssetHTTPCookiesKey] as? [HTTPCookie])
+        #expect(cookies.map(\.name) == ["__Host-beam_session"])
+        #expect(AVPlayerEngine.assetOptions(headers: [:], url: url).isEmpty)
     }
 }

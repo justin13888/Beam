@@ -13,12 +13,42 @@ public enum PlaybackStatus: Equatable, Sendable {
     case playing
     /// Paused by the user or by an interruption.
     case paused
-    /// Playing was requested but the buffer is empty.
-    case buffering
+    /// Playing was requested, and what to play has not arrived.
+    case buffering(BufferingReason)
     /// Reached the end of the item.
     case ended
     /// Stopped, with a reason worth showing.
-    case failed(String)
+    case failed(PlaybackFailure)
+}
+
+extension PlaybackStatus {
+    /// Whether there is nothing to show until more data arrives.
+    public var isWaiting: Bool {
+        switch self {
+        case .loading, .buffering: true
+        case .idle, .playing, .paused, .ended, .failed: false
+        }
+    }
+
+    /// Whether playback of the item is finished, one way or the other.
+    var isOver: Bool {
+        switch self {
+        case .ended, .failed: true
+        case .idle, .loading, .playing, .paused, .buffering: false
+        }
+    }
+}
+
+/// What a wait for data is part of.
+public enum BufferingReason: Equatable, Sendable {
+    /// Opening the item, up to its first frame.
+    case startup
+    /// Carrying on after a pause.
+    case resume
+    /// Moving to another position.
+    case seek
+    /// Nothing anyone asked for: the data did not keep up.
+    case stall
 }
 
 /// One selectable audio or subtitle track.
@@ -82,6 +112,8 @@ public struct PlaybackSnapshot: Equatable, Sendable {
     public var activeSubtitleText: String?
     /// Whether seeking is possible.
     public var isSeekable: Bool = true
+    /// Whether a frame of this item has been on screen while it played.
+    public var hasRenderedFirstFrame: Bool = false
 
     /// An empty snapshot.
     public init() {}
@@ -176,6 +208,8 @@ public protocol PlaybackEngine: AnyObject {
     func makeVideoView() -> AnyView
 
     /// Open `item` and prepare to play from its start position.
+    ///
+    /// Anything already loaded is replaced, and the surface stays.
     func load(_ item: PlaybackItem) async throws
 
     /// Begin or resume.

@@ -31,6 +31,11 @@ public struct BeamFailure: Error, Equatable, Sendable {
     /// as the detail -- and the detail screen shows that rejection, not a
     /// claim that the title is gone (#550).
     public let detail: String?
+    /// The HTTP status, where the server's answer was one no other field names.
+    ///
+    /// For a screen whose own call gives a status a meaning: a 501 is a broken
+    /// server in general, and "no sign-in with a code here" to sign-in.
+    public let status: UInt16?
 
     /// Memberwise.
     public init(
@@ -40,7 +45,8 @@ public struct BeamFailure: Error, Equatable, Sendable {
         isForbidden: Bool = false,
         untrustedCertificate: CertificateDetails? = nil,
         untrustedHost: String? = nil,
-        detail: String? = nil
+        detail: String? = nil,
+        status: UInt16? = nil
     ) {
         self.message = message
         self.isRetryable = isRetryable
@@ -49,6 +55,7 @@ public struct BeamFailure: Error, Equatable, Sendable {
         self.untrustedCertificate = untrustedCertificate
         self.untrustedHost = untrustedHost
         self.detail = detail
+        self.status = status
     }
 
     /// Flatten any error into something a screen can render.
@@ -119,7 +126,8 @@ public struct BeamFailure: Error, Equatable, Sendable {
         case .Server(let status, let retryable, _, _):
             return BeamFailure(
                 message: "The server had a problem (\(status)). Try again shortly.",
-                isRetryable: retryable
+                isRetryable: retryable,
+                status: status
             )
         case .Network(let detail, let retryable):
             return BeamFailure(

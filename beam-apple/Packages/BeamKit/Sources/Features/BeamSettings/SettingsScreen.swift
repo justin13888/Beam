@@ -9,19 +9,16 @@ import SwiftUI
 public struct SettingsScreen: View {
     @State private var model: SettingsModel
     @State private var isConfirmingRemoval = false
-    private let onSignedOut: () -> Void
     private let onOpenAdmin: () -> Void
     private let onOpenHistory: () -> Void
 
     /// Build the screen over a model.
     public init(
         model: SettingsModel,
-        onSignedOut: @escaping () -> Void,
         onOpenAdmin: @escaping () -> Void,
         onOpenHistory: @escaping () -> Void
     ) {
         _model = State(wrappedValue: model)
-        self.onSignedOut = onSignedOut
         self.onOpenAdmin = onOpenAdmin
         self.onOpenHistory = onOpenHistory
     }
@@ -102,16 +99,10 @@ public struct SettingsScreen: View {
             sessionList
 
             Button("Sign out", role: .destructive) {
-                Task {
-                    await model.signOut()
-                    onSignedOut()
-                }
+                Task { await model.signOut() }
             }
             Button("Sign out everywhere", role: .destructive) {
-                Task {
-                    await model.signOutEverywhere()
-                    onSignedOut()
-                }
+                Task { await model.signOutEverywhere() }
             }
             if let server = model.activeServer {
                 removeButton(for: server)
@@ -127,9 +118,7 @@ public struct SettingsScreen: View {
                 titleVisibility: .visible
             ) {
                 Button("Remove \(server.displayName)", role: .destructive) {
-                    Task {
-                        if await model.removeActiveServer() { onSignedOut() }
-                    }
+                    Task { await model.removeActiveServer() }
                 }
             } message: {
                 Text(

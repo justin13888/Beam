@@ -3,7 +3,7 @@ import BeamFFI
 import BeamModel
 import Foundation
 
-/// Search, filter and page through the whole catalogue.
+/// Search, filter and page through the whole catalogue, or one library of it.
 ///
 /// The debounce and the page size are not arbitrary: 300ms and 40 match
 /// `beam-web`'s explore page and `beam-android`'s, so the same typing produces
@@ -47,6 +47,7 @@ public final class ExploreModel {
     // `@Observable`'s generated accessors are main-actor isolated -- which
     // makes a stored task handle unreachable from `deinit`.
     @ObservationIgnored private let catalog: any CatalogRepository
+    @ObservationIgnored private let libraryId: String?
     @ObservationIgnored private var cursor: String?
     @ObservationIgnored private let searchDebounce: Duration
     @ObservationIgnored private var searchTask: Task<Void, Never>?
@@ -62,15 +63,20 @@ public final class ExploreModel {
 
     /// Build a model over the catalogue seam.
     ///
-    /// - Parameter searchDebounce: injected so a test can make the wait
-    ///   negligible, or long enough that "has not searched yet" is a fact
-    ///   rather than a race.
+    /// - Parameters:
+    ///   - libraryId: the one library every request stays within, or `nil` for
+    ///     all of them.
+    ///   - searchDebounce: injected so a test can make the wait negligible, or
+    ///     long enough that "has not searched yet" is a fact rather than a
+    ///     race.
     public init(
         catalog: any CatalogRepository,
+        libraryId: String? = nil,
         initialGenre: String? = nil,
         searchDebounce: Duration = ExploreModel.defaultSearchDebounce
     ) {
         self.catalog = catalog
+        self.libraryId = libraryId
         self.searchDebounce = searchDebounce
         self.genre = initialGenre
     }
@@ -141,7 +147,8 @@ public final class ExploreModel {
                     sortOrder: sortOrder,
                     mediaType: mediaType,
                     genre: genre,
-                    query: searchText.trimmingCharacters(in: .whitespaces)
+                    query: searchText.trimmingCharacters(in: .whitespaces),
+                    libraryId: libraryId
                 )
             )
             let existing = appending ? (results.value ?? []) : []

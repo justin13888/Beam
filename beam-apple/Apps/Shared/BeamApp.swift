@@ -14,7 +14,15 @@ struct BeamApp: App {
     /// `@State` rather than a global: the graph owns the one `BeamClient`, and
     /// tying its lifetime to the scene means a preview or a test host gets its
     /// own rather than sharing one that outlives them.
-    @State private var services = ServiceContainer.live()
+    @State private var services: ServiceContainer
+
+    init() {
+        let services = ServiceContainer.live()
+        _services = State(initialValue: services)
+        // Here rather than in a window: one queue has one owner, however many
+        // windows are open.
+        Task { await ProgressFlusher(services: services).run() }
+    }
 
     var body: some Scene {
         WindowGroup {

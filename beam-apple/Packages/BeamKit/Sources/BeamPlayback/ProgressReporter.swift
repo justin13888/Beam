@@ -10,41 +10,63 @@ import Foundation
 /// decides *when to sample*, and forces a report at the moments where losing
 /// one would be visible: a pause, a seek, the end of an item, and going away.
 ///
-/// The 15-second interval matches `beam-web`'s `usePlaybackBeacon` and
-/// `beam-android`'s `ProgressReporter`, so "continue watching" behaves the
-/// same wherever the person was last watching.
+/// The interval is the core's, `progressReportIntervalSecs()`: sampling faster
+/// only produces reports its throttle holds back.
 @MainActor
 public final class ProgressReporter {
-    /// How often to sample while playing.
-    public static let interval: Duration = .seconds(15)
+    /// Where one file has got to.
+    ///
+    /// Names its file, because a film can be several: a sample taken as one
+    /// part ends must not be reported against the next.
+    public struct Sample: Equatable, Sendable {
+        /// The file playing.
+        public let fileId: String
+        /// How far into it.
+        public let position: Double
+        /// How long it is, where that is known.
+        public let duration: Double?
+
+        /// Memberwise.
+        public init(fileId: String, position: Double, duration: Double?) {
+            self.fileId = fileId
+            self.position = position
+            self.duration = duration
+        }
+    }
 
     private let playback: any PlaybackRepository
+    private let sleep: @Sendable (Duration) async throws -> Void
     private var ticker: Task<Void, Never>?
-    private var fileId: String?
 
     /// Report through `playback`.
-    public init(playback: any PlaybackRepository) {
+    ///
+    /// - Parameter sleep: waits between samples; injected so a test can decide
+    ///   when one is due.
+    public init(
+        playback: any PlaybackRepository,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = {
+            try await Task.sleep(for: $0)
+        }
+    ) {
         self.playback = playback
+        self.sleep = sleep
     }
 
     deinit {
         ticker?.cancel()
     }
 
-    /// Begin sampling for `fileId`.
+    /// Begin sampling, unless it already has.
     ///
-    /// - Parameter position: a closure read on each tick, rather than a value
-    ///   pushed in, so the reporter always sees the engine's current position
-    ///   and can never send a stale one.
-    public func start(fileId: String, position: @escaping @MainActor () -> (Double, Double?)) {
-        stop()
-        self.fileId = fileId
-        ticker = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.interval)
+    /// - Parameter sample: read on each tick, rather than a value pushed in, so
+    ///   the reporter always sees the current position and can never send a
+    ///   stale one.
+    public func start(_ sample: @escaping @MainActor () -> Sample?) {
+        guard ticker == nil else { return }
+        ticker = Task { [weak self, sleep] in
+            while (try? await sleep(.seconds(progressReportIntervalSecs()))) != nil {
                 guard !Task.isCancelled, let self else { return }
-                let (seconds, duration) = position()
-                await self.report(positionSeconds: seconds, durationSeconds: duration, force: false)
+                if let sample = sample() { await self.report(sample, force: false) }
             }
         }
     }
@@ -53,10 +75,9 @@ public final class ProgressReporter {
     ///
     /// Used for pause, seek, end of item and backgrounding -- the moments a
     /// dropped report is the difference between resuming where someone was and
-    /// resuming up to fifteen seconds earlier.
-    public func flush(positionSeconds: Double, durationSeconds: Double?) async {
-        await report(
-            positionSeconds: positionSeconds, durationSeconds: durationSeconds, force: true)
+    /// resuming up to an interval earlier.
+    public func flush(_ sample: Sample) async {
+        await report(sample, force: true)
     }
 
     /// Stop sampling.
@@ -65,15 +86,15 @@ public final class ProgressReporter {
         ticker = nil
     }
 
-    private func report(positionSeconds: Double, durationSeconds: Double?, force: Bool) async {
-        guard let fileId, positionSeconds.isFinite, positionSeconds >= 0 else { return }
+    private func report(_ sample: Sample, force: Bool) async {
+        guard sample.position.isFinite, sample.position >= 0 else { return }
         // A failed report is not shown to the viewer and not retried here: the
         // core has already queued it durably, and an error banner over a film
         // because a progress beacon missed would be worse than the miss.
         _ = try? await playback.reportProgress(
-            fileId: fileId,
-            positionSeconds: positionSeconds,
-            durationSeconds: durationSeconds,
+            fileId: sample.fileId,
+            positionSeconds: sample.position,
+            durationSeconds: sample.duration,
             force: force
         )
     }

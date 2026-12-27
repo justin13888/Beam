@@ -12,18 +12,21 @@ public struct AuthScreen: View {
     @State private var browserTask: Task<Void, Never>?
     @State private var serverToRemove: ServerSummary?
     @Environment(\.webAuthenticationSession) private var systemBrowser
-    private let onSignedIn: () -> Void
 
     /// Build the screen over a model.
-    public init(model: AuthModel, onSignedIn: @escaping () -> Void) {
+    ///
+    /// It has no word of its own for being signed in: the shell hears that from
+    /// the core, and replaces this screen.
+    public init(model: AuthModel) {
         _model = State(wrappedValue: model)
-        self.onSignedIn = onSignedIn
     }
 
     public var body: some View {
         Group {
             if case .inSystemBrowser = model.phase {
                 browserWaiting
+            } else if case .awaitingApproval(let prompt) = model.phase {
+                DeviceCodeView(prompt: prompt) { model.cancelSignIn() }
             } else if case .signingIn(let url, let serverId, let fingerprints) = model.phase {
                 SignInWebView(
                     url: url,
@@ -44,11 +47,7 @@ public struct AuthScreen: View {
         }
         .task { await model.load() }
         .onChange(of: model.phase) { _, phase in
-            switch phase {
-            case .signedIn: onSignedIn()
-            case .inSystemBrowser(let url): openSystemBrowser(at: url)
-            default: break
-            }
+            if case .inSystemBrowser(let url) = phase { openSystemBrowser(at: url) }
         }
         .sheet(isPresented: .constant(model.pendingTrust != nil)) {
             if let pending = model.pendingTrust {
@@ -85,6 +84,11 @@ public struct AuthScreen: View {
                 .font(BeamTheme.Typography.sectionTitle)
             Text("Sign in there, then choose Continue to come back to Beam.")
                 .multilineTextAlignment(.center)
+            Button("Use a code instead") {
+                Task { await model.signInWithCode() }
+                browserTask?.cancel()
+            }
+            .buttonStyle(.glass)
             Button("Cancel") {
                 model.cancelSignIn()
                 browserTask?.cancel()
@@ -117,16 +121,21 @@ public struct AuthScreen: View {
                     .beamGlassPadding()
                     .beamGlassPanel(shape: Capsule())
 
-                Button {
-                    Task { await model.connect() }
-                } label: {
-                    if model.isConnecting {
-                        ProgressView().frame(maxWidth: .infinity)
-                    } else {
-                        Text("Connect").frame(maxWidth: .infinity)
+                Group {
+                    Button {
+                        Task { await model.connect() }
+                    } label: {
+                        if model.isConnecting {
+                            ProgressView().frame(maxWidth: .infinity)
+                        } else {
+                            Text("Connect").frame(maxWidth: .infinity)
+                        }
                     }
+                    .buttonStyle(.glassProminent)
+
+                    Button("Sign in with a code") { Task { await model.connectWithCode() } }
+                        .buttonStyle(.glass)
                 }
-                .buttonStyle(.glassProminent)
                 .disabled(
                     model.isConnecting
                         || model.address.trimmingCharacters(in: .whitespaces).isEmpty
@@ -157,6 +166,13 @@ public struct AuthScreen: View {
             ForEach(model.servers, id: \.id) { server in
                 HStack(spacing: BeamTheme.Spacing.small) {
                     signInButton(for: server)
+                    Button {
+                        Task { await model.signInWithCode(to: server) }
+                    } label: {
+                        Image(systemName: "number")
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityLabel("Sign in to \(server.displayName) with a code")
                     Button(role: .destructive) {
                         serverToRemove = server
                     } label: {

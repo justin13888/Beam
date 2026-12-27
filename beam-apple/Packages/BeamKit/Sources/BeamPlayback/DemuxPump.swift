@@ -16,63 +16,116 @@ import Foundation
 /// audio track written after the video) would otherwise pull the entire
 /// remainder into memory looking for one video frame.
 ///
-/// A lock rather than an actor, because both callers arrive on
-/// `requestMediaDataWhenReady`'s dispatch queue synchronously and expect a
-/// synchronous answer -- an actor hop would mean returning `nil` and waiting
-/// for the next callback, which stalls the renderer it was meant to feed.
+/// Reads block on the network, so everything that can read -- ``next(track:)``,
+/// ``seek(to:selecting:)`` -- is for the one demux queue. The lock covers what
+/// has been read and never a read itself, which is what lets the main actor
+/// ask ``buffered(track:)`` and ``progress`` while the network is slow.
 final class DemuxPump: @unchecked Sendable {
+    /// What a renderer asking for a sample gets.
+    enum Answer {
+        /// The next sample.
+        case sample(EncodedSample)
+        /// Nothing yet: other tracks have to be drained first.
+        case starved
+        /// Nothing more until a seek: the end, or a failure.
+        case exhausted
+    }
+
+    /// How far the renderers have been fed.
+    struct Progress {
+        /// The latest moment any fed sample covers, or `nil` with none fed.
+        var fedThrough: Double?
+        /// The latest moment a fed video sample covers.
+        var videoFedThrough: Double?
+        /// Whether the video renderer has all it can be given for now: it
+        /// will hold no more, or other tracks have to be drained first.
+        var isVideoSatisfied = false
+        /// Whether the file has been read to its end.
+        var hasReachedEnd = false
+        /// Why reading stopped, if it failed.
+        var failure: PlaybackFailure?
+
+        /// Whether reading more could put anything in the renderers.
+        var canFeedMore: Bool { !hasReachedEnd && failure == nil }
+
+        /// Whether the clock may run at `position`.
+        ///
+        /// A synchronizer does not wait for its renderers: left alone, it runs
+        /// on past the last frame it was fed, and the picture then skips to
+        /// catch up. Starting again takes more in hand than going on does, so
+        /// a slow connection does not stop on every frame.
+        func allowsRunning(at position: Double, isRunning: Bool) -> Bool {
+            guard canFeedMore, !isVideoSatisfied else { return true }
+            let ahead = (videoFedThrough ?? position) - position
+            return ahead >= (isRunning ? 0.1 : 2)
+        }
+    }
+
     /// How many samples for other tracks may be buffered before a read for one
     /// track gives up and reports starvation.
     private static let readAheadLimit = 512
 
-    private let extractor: MatroskaExtractor
+    private let extractor: any MatroskaExtractorProtocol
+    private let describe: (any Error) -> PlaybackFailure
     private let lock = NSLock()
     private var queues: [UInt64: [EncodedSample]] = [:]
-    private var reachedEnd = false
-    private var failure: Error?
+    private var state = Progress()
 
-    init(extractor: MatroskaExtractor) {
+    /// Read from `extractor`.
+    ///
+    /// - Parameter describe: says what an extractor's error was. The extractor
+    ///   reports a lost connection and a corrupt file alike, and only the byte
+    ///   source knows which it was.
+    init(
+        extractor: any MatroskaExtractorProtocol,
+        describe: @escaping (any Error) -> PlaybackFailure = PlaybackFailure.from
+    ) {
         self.extractor = extractor
+        self.describe = describe
     }
 
-    /// The next sample on `track`, or `nil` at end of file or on starvation.
+    /// The next sample on `track`.
     ///
-    /// - Throws: the extractor's own error, once. A failed extractor is
-    ///   remembered so every subsequent call fails the same way rather than
-    ///   retrying a read that cannot succeed.
-    func next(track: UInt64) throws -> EncodedSample? {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if let failure { throw failure }
-        if let queued = dequeue(track) { return queued }
-        if reachedEnd { return nil }
-
-        var buffered = 0
-        while buffered < Self.readAheadLimit {
-            let sample: EncodedSample?
-            do {
-                sample = try extractor.nextSample()
-            } catch {
-                failure = error
-                throw error
+    /// A failed extractor is remembered, so every later call is answered the
+    /// same way rather than retrying a read that cannot succeed.
+    func next(track: UInt64) -> Answer {
+        for _ in 0...Self.readAheadLimit {
+            let waiting: Answer? = lock.withLock {
+                if let queued = dequeue(track) { return .sample(queued) }
+                return state.canFeedMore ? nil : .exhausted
             }
+            if let waiting { return waiting }
 
-            guard let sample else {
-                reachedEnd = true
-                return nil
+            let read = Result { try extractor.nextSample() }
+            lock.withLock {
+                switch read {
+                case .success(let sample?): queues[sample.track, default: []].append(sample)
+                case .success(nil): state.hasReachedEnd = true
+                case .failure(let error): state.failure = describe(error)
+                }
             }
-            if sample.track == track {
-                return sample
-            }
-            queues[sample.track, default: []].append(sample)
-            buffered += 1
         }
+        // Returning here pauses the renderer that asked; the other renderer
+        // will drain its queue and the next request will get further.
+        return .starved
+    }
 
-        // Starvation rather than end of file. Returning `nil` here pauses the
-        // renderer that asked; the other renderer will drain its queue and the
-        // next request will get further.
-        return nil
+    /// Note that a renderer was given a sample covering up to `end`.
+    func fed(through end: Double, isVideo: Bool) {
+        lock.withLock {
+            state.fedThrough = max(state.fedThrough ?? end, end)
+            if isVideo { state.videoFedThrough = max(state.videoFedThrough ?? end, end) }
+        }
+    }
+
+    /// Note whether the video renderer has all it can be given for now.
+    func setVideoSatisfied(_ isSatisfied: Bool) {
+        lock.withLock { state.isVideoSatisfied = isSatisfied }
+    }
+
+    /// How far the renderers have been fed.
+    var progress: Progress {
+        lock.withLock { state }
     }
 
     /// A sample already buffered for `track`, without reading ahead.
@@ -83,45 +136,34 @@ final class DemuxPump: @unchecked Sendable {
     /// to fill a subtitle queue.
     ///
     /// - Returns: the next buffered sample, or `nil` when none is buffered.
-    func buffered(track: UInt64) throws -> EncodedSample? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let failure { throw failure }
-        return dequeue(track)
+    func buffered(track: UInt64) -> EncodedSample? {
+        lock.withLock { dequeue(track) }
     }
 
-    /// Drop everything buffered for one track.
-    ///
-    /// Used when a subtitle track is chosen: whatever is queued belongs to the
-    /// track that was showing, and rendering it under the new selection would
-    /// show the old language for a few seconds.
-    func reset(track: UInt64) {
-        lock.lock()
-        defer { lock.unlock() }
-        queues[track] = []
-    }
-
-    /// Whether the file has been read to its end.
-    var isAtEnd: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return reachedEnd && queues.values.allSatisfy(\.isEmpty)
-    }
-
-    /// Seek, discarding everything buffered.
+    /// Seek, reading only `tracks` from there and discarding everything
+    /// buffered.
     ///
     /// The buffers must go: they hold samples from before the seek, and
     /// feeding those to a renderer that has just been flushed would play a
     /// second of the old position before the new one arrived.
-    func seek(to seconds: Double) throws -> Double {
-        lock.lock()
-        defer { lock.unlock() }
-        queues.removeAll()
-        reachedEnd = false
-        failure = nil
-        return try extractor.seek(seconds: seconds)
+    ///
+    /// - Returns: where it landed, at or before `seconds`; `nil` if it failed,
+    ///   which `progress` explains.
+    func seek(to seconds: Double, selecting tracks: [UInt64]) -> Double? {
+        lock.withLock {
+            queues.removeAll()
+            state = Progress()
+        }
+        extractor.selectTracks(tracks: tracks)
+        do {
+            return try extractor.seek(seconds: seconds)
+        } catch {
+            lock.withLock { state.failure = describe(error) }
+            return nil
+        }
     }
 
+    /// Call only with the lock held.
     private func dequeue(_ track: UInt64) -> EncodedSample? {
         guard var queue = queues[track], !queue.isEmpty else { return nil }
         let sample = queue.removeFirst()

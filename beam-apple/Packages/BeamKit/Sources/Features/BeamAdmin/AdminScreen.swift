@@ -53,6 +53,7 @@ public struct AdminScreen: View {
                     statusSection(status)
                     librariesSection
                     usersSection
+                    PlaybackTelemetrySections(model: model.telemetry)
                     logSection
                 }
                 .formStyle(.grouped)
