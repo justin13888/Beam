@@ -55,6 +55,7 @@ import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -223,6 +224,10 @@ public fun BeamApp(
     }
 }
 
+/** Has a television's remote come back to where it was in each entry. */
+private fun keepRemotePlaceDecorator(): NavEntryDecorator<NavKey> =
+    NavEntryDecorator(decorate = { entry: NavEntry<NavKey> -> KeepRemotePlace { entry.Content() } })
+
 /** Where a television lays sign-in out: clear of the screen's edge, and no wider than a form reads well at. */
 private val TelevisionForm: Modifier =
     Modifier
@@ -305,7 +310,7 @@ private fun BeamNavDisplay(
                 // refetching page one every time the viewer rotates the device.
                 rememberViewModelStoreNavEntryDecorator(),
                 // Inside the first, which keeps it while the entry is on the stack.
-                remember { NavEntryDecorator { entry -> KeepRemotePlace { entry.Content() } } },
+                remember { keepRemotePlaceDecorator() },
             ),
         entryProvider =
             entryProvider {

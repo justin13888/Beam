@@ -2,8 +2,8 @@ package dev.beam.android.television
 
 import android.app.Application
 import android.content.pm.PackageManager
-import android.os.Looper
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ActivityScenario
@@ -60,7 +61,6 @@ import org.robolectric.annotation.Config
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.SelectionReason
 import uniffi.beam_client_core.SourceSelection
-import java.time.Duration
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -224,7 +224,7 @@ class BeamAppTelevisionTest {
         onTelevision {
             val field = compose.onNode(hasSetTextAction())
             field.assertIsFocused()
-            capture("src/test/screenshots/television-sign-in.png")
+            captureScreenRoboImage("src/test/screenshots/television-sign-in.png")
 
             field.performTextInput("beam.test")
             press(Key.DirectionDown)
@@ -232,21 +232,21 @@ class BeamAppTelevisionTest {
 
             compose.onNodeWithText("BCDF-GHJK").assertIsDisplayed()
             compose.onNode(hasText("Cancel") and hasClickAction()).assertIsFocused()
-            capture("src/test/screenshots/television-device-code.png")
+            captureScreenRoboImage("src/test/screenshots/television-device-code.png")
         }
     }
 
     @Test
     fun `the main screens`() =
         onTelevision {
-            capture("src/test/screenshots/television-home.png")
-            press(Key.DirectionCenter)
-            capture("src/test/screenshots/television-title.png")
+            captureScreenRoboImage("src/test/screenshots/television-home.png")
+            chooseWithoutPress()
+            captureScreenRoboImage("src/test/screenshots/television-title.png")
             back(it)
-            openTab("Explore")
-            capture("src/test/screenshots/television-explore.png")
-            openTab("Settings")
-            capture("src/test/screenshots/television-settings.png")
+            openTab("Explore", ::chooseWithoutPress)
+            captureScreenRoboImage("src/test/screenshots/television-explore.png")
+            openTab("Settings", ::chooseWithoutPress)
+            captureScreenRoboImage("src/test/screenshots/television-settings.png")
         }
 
     private fun onTelevision(steps: (ActivityScenario<MainActivity>) -> Unit) {
@@ -256,7 +256,10 @@ class BeamAppTelevisionTest {
         }
     }
 
-    private fun openTab(label: String) {
+    private fun openTab(
+        label: String,
+        choose: () -> Unit = { press(Key.DirectionCenter) },
+    ) {
         // Left from wherever the remote is, which is at most a row's width.
         repeat(films.size) { if (!isOnRail()) press(Key.DirectionLeft) }
         val tabs = listOf("Home", "Libraries", "Explore", "Settings")
@@ -264,7 +267,7 @@ class BeamAppTelevisionTest {
         val to = tabs.indexOf(label)
         repeat(abs(to - from)) { press(if (to > from) Key.DirectionDown else Key.DirectionUp) }
         tab(label).assertIsFocused()
-        press(Key.DirectionCenter)
+        choose()
     }
 
     private fun isOnRail() = listOf("Home", "Libraries", "Explore", "Settings").any { tab(it).isOn() }
@@ -290,11 +293,15 @@ class BeamAppTelevisionTest {
 
     private fun settle() = compose.waitForIdle()
 
-    /** The screen at [path], once the ripple of the press that opened it has faded: the platform draws that by its own clock. */
-    private fun capture(path: String) {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+    /**
+     * Chooses what the remote is on without a press, for what a screenshot
+     * follows. A press leaves a ripple behind, which the renderer animates by
+     * the host's clock (robolectric/robolectric#11973), so a capture would
+     * hold it at a different point on every run.
+     */
+    private fun chooseWithoutPress() {
+        compose.onNode(isFocused()).performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        captureScreenRoboImage(path)
     }
 
     private fun becomeTelevision() {

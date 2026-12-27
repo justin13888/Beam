@@ -69,12 +69,14 @@ class PlayerRemoteTest {
     fun `the controls open on pause, and the centre button pauses`() {
         play()
         control("Pause").assertIsFocused()
+        // Before anything is pressed: a press leaves a ripple, which the
+        // renderer animates by the host's clock.
+        captureScreenRoboImage("src/test/screenshots/player-television.png")
 
         press(Key.DirectionCenter)
 
         assertFalse(player.state.value.isPlaying)
         control("Play").assertIsFocused()
-        captureScreenRoboImage("src/test/screenshots/player-television.png")
     }
 
     @Test
