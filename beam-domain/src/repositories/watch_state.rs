@@ -109,6 +109,15 @@ pub trait WatchStateRepository: Send + Sync + std::fmt::Debug {
         &self,
         file_ids: Vec<Uuid>,
     ) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr>;
+
+    /// The file each show being watched was last played from, by anyone, and
+    /// when: the files the show's most recently played rows name. More than
+    /// one file of a show comes back only when their rows were stamped in one
+    /// instant, as a bulk mark stamps them. A row last played before its
+    /// viewer dismissed the show, and one that names no file, do not count.
+    /// Movies are never here. A library scan indexes these shows first, from
+    /// where their viewers are (issue #653).
+    async fn files_of_shows_being_watched(&self) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr>;
 }
 
 /// Why [`WatchStateRepository::carry`] refuses a pair: a movie's watch state
@@ -484,6 +493,39 @@ pub mod in_memory {
                 }
             }
             Ok(last)
+        }
+
+        async fn files_of_shows_being_watched(
+            &self,
+        ) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
+            let mut newest: HashMap<Uuid, (DateTime<Utc>, Vec<Uuid>)> = HashMap::new();
+            for row in self.rows.lock().unwrap().iter() {
+                let (WatchTarget::Episode { show_id, .. }, Some(file_id)) =
+                    (row.target, row.last_file_id)
+                else {
+                    continue;
+                };
+                let played_at = row.last_played_at;
+                if row.dismissed_at.is_some_and(|at| played_at <= at) {
+                    continue;
+                }
+                let (at, files) = newest.entry(show_id).or_insert((played_at, Vec::new()));
+                if played_at > *at {
+                    *at = played_at;
+                    files.clear();
+                }
+                if played_at == *at {
+                    files.push(file_id);
+                }
+            }
+            let mut watched: HashMap<Uuid, DateTime<Utc>> = HashMap::new();
+            for (at, files) in newest.into_values() {
+                for file_id in files {
+                    let latest = watched.entry(file_id).or_insert(at);
+                    *latest = (*latest).max(at);
+                }
+            }
+            Ok(watched)
         }
     }
 }

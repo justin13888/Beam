@@ -96,6 +96,23 @@ async fn rows(
         .collect()
 }
 
+/// A file, and when it was last played.
+#[derive(Debug, FromQueryResult)]
+struct LastPlayed {
+    last_file_id: Uuid,
+    last_played_at: sea_orm::prelude::DateTimeWithTimeZone,
+}
+
+impl LastPlayed {
+    fn into_pair(self) -> (Uuid, DateTime<Utc>) {
+        let Self {
+            last_file_id,
+            last_played_at,
+        } = self;
+        (last_file_id, last_played_at.with_timezone(&Utc))
+    }
+}
+
 /// `$first, $first+1, ...` for `count` bound values.
 fn placeholders(first: usize, count: usize) -> String {
     (first..first + count)
@@ -539,14 +556,6 @@ impl WatchStateRepository for SqlWatchStateRepository {
         &self,
         file_ids: Vec<Uuid>,
     ) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
-        use sea_orm::prelude::DateTimeWithTimeZone;
-
-        #[derive(Debug, FromQueryResult)]
-        struct LastPlayed {
-            last_file_id: Uuid,
-            last_played_at: DateTimeWithTimeZone,
-        }
-
         if file_ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -561,9 +570,24 @@ impl WatchStateRepository for SqlWatchStateRepository {
         ))
         .all(self.db.as_ref())
         .await?;
-        Ok(found
-            .into_iter()
-            .map(|row| (row.last_file_id, row.last_played_at.with_timezone(&Utc)))
-            .collect())
+        Ok(found.into_iter().map(LastPlayed::into_pair).collect())
+    }
+
+    async fn files_of_shows_being_watched(&self) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
+        // Grouped again outside: one file can be the latest of two rows, and
+        // of two shows if it was reclassified between their plays.
+        let found = LastPlayed::find_by_statement(statement(
+            "SELECT last_file_id, max(last_played_at) AS last_played_at FROM ( \
+                 SELECT last_file_id, last_played_at, \
+                        max(last_played_at) OVER (PARTITION BY show_id) AS newest \
+                   FROM watch_state \
+                  WHERE show_id IS NOT NULL AND last_file_id IS NOT NULL \
+                    AND (dismissed_at IS NULL OR last_played_at > dismissed_at) \
+             ) AS watched WHERE last_played_at = newest GROUP BY last_file_id",
+            Vec::new(),
+        ))
+        .all(self.db.as_ref())
+        .await?;
+        Ok(found.into_iter().map(LastPlayed::into_pair).collect())
     }
 }

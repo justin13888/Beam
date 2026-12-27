@@ -97,6 +97,10 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   beneath it; and a non-fatal admin warning when two renditions of the same movie/episode have
   runtimes that diverge past `DivergencePolicy`'s relative+absolute thresholds, a likely
   misnamed/mismatched file);
+  `index_order.rs` (the order a scan indexes new and changed files in: the pure `BrowseOrder` hands
+  them out in rounds from their paths and sizes, and the scan's `BrowseQueue` reads where viewers
+  are again before each round, through `WatchStateRepository::files_of_shows_being_watched`; the
+  rules are FR-223's);
   `index_hints.rs` (reads the NFOs beside a video, finds or creates a title by the provider id
   they pin, re-pins the titles an NFO describes when its content changed since it was last
   applied, and carries NFO records across a relink, `carry_nfos_on_relink`; the rules are FR-219's,
