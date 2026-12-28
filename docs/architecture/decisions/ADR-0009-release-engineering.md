@@ -174,7 +174,7 @@ no other could read, and every branch built cold. So a job that adds a cache sav
 build much the same things share one entry with one writer, because `master`'s own caches have to
 fit the 10 GB as well. `vibe-check`'s action follows the rule through
 `cache.save-dependencies` in `vibe-check.toml`. The exceptions are small or rarely rebuilt entries,
-such as FFmpeg's and the `vibe-check` binary. The cost is that a pull request changing what a cache is keyed
+such as FFmpeg's. The cost is that a pull request changing what a cache is keyed
 on rebuilds it on every push until it merges.
 
 **One prerequisite must be configured by a repository admin**, or the release train does not run:
