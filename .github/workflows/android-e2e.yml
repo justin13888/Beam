@@ -57,6 +57,8 @@ jobs:
       - uses: ./.github/actions/setup-ffmpeg
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
 
       # Hosted Linux runners have KVM, but only root may open it until a udev
       # rule says otherwise -- what the emulator runner action documents.

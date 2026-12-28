@@ -170,7 +170,9 @@ unless every job either succeeded or was skipped.
 run read caches from its own ref and from `master` only, and evicts the least recently used past
 10 GB per repository. While every pull request saved its own, one could fill the store with entries
 no other could read, and every branch built cold. So a job that adds a cache saves it only when
-`github.ref` is `refs/heads/master`, and `ci.yml` never cancels a `master` run. The exceptions are
+`github.ref` is `refs/heads/master`, and `ci.yml` never cancels a `master` run. Jobs that
+build much the same things share one entry with one writer, because `master`'s own caches have to
+fit the 10 GB as well. The exceptions are
 `vibe-check`, whose action saves only when `master` has no entry for the same inputs, and small or
 rarely rebuilt ones such as FFmpeg's. The cost is that a pull request changing what a cache is keyed
 on rebuilds it on every push until it merges.

@@ -421,7 +421,8 @@ jobs:
       - uses: ./.github/actions/setup-mise
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/master' }}
+          cache-shared-key: rust-integration
+          cache-save-if: false
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
 
@@ -459,6 +460,7 @@ jobs:
       - uses: ./.github/actions/setup-mise
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          cache-shared-key: rust-integration
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/install-rust-build-deps
       # Also puts the FFmpeg CLI, with libx264, on PATH: the tier renders its
@@ -637,7 +639,9 @@ jobs:
   # ever describe a .so that actually exists.
   #
   # They share one Rust cache, saved by android-build, whose targets are a
-  # superset of the others'.
+  # superset of the others', and one Gradle cache, saved by android-test, which
+  # resolves the most dependencies. Five Gradle caches came to 6 GB of the
+  # repository's 10 (ADR-0009).
   android-lint:
     name: Android lint
     needs: [changes]
@@ -652,6 +656,8 @@ jobs:
           cache-save-if: false
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
       - run: mise run android:lint
 
   android-test:
@@ -693,6 +699,8 @@ jobs:
           cache-save-if: false
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
       - run: mise run android:screenshot
 
       # The diffs are the whole point of a failed screenshot check: without
@@ -720,6 +728,8 @@ jobs:
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
       - run: mise run android:build
 
   # The only job that exercises R8. Every other Android job is debug-only, and
@@ -741,6 +751,8 @@ jobs:
           cache-save-if: false
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
       - run: mise run android:minify
 
   # One job, not one per check. A macOS runner is free for a public repository
