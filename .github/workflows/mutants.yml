@@ -12,6 +12,8 @@ name: Mutants
 on:
   pull_request:
     branches: [master]
+    # `rust:mutants:diff` mutates nothing else.
+    paths: ['**/*.rs']
   schedule:
     # 03:00 UTC every Sunday. Weekly rather than nightly (issue #527): the full
     # run is ~70 runner-hours over ~7,200 mutants, and the per-pull-request
@@ -66,9 +68,10 @@ jobs:
           # rust:mutants:diff needs the merge base, so the full history and the
           # base branch ref must both be present.
           fetch-depth: 0
-      - uses: jdx/mise-action@v4
+      - uses: ./.github/actions/setup-mise
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          cache-save-if: false
           # setup-rust-toolchain denies rustc warnings by default, through
           # CARGO_BUILD_WARNINGS. Under mutation that turns every mutant which
           # merely provokes a warning (unused_variables, unreachable_code) into
@@ -139,8 +142,10 @@ jobs:
       - id: shards
         run: echo "list=$(jq -nc --argjson n "$MUTANTS_SHARDS" '[range(0; $n)]')" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
+      - uses: ./.github/actions/setup-mise
       - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache-save-if: false
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
       - run: mise run rust:test
@@ -151,6 +156,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # Half the 20 jobs GitHub runs at once for a free account. All 32 at once
+      # left every other workflow queueing for hours each Sunday.
+      max-parallel: 10
       matrix:
         shard: ${{ fromJSON(needs.gate.outputs.shards) }}
     steps:
@@ -165,9 +173,10 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
+      - uses: ./.github/actions/setup-mise
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          cache-save-if: false
           build-warnings: warn # see `diff`, above
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
@@ -209,15 +218,19 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
+      - uses: ./.github/actions/setup-mise
       # The Gradle build generates the UniFFI bindings from beam-client-core,
       # so the Rust toolchain is needed even though no Rust is mutated here.
       - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache-save-if: false
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Mutate the Android modules
         continue-on-error: true
+        # PIT has hung after its first minutes, holding the runner to the 6 h cap.
+        timeout-minutes: 90
         run: mise run android:mutants
 
       - name: Summarise
