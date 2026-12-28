@@ -39,6 +39,7 @@ import {
 	enabledAudioTrack,
 	type SidecarTextTrack,
 } from "@/lib/startTracks";
+import { cn } from "@/lib/utils";
 
 /**
  * The type to hand Vidstack for a file the capability check already judged
@@ -246,6 +247,7 @@ export function VideoPlayer({
 				},
 				onRefusedTracks: (refused) => refusedTracks.current(refused),
 				onAudioTrack: (played) => playedAudio.current(played),
+				onDrawnSubtitle: setDrawnIndex,
 				onError: (code) => failed.current(code),
 			},
 		);
@@ -253,8 +255,32 @@ export function VideoPlayer({
 		return () => {
 			playback.destroy();
 			setPlayback(null);
+			setDrawnIndex(null);
 		};
 	}, [isRepackaged, src, sizeBytes, durationSecs]);
+	// A track that is drawn is one of the player's like any other, to be chosen
+	// in its menu; what differs is who shows it.
+	const canvasHost = useRef<HTMLDivElement>(null);
+	const [shownId, setShownId] = useState<string | null>(null);
+	const [drawnIndex, setDrawnIndex] = useState<number | null>(null);
+	useEffect(() => {
+		const list = player.current?.textTracks;
+		if (!list || !isRepackaged) return;
+		const update = () => setShownId(list.selected?.id ?? null);
+		update();
+		const events = ["mode-change", "add", "remove"] as const;
+		for (const event of events) list.addEventListener(event, update);
+		return () => {
+			for (const event of events) list.removeEventListener(event, update);
+			setShownId(null);
+		};
+	}, [isRepackaged]);
+	const shown = textTracks.find((track) => track.id === shownId);
+	const toDraw =
+		shown && "drawn" in shown && shown.drawn ? shown.subtitleIndex : null;
+	useEffect(() => {
+		playback?.drawSubtitle(toDraw, canvasHost.current);
+	}, [playback, toDraw]);
 	// The player makes a new track where one's name changes, without the cues
 	// the old one had.
 	useEffect(() => {
@@ -312,7 +338,11 @@ export function VideoPlayer({
 			// also covers the stream and poster this puts in CORS mode.
 			crossOrigin="use-credentials"
 			playsInline
-			className={className}
+			className={cn(
+				className,
+				// Drawn, it is not to be written as well.
+				drawnIndex !== null && "[&_.vds-captions]:invisible",
+			)}
 			onLoadedMetadata={() =>
 				enableAudioTrack(audioTracks(), defaultAudioTrackIndex)
 			}
@@ -345,6 +375,11 @@ export function VideoPlayer({
 					/>
 				))}
 			</MediaProvider>
+			<div
+				ref={canvasHost}
+				data-testid="drawn-subtitles"
+				className="pointer-events-none absolute inset-0"
+			/>
 			<DefaultVideoLayout icons={defaultLayoutIcons} />
 			{children}
 		</MediaPlayer>

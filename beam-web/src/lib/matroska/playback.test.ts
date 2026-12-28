@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DemuxError, type MatroskaOutput, type MatroskaTrack } from "./demuxer";
+import type { SubtitleRequest, SubtitleResponse } from "./drawnSubtitles";
 import { MatroskaPlayback, type MatroskaPlaybackEvents } from "./playback";
-import { type RemoteDemuxer, remoteDemuxer } from "./protocol";
+import { type RemoteDemuxer, remoteDemuxer, type WorkerLike } from "./protocol";
 
 // jsdom has no Media Source Extensions. The fakes below keep only what the
 // specification makes this depend on -- which times a buffer holds, that work on
@@ -100,11 +101,23 @@ const AAC: MatroskaTrack = { number: 2, kind: "audio", codec: "mp4a.40.2" };
 const OPUS: MatroskaTrack = { number: 3, kind: "audio", codec: "opus" };
 const TEXT: MatroskaTrack = { number: 4, kind: "subtitle", text: "subrip" };
 
+const ASS: MatroskaTrack = { number: 5, kind: "subtitle", text: "ass" };
+const PGS: MatroskaTrack = { number: 6, kind: "subtitle", pictures: "pgs" };
+const DTS: MatroskaTrack = {
+	number: 7,
+	kind: "audio",
+	problem: "A_DTS audio cannot be repackaged for a browser",
+	isDecodable: true,
+};
+const isDrawn = ({ text, pictures }: MatroskaTrack) =>
+	text === "ass" || !!pictures;
+
 /** A film of one-second segments, with a keyframe every other second. */
 class FakeFilm {
 	tracks = [VIDEO, AAC, OPUS, TEXT];
 	lengthSecs = 600;
 	selected: number[] = [];
+	softwareCodec: string | null = null;
 	readonly seeks: number[] = [];
 	/** Failures to give instead of the next answers, one each. */
 	failures: DemuxError[] = [];
@@ -120,9 +133,11 @@ class FakeFilm {
 			this.#mayFail();
 			return { duration: this.lengthSecs, tracks: this.tracks };
 		},
-		select: async (video, audio) => {
+		select: async (video, audio, codec) => {
+			this.softwareCodec = codec;
 			this.selected = [video, ...(audio === null ? [] : [audio])];
 		},
+		codecPrivate: async (track) => json(`styles of ${track}`),
 		initSegment: async (track) => json({ init: `track ${track}` }),
 		seek: async (seconds) => {
 			this.#mayFail();
@@ -169,8 +184,19 @@ class FakeFilm {
 			track: TEXT.number,
 			start,
 			end,
+			isDeflated: false,
 			bytes: new TextEncoder().encode(`line ${start}`),
 		});
+		for (const { number } of this.tracks.filter(isDrawn)) {
+			this.#queue.push({
+				type: "caption",
+				track: number,
+				start,
+				end: null,
+				isDeflated: false,
+				bytes: json({ track: number, start }),
+			});
+		}
 	}
 }
 
@@ -181,6 +207,8 @@ class FakeMedia extends EventTarget {
 	seeking = false;
 	paused = false;
 	readyState = 4;
+	videoWidth = 640;
+	videoHeight = 360;
 	get currentTime() {
 		return this.#time;
 	}
@@ -194,6 +222,32 @@ class FakeMedia extends EventTarget {
 	}
 }
 
+/** The worker that draws, answered by hand. */
+class FakeSubtitleWorker implements WorkerLike {
+	onmessage: Worker["onmessage"] = null;
+	onerror: Worker["onerror"] = null;
+	readonly requests: SubtitleRequest[] = [];
+	isStopped = false;
+	postMessage(request: SubtitleRequest) {
+		this.requests.push(request);
+	}
+	terminate() {
+		this.isStopped = true;
+	}
+	answer(data: SubtitleResponse) {
+		this.onmessage?.call(
+			this as unknown as Worker,
+			new MessageEvent("message", { data }),
+		);
+	}
+	of<Type extends SubtitleRequest["type"]>(type: Type) {
+		return this.requests.filter(
+			(it): it is Extract<SubtitleRequest, { type: Type }> => it.type === type,
+		);
+	}
+}
+
+let subtitles: FakeSubtitleWorker | null = null;
 let film: FakeFilm;
 let media: FakeMedia;
 let playback: MatroskaPlayback;
@@ -201,6 +255,7 @@ const events = {
 	onRefusedTracks: vi.fn<MatroskaPlaybackEvents["onRefusedTracks"]>(),
 	onCaption: vi.fn<MatroskaPlaybackEvents["onCaption"]>(),
 	onAudioTrack: vi.fn<MatroskaPlaybackEvents["onAudioTrack"]>(),
+	onDrawnSubtitle: vi.fn<MatroskaPlaybackEvents["onDrawnSubtitle"]>(),
 	onError: vi.fn<MatroskaPlaybackEvents["onError"]>(),
 };
 
@@ -211,9 +266,13 @@ async function open(audioIndex: number | null = 0) {
 	playback = new MatroskaPlayback(
 		{ url: "http://localhost:8000/f", sizeBytes: 1000, durationSecs: null },
 		audioIndex,
-		() => media as unknown as HTMLMediaElement,
+		() => media as unknown as HTMLVideoElement,
 		events,
 		film.demuxer,
+		() => {
+			subtitles = new FakeSubtitleWorker();
+			return subtitles;
+		},
 	);
 	FakeMediaSource.latest.dispatchEvent(new Event("sourceopen"));
 	await settle();
@@ -465,6 +524,171 @@ describe("MatroskaPlayback", () => {
 		media.playTo(5);
 		await settle();
 		expect(ranges()[0]).toEqual([[4, 35]]);
+	});
+
+	it("has DTS decoded where that is all there is, and says no more of it", async () => {
+		film.tracks = [VIDEO, DTS];
+		await open(null);
+		expect(film.selected).toEqual([VIDEO.number, DTS.number]);
+		expect(film.softwareCodec).toBe("dts");
+		expect(buffers()[1].type).toBe('audio/mp4; codecs="flac"');
+		expect(events.onAudioTrack).toHaveBeenLastCalledWith(0);
+		expect(events.onRefusedTracks.mock.lastCall?.[0].audio.size).toBe(0);
+	});
+
+	it("goes from a track the browser decodes to one it does not, and back", async () => {
+		const AC3: MatroskaTrack = {
+			number: 8,
+			kind: "audio",
+			codec: "ac-3",
+			isDecodable: true,
+		};
+		supported = (type) => !type.includes("ac-3");
+		film.tracks = [VIDEO, AC3, AAC];
+		await open(null);
+		expect(film.softwareCodec).toBeNull();
+		expect(film.selected).toEqual([VIDEO.number, AAC.number]);
+
+		playback.selectAudio(0);
+		await settle();
+		expect(film.softwareCodec).toBe("ac3");
+		expect(buffers()[1].type).toBe('audio/mp4; codecs="flac"');
+		playback.selectAudio(1);
+		await settle();
+		expect(film.softwareCodec).toBeNull();
+		expect(buffers()[1].type).toBe('audio/mp4; codecs="mp4a.40.2"');
+	});
+
+	it("leaves DTS be in a browser that takes no FLAC either", async () => {
+		supported = (type) => !type.includes("flac");
+		film.tracks = [VIDEO, DTS, AAC];
+		await open(0);
+		expect(film.selected).toEqual([VIDEO.number, AAC.number]);
+		expect(events.onRefusedTracks.mock.lastCall?.[0].audio).toEqual(
+			new Map([[0, DTS.problem]]),
+		);
+	});
+
+	describe("drawing subtitles", () => {
+		let host: HTMLElement;
+
+		beforeEach(async () => {
+			subtitles = null;
+			vi.stubGlobal("OffscreenCanvas", class {});
+			for (const [side, size] of [
+				["clientWidth", 1280],
+				["clientHeight", 800],
+			] as const) {
+				vi.spyOn(HTMLCanvasElement.prototype, side, "get").mockReturnValue(
+					size,
+				);
+			}
+			Object.assign(HTMLCanvasElement.prototype, {
+				transferControlToOffscreen: () => "offscreen",
+			});
+			host = document.createElement("div");
+			film.tracks = [VIDEO, AAC, TEXT, ASS, PGS];
+			await open();
+		});
+
+		afterEach(() => {
+			vi.restoreAllMocks();
+			Reflect.deleteProperty(
+				HTMLCanvasElement.prototype,
+				"transferControlToOffscreen",
+			);
+		});
+
+		async function draw(index: number | null) {
+			playback.drawSubtitle(index, host);
+			await settle();
+			return subtitles as FakeSubtitleWorker;
+		}
+
+		it("starts nothing until such a track is chosen", async () => {
+			expect(await draw(0)).toBeNull();
+			expect(host.childElementCount).toBe(0);
+		});
+
+		it("gives the worker the track, what was read of it, and what is read next", async () => {
+			const worker = await draw(1);
+			expect(worker.requests[0]).toMatchObject({
+				type: "start",
+				format: "ass",
+				header: json("styles of 5"),
+				file: { url: "http://localhost:8000/f" },
+			});
+			const starts = () => worker.of("add").map(({ packet }) => packet.start);
+			// The last second's come with the next one's.
+			expect(starts()).toEqual(Array.from({ length: 29 }, (_, i) => i));
+			media.playTo(2);
+			await settle();
+			expect(starts()).toEqual(Array.from({ length: 31 }, (_, i) => i));
+			expect(events.onDrawnSubtitle).not.toHaveBeenCalled();
+			worker.answer({ type: "ready" });
+			expect(events.onDrawnSubtitle).toHaveBeenLastCalledWith(1);
+			// Going back reads the same ones again, which it has.
+			media.currentTime = 200;
+			await settle();
+			media.currentTime = 0;
+			await settle();
+			expect(new Set(starts()).size).toBe(starts().length);
+		});
+
+		it("asks for one frame at a time, the latest, as large as the film is shown", async () => {
+			const worker = await draw(2);
+			media.playTo(1);
+			expect(worker.of("draw")).toEqual([]);
+			worker.answer({ type: "ready" });
+			for (const time of [2, 3, 4]) media.playTo(time);
+			worker.answer({ type: "drawn" });
+			worker.answer({ type: "drawn" });
+			const drawn = worker.of("draw");
+			expect(drawn.map(({ time }) => time)).toEqual([1, 4]);
+			expect(drawn[0]).toMatchObject({ width: 1280, height: 720 });
+		});
+
+		it("goes from one track to another, and to none", async () => {
+			const first = await draw(1);
+			first.answer({ type: "ready" });
+			const second = await draw(2);
+			expect(first.isStopped).toBe(true);
+			expect(events.onDrawnSubtitle).toHaveBeenLastCalledWith(null);
+			expect(second.requests[0]).toMatchObject({ format: "pgs" });
+			expect(host.childElementCount).toBe(1);
+			await draw(null);
+			expect(second.isStopped).toBe(true);
+			expect(host.childElementCount).toBe(0);
+		});
+
+		it("falls back to the text of a styled track that fails, and plays on", async () => {
+			const worker = await draw(1);
+			worker.answer({ type: "ready" });
+			worker.answer({ type: "failed", problem: "memory" });
+			expect(worker.isStopped).toBe(true);
+			expect(host.childElementCount).toBe(0);
+			expect(events.onDrawnSubtitle).toHaveBeenLastCalledWith(null);
+			expect(events.onRefusedTracks.mock.lastCall?.[0].subtitles.size).toBe(0);
+			expect(events.onError).not.toHaveBeenCalled();
+			media.playTo(20);
+			await settle();
+			expect(ranges()[0]).toEqual([[0, 50]]);
+			// It is not tried again.
+			await draw(null);
+			expect(await draw(1)).toBe(worker);
+		});
+
+		it("gives up on a picture track whose worker is stuck, and says so", async () => {
+			const worker = await draw(2);
+			worker.answer({ type: "ready" });
+			await vi.advanceTimersByTimeAsync(9_000);
+			expect(worker.isStopped).toBe(false);
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(worker.isStopped).toBe(true);
+			expect(events.onRefusedTracks.mock.lastCall?.[0].subtitles).toEqual(
+				new Map([[2, "it could not be drawn"]]),
+			);
+		});
 	});
 
 	it("stops the demuxer and lets the film go when it is done with", async () => {

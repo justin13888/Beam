@@ -46,3 +46,17 @@ pub(super) fn pack_bits(fields: &[(u32, usize)]) -> Vec<u8> {
     }
     out
 }
+
+/// The checksum a FLAC frame ends in: polynomial 0x8005, from zero.
+pub(super) fn crc16(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0, |crc, &byte| {
+        (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| {
+            let shifted = crc << 1;
+            if crc & 0x8000 == 0 {
+                shifted
+            } else {
+                shifted ^ 0x8005
+            }
+        })
+    })
+}

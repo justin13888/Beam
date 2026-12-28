@@ -1,4 +1,5 @@
 import type { components } from "@/api.gen";
+import type { DrawnFormat } from "@/lib/matroska/drawnSubtitles";
 
 type SubtitleTrack = components["schemas"]["SubtitleTrack"];
 
@@ -27,6 +28,8 @@ export interface SidecarTextTrack extends PlayerTextTrack {
 export interface EmbeddedTextTrack extends PlayerTextTrack {
 	/** Which of the file's own subtitle streams, counting from 0. */
 	subtitleIndex: number;
+	/** How it is drawn, for one that is more than text. */
+	drawn: DrawnFormat | null;
 }
 
 /** The stored formats the player parses itself, by FFmpeg codec name. */
@@ -77,11 +80,32 @@ export function sidecarTextTracks(
 	});
 }
 
-/** The embedded formats `beam-demux` hands over as text. */
-const EMBEDDED_TEXT = new Set(["subrip", "srt", "ssa", "ass", "webvtt"]);
+/** The embedded formats `beam-demux` hands over, by FFmpeg codec name, each
+ * with how it is drawn where it is more than text. */
+const EMBEDDED: Record<string, DrawnFormat | null> = {
+	subrip: null,
+	srt: null,
+	webvtt: null,
+	ssa: "ass",
+	ass: "ass",
+	hdmv_pgs_subtitle: "pgs",
+	dvd_subtitle: "vobsub",
+};
+
+/** How a stream inside a file is shown; undefined for one that cannot be.
+ * Without a canvas to draw on, styled text is still text. */
+function embeddedFormat(
+	track: SubtitleTrack,
+	canDraw: boolean,
+): DrawnFormat | null | undefined {
+	const drawn = EMBEDDED[track.codec.toLowerCase()];
+	if (canDraw || !drawn) return drawn;
+	return track.is_text ? null : undefined;
+}
 
 /**
- * The text subtitles inside a Matroska file that is repackaged for the browser.
+ * The subtitles inside a Matroska file that is repackaged for the browser, but
+ * for those `imageSubtitles` names.
  *
  * The file's own streams are matched by their order: the server lists them by
  * stream index, which is the order the file declares its tracks in. `refused`
@@ -93,37 +117,40 @@ export function embeddedTextTracks(
 	defaultIndex: number | null | undefined,
 	fileId: string,
 	refused: ReadonlyMap<number, string>,
+	canDraw: boolean,
 ): EmbeddedTextTrack[] {
 	return tracks
 		.map((track, index) => ({ track, isDefault: index === defaultIndex }))
 		.filter(({ track }) => track.origin === "embedded")
-		.map(({ track, isDefault }, subtitleIndex) => ({
-			track,
-			option: {
-				id: `${fileId}/${subtitleIndex}`,
-				label: subtitleLabel(track),
-				language: track.language ?? undefined,
-				isDefault,
-				subtitleIndex,
-			},
-		}))
-		.filter(({ track }) => EMBEDDED_TEXT.has(track.codec.toLowerCase()))
-		.map(({ option }) => option)
-		.filter(({ subtitleIndex }) => !refused.has(subtitleIndex));
+		.flatMap(({ track, isDefault }, subtitleIndex) => {
+			const drawn = embeddedFormat(track, canDraw);
+			if (drawn === undefined || refused.has(subtitleIndex)) return [];
+			return [
+				{
+					id: `${fileId}/${subtitleIndex}`,
+					label: subtitleLabel(track),
+					language: track.language ?? undefined,
+					isDefault,
+					subtitleIndex,
+					drawn,
+				},
+			];
+		});
 }
 
-/** The text subtitles inside a file that the demuxer cannot read, each by name
+/** The subtitles inside a file that the demuxer cannot read, each by name
  * and with why, for the viewer to be told. */
 export function refusedSubtitles(
 	tracks: SubtitleTrack[],
 	refused: ReadonlyMap<number, string>,
+	canDraw: boolean,
 ): string[] {
 	return tracks
 		.filter((track) => track.origin === "embedded")
 		.flatMap((track, subtitleIndex) => {
 			const problem = refused.get(subtitleIndex);
-			// The pictures are refused too, and `imageSubtitles` names those.
-			return problem !== undefined && track.is_text
+			const isOffered = embeddedFormat(track, canDraw) !== undefined;
+			return problem !== undefined && isOffered
 				? [`${subtitleLabel(track)} (${problem})`]
 				: [];
 		});
@@ -136,11 +163,15 @@ const IMAGE_FORMATS: Record<string, string> = {
 	dvb_subtitle: "DVB",
 };
 
-/** The subtitles inside a file that are pictures, which nothing here can show:
- * each by name, for the viewer to be told. */
-export function imageSubtitles(tracks: SubtitleTrack[]): string[] {
+/** The subtitles inside a file that are pictures and cannot be shown, which all
+ * are where nothing can be drawn: each by name, for the viewer to be told. */
+export function imageSubtitles(
+	tracks: SubtitleTrack[],
+	canDraw: boolean,
+): string[] {
 	return tracks
 		.filter((track) => track.origin === "embedded" && !track.is_text)
+		.filter((track) => embeddedFormat(track, canDraw) === undefined)
 		.map((track) => {
 			const codec = track.codec.toLowerCase();
 			const format = IMAGE_FORMATS[codec] ?? codec.toUpperCase();

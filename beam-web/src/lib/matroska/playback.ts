@@ -13,12 +13,21 @@
 import {
 	DemuxError,
 	type MatroskaDescription,
+	type MatroskaOutput,
 	type MatroskaTrack,
+	softwareCodec,
 } from "./demuxer";
+import {
+	type DrawnFormat,
+	DrawnSubtitles,
+	PacketStore,
+	startSubtitleWorker,
+} from "./drawnSubtitles";
 import {
 	type MatroskaFile,
 	type RemoteDemuxer,
 	startDemuxer,
+	type WorkerLike,
 } from "./protocol";
 import { cueText } from "./subtitles";
 
@@ -69,6 +78,9 @@ export interface MatroskaPlaybackEvents {
 	/** Which audio track plays, counting from 0: told once the file has been
 	 * read, and whenever the browser refuses the one asked for. */
 	onAudioTrack(audioIndex: number | null): void;
+	/** Which subtitle track is drawn over the film, or none: told whenever that
+	 * changes. Until then, and where drawing fails, its text is all there is. */
+	onDrawnSubtitle(subtitleIndex: number | null): void;
 	/** Playback cannot go on, with `MediaError`'s code. Told once everything
 	 * read before the failure has been played. */
 	onError(mediaErrorCode: number): void;
@@ -78,6 +90,8 @@ export interface MatroskaPlaybackEvents {
 interface Lane {
 	kind: "video" | "audio";
 	track: MatroskaTrack;
+	/** The browser has no decoder for it, and gets it decoded, as FLAC. */
+	isDecoded: boolean;
 	buffer: SourceBuffer;
 	/** The track whose initialisation segment the buffer has. */
 	described: MatroskaTrack | null;
@@ -98,7 +112,7 @@ export class MatroskaPlayback {
 	readonly src: string;
 
 	readonly #file: MatroskaFile;
-	readonly #media: () => HTMLMediaElement | null;
+	readonly #media: () => HTMLVideoElement | null;
 	readonly #events: MatroskaPlaybackEvents;
 	readonly #mediaSource = new MediaSource();
 	readonly #listeners = new AbortController();
@@ -123,14 +137,25 @@ export class MatroskaPlayback {
 	#hasToldFailure = false;
 	#isDestroyed = false;
 
+	readonly #startSubtitles: () => WorkerLike;
+	readonly #packets = new PacketStore();
+	/** The subtitle track asked to be drawn, and where. */
+	#drawnIndex: number | null = null;
+	#host: HTMLElement | null = null;
+	#drawn: DrawnSubtitles | null = null;
+	/** The tracks that could not be drawn, though they can be read. */
+	readonly #undrawn = new Map<number, string>();
+
 	/** `media` finds the element `src` was given to, once it has been. */
 	constructor(
 		file: MatroskaFile,
 		audioIndex: number | null,
-		media: () => HTMLMediaElement | null,
+		media: () => HTMLVideoElement | null,
 		events: MatroskaPlaybackEvents,
 		start: () => RemoteDemuxer = startDemuxer,
+		startSubtitles: () => WorkerLike = startSubtitleWorker,
 	) {
+		this.#startSubtitles = startSubtitles;
 		this.#file = file;
 		this.#audioIndex = audioIndex;
 		this.#media = media;
@@ -155,15 +180,91 @@ export class MatroskaPlayback {
 		}
 		if (playable.track === lane.track) return;
 		lane.track = playable.track;
+		lane.isDecoded = playable.isDecoded;
 		this.#restartAt(this.#now(), { reseats: true });
+	}
+
+	/** Draw one of the file's subtitle tracks in `host`, over the film, or none.
+	 * One whose text the player shows itself is not drawn. */
+	drawSubtitle(subtitleIndex: number | null, host: HTMLElement | null): void {
+		if (subtitleIndex === this.#drawnIndex && host === this.#host) return;
+		this.#drawnIndex = subtitleIndex;
+		this.#host = host;
+		void this.#startDrawing();
 	}
 
 	destroy(): void {
 		this.#isDestroyed = true;
+		this.#drawn?.destroy();
 		if (this.#retry !== null) clearTimeout(this.#retry);
 		this.#listeners.abort();
 		this.#demuxer.close();
 		URL.revokeObjectURL(this.src);
+	}
+
+	/** Start on the subtitle track asked for, in place of any other. */
+	async #startDrawing(): Promise<void> {
+		if (this.#drawn) {
+			this.#drawn.destroy();
+			this.#drawn = null;
+			this.#events.onDrawnSubtitle(null);
+		}
+		const [index, host] = [this.#drawnIndex, this.#host];
+		const track = this.#subtitles()[index ?? -1];
+		const format = track && drawnFormat(track);
+		const media = this.#media();
+		if (index === null || !host || !format || !media) return;
+		if (this.#undrawn.has(index)) return;
+		const isStillWanted = () =>
+			!this.#isDestroyed &&
+			this.#drawnIndex === index &&
+			this.#host === host &&
+			!this.#drawn;
+		const failed = () => {
+			this.#drawn = null;
+			this.#undrawn.set(index, "it could not be drawn");
+			this.#events.onDrawnSubtitle(null);
+			this.#tellRefused();
+		};
+		try {
+			const header = await this.#demuxer.codecPrivate(track.number);
+			if (!isStillWanted()) return;
+			this.#drawn = new DrawnSubtitles(
+				host,
+				media,
+				{ format, header, file: this.#file },
+				{
+					onReady: () => this.#events.onDrawnSubtitle(index),
+					onFailed: failed,
+				},
+				this.#startSubtitles,
+			);
+			for (const packet of this.#packets.of(index)) this.#drawn.add(packet);
+		} catch {
+			if (isStillWanted()) failed();
+		}
+	}
+
+	#subtitles(): MatroskaTrack[] {
+		const tracks = this.#description?.tracks ?? [];
+		return tracks.filter((track) => track.kind === "subtitle");
+	}
+
+	/** Say which tracks there is nothing to be had of, and why. */
+	#tellRefused(): void {
+		if (!this.#description) return;
+		const subtitles = this.#subtitles();
+		const lost = [...this.#undrawn].filter(([index]) => {
+			// Styled ones still have their text.
+			return subtitles[index]?.pictures !== undefined;
+		});
+		this.#events.onRefusedTracks({
+			audio: refusedTracks(this.#description, "audio"),
+			subtitles: new Map([
+				...refusedTracks(this.#description, "subtitle"),
+				...lost,
+			]),
+		});
 	}
 
 	#attached(): void {
@@ -280,26 +381,38 @@ export class MatroskaPlayback {
 		this.#lanes = [video, audio?.track]
 			.filter((track) => track !== undefined)
 			.map((track) => ({
-				kind: track === video ? "video" : "audio",
+				kind: track === video ? ("video" as const) : ("audio" as const),
 				track,
-				buffer: this.#mediaSource.addSourceBuffer(mimeType(track)),
+				isDecoded: track === audio?.track && audio.isDecoded,
+			}))
+			.map((lane) => ({
+				...lane,
+				buffer: this.#mediaSource.addSourceBuffer(mimeType(lane)),
 				described: null,
 			}));
-		this.#events.onRefusedTracks({
-			audio: refusedTracks(description, "audio"),
-			subtitles: refusedTracks(description, "subtitle"),
-		});
+		this.#tellRefused();
 		this.#events.onAudioTrack(this.#audioIndex);
+		void this.#startDrawing();
 	}
 
-	/** The audio track asked for, or the first the browser plays. */
-	#playableAudio(): { index: number; track: MatroskaTrack } | null {
-		const audio = (this.#description?.tracks ?? [])
+	/** The audio track asked for, or the first the browser plays, or the first
+	 * that can be decoded for it. */
+	#playableAudio(): {
+		index: number;
+		track: MatroskaTrack;
+		isDecoded: boolean;
+	} | null {
+		const playable = (this.#description?.tracks ?? [])
 			.filter((track) => track.kind === "audio")
-			.map((track, index) => ({ index, track }));
-		const playable = audio.filter(({ track }) => isPlayable(track, "audio"));
+			.map((track, index) => ({
+				index,
+				track,
+				isDecoded: !isPlayable(track, "audio"),
+			}))
+			.filter(({ track, isDecoded }) => !isDecoded || canDecode(track));
 		return (
 			playable.find(({ index }) => index === this.#audioIndex) ??
+			playable.find(({ isDecoded }) => !isDecoded) ??
 			playable[0] ??
 			null
 		);
@@ -316,9 +429,14 @@ export class MatroskaPlayback {
 				await settled(buffer, () => buffer.remove(0, Number.POSITIVE_INFINITY));
 			}
 		}
-		const number = (kind: Lane["kind"]) =>
-			this.#lanes.find((lane) => lane.kind === kind)?.track.number ?? null;
-		await this.#demuxer.select(number("video") ?? 0, number("audio"));
+		const lane = (kind: Lane["kind"]) =>
+			this.#lanes.find((lane) => lane.kind === kind);
+		const audio = lane("audio");
+		await this.#demuxer.select(
+			lane("video")?.track.number ?? 0,
+			audio?.track.number ?? null,
+			audio?.isDecoded ? softwareCodec(audio.track) : null,
+		);
 		await this.#demuxer.seek(restart.at);
 		// Unless the viewer asked for somewhere else meanwhile. Only now, so that
 		// a read that fails begins all of it again.
@@ -338,7 +456,7 @@ export class MatroskaPlayback {
 		if (lane.described !== track) {
 			const description = await this.#demuxer.initSegment(track.number);
 			if (this.#restart || this.#isDestroyed) return true;
-			if (lane.described) buffer.changeType(mimeType(track));
+			if (lane.described) buffer.changeType(mimeType(lane));
 			await settled(buffer, () => buffer.appendBuffer(description));
 			lane.described = track;
 		}
@@ -427,22 +545,21 @@ export class MatroskaPlayback {
 		media.currentTime = first;
 	}
 
-	#tellCaption(output: {
-		track: number;
-		start: number;
-		end: number;
-		bytes: Uint8Array;
-	}): void {
-		const subtitles = (this.#description?.tracks ?? []).filter(
-			(track) => track.kind === "subtitle",
-		);
+	#tellCaption(output: Extract<MatroskaOutput, { type: "caption" }>): void {
+		const subtitles = this.#subtitles();
 		const subtitleIndex = subtitles.findIndex(
 			(track) => track.number === output.track,
 		);
-		const format = subtitles[subtitleIndex]?.text;
-		if (!format) return;
-		const text = cueText(format, new TextDecoder().decode(output.bytes));
-		const { start, end } = output;
+		const track = subtitles[subtitleIndex];
+		if (!track) return;
+		const { start, end, bytes } = output;
+		if (drawnFormat(track) && bytes.length > 0) {
+			const packet = { start, end, bytes };
+			const isNew = this.#packets.add(subtitleIndex, packet);
+			if (isNew && subtitleIndex === this.#drawnIndex) this.#drawn?.add(packet);
+		}
+		if (!track.text || end === null) return;
+		const text = cueText(track.text, new TextDecoder().decode(bytes));
 		if (text !== "" && end > start) {
 			this.#events.onCaption({ subtitleIndex, start, end, text });
 		}
@@ -499,6 +616,9 @@ export class MatroskaPlayback {
 	}
 }
 
+/** What sound decoded here is handed over as (`beam-demux/src/fmp4/decoded.rs`). */
+export const DECODED_AUDIO = 'audio/mp4; codecs="flac"';
+
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`: there is a picture and no next one. */
 const HAVE_CURRENT_DATA = 2;
 
@@ -512,21 +632,38 @@ function refusedTracks(
 	return new Map(
 		tracks
 			.filter((track) => track.kind === kind)
-			.flatMap(({ problem }, index) =>
-				problem === undefined ? [] : [[index, problem] as const],
+			.flatMap((track, index) =>
+				track.problem === undefined || canDecode(track)
+					? []
+					: [[index, track.problem] as const],
 			),
 	);
 }
 
-function mimeType(track: MatroskaTrack): string {
-	return `${track.kind}/mp4; codecs="${track.codec}"`;
+function mimeType({
+	track,
+	isDecoded,
+}: Pick<Lane, "track" | "isDecoded">): string {
+	return isDecoded
+		? DECODED_AUDIO
+		: `${track.kind}/mp4; codecs="${track.codec}"`;
+}
+
+/** Whether a track the browser cannot decode can be decoded for it. */
+function canDecode(track: MatroskaTrack): boolean {
+	return !!track.isDecodable && MediaSource.isTypeSupported(DECODED_AUDIO);
+}
+
+/** How a subtitle track is drawn, where it is one that needs to be. */
+function drawnFormat(track: MatroskaTrack): DrawnFormat | undefined {
+	return track.text === "ass" ? "ass" : track.pictures;
 }
 
 function isPlayable(track: MatroskaTrack, kind: Lane["kind"]): boolean {
 	return (
 		track.kind === kind &&
 		track.codec !== undefined &&
-		MediaSource.isTypeSupported(mimeType(track))
+		MediaSource.isTypeSupported(mimeType({ track, isDecoded: false }))
 	);
 }
 

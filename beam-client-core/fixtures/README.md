@@ -31,6 +31,7 @@ derived from one recipe rather than maintained as two.
 
 | `h264_bframes.mkv` | H.264 | AAC | Matroska  | frames stored in another order than they are shown, at 23.976 fps |
 | `h264_ac3_eac3_flac.mkv` | H.264 | AC-3, E-AC-3, FLAC | Matroska | codecs whose MP4 configuration is read from a frame, or rewritten |
+| `h264_dts.mkv`   | H.264 | DTS   | Matroska  | sound `beam-web` decodes itself, a 440 Hz tone |
 
 `h264_bframes.packets.csv` is what `ffprobe` reads out of `h264_bframes.mkv`:
 each video packet's `pts_time` and flags, in the order they are stored.
@@ -73,6 +74,9 @@ $FF -f lavfi -i "$V" -f lavfi -i "sine=frequency=440:duration=0.6:sample_rate=48
     -map 0:v -map 1:a -map 1:a -map 1:a -c:v libx264 -preset ultrafast -crf 40 \
     -pix_fmt yuv420p -c:a:0 ac3 -b:a:0 64k -c:a:1 eac3 -b:a:1 32k -c:a:2 flac \
     -ac:a:0 2 $BIT h264_ac3_eac3_flac.mkv
+$FF -f lavfi -i "$V" -f lavfi -i "sine=frequency=440:duration=0.6:sample_rate=48000" \
+    -c:v libx264 -preset ultrafast -crf 40 -pix_fmt yuv420p -c:a dca -strict -2 \
+    -ac 2 -b:a 384k -bitexact h264_dts.mkv
 ```
 
 This needs a system FFmpeg built with libx264; the vendored LGPL build

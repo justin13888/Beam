@@ -106,14 +106,23 @@ describe("subtitles inside the file", () => {
 		track({ ...inFile, codec: "subrip", title: "Deutsch", language: "ger" }),
 	];
 
-	it("offers the text ones by their place among all the file's own", () => {
-		expect(embeddedTextTracks(tracks, 3, "file", new Map())).toEqual([
+	it("offers each by its place among all the file's own", () => {
+		expect(embeddedTextTracks(tracks, 3, "file", new Map(), true)).toEqual([
+			{
+				id: "file/0",
+				label: "English",
+				language: "eng",
+				isDefault: false,
+				subtitleIndex: 0,
+				drawn: "pgs",
+			},
 			{
 				id: "file/1",
 				label: "Signs",
 				language: "eng",
 				isDefault: false,
 				subtitleIndex: 1,
+				drawn: "ass",
 			},
 			{
 				id: "file/2",
@@ -121,25 +130,37 @@ describe("subtitles inside the file", () => {
 				language: "ger",
 				isDefault: true,
 				subtitleIndex: 2,
+				drawn: null,
 			},
 		]);
 	});
 
-	it("names the text ones the demuxer refuses, in place of offering them", () => {
+	it("offers styled ones as text and no pictures where nothing can be drawn", () => {
+		const offered = embeddedTextTracks(tracks, 3, "file", new Map(), false);
+		expect(offered.map(({ id, drawn }) => [id, drawn])).toEqual([
+			["file/1", null],
+			["file/2", null],
+		]);
+	});
+
+	it("names the ones there is nothing to be had of, in place of offering them", () => {
 		const refused = new Map([
-			[0, "its subtitles are pictures, not text"],
+			[0, "it could not be drawn"],
 			[2, "its frames are stored compressed"],
 		]);
 		expect(
-			embeddedTextTracks(tracks, 3, "file", refused).map(({ id }) => id),
+			embeddedTextTracks(tracks, 3, "file", refused, true).map(({ id }) => id),
 		).toEqual(["file/1"]);
-		expect(refusedSubtitles(tracks, refused)).toEqual([
+		expect(refusedSubtitles(tracks, refused, true)).toEqual([
+			"English (it could not be drawn)",
 			"Deutsch (its frames are stored compressed)",
 		]);
 	});
 
-	it("names the ones that are pictures", () => {
-		expect(imageSubtitles(tracks)).toEqual(["English (PGS)"]);
+	it("names the pictures that cannot be shown", () => {
+		expect(imageSubtitles(tracks, false)).toEqual(["English (PGS)"]);
+		const dvb = track({ ...inFile, codec: "dvb_subtitle", is_text: false });
+		expect(imageSubtitles([...tracks, dvb], true)).toEqual(["English (DVB)"]);
 	});
 });
 

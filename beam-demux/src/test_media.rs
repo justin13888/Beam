@@ -177,6 +177,63 @@ fn seek_head(entries: &[(u32, u64)]) -> Vec<u8> {
     element(0x114D_9B74, &entries)
 }
 
+/// A subtitle track, in the `extra` of which any encoding goes.
+pub(crate) fn subtitles(number: u8, codec_id: &str, private: &[u8], extra: &[u8]) -> Vec<u8> {
+    let entry = [
+        self::number(0xD7, u64::from(number)),
+        self::number(0x73C5, u64::from(number)),
+        self::number(0x83, 0x11),
+        element(0x86, codec_id.as_bytes()),
+        element(0x63A2, private),
+        extra.to_vec(),
+    ];
+    element(0xAE, &entry.concat())
+}
+
+/// `Attachments` holding these files.
+pub(crate) fn attachments(files: &[&[u8]]) -> Vec<u8> {
+    let files: Vec<u8> = files
+        .iter()
+        .flat_map(|data| {
+            let file = [
+                element(0x466E, b"a name"),
+                element(0x4660, b"application/octet-stream"),
+                element(0x465C, data),
+                number(0x46AE, 1),
+            ];
+            element(0x61A7, &file.concat())
+        })
+        .collect();
+    element(0x1941_A469, &files)
+}
+
+/// `file` with this element put at the end of its Segment's `Tracks`, or, for
+/// anything but a track, right after them.
+pub(crate) fn with_element(file: &[u8], added: &[u8]) -> Vec<u8> {
+    const SIZE: usize = 8;
+    let find = |id: &[u8]| {
+        let at = file.windows(id.len()).position(|window| window == id);
+        at.expect("the element") + id.len()
+    };
+    let grow = |out: &mut Vec<u8>, at: usize| {
+        let size = u64::from_be_bytes(out[at..at + SIZE].try_into().expect("a size"));
+        out[at..at + SIZE].copy_from_slice(&(size + added.len() as u64).to_be_bytes());
+    };
+    let (segment, tracks) = (
+        find(&[0x18, 0x53, 0x80, 0x67]),
+        find(&[0x16, 0x54, 0xAE, 0x6B]),
+    );
+    let size = u64::from_be_bytes(file[tracks..tracks + SIZE].try_into().expect("a size"));
+    let end = tracks + SIZE + (size & ((1 << 56) - 1)) as usize;
+    let mut out = file.to_vec();
+    out.splice(end..end, added.iter().copied());
+    grow(&mut out, segment);
+    if added[0] == 0xAE {
+        grow(&mut out, tracks);
+    }
+    out
+}
+
 fn write_file(
     duration_ms: Option<u32>,
     tracks: &[TrackSpec],
