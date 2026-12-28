@@ -233,7 +233,8 @@ public struct BeamRootView: View {
                 request: presentation.request,
                 services: model.playerServices,
                 isSourcePinned: presentation.isSourcePicked,
-                autoplayNextEpisode: model.services.currentPreferences.autoplayNextEpisode
+                autoplayNextEpisode: model.services.currentPreferences.autoplayNextEpisode,
+                skips: model.services.currentPreferences.skips
             ),
             onClose: { model.player = nil },
             onFinished: { model.finishedPlaying() },

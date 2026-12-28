@@ -484,6 +484,8 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var profile: DeviceProfile?
         var plans: [String: PlaybackPlan] = [:]
         var downloadedPlans: [String: PlaybackPlan] = [:]
+        var grantsMedia = false
+        var granted: [String] = []
         var planned: [(titleId: String?, fileId: String)] = []
         var whilePlanning: (@MainActor @Sendable () -> Void)?
         var downgrades: [String: SourceSelection] = [:]
@@ -636,6 +638,32 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
 
     public func downloadedPlaybackPlan(fileId: String) async throws -> PlaybackPlan? {
         state.withLock { $0.downloadedPlans[fileId] }
+    }
+
+    /// Whether links are given out. Without them, a player falls back to the
+    /// session, as against a server that cannot be asked.
+    public func setGrantsMedia(_ grantsMedia: Bool) {
+        state.withLock { $0.grantsMedia = grantsMedia }
+    }
+
+    /// Every file a link was given out for, in order.
+    public func granted() -> [String] {
+        state.withLock { $0.granted }
+    }
+
+    public func mediaGrant(fileId: String) async throws -> MediaGrant {
+        try state.withLock { state in
+            try state.check()
+            guard state.grantsMedia else { throw BeamFailure(message: "No link for this file.") }
+            state.granted.append(fileId)
+            let file = "https://beam.invalid/v1/files/\(fileId)"
+            let grant = "grant=grant-\(state.granted.count)"
+            return MediaGrant(
+                streamUrl: "\(file)/stream?\(grant)",
+                downloadUrl: "\(file)/download?\(grant)",
+                expiresAtUnix: 14_400
+            )
+        }
     }
 
     public func downgradeSource(

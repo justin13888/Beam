@@ -61,9 +61,17 @@ public struct PlayerScreen: View {
                 upNextCard(next)
             }
 
+            // The card says the same, and more, once it is up.
+            if let offer = model.skipOffer, !(model.skipPlaysNext && model.shouldOfferUpNext) {
+                skipButton(offer)
+            }
+
             if let notice = model.notice {
                 noticeBanner(notice)
             }
+        }
+        .sheet(item: $model.elsewhere) { elsewhere in
+            elsewhereSheet(elsewhere.url)
         }
         .task { await model.start() }
         .onDisappear {
@@ -113,6 +121,13 @@ public struct PlayerScreen: View {
                 if model.snapshot.status.isWaiting {
                     ProgressView()
                 }
+                #if os(iOS)
+                if model.engineKind == .avPlayer {
+                    AirPlayButton()
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("AirPlay")
+                }
+                #endif
                 trackMenu
             }
             .padding(BeamTheme.Spacing.regular)
@@ -133,10 +148,16 @@ public struct PlayerScreen: View {
 
     private var scrubber: some View {
         VStack(spacing: BeamTheme.Spacing.tight) {
+            if scrubbedTo != nil {
+                scrubPreview
+            }
             Slider(
                 value: Binding(
                     get: { shownPosition },
-                    set: { scrubbedTo = $0 }
+                    set: {
+                        scrubbedTo = $0
+                        model.preview(at: $0)
+                    }
                 ),
                 in: 0...max(model.snapshot.duration ?? 1, 1),
                 // Only where it is let go: every moment on the way would be a
@@ -145,14 +166,20 @@ public struct PlayerScreen: View {
                     if !isScrubbing, let target = scrubbedTo {
                         model.seek(to: target)
                         scrubbedTo = nil
+                        model.preview(at: nil)
                     }
                 }
             )
             .disabled(!model.snapshot.isSeekable)
+            .overlay { chapterMarks }
 
             HStack {
                 Text(BeamFormat.timecode(seconds: shownPosition))
                 Spacer()
+                if let chapter = model.chapter(at: shownPosition) {
+                    Text(chapter.title).lineLimit(1)
+                    Spacer()
+                }
                 if let duration = model.snapshot.duration {
                     Text(
                         "-\(BeamFormat.timecode(seconds: max(0, duration - shownPosition)))"
@@ -162,6 +189,93 @@ public struct PlayerScreen: View {
             .font(.caption.monospacedDigit())
             .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
         }
+    }
+
+    /// The moment being looked for: its picture, where the server has made
+    /// them, and its time either way.
+    private var scrubPreview: some View {
+        VStack(spacing: BeamTheme.Spacing.tight) {
+            if let picture = model.previews.picture {
+                Image(decorative: picture, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            Text(BeamFormat.timecode(seconds: shownPosition))
+                .font(.headline.monospacedDigit())
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Where each chapter but the first begins, on the seek bar.
+    private var chapterMarks: some View {
+        GeometryReader { bar in
+            let duration = model.snapshot.duration ?? 0
+            ForEach(model.chapters.filter { $0.start > 0 && $0.start < duration }) { chapter in
+                Capsule()
+                    .fill(.white)
+                    .frame(width: 2, height: 10)
+                    .position(
+                        x: bar.size.width * (chapter.start / duration),
+                        y: bar.size.height / 2
+                    )
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func skipButton(_ offer: SkipOffer) -> some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                Button(skipLabel(offer)) {
+                    Task {
+                        if let next = await model.skipAhead() { onPlayNext(next) }
+                    }
+                }
+                .buttonStyle(.glassProminent)
+                .keyboardShortcut("s", modifiers: [])
+            }
+            .padding(BeamTheme.Spacing.loose)
+            // Above the seek bar while that shows.
+            .padding(.bottom, model.areControlsVisible ? 160 : 0)
+        }
+    }
+
+    private func skipLabel(_ offer: SkipOffer) -> String {
+        if model.skipPlaysNext { return "Next episode" }
+        return switch offer.kind {
+        case .recap: "Skip recap"
+        case .intro: "Skip intro"
+        case .credits: "Skip credits"
+        case .preview: "Skip preview"
+        }
+    }
+
+    /// Hands the link over, and says what it is worth: whoever has it can
+    /// fetch the file while it lasts.
+    private func elsewhereSheet(_ url: URL) -> some View {
+        VStack(spacing: BeamTheme.Spacing.regular) {
+            Text("Open in another player").font(.headline)
+            Text(
+                """
+                This link plays the file for four hours without signing in, so \
+                share it only with a player you use. Beam cannot follow where \
+                another player gets to.
+                """
+            )
+            .font(.callout)
+            .multilineTextAlignment(.center)
+            ShareLink(item: url)
+                .buttonStyle(.glassProminent)
+            Button("Done") { model.elsewhere = nil }
+                .buttonStyle(.glass)
+        }
+        .padding(BeamTheme.Spacing.loose)
+        .presentationDetents([.medium])
     }
 
     private var transport: some View {
@@ -228,6 +342,23 @@ public struct PlayerScreen: View {
             }
             if model.sources.count > 1 {
                 Section("Version") { versionButtons }
+            }
+            if !model.chapters.isEmpty {
+                Menu("Chapters") {
+                    ForEach(model.chapters) { chapter in
+                        Button("\(BeamFormat.timecode(seconds: chapter.start))  \(chapter.title)") {
+                            model.seek(to: chapter.start)
+                        }
+                    }
+                }
+            }
+            Section {
+                if let source = model.airPlaySource {
+                    Button("Switch to a version for AirPlay") {
+                        model.switchVersion(to: source.fileId)
+                    }
+                }
+                Button("Open in another player") { model.openElsewhere() }
             }
             Section {
                 Text("Playing with \(engineName)")

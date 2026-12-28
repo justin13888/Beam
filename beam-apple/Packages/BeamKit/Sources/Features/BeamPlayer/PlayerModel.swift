@@ -23,6 +23,8 @@ public struct PlayerServices {
     public var downloadedFile: @MainActor (_ fileId: String) -> URL?
     /// Reads the cues of a subtitle file a plan offers.
     public var loadSubtitles: @Sendable (URL, PlaybackPlan) async throws -> [SubtitleCue]
+    /// Fetches a sheet of scrub previews a plan offers.
+    public var loadSheet: @Sendable (URL, PlaybackPlan) async throws -> Data
     /// Judges when stalls amount to a connection too slow for the file.
     public var stalls: any RebufferMonitorProtocol
     /// Milliseconds on a clock that only moves forwards.
@@ -38,6 +40,9 @@ public struct PlayerServices {
         loadSubtitles: @escaping @Sendable (URL, PlaybackPlan) async throws -> [SubtitleCue] = {
             try await SubtitleFile.cues(at: $0, for: $1)
         },
+        loadSheet: @escaping @Sendable (URL, PlaybackPlan) async throws -> Data = {
+            try await ServerFile.data(at: $0, for: $1)
+        },
         stalls: any RebufferMonitorProtocol = RebufferMonitor(),
         now: @escaping @MainActor () -> UInt64 = {
             UInt64(ProcessInfo.processInfo.systemUptime * 1000)
@@ -49,6 +54,7 @@ public struct PlayerServices {
         self.makeEngine = makeEngine
         self.downloadedFile = downloadedFile
         self.loadSubtitles = loadSubtitles
+        self.loadSheet = loadSheet
         self.stalls = stalls
         self.now = now
     }
@@ -72,6 +78,24 @@ public final class PlayerModel {
         public let undoFileId: String?
     }
 
+    /// A chapter, on the source's own timeline.
+    public struct ChapterStop: Identifiable, Equatable {
+        /// Its place among them all, from 0.
+        public let id: Int
+        /// The file's own title for it, or its number.
+        public let title: String
+        /// Where it starts, in seconds.
+        public let start: Double
+    }
+
+    /// A link to hand to another app.
+    public struct Elsewhere: Identifiable, Equatable {
+        /// Opens the one file, for four hours.
+        public let url: URL
+        /// The link itself: each is given out once.
+        public var id: URL { url }
+    }
+
     /// The state of playback, on the source's own timeline.
     public private(set) var snapshot = PlaybackSnapshot()
     /// The surface of the engine in use, which changes when the engine does.
@@ -86,6 +110,13 @@ public final class PlayerModel {
     public private(set) var upNext: EpisodeSummary?
     /// What the viewer is being told, if anything.
     public private(set) var notice: Notice?
+    /// The skip to offer where playback is, if any.
+    public private(set) var skipOffer: SkipOffer?
+    /// The chapters of the film, or of the part playing where the parts make
+    /// no one timeline.
+    public private(set) var chapters: [ChapterStop] = []
+    /// The link to hand to another app, once asked for and until it is.
+    public var elsewhere: Elsewhere?
     /// Whether the controls are on screen.
     public var areControlsVisible = true
 
@@ -121,6 +152,15 @@ public final class PlayerModel {
     /// The file a smaller one was last asked for, so one verdict asks once.
     @ObservationIgnored private var downgradeAskedFrom: String?
     @ObservationIgnored private var picks = TrackPicks()
+    @ObservationIgnored private let skips: SkipFollower
+    /// Where the skip being made lands, so one offer is taken once.
+    @ObservationIgnored private var skippingTo: Int64?
+    /// The pictures shown while scrubbing.
+    let previews = ScrubPreviews()
+    @ObservationIgnored private var grantRenewal: Task<Void, Never>?
+    /// The version left for one a television plays, which is not left again if
+    /// the viewer goes back to it.
+    @ObservationIgnored private var leftForReceiver: String?
 
     /// Work started by a control that has not finished.
     ///
@@ -138,7 +178,8 @@ public final class PlayerModel {
         services: PlayerServices,
         isSourcePinned: Bool = false,
         nowPlaying: NowPlayingCenter = NowPlayingCenter(),
-        autoplayNextEpisode: Bool = true
+        autoplayNextEpisode: Bool = true,
+        skips: SkipPreferences = SkipPreferences()
     ) {
         self.request = request
         self.services = services
@@ -147,10 +188,12 @@ public final class PlayerModel {
         self.recorder = TelemetryRecorder(telemetry: services.telemetry)
         self.nowPlaying = nowPlaying
         self.autoplayNextEpisode = autoplayNextEpisode
+        self.skips = SkipFollower(skips)
     }
 
     deinit {
         stallWatch?.cancel()
+        grantRenewal?.cancel()
     }
 
     // MARK: - Session
@@ -184,6 +227,7 @@ public final class PlayerModel {
         // Before the stall is closed: nothing smaller is wanted any more.
         isSourcePinned = true
         endStall()
+        grantRenewal?.cancel()
         reporter.stop()
         nowPlaying.deactivate()
         engine?.onSnapshotChange = nil
@@ -289,6 +333,195 @@ public final class PlayerModel {
     private func returnToPart() {
         hasLeftPart = false
         recorder.returned()
+    }
+
+    // MARK: - Skips, chapters and previews
+
+    /// Whether the skip on offer leads out of this episode and into the next:
+    /// it runs to the end, and there is a next one to play.
+    public var skipPlaysNext: Bool {
+        skipOffer?.reachesEnd == true && !hasNextPart && upNext?.fileId != nil
+    }
+
+    /// Skip what is playing, and report where that lands.
+    ///
+    /// - Returns: the next episode, where the skip leads into it, for the
+    ///   caller to play. This one has then been taken to its end, which is
+    ///   what counts it as watched.
+    @discardableResult
+    public func skipAhead() async -> EpisodeSummary? {
+        guard let offer = skipOffer else { return nil }
+        let next = skipPlaysNext ? upNext : nil
+        let end = Self.seconds(offer.endMs)
+        skippingTo = offer.endMs
+        // A few seconds of black after the credits are not worth staying for.
+        await move(to: onTimeline(offer.reachesEnd ? engineState.duration ?? end : end))
+        report()
+        return next
+    }
+
+    private func updateSkip() {
+        guard hasOpenedPart, let plan, plan.parts.indices.contains(partIndex) else {
+            skipOffer = nil
+            return
+        }
+        switch engineState.status {
+        case .ended, .failed, .idle, .loading:
+            skipOffer = nil
+            return
+        case .playing, .paused, .buffering:
+            break
+        }
+        let offer = skips.offer(
+            in: plan.parts[partIndex],
+            at: engineState.position,
+            of: engineState.duration
+        )
+        if offer != skipOffer { skipOffer = offer }
+        guard let offer else {
+            skippingTo = nil
+            return
+        }
+        guard offer.isAutomatic, skippingTo != offer.endMs else { return }
+        skippingTo = offer.endMs
+        // The next episode is left to be offered, as at the end of any other.
+        pendingWork = Task { [weak self] in _ = await self?.skipAhead() }
+    }
+
+    /// The chapter `seconds` is in.
+    public func chapter(at seconds: Double) -> ChapterStop? {
+        chapters.last { $0.start <= seconds }
+    }
+
+    private func listChapters() {
+        guard let plan, plan.parts.indices.contains(partIndex) else { return }
+        let parts = hasTimeline ? Array(plan.parts.indices) : [partIndex]
+        var stops: [ChapterStop] = []
+        for index in parts {
+            for chapter in plan.parts[index].chapters {
+                stops.append(
+                    ChapterStop(
+                        id: stops.count,
+                        title: chapter.title ?? "Chapter \(stops.count + 1)",
+                        start: onTimeline(Self.seconds(chapter.startMs), inPart: index)
+                    )
+                )
+            }
+        }
+        chapters = stops
+    }
+
+    /// Show the picture of a moment being looked for, or none once the viewer
+    /// lets go.
+    public func preview(at seconds: Double?) {
+        guard let seconds, let plan else {
+            previews.hide()
+            return
+        }
+        var place = PartPosition(
+            index: UInt32(partIndex),
+            offsetMs: Self.milliseconds(seconds)
+        )
+        if hasTimeline {
+            place = partLocate(parts: plan.parts, absoluteMs: Self.milliseconds(seconds))
+        }
+        previews.show(
+            plan.parts[Int(place.index)].trickplay,
+            at: place.offsetMs
+        ) { [load = services.loadSheet] address in
+            try await load(address, plan)
+        }
+    }
+
+    // MARK: - Televisions and other apps
+
+    /// The version AirPlay can use, where the one playing is in a container
+    /// only Beam's own engine opens; `nil` where there is nothing to choose.
+    public var airPlaySource: MediaSourceView? {
+        guard engineKind == .sampleBuffer, let fileId = currentFileId else { return nil }
+        return receiverSource(sources: sources, currentFileId: fileId, receiver: .airPlay)
+    }
+
+    /// A television has taken over: see that it has a file it can play.
+    private func suitReceiver() {
+        guard !sources.isEmpty, let fileId = currentFileId, let from = currentSource?.fileId,
+            from != leftForReceiver
+        else {
+            return
+        }
+        guard
+            let source = receiverSource(
+                sources: sources,
+                currentFileId: fileId,
+                receiver: .airPlay
+            )
+        else {
+            notice = Notice(
+                message: "This television may not be able to play any version of this title.",
+                undoFileId: nil
+            )
+            return
+        }
+        guard source.fileId != from else { return }
+        leftForReceiver = from
+        notice = Notice(
+            message: "Switched to a version this television can play",
+            undoFileId: from
+        )
+        pendingWork = Task { [weak self] in
+            await self?.switchSource(to: source.fileId, trigger: .auto)
+        }
+    }
+
+    /// Get a link to what is playing for another app, and pause here.
+    public func openElsewhere() {
+        guard let fileId = currentFileId else { return }
+        pendingWork = Task { [weak self, playback = services.playback] in
+            let grant = try? await playback.mediaGrant(fileId: fileId)
+            guard let self, self.currentFileId == fileId else { return }
+            guard let url = grant.flatMap({ URL(string: $0.streamUrl) }) else {
+                self.notice = Notice(
+                    message: "The server gave no link for another player.",
+                    undoFileId: nil
+                )
+                return
+            }
+            self.pause()
+            self.elsewhere = Elsewhere(url: url)
+        }
+    }
+
+    /// Replace the grant what is playing was opened with, in good time.
+    private func renew(_ grant: MediaGrant) {
+        grantRenewal?.cancel()
+        grantRenewal = Task { [weak self] in
+            var delay = grantRenewalDelaySecs(
+                expiresAtUnix: grant.expiresAtUnix,
+                nowUnix: Int64(Date().timeIntervalSince1970)
+            )
+            while (try? await Task.sleep(for: .seconds(Int64(delay)))) != nil {
+                if await self?.renewGrant() != false { return }
+                delay = 60
+            }
+        }
+    }
+
+    /// Open what is playing again, where it is, with a grant that lasts.
+    ///
+    /// - Returns: whether there is nothing more to do, rather than something
+    ///   to try again.
+    func renewGrant() async -> Bool {
+        guard hasOpenedPart, engineState.status != .ended, let fileId = currentFileId else {
+            return false
+        }
+        let current = opened
+        guard let grant = try? await services.playback.mediaGrant(fileId: fileId) else {
+            return false
+        }
+        // Whatever was opened meanwhile has a grant of its own.
+        guard current == opened, hasOpenedPart else { return true }
+        await openPart(partIndex, at: engineState.position, with: grant)
+        return true
     }
 
     // MARK: - Tracks
@@ -460,6 +693,19 @@ public final class PlayerModel {
         return plan.parts.allSatisfy { $0.durationSecs != nil }
     }
 
+    /// Where `seconds` into a part is on the source's timeline: the part
+    /// playing, unless another is named.
+    private func onTimeline(_ seconds: Double, inPart index: Int? = nil) -> Double {
+        guard let plan, hasTimeline else { return seconds }
+        return Self.seconds(
+            partAbsoluteMs(
+                parts: plan.parts,
+                index: UInt32(index ?? partIndex),
+                offsetMs: Self.milliseconds(seconds)
+            )
+        )
+    }
+
     /// Whether the part's file has been opened, so its position means anything.
     private var hasOpenedPart: Bool { enginePart == .open && !hasLeftPart }
 
@@ -593,8 +839,17 @@ public final class PlayerModel {
     }
 
     /// Play the part at `index`, from `offset` seconds into it.
-    private func openPart(_ index: Int, at offset: Double) async {
+    ///
+    /// - Parameter renewed: the grant to open it with, where it is being
+    ///   opened again for that.
+    private func openPart(
+        _ index: Int,
+        at offset: Double,
+        with renewed: MediaGrant? = nil
+    ) async {
         guard let plan, plan.parts.indices.contains(index) else { return }
+        // A renewal is the renewing task's own doing, and it is not done yet.
+        if renewed == nil { grantRenewal?.cancel() }
         opened += 1
         let current = opened
         let part = plan.parts[index]
@@ -610,15 +865,38 @@ public final class PlayerModel {
         engineState.hasRenderedFirstFrame = false
         recorder.partChanged(fileId: part.fileId)
 
-        guard let item = item(for: part, of: plan, at: offset) else {
+        guard var item = item(for: part, of: plan, at: offset) else {
             fail(PlaybackFailure(message: "The server gave an address that cannot be played."))
             return
         }
         sidecars.offer(part.sidecarSubtitles, downloaded: services.downloadedFile)
         picks.reapply()
+        listChapters()
 
-        let engine = engine(EngineSelector.engine(for: item))
+        let kind = EngineSelector.engine(for: item)
         enginePart = .loading(current)
+        var grant = renewed
+        if kind == .avPlayer, !item.url.isFileURL {
+            if grant == nil {
+                // The last file is over, whatever its engine still says of it.
+                self.engine?.onSnapshotChange = nil
+                self.engine?.pause()
+                grant = try? await services.playback.mediaGrant(fileId: part.fileId)
+                guard enginePart == .loading(current) else { return }
+            }
+            // Without one it plays here with the session, and no receiver is
+            // given it.
+            if let granted = grant.flatMap({ Self.item(item, openedWith: $0) }) {
+                item = granted
+            } else {
+                grant = nil
+            }
+        }
+
+        let engine = engine(kind)
+        // Another version was asked for while the grant was: that one is
+        // listened to once it opens.
+        if hasLeftPart { engine.onSnapshotChange = nil }
         do {
             try await engine.load(item)
             // Still the part to play, even if another version has been asked
@@ -626,6 +904,7 @@ public final class PlayerModel {
             guard enginePart == .loading(current) else { return }
             enginePart = .open
             if !hasLeftPart, wantsToPlay { engine.play() }
+            if let grant { renew(grant) }
         } catch {
             guard enginePart == .loading(current) else { return }
             enginePart = .none
@@ -659,6 +938,24 @@ public final class PlayerModel {
         )
     }
 
+    /// `item` opened with `grant` in place of the session: what an AirPlay
+    /// receiver is handed is the item itself, so it holds nothing more
+    /// (ADR-0022).
+    private static func item(
+        _ item: PlaybackItem,
+        openedWith grant: MediaGrant
+    ) -> PlaybackItem? {
+        guard let url = URL(string: grant.streamUrl) else { return nil }
+        return PlaybackItem(
+            url: url,
+            trustedFingerprints: item.trustedFingerprints,
+            pinnedHost: item.pinnedHost,
+            container: item.container,
+            startPositionSeconds: item.startPositionSeconds,
+            request: item.request
+        )
+    }
+
     /// The engine of `kind`: the one in use if it is, and otherwise a new one
     /// in its place.
     private func engine(_ kind: PlaybackEngineKind) -> any PlaybackEngine {
@@ -685,6 +982,7 @@ public final class PlayerModel {
 
     private func apply(_ state: PlaybackSnapshot) {
         let before = engineState.status
+        let wasExternal = engineState.isExternal
         engineState = state
 
         switch state.status {
@@ -724,8 +1022,10 @@ public final class PlayerModel {
         // The end of a part with another to come is not the end.
         if state.status == .ended, hasNextPart { engineState.status = .loading }
         publish()
+        updateSkip()
 
         if state.status == .buffering(.stall) { beginStall() } else { endStall() }
+        if state.isExternal, !wasExternal { suitReceiver() }
     }
 
     private func fail(_ failure: PlaybackFailure) {
@@ -739,13 +1039,7 @@ public final class PlayerModel {
     private func publish() {
         var shown = engineState
         if let plan, hasTimeline {
-            shown.position = Self.seconds(
-                partAbsoluteMs(
-                    parts: plan.parts,
-                    index: UInt32(partIndex),
-                    offsetMs: Self.milliseconds(engineState.position)
-                )
-            )
+            shown.position = onTimeline(engineState.position)
             shown.duration = Self.seconds(
                 partAbsoluteMs(parts: plan.parts, index: UInt32(plan.parts.count), offsetMs: 0)
             )

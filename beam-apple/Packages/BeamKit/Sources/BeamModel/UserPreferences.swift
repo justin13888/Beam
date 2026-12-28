@@ -24,6 +24,41 @@ public enum QualityPreference: String, CaseIterable, Codable, Sendable {
     case smallest
 }
 
+/// What to do as a skippable stretch plays.
+public enum SkipChoice: String, CaseIterable, Codable, Sendable {
+    /// Offer a button.
+    case button
+    /// Skip it without asking.
+    case automatic
+    /// Play it like the rest.
+    case nothing
+}
+
+/// The choice for each kind of skippable stretch.
+public struct SkipPreferences: Equatable, Codable, Sendable {
+    /// Recaps of earlier episodes.
+    public var recap: SkipChoice
+    /// Opening titles.
+    public var intro: SkipChoice
+    /// Closing credits.
+    public var credits: SkipChoice
+    /// Previews of the next episode.
+    public var preview: SkipChoice
+
+    /// A button for every kind, unless said otherwise.
+    public init(
+        recap: SkipChoice = .button,
+        intro: SkipChoice = .button,
+        credits: SkipChoice = .button,
+        preview: SkipChoice = .button
+    ) {
+        self.recap = recap
+        self.intro = intro
+        self.credits = credits
+        self.preview = preview
+    }
+}
+
 /// Everything the app remembers about how this person wants it to behave.
 public struct UserPreferences: Equatable, Codable, Sendable {
     /// The colour scheme.
@@ -39,6 +74,8 @@ public struct UserPreferences: Equatable, Codable, Sendable {
     public var allowSoftwareDecode: Bool
     /// Whether downloads may run without Wi-Fi.
     public var allowCellularDownloads: Bool
+    /// What to do about recaps, titles, credits and previews.
+    public var skips: SkipPreferences
 
     /// The defaults a fresh install starts from.
     public static let `default` = UserPreferences(
@@ -55,12 +92,27 @@ public struct UserPreferences: Equatable, Codable, Sendable {
         quality: QualityPreference,
         autoplayNextEpisode: Bool,
         allowSoftwareDecode: Bool,
-        allowCellularDownloads: Bool
+        allowCellularDownloads: Bool,
+        skips: SkipPreferences = SkipPreferences()
     ) {
         self.theme = theme
         self.quality = quality
         self.autoplayNextEpisode = autoplayNextEpisode
         self.allowSoftwareDecode = allowSoftwareDecode
         self.allowCellularDownloads = allowCellularDownloads
+        self.skips = skips
+    }
+
+    /// Read what was stored, by this build or by one from before `skips`:
+    /// a viewer who updates keeps every choice they had made.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        theme = try values.decode(ThemeMode.self, forKey: .theme)
+        quality = try values.decode(QualityPreference.self, forKey: .quality)
+        autoplayNextEpisode = try values.decode(Bool.self, forKey: .autoplayNextEpisode)
+        allowSoftwareDecode = try values.decode(Bool.self, forKey: .allowSoftwareDecode)
+        allowCellularDownloads = try values.decode(Bool.self, forKey: .allowCellularDownloads)
+        skips =
+            try values.decodeIfPresent(SkipPreferences.self, forKey: .skips) ?? SkipPreferences()
     }
 }

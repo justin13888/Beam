@@ -63,6 +63,10 @@ public struct SettingsScreen: View {
                 Text("Smallest file").tag(QualityPreference.smallest)
             }
             Toggle("Autoplay next episode", isOn: $model.preferences.autoplayNextEpisode)
+            skipPicker("Recaps", selection: $model.preferences.skips.recap)
+            skipPicker("Intros", selection: $model.preferences.skips.intro)
+            skipPicker("Credits", selection: $model.preferences.skips.credits)
+            skipPicker("Previews of the next episode", selection: $model.preferences.skips.preview)
             Toggle("Allow software decoding", isOn: $model.preferences.allowSoftwareDecode)
         } header: {
             Text("Playback")
@@ -74,6 +78,17 @@ public struct SettingsScreen: View {
                 and heat.
                 """
             )
+        }
+    }
+
+    private func skipPicker(
+        _ title: LocalizedStringKey,
+        selection: Binding<SkipChoice>
+    ) -> some View {
+        Picker(title, selection: selection) {
+            Text("Show a skip button").tag(SkipChoice.button)
+            Text("Skip automatically").tag(SkipChoice.automatic)
+            Text("Play them").tag(SkipChoice.nothing)
         }
     }
 
