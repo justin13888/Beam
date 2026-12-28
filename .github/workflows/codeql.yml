@@ -127,8 +127,13 @@ jobs:
           build-mode: manual
           trap-caching: false
           dependency-caching: false
-      # Gradle builds the client core and its Kotlin bindings first.
-      - run: mise run android:build --no-daemon --no-build-cache
+      # Gradle builds the client core and its Kotlin bindings first. In-process,
+      # so that Kotlin is compiled by a process CodeQL is watching: files handed
+      # to a Kotlin daemon it did not see start are left out, and the scan still
+      # passes.
+      - run: >-
+          mise run android:build --no-daemon --no-build-cache
+          -Pkotlin.compiler.execution.strategy=in-process
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:java-kotlin
