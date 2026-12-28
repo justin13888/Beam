@@ -16,14 +16,14 @@ end on every invocation (see [The drill](#the-drill)).
 ## Taking a backup
 
 A backup is a `pg_dump` in the custom format (`--format=custom`, `-Fc`): compressed, and restorable
-selectively with `pg_restore`. Use a `pg_dump` whose major version is at least the server's (18 for
+selectively with `pg_restore`. Use a `pg_dump` whose major version is at least the server's (19 for
 the version Compose and CI run).
 
 **Kubernetes.** Set `backup.enabled: true` in the Helm chart. A `CronJob` dumps the server's
 database on `backup.schedule` (default `0 3 * * *`, in `backup.timeZone` when set) to
 `beam-<UTC timestamp>.dump` on a `PersistentVolumeClaim` mounted at `/backups`, then deletes all but
 the newest `backup.keep` (default 7). It reads the database URL from the same Secret the server
-does, runs `pg_dump` from `backup.image` (default `docker.io/postgres:18.6`) as that image's
+does, runs `pg_dump` from `backup.image` (default `docker.io/postgres:19.0`) as that image's
 `postgres` user, and writes each dump under a `.partial` name until it is complete, so a run cut
 short never replaces a good dump. A run removes only its own `.partial`, or one nothing has written
 for longer than `backup.activeDeadlineSeconds` (default 6 hours, after which Kubernetes kills the
@@ -142,6 +142,51 @@ Two things to know about what comes back:
   filesystem (`/videos/<name>` under the chart). Mount the media at the same paths on the restored
   deployment; a library whose root is missing has its files marked missing (FR-211) until the path
   is back, not deleted.
+
+## Moving to a new PostgreSQL major
+
+PostgreSQL does not open another major version's data directory. When Beam moves its pinned image to
+a new major, as it did from 18 to 19, what you do depends on who runs the database.
+
+**Compose.** The new container refuses to start on the old volume, naming the old data, and changes
+nothing. Move the data with a dump:
+
+1. **Before you update the compose files**, stop the server and take a dump with the version you are
+   still running:
+
+   ```sh
+   podman compose stop server
+   podman compose exec -T postgres pg_dump --username=beam --format=custom beam > beam-pg18.dump
+   ```
+
+   If you have already updated, set the `postgres` image in `compose.dependencies.yaml` back to
+   `docker.io/postgres:18.6`, run `podman compose up -d postgres`, and dump from that.
+2. **Check that the dump is readable**, since the next step deletes the volume it came from:
+   `podman compose exec -T postgres pg_restore --list < beam-pg18.dump`. Copy it off the host too.
+3. **Update the compose files, then replace the volume** with an empty one. `podman volume ls` names
+   it: `postgres` with the compose project's name in front, such as `beam_postgres`.
+
+   ```sh
+   podman compose down
+   podman volume rm beam_postgres
+   podman compose up -d postgres
+   ```
+
+4. **Restore and start**, once `podman compose ps` shows `postgres` healthy:
+
+   ```sh
+   podman compose exec -T postgres pg_restore --username=beam --dbname=beam \
+     --no-owner --exit-on-error --single-transaction < beam-pg18.dump
+   podman compose up -d
+   ```
+
+A development database holds nothing worth moving: remove the volume and start again.
+
+**Kubernetes.** The chart runs no database, so nothing has to move: Beam keeps working against the
+PostgreSQL 18 you have, and you upgrade that with whatever runs it. The one thing that changes is the
+scheduled backup, whose image is now `postgres:19.0`. It dumps an 18 server as well as a 19 one, but
+restoring its dumps needs a `pg_restore` 19, which can also load them back into an 18 server. To stay
+on 18 tools, set `backup.image.tag` to an 18 release.
 
 ## The drill
 

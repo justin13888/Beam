@@ -42,10 +42,11 @@ use std::sync::{Arc, Mutex, RwLock};
 /// The cryptography every connection of this crate is made with.
 ///
 /// `aws-lc-rs` rather than `ring`, which has no post-quantum key exchange. A
-/// handshake offers the hybrid `X25519MLKEM768` first and `X25519` beside it,
-/// each with its key share, so a server that has only one of them answers
-/// without a further round trip. The order is the `prefer-post-quantum`
-/// feature of rustls, set in this crate's manifest.
+/// handshake offers the hybrid `X25519MLKEM768` first and P-384 beside it, each
+/// with its key share, so a server that has either answers without a further
+/// round trip. `X25519` and P-256 are listed after them, and a server that has
+/// only those asks for one, at the cost of that round trip. The order and the
+/// key shares are rustls's own defaults since 0.23.49.
 pub(crate) fn crypto_provider() -> CryptoProvider {
     rustls::crypto::aws_lc_rs::default_provider()
 }

@@ -141,7 +141,7 @@ files represent it. Nullable metadata columns are populated by the enrichment wo
 | `anilist_id` | INTEGER | yes | unique — AniList's numeric media ID |
 | `rating_tmdb` | FLOAT | yes | |
 | `rating_imdb` | FLOAT | yes | |
-| `content_rating` | TEXT | yes | the provider's certification (`PG-13`), 1-32 characters (`movies_content_rating_length`), a recognised one in its canonical spelling (`beam_domain::models::access`). Written by enrichment on every match, NULL when the provider reports none; compared against a user's maximum content rating (issue #263). cameo 0.2.0 reports none yet (justin13888/cameo#59) |
+| `content_rating` | TEXT | yes | the provider's certification (`PG-13`), 1-32 characters (`movies_content_rating_length`), a recognised one in its canonical spelling (`beam_domain::models::access`). Written by enrichment on every match, NULL when the provider reports none; compared against a user's maximum content rating (issue #263). cameo reports one per country, which Beam does not read yet (issue #723), so a title matched through it has none |
 | `created_at` | TIMESTAMPTZ | no | |
 | `updated_at` | TIMESTAMPTZ | no | |
 
@@ -686,9 +686,9 @@ Populated by the enrichment worker.
 ### `people` / `credits`
 Populated by the enrichment worker from the matched provider's credits (issue #261): today TMDB's,
 the top 50 of the cast by billing order and the crew in a fixed set of key jobs (director, writers,
-producers, composer, cinematographer, editor). AniList titles get none until cameo exposes AniList
-credits (justin13888/cameo#58). A title's credits are replaced whole on each enrichment that reports
-them; one whose credits lookup failed keeps the ones it had.
+producers, composer, cinematographer, editor). AniList titles get none: cameo offers AniList's
+credits, but Beam does not read them yet (issue #723). A title's credits are replaced whole on each
+enrichment that reports them; one whose credits lookup failed keeps the ones it had.
 
 `people`: `id` (PK), `external_ref` (TEXT, unique, not null -- the provider's id for the person,
 e.g. `tmdb:287`, so one person is one row however many titles credit them), `name` (TEXT, not null),

@@ -84,8 +84,11 @@ class SignInCertificatesTest {
     @Test
     fun `the next sign-in asks about the identity provider again`() {
         certificates.begin("https://beam.test/v1/auth/login", "viewer")
-        ask("login.test", 443)
+        val first = ask("login.test", 443)
         certificates.onChosen("work")
+        // Its key is read off the main thread: left running, it would come back
+        // to `Dispatchers.Main` while `tearDown` resets it.
+        assertEquals(providerKey, first.outcome())
 
         certificates.begin("https://beam.test/v1/auth/login", "viewer")
         ask("login.test", 443)

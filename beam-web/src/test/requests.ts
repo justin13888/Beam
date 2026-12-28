@@ -1,8 +1,6 @@
-import { afterEach } from "vitest";
+import { onTestFinished } from "vitest";
 
-import { server } from "./server";
-
-/** One request the app actually put on the wire. */
+/** One request the app actually sent. */
 export interface RecordedRequest {
 	method: string;
 	/** Path only, e.g. `/v1/history`. */
@@ -15,8 +13,23 @@ export interface RecordedRequest {
 	body?: unknown;
 }
 
+const recorders = new Set<(request: Request) => void>();
+
+/** Tell every recorder of a `fetch` call. `setup.ts` calls this for each one,
+ * before the request leaves. */
+export function noteFetch(...[input, init]: Parameters<typeof fetch>) {
+	for (const record of recorders) {
+		// A copy, so that reading its body leaves the original's to be sent.
+		record(new Request(input instanceof Request ? input.clone() : input, init));
+	}
+}
+
 /**
- * Record every request MSW sees for the duration of a test.
+ * Record every request the app sends for the rest of a test.
+ *
+ * Each is recorded as `fetch` is called, not from MSW's `request:start`, which
+ * comes only once the request reaches the socket. So a test can assert that
+ * nothing was sent straight after the action that might have sent it.
  *
  * This replaces asserting on a mocked `apiClient`'s call arguments. Those
  * assertions were about the arguments passed to a function the test itself
@@ -30,11 +43,10 @@ export function recordRequests(): {
 } {
 	const recorded: RecordedRequest[] = [];
 
-	// The entry is pushed synchronously so `matching(...)` sees a request the
-	// moment it is issued; only `body` (which needs an async read of the
-	// stream) is filled in afterwards. Tests asserting on a body therefore wrap
-	// the assertion in `waitFor`, as they would anyway.
-	const listener = ({ request }: { request: Request }) => {
+	// Only `body`, which needs an async read of the stream, is filled in later.
+	// Tests asserting on a body therefore wrap the assertion in `waitFor`, as
+	// they would anyway.
+	const record = (request: Request) => {
 		const url = new URL(request.url);
 		const entry: RecordedRequest = {
 			method: request.method,
@@ -58,10 +70,10 @@ export function recordRequests(): {
 		}
 	};
 
-	server.events.on("request:start", listener);
-	// Vitest tears down `server.events` between files; removing the listener
-	// after each test keeps recorders from one test leaking into the next.
-	afterEach(() => server.events.removeListener("request:start", listener));
+	recorders.add(record);
+	onTestFinished(() => {
+		recorders.delete(record);
+	});
 
 	return {
 		all: () => [...recorded],

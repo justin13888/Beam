@@ -408,7 +408,7 @@ jobs:
       BEAM_TEST_DATABASE_URL: postgres://beam:password@localhost:5432/beam
     services:
       postgres:
-        image: postgres:18.6
+        image: postgres:19.0
         env:
           POSTGRES_USER: beam
           POSTGRES_PASSWORD: password
@@ -782,7 +782,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: "26.5"
@@ -798,7 +798,7 @@ jobs:
       # a reviewer knows only that something moved, not what.
       - name: Upload snapshot diffs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: apple-snapshot-diffs
           path: |

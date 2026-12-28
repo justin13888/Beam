@@ -64,7 +64,7 @@ tokio::task_local! {
     /// plain 404 could be shown as "ask an administrator to rescan the library".
     ///
     /// Keying the slot by `tokio::task::try_id()` looked like the fix and was not.
-    /// uniffi 0.32 wraps each foreign async call in `async_compat::Compat` and
+    /// uniffi wraps each foreign async call in `async_compat::Compat` and
     /// polls it inline on the FFI caller's thread -- there is no `tokio::spawn` --
     /// so the id is `None` for every Kotlin and Swift call, and all concurrent
     /// foreign calls shared one slot: exactly the race the key was meant to close.
@@ -852,7 +852,7 @@ mod tests {
     /// Two requests in flight on one client each read their own document --
     /// in the shape the product actually runs.
     ///
-    /// uniffi 0.32 polls each foreign async call inline on the caller's thread
+    /// uniffi polls each foreign async call inline on the caller's thread
     /// through `async_compat::Compat`; nothing is `tokio::spawn`ed, so every
     /// Kotlin and Swift call has the same `tokio::task::try_id()` -- `None`.
     /// Keying the document by task id therefore put all of them in one slot.
@@ -1518,7 +1518,7 @@ mod proptests {
 
     fn retry_after(value: &str) -> Option<u64> {
         let mut headers = reqwest::header::HeaderMap::new();
-        match reqwest::header::HeaderValue::from_str(value) {
+        match reqwest::header::HeaderValue::from_bytes(value.as_bytes()) {
             Ok(header) => {
                 headers.insert(reqwest::header::RETRY_AFTER, header);
                 retry_after_secs(&headers)

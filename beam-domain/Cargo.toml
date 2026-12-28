@@ -14,7 +14,7 @@ encoding_rs = "0.8.35"
 glob = "0.3.4"
 mutants = { workspace = true }
 # Only the in-memory doubles take a lock, so it is a `test-utils` dependency.
-parking_lot = { version = "0.12.5", optional = true }
+parking_lot = { version = "0.13.0", optional = true }
 regex = { workspace = true }
 # Kodi `.nfo` files (issue #184): a read-only DOM with no dependencies of its
 # own beyond memchr, that refuses a DTD and caps the node count -- so a hostile
@@ -47,7 +47,7 @@ optional = true
 # feature in from a downstream crate's dev-dependencies -- which is what
 # cargo-mutants does when it builds each package on its own.
 mockall = "0.15.0"
-parking_lot = "0.12.5"
+parking_lot = "0.13.0"
 proptest = "1.11.0"
 tempfile = "3.27.0"
 tokio = { workspace = true, features = ["macros", "rt"] }

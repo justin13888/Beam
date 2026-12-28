@@ -24,7 +24,7 @@ agp = "9.5.3"
 # `agp` and with nothing else: a check compiled against another lint API is
 # skipped by the lint that runs it, with only a warning to say so.
 lint = "32.5.3"
-# Not 2.5 yet: Hilt's processor (2.60.1, and 2.61) reads Kotlin metadata up to
+# Not 2.5 yet: Hilt's processor (2.61, the latest) reads Kotlin metadata up to
 # 2.4 and fails on anything newer, a library built with 2.5 included, which is
 # what holds `coil` to 3.6.
 kotlin = "2.4.21"
@@ -44,23 +44,23 @@ material3 = "1.5.0"
 adaptiveNavigationSuite = "1.5.0"
 
 # AndroidX
-activityCompose = "1.13.0"
+activityCompose = "1.13.1"
 # Custom Tabs, for signing in through the viewer's own browser (#613).
 browser = "1.10.0"
-coreKtx = "1.19.0"
+coreKtx = "1.20.0"
 coreSplashscreen = "1.2.0"
-lifecycle = "2.11.0"
-navigation3 = "1.1.7"
+lifecycle = "2.11.1"
+navigation3 = "1.2.2"
 datastore = "1.3.0"
 glance = "1.2.0"
-media3 = "1.11.0"
+media3 = "1.11.2"
 # Only for window-testing, which no BOM governs: the version the adaptive
 # artifacts resolve `androidx.window:window` to, so the test publisher drives
 # the same tracker the app reads. Moves when that resolution does.
 androidxWindow = "1.5.0"
 
 # DI
-hilt = "2.60.1"
+hilt = "2.61"
 hiltNavigationCompose = "1.4.0"
 
 # Libraries
@@ -89,7 +89,7 @@ robolectric = "4.19-beta-1"
 # `robolectric.offline=true`, so a mismatch fails every Robolectric test with
 # "Unable to locate dependency" rather than quietly downloading another one.
 robolectricAndroidAll = "17-robolectric-16653203-i7"
-roborazzi = "1.83.0"
+roborazzi = "1.84.0"
 turbine = "1.2.1"
 androidxTestExt = "1.3.0"
 # The instrumented end-to-end tier (`android:e2e`, #534): the runner that
@@ -113,7 +113,7 @@ profileinstaller = "1.4.1"
 # source sets, which an Android module does not have. `pitest` pins the engine
 # the plugin runs, rather than whichever one the plugin release defaulted to.
 pitestGradle = "0.3.0"
-pitest = "1.30.1"
+pitest = "1.31.1"
 
 [libraries]
 # Compose

@@ -103,7 +103,7 @@ server:
   env: {}
 
 # Exactly one of `url` or `existingSecret` is required. The chart never runs a
-# database itself: point it at PostgreSQL 18 (what compose and CI run) whose
+# database itself: point it at PostgreSQL 19 (what compose and CI run) whose
 # user may CREATE in the database -- a migration creates the trusted
 # `pg_trgm` extension.
 database:
@@ -398,11 +398,12 @@ backup:
   # so it never removes the one an overlapping run is still writing.
   activeDeadlineSeconds: 21600
   # The image pg_dump runs from. Its major version must be at least the
-  # server's: pg_dump refuses a newer server. 18 is what compose and CI run.
+  # server's: pg_dump refuses a newer server. 19 is what compose and CI run,
+  # and it dumps an 18 server too; a dump it wrote needs a pg_restore 19.
   # It runs as the image's postgres user, uid and gid 999.
   image:
     repository: docker.io/postgres
-    tag: "18.6"
+    tag: "19.0"
     pullPolicy: IfNotPresent
   # The claim dumps are written to, mounted at /backups.
   persistence:

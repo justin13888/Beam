@@ -117,19 +117,19 @@ describe("usePlaybackBeacon", () => {
 	});
 
 	it("sends with keepalive as the page goes, so the request outlives it", async () => {
-		const kept: boolean[] = [];
+		// Read from the requests handed to `fetch`: keepalive is an instruction
+		// to the browser, so nothing on the wire carries it.
+		const sent = vi.spyOn(globalThis, "fetch");
+		const kept = () =>
+			sent.mock.calls.map(([request]) => (request as Request).keepalive);
 		server.use(
 			http.put(`${BASE_URL}/v1/files/:id/progress`, () => HttpResponse.error()),
 		);
-		server.events.on("request:start", ({ request }) => {
-			if (request.method === "PUT") kept.push(request.keepalive);
-		});
 		const { result } = renderHook(() => usePlaybackBeacon("user-1"));
 		result.current.report(at(5));
 		result.current.report(at(12));
 		window.dispatchEvent(new Event("pagehide"));
-		await waitFor(() => expect(kept).toEqual([false, true]));
-		server.events.removeAllListeners();
+		await waitFor(() => expect(kept()).toEqual([false, true]));
 	});
 
 	it("sends the newest position when the player goes", async () => {

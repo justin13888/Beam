@@ -1,4 +1,4 @@
-amends "package://github.com/jdx/hk/releases/download/v1.57.0/hk@1.57.0#/Config.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.19.0/hk@2.19.0#/Config.pkl"
 
 // Git hooks for beam. Every non-trivial step shells out to a `mise run <task>`
 // so the hooks, the GitHub Actions workflows, and a human at a terminal all run
@@ -8,10 +8,10 @@ amends "package://github.com/jdx/hk/releases/download/v1.57.0/hk@1.57.0#/Config.
 // runs `hk install --mise`. HK_MISE=1 in mise.toml wraps hook execution in
 // `mise x`, so contributors without mise activated still get the pinned tools.
 
-min_hk_version = "1.57.0"
+min_hk_version = "2.19.0"
 
 // The base a pre-push of a new branch is diffed against, so each glob-gated
-// step below sees only the branch's own changes (#282). hk 1.57.0 builds the
+// step below sees only the branch's own changes (#282). hk 2.19.0 builds the
 // pre-push file set as follows: a branch the remote already has is diffed
 // against the remote's old sha; a new one against the checked-out branch's
 // `refs/remotes/<remote>/<name>` if it exists, else against this value (rebound onto `<remote>` when that is not

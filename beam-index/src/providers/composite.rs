@@ -1,6 +1,6 @@
 //! One [`EnrichmentProvider`] over several (issue #267): the cameo-backed
-//! TMDB and AniList adapter, and TheTVDB's own, which cameo does not carry
-//! (see [`super::tvdb`]).
+//! TMDB and AniList adapter, and TheTVDB's own, which does not go through
+//! cameo (see [`super::tvdb`]).
 //!
 //! Searches ask every provider, in order, and answer every hit, so the
 //! matcher ranks them together -- and an earlier provider wins a tie. A
