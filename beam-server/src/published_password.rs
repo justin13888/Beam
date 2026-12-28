@@ -10,7 +10,13 @@ use sea_orm::sqlx::postgres::PgConnectOptions;
 
 /// Every password an example of Beam's has held, for the database or for
 /// anything else: what is copied from one place is pasted in another.
-const PUBLISHED: &[&str] = &["password", "change_me", "beam-dev-secret", "<password>"];
+const PUBLISHED: &[&str] = &[
+    "password",
+    "change_me",
+    "beam-dev-secret",
+    "<password>",
+    "NEW_PASSWORD",
+];
 
 /// Whether `options` signs in with a published password, wherever the driver
 /// took it from: the URL, or `PGPASSWORD`.
@@ -140,6 +146,7 @@ mod tests {
             "compose.yaml",
             "compose.beam.yaml",
             "compose.dependencies.yaml",
+            "compose.release.yaml",
             "beam-server/.env.example",
             "beam-server/README.md",
             "beam-migration/README.md",

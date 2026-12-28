@@ -106,7 +106,8 @@ Postgres keeps the password it was created with, so change it there first, then 
 openssl rand -hex 24                                   # the new password
 docker compose up -d postgres                          # or podman compose, throughout
 docker compose exec postgres psql -U beam -d beam -c "ALTER ROLE beam WITH PASSWORD 'NEW_PASSWORD'"
-# In .env: POSTGRES_PASSWORD=NEW_PASSWORD, and the same in BEAM_DATABASE_URL if you set one.
+# In .env, and in BEAM_DATABASE_URL too if you set one:
+#   POSTGRES_PASSWORD=NEW_PASSWORD
 docker compose up -d
 ```
 

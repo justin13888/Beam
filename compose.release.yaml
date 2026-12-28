@@ -5,7 +5,7 @@
 #
 #   BEAM_URL=https://beam.example.com      # where people open Beam
 #   BEAM_MEDIA_DIR=/srv/media              # your library; Beam only reads it
-#   POSTGRES_PASSWORD=...                  # from: openssl rand -hex 24
+#   POSTGRES_PASSWORD=                     # the output of: openssl rand -hex 24
 #   BEAM_OIDC_ISSUER=https://id.example.com
 #   BEAM_OIDC_CLIENT_ID=...
 #   BEAM_OIDC_CLIENT_SECRET=...
