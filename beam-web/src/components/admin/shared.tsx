@@ -7,6 +7,15 @@ type LogLevel = components["schemas"]["LogLevel"];
 
 export const PAGE_SIZE = 50;
 
+/** Names of the picture heights the server reports. */
+export const HEIGHT_LABELS: Record<string, string> = {
+	sd: "SD",
+	hd: "720p",
+	fhd: "1080p",
+	uhd: "4K",
+	unknown: "Unknown",
+};
+
 export function LevelBadge({ level }: { level: LogLevel }) {
 	if (level === "error") {
 		return (

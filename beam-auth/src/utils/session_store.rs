@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, DeleteResult,
-    EntityTrait, QueryFilter,
+    EntityTrait, QueryFilter, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -18,10 +18,18 @@ use beam_entity::session::{ActiveModel as SessionActiveModel, Column, Entity as 
 // as its hash.
 use crate::utils::opaque_token::{generate as generate_session_token, hash as hash_token, seconds};
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub struct SessionData {
+    /// The session's stable internal identifier, never a credential. Assigned
+    /// by the store.
+    pub id: Uuid,
     pub user_id: String,
+    /// What its user knows it by: see [`crate::utils::session_name`].
+    pub name: String,
     pub device_hash: String,
+    /// The identity provider's own session it came from, as
+    /// [`crate::utils::oidc::provider_session`] writes it.
+    pub provider_session: Option<String>,
     pub ip: String,
     pub created_at: i64,
     pub last_active: i64,
@@ -88,9 +96,9 @@ pub async fn get_and_touch(
 pub trait SessionStore: Send + Sync + std::fmt::Debug {
     /// Persists new session data and returns the plaintext opaque token the
     /// caller should hand to the client (as the session cookie, or in the
-    /// device grant's response). `created_at` and `last_active` are stamped
-    /// from the store's clock, whatever `data` carries. A `user_id` that is
-    /// not a UUID is refused before anything is written.
+    /// device grant's response). `id`, `created_at` and `last_active` are the
+    /// store's own, whatever `data` carries. A `user_id` that is not a UUID is
+    /// refused before anything is written.
     ///
     /// Sweeps every session already past its idle or absolute expiry as it
     /// goes, so sessions that are never signed out of do not accumulate. A
@@ -118,6 +126,11 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
     /// - `Ok(None)` if the session is not found or is expired.
     /// - `Err` if a storage backend error occurs.
     async fn get(&self, token: &str) -> Result<Option<SessionData>>;
+
+    /// [`Self::get`] by the session's id, for what outlives the request that
+    /// presented the token: a running stream, or a media grant. It is not
+    /// activity, so nothing slides forward.
+    async fn get_by_id(&self, id: Uuid) -> Result<Option<SessionData>>;
 
     /// Slides the idle expiry forward by `idle_ttl_secs` from now, never
     /// extending past the session's absolute expiry ceiling.
@@ -154,6 +167,19 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
     /// guessing an id). Returns `true` if a session was deleted.
     async fn delete_by_id(&self, id: Uuid, user_id: &str) -> Result<bool>;
 
+    /// Names a session, scoped to its owner as [`Self::delete_by_id`] is.
+    /// Returns `true` if there was one to name.
+    async fn rename(&self, id: Uuid, user_id: &str, name: &str) -> Result<bool>;
+
+    /// Ends every session that came from the identity provider's session
+    /// `provider_session` -- of `user_id` alone, where one is given. Returns
+    /// how many there were.
+    async fn delete_by_provider_session(
+        &self,
+        provider_session: &str,
+        user_id: Option<Uuid>,
+    ) -> Result<u64>;
+
     /// The store's own view of the current time.
     ///
     /// Every expiry this store enforces is relative to it, so a caller that
@@ -165,8 +191,11 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
 
 fn to_session_data(model: &beam_entity::session::Model) -> SessionData {
     SessionData {
+        id: model.id,
         user_id: model.user_id.to_string(),
+        name: model.name.clone(),
         device_hash: model.device_hash.clone(),
+        provider_session: model.provider_session.clone(),
         ip: model.ip.clone(),
         created_at: model.created_at.timestamp(),
         last_active: model.last_active.timestamp(),
@@ -195,6 +224,18 @@ impl PgSessionStore {
 
     pub fn with_clock(db: Arc<DatabaseConnection>, clock: Arc<dyn Clock>) -> Self {
         Self { db, clock }
+    }
+
+    /// The one session `by` picks out, unless it has expired.
+    async fn live(&self, by: sea_orm::sea_query::SimpleExpr) -> Result<Option<SessionData>> {
+        let model = SessionEntity::find()
+            .filter(by)
+            .one(self.db.as_ref())
+            .await?;
+        let now = self.clock.now();
+        Ok(model
+            .filter(|model| model.idle_expires_at >= now && model.absolute_expires_at >= now)
+            .map(|model| to_session_data(&model)))
     }
 }
 
@@ -235,6 +276,8 @@ impl SessionStore for PgSessionStore {
             user_id: Set(user_id),
             token_hash: Set(hash_token(&token)),
             device_hash: Set(data.device_hash.clone()),
+            name: Set(data.name.clone()),
+            provider_session: Set(data.provider_session.clone()),
             ip: Set(data.ip.clone()),
             created_at: Set(now.into()),
             last_active: Set(now.into()),
@@ -248,20 +291,11 @@ impl SessionStore for PgSessionStore {
     }
 
     async fn get(&self, token: &str) -> Result<Option<SessionData>> {
-        let Some(model) = SessionEntity::find()
-            .filter(Column::TokenHash.eq(hash_token(token)))
-            .one(self.db.as_ref())
-            .await?
-        else {
-            return Ok(None);
-        };
+        self.live(Column::TokenHash.eq(hash_token(token))).await
+    }
 
-        let now = self.clock.now();
-        if model.idle_expires_at < now || model.absolute_expires_at < now {
-            return Ok(None);
-        }
-
-        Ok(Some(to_session_data(&model)))
+    async fn get_by_id(&self, id: Uuid) -> Result<Option<SessionData>> {
+        self.live(Column::Id.eq(id)).await
     }
 
     async fn touch(&self, token: &str, idle_ttl_secs: u64) -> Result<()> {
@@ -330,6 +364,30 @@ impl SessionStore for PgSessionStore {
             .await?;
         Ok(result.rows_affected > 0)
     }
+
+    async fn rename(&self, id: Uuid, user_id: &str, name: &str) -> Result<bool> {
+        let user_uuid: Uuid = user_id.parse()?;
+        let result = SessionEntity::update_many()
+            .col_expr(Column::Name, Expr::value(name))
+            .filter(Column::Id.eq(id))
+            .filter(Column::UserId.eq(user_uuid))
+            .exec(self.db.as_ref())
+            .await?;
+        Ok(result.rows_affected > 0)
+    }
+
+    async fn delete_by_provider_session(
+        &self,
+        provider_session: &str,
+        user_id: Option<Uuid>,
+    ) -> Result<u64> {
+        let mut delete =
+            SessionEntity::delete_many().filter(Column::ProviderSession.eq(provider_session));
+        if let Some(user_id) = user_id {
+            delete = delete.filter(Column::UserId.eq(user_id));
+        }
+        Ok(delete.exec(self.db.as_ref()).await?.rows_affected)
+    }
 }
 
 /// Builders for tests, beside the type they build.
@@ -338,17 +396,16 @@ impl SessionStore for PgSessionStore {
 pub mod test_utils {
     use super::SessionData;
 
-    /// A session for `user_id` from one fixed device and address. The
-    /// `created_at`/`last_active` stamps are zero: every store stamps its own
-    /// and ignores the caller's.
+    /// A session for `user_id` from one fixed device and address. Its id and
+    /// its stamps are left at zero: every store assigns its own.
     #[must_use]
     pub fn session_for(user_id: uuid::Uuid) -> SessionData {
         SessionData {
             user_id: user_id.to_string(),
+            name: "Firefox on Linux".to_owned(),
             device_hash: "device-hash".to_owned(),
             ip: "203.0.113.7".to_owned(),
-            created_at: 0,
-            last_active: 0,
+            ..SessionData::default()
         }
     }
 }
@@ -363,7 +420,6 @@ pub mod in_memory {
 
     #[derive(Debug, Clone)]
     struct StoredSession {
-        id: Uuid,
         data: SessionData,
         idle_expires_at: chrono::DateTime<Utc>,
         absolute_expires_at: chrono::DateTime<Utc>,
@@ -422,11 +478,12 @@ pub mod in_memory {
             // The sweep the SQL store runs before its insert: everything past
             // either deadline goes, a deadline of exactly now stays.
             sessions.retain(|_, s| s.idle_expires_at >= now && s.absolute_expires_at >= now);
-            // `created_at`/`last_active` belong to the store, not the caller:
-            // the Postgres store stamps them from its own clock and ignores
-            // whatever the caller put in the struct. Echoing the caller's
-            // values back here instead made the two disagree.
+            // The id and the stamps belong to the store, not the caller: the
+            // Postgres store assigns its own and ignores whatever the caller
+            // put in the struct. Echoing the caller's values back here instead
+            // made the two disagree.
             let data = SessionData {
+                id: Uuid::new_v4(),
                 created_at: now.timestamp(),
                 last_active: now.timestamp(),
                 ..data.clone()
@@ -434,7 +491,6 @@ pub mod in_memory {
             sessions.insert(
                 hash_token(&token),
                 StoredSession {
-                    id: Uuid::new_v4(),
                     data,
                     idle_expires_at: now + seconds(idle_ttl_secs),
                     absolute_expires_at: now + seconds(absolute_ttl_secs),
@@ -450,6 +506,16 @@ pub mod in_memory {
                 .lock()
                 .unwrap()
                 .get(&hash_token(token))
+                .filter(|s| s.idle_expires_at >= now && s.absolute_expires_at >= now)
+                .map(|s| s.data.clone()))
+        }
+
+        async fn get_by_id(&self, id: Uuid) -> Result<Option<SessionData>> {
+            let now = self.clock.now();
+            Ok(self
+                .lock_sessions()
+                .values()
+                .find(|s| s.data.id == id)
                 .filter(|s| s.idle_expires_at >= now && s.absolute_expires_at >= now)
                 .map(|s| s.data.clone()))
         }
@@ -499,7 +565,7 @@ pub mod in_memory {
                         && s.idle_expires_at > now
                         && s.absolute_expires_at > now
                 })
-                .map(|s| (s.id, s.data.clone()))
+                .map(|s| (s.data.id, s.data.clone()))
                 .collect())
         }
 
@@ -510,7 +576,7 @@ pub mod in_memory {
             let mut sessions = self.lock_sessions();
             let key = sessions
                 .iter()
-                .find(|(_, s)| s.id == id && s.data.user_id == user_id)
+                .find(|(_, s)| s.data.id == id && s.data.user_id == user_id)
                 .map(|(k, _)| k.clone());
             match key {
                 Some(key) => {
@@ -519,6 +585,32 @@ pub mod in_memory {
                 }
                 None => Ok(false),
             }
+        }
+
+        async fn rename(&self, id: Uuid, user_id: &str, name: &str) -> Result<bool> {
+            let _: Uuid = user_id.parse()?;
+            let mut sessions = self.lock_sessions();
+            let session = sessions
+                .values_mut()
+                .find(|s| s.data.id == id && s.data.user_id == user_id);
+            Ok(session.is_some_and(|s| {
+                s.data.name = name.to_owned();
+                true
+            }))
+        }
+
+        async fn delete_by_provider_session(
+            &self,
+            provider_session: &str,
+            user_id: Option<Uuid>,
+        ) -> Result<u64> {
+            let mut sessions = self.lock_sessions();
+            let before = sessions.len();
+            sessions.retain(|_, s| {
+                s.data.provider_session.as_deref() != Some(provider_session)
+                    || user_id.is_some_and(|user| s.data.user_id != user.to_string())
+            });
+            Ok((before - sessions.len()) as u64)
         }
     }
 
@@ -532,6 +624,9 @@ pub mod in_memory {
         DeleteAllForUser,
         ListForUser,
         DeleteById,
+        GetById,
+        Rename,
+        DeleteByProviderSession,
     }
 
     /// An [`InMemorySessionStore`] whose one chosen method fails as an
@@ -609,6 +704,27 @@ pub mod in_memory {
         async fn delete_by_id(&self, id: Uuid, user_id: &str) -> Result<bool> {
             self.check(SessionStoreOperation::DeleteById)?;
             self.inner.delete_by_id(id, user_id).await
+        }
+
+        async fn get_by_id(&self, id: Uuid) -> Result<Option<SessionData>> {
+            self.check(SessionStoreOperation::GetById)?;
+            self.inner.get_by_id(id).await
+        }
+
+        async fn rename(&self, id: Uuid, user_id: &str, name: &str) -> Result<bool> {
+            self.check(SessionStoreOperation::Rename)?;
+            self.inner.rename(id, user_id, name).await
+        }
+
+        async fn delete_by_provider_session(
+            &self,
+            provider_session: &str,
+            user_id: Option<Uuid>,
+        ) -> Result<u64> {
+            self.check(SessionStoreOperation::DeleteByProviderSession)?;
+            self.inner
+                .delete_by_provider_session(provider_session, user_id)
+                .await
         }
     }
 }

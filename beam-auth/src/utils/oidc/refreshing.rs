@@ -19,9 +19,10 @@ use openidconnect::core::CoreIdToken;
 use tracing::{info, warn};
 
 use super::discovered::{DeviceRedemption, DiscoveredOidcClient, VerifyError};
+use super::logout::Refusal;
 use super::{
-    BeginAuth, ClientAuthMethod, ClientKey, DeviceAuthStart, DevicePoll, OidcClient, OidcError,
-    OidcIdentity,
+    BeginAuth, ClientAuthMethod, ClientKey, DeviceAuthStart, DevicePoll, LogoutClaims,
+    LogoutTokenError, OidcClient, OidcError, OidcIdentity,
 };
 
 /// How long a successful discovery is relied on before it is repeated.
@@ -242,7 +243,7 @@ impl RefreshingOidcClient {
             return None;
         }
         *last = Some(now);
-        info!(issuer = %self.settings.issuer, "ID token signed with an unknown key; fetching the IdP's keys again");
+        info!(issuer = %self.settings.issuer, "a token is signed with an unknown key; fetching the IdP's keys again");
         self.refresh()
             .await
             .inspect_err(|error| warn!(%error, "could not fetch the IdP's keys again"))
@@ -314,6 +315,20 @@ impl OidcClient for RefreshingOidcClient {
                 self.verify(&client, &id_token, None).await?,
             )),
         }
+    }
+
+    async fn verify_logout_token(&self, token: &str) -> Result<LogoutClaims, LogoutTokenError> {
+        let client = self.current()?;
+        let checked = match client.check_logout_token(token) {
+            // Anybody can post a token naming a key that does not exist, so
+            // this fetch is rationed with the sign-ins' (`newer_than`).
+            Err(Refusal::UnknownKey) => match self.newer_than(&client).await {
+                Some(newer) => newer.check_logout_token(token),
+                None => Err(Refusal::UnknownKey),
+            },
+            checked => checked,
+        };
+        Ok(checked?)
     }
 }
 

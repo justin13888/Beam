@@ -571,8 +571,7 @@ impl Fixture {
                     user_id: user_id.to_string(),
                     device_hash: "test-device".to_owned(),
                     ip: "127.0.0.1".to_owned(),
-                    created_at: chrono::Utc::now().timestamp(),
-                    last_active: chrono::Utc::now().timestamp(),
+                    ..SessionData::default()
                 },
                 86_400,
                 86_400,
@@ -940,8 +939,7 @@ async fn a_restricted_administrator_is_held_to_their_access() {
                 user_id: admin.id.to_string(),
                 device_hash: "test-device".to_owned(),
                 ip: "127.0.0.1".to_owned(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86_400,
             86_400,

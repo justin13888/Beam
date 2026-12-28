@@ -6940,6 +6940,28 @@
               }
             }
           },
+          "409": {
+            "description": "Stream stopped",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#stream-stopped"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "404": {
             "description": "File not found; Source file missing from disk",
             "content": {
@@ -7347,6 +7369,28 @@
                         "type": {
                           "type": "string",
                           "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stream stopped",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#stream-stopped"
                         }
                       }
                     }
@@ -7772,6 +7816,28 @@
               }
             }
           },
+          "409": {
+            "description": "Stream stopped",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#stream-stopped"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "404": {
             "description": "File not found; Source file missing from disk",
             "content": {
@@ -8187,6 +8253,28 @@
               }
             }
           },
+          "409": {
+            "description": "Stream stopped",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#stream-stopped"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "404": {
             "description": "File not found; Source file missing from disk",
             "content": {
@@ -8272,7 +8360,7 @@
           "playback"
         ],
         "summary": "Grant one file's bytes to a client without the session cookie.",
-        "description": "The URLs carry a signature over the file, the caller and an expiry a few\nhours out, and fetch this file through the stream and download\noperations and nothing else: no other operation accepts a grant. The\ncaller's access policy applies on every request made with them, so a\ntitle hidden from the caller after the grant was issued is hidden from it\ntoo. A file the caller may not see answers `404`, as an id naming nothing\ndoes.\n\nNothing is stored, so a grant cannot be revoked on its own; it lapses at\n`expires_at`, and every grant outstanding lapses when the server restarts.",
+        "description": "The URLs carry a signature over the file, the caller and an expiry a few\nhours out, and fetch this file through the stream and download\noperations and nothing else: no other operation accepts a grant. The\ncaller's access policy applies on every request made with them, so a\ntitle hidden from the caller after the grant was issued is hidden from it\ntoo. A file the caller may not see answers `404`, as an id naming nothing\ndoes.\n\nA grant belongs to the session that asked for it: signing out, or having\nthe session revoked, ends the grant with it. It also lapses at `expires_at`,\nand every grant outstanding lapses when the server restarts.",
         "operationId": "grantFile",
         "parameters": [
           {
@@ -8406,6 +8494,28 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MediaGrantUrls"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stream stopped",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#stream-stopped"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -12981,7 +13091,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Remove a library and everything indexed under it.",
+        "summary": "Remove a library and everything indexed under it. Needs a sign-in within the last 15 minutes.",
         "operationId": "deleteLibrary",
         "parameters": [
           {
@@ -13029,7 +13139,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden; Recent sign-in required; Cross-origin request rejected; Malformed Origin/Referer header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13059,6 +13169,21 @@
                             "type": {
                               "type": "string",
                               "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#recent-sign-in-required"
                             }
                           }
                         }
@@ -15287,7 +15412,7 @@
           "admin"
         ],
         "summary": "Sets a user's `disabled` moderation flag. Disabling immediately revokes every session of the target (they cannot act again until re-enabled) and blocks future logins at the OIDC callback. An admin cannot disable their own account (400).",
-        "description": "`disabled` is deliberately the only mutable field: `is_admin` is derived\nfrom the IdP-asserted admin claim and recomputed on every login, so a\nlocal toggle would be silently overwritten at the user's next login --\nadmin grants/revocations belong at the IdP (issue #85).",
+        "description": "`disabled` is deliberately the only mutable field: `is_admin` is derived\nfrom the IdP-asserted admin claim and recomputed on every login, so a\nlocal toggle would be silently overwritten at the user's next login --\nadmin grants/revocations belong at the IdP (issue #85).\n\nNeeds a sign-in within the last 15 minutes.",
         "operationId": "updateAdminUser",
         "parameters": [
           {
@@ -15345,7 +15470,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden; Recent sign-in required; Cross-origin request rejected; Malformed Origin/Referer header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15375,6 +15500,21 @@
                             "type": {
                               "type": "string",
                               "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#recent-sign-in-required"
                             }
                           }
                         }
@@ -15917,7 +16057,7 @@
           "admin"
         ],
         "summary": "Set which libraries a user sees, and the highest content rating, as one whole: what is not in the body is not kept. Answers what is now stored.",
-        "description": "Takes effect on the user's next request. A title the user may not see\nanswers every route as one that does not exist and is never listed, so\nits existence does not leak. An administrator is held to their own\naccess as any user is; the `/v1/admin` operations are not.",
+        "description": "Takes effect on the user's next request. A title the user may not see\nanswers every route as one that does not exist and is never listed, so\nits existence does not leak. An administrator is held to their own\naccess as any user is; the `/v1/admin` operations are not.\n\nNeeds a sign-in within the last 15 minutes.",
         "operationId": "setAdminUserAccess",
         "parameters": [
           {
@@ -15975,7 +16115,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "description": "Forbidden; Recent sign-in required; Cross-origin request rejected; Malformed Origin/Referer header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16005,6 +16145,21 @@
                             "type": {
                               "type": "string",
                               "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#recent-sign-in-required"
                             }
                           }
                         }
@@ -16841,6 +16996,835 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PlaybackTelemetryReport"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/admin/users/{id}/sessions": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Sign a user out everywhere: every session they have, and every stream running on one.",
+        "description": "They may sign in again; to keep somebody out, disable the account. Needs a\nsign-in within the last 15 minutes.",
+        "operationId": "revokeAdminUserSessions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User id (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; Recent sign-in required; Cross-origin request rejected; Malformed Origin/Referer header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#recent-sign-in-required"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Cross-origin request rejected"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Malformed Origin/Referer header"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send"
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#user-not-found"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/admin/streams": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The streams and downloads running now, the longest-running first.",
+        "description": "Kept in memory only: nothing is recorded, and a stream leaves the list\nwithin half a minute of ending. It never says what is being watched.",
+        "operationId": "listAdminStreams",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStreamConnection"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/admin/streams/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Stop a stream, and refuse that session the same file for ten minutes.",
+        "description": "The refusal is what makes it stop: a player asks again the moment its\nresponse breaks off. The user stays signed in and may play anything else.",
+        "operationId": "stopAdminStream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Stream id, from `GET /v1/admin/streams`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Cross-origin request rejected"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Malformed Origin/Referer header"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send"
+          },
+          "404": {
+            "description": "Stream not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#stream-not-found"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/admin/problems": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Everything about this server that is insecure or broken now, the most severe first.",
+        "description": "Worked out on each request, so a problem is listed only while it is there.\nEach says what is wrong and links to how to fix it. It holds no secret,\npath or address.",
+        "operationId": "listAdminProblems",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProblemConnection"
                 }
               }
             }
@@ -20161,6 +21145,343 @@
             "BeamSessionPlainHttp": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Names one of the current user's sessions, so they can tell their devices apart. A session that does not exist, or is somebody else's, is the same 404.",
+        "operationId": "renameSession",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session id, from `GET /sessions`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; Cross-origin request rejected; Malformed Origin/Referer header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity; Validation failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            },
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "pointer": {
+                                    "type": "string",
+                                    "format": "json-pointer"
+                                  },
+                                  "detail": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object",
+                                "required": [
+                                  "pointer",
+                                  "detail"
+                                ]
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "errors"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#validation-failed"
+                            },
+                            "errors": {
+                              "items": {
+                                "$ref": "#/components/schemas/FieldError"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "errors"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send"
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#session-not-found"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
+          }
+        ]
       }
     },
     "/v1/auth/app": {
@@ -22744,6 +24065,368 @@
                           "const": "https://beam.justinchung.net/reference/errors/#internal"
                         }
                       }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#rate-limited"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/backchannel-logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "End the sessions an identity provider says have ended (OpenID Connect Back-Channel Logout 1.0).",
+        "description": "Called by the provider, never by a client. The form carries a logout token\nsigned by the provider, which names a session, a user, or both. Answers 204\nfor a good token whether or not anybody was signed in.",
+        "operationId": "backchannelLogout",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/BackchannelLogout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request; Logout token refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            },
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "pointer": {
+                                    "type": "string",
+                                    "format": "json-pointer"
+                                  },
+                                  "detail": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object",
+                                "required": [
+                                  "pointer",
+                                  "detail"
+                                ]
+                              },
+                              "type": "array"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#logout-token-refused"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Identity provider unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#oidc-unavailable"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request rejected; Malformed Origin/Referer header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Cross-origin request rejected"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Malformed Origin/Referer header"
                     }
                   ]
                 }
@@ -27227,6 +28910,185 @@
         ],
         "description": "What `GET /v1/admin/telemetry/playback` answers: the daily counts from\n`from` to `to` (UTC days, both inclusive), summed across the days.\n\nEvery list is sorted by its count, largest first, then by its dimensions.\nNo row names a user, a file or a title."
       },
+      "AdminStreamKind": {
+        "type": "string",
+        "enum": [
+          "playback",
+          "download"
+        ],
+        "description": "Whether the file is being played or saved."
+      },
+      "AdminStreamVersion": {
+        "properties": {
+          "height_class": {
+            "$ref": "#/components/schemas/PlaybackHeightClass"
+          },
+          "container": {
+            "type": "string",
+            "description": "The container's format name, or `unknown`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "height_class",
+          "container"
+        ],
+        "description": "What tells one version of a title from another, without naming the title."
+      },
+      "AdminStream": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Names the stream to `DELETE /v1/admin/streams/{id}`."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user's display name; `null` when the account is gone."
+          },
+          "device": {
+            "type": "string",
+            "description": "The name of the session it plays on."
+          },
+          "address": {
+            "type": "string",
+            "description": "The address the file is being sent to, as far as the server's trusted\nproxies let it be known."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AdminStreamKind"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminStreamVersion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which sort of file; `null` when it left the library since."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "device",
+          "address",
+          "kind",
+          "started_at"
+        ],
+        "description": "One session fetching one file.\n\nIt does not say which: what somebody watches is theirs, and no setting shows\nit to an administrator."
+      },
+      "AdminStreamConnection": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminStream"
+            },
+            "type": "array"
+          },
+          "page_info": {
+            "$ref": "#/components/schemas/PageInfo",
+            "description": "Always a single, complete page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page_info"
+        ],
+        "description": "Every stream running now: what `GET /v1/admin/streams` returns, always as\none complete page."
+      },
+      "AdminProblemCode": {
+        "type": "string",
+        "enum": [
+          "cookies_not_secure",
+          "proxy_not_trusted",
+          "no_admin_claim",
+          "metrics_exposed",
+          "library_missing",
+          "library_writable",
+          "metadata_provider_unavailable",
+          "metadata_failing",
+          "preview_space_low",
+          "newer_release"
+        ],
+        "description": "Which problem it is."
+      },
+      "AdminProblemSeverity": {
+        "type": "string",
+        "enum": [
+          "critical",
+          "caution",
+          "notice"
+        ],
+        "description": "How much it matters."
+      },
+      "AdminProblem": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/AdminProblemCode"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AdminProblemSeverity"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is about where there can be several: a library's or a metadata\nprovider's name, or a version."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "What is wrong and what it leads to, in a sentence or two."
+          },
+          "help_url": {
+            "type": "string",
+            "description": "The page that says how to fix it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "explanation",
+          "help_url"
+        ],
+        "description": "One thing about this server that is insecure or broken, or could be better."
+      },
+      "AdminProblemConnection": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminProblem"
+            },
+            "type": "array"
+          },
+          "page_info": {
+            "$ref": "#/components/schemas/PageInfo",
+            "description": "Always a single, complete page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page_info"
+        ],
+        "description": "Everything wrong now: what `GET /v1/admin/problems` returns, the most\nsevere first, always as one complete page."
+      },
       "PinSource": {
         "type": "string",
         "enum": [
@@ -27532,6 +29394,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "name": {
+            "type": "string",
+            "description": "What the user knows the session by: a description of the client that\nsigned in, such as `Firefox on Linux`, or the name they gave it."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the session the request was made with."
+          },
           "device_hash": {
             "type": "string"
           },
@@ -27552,6 +29422,8 @@
         "type": "object",
         "required": [
           "id",
+          "name",
+          "current",
           "device_hash",
           "ip",
           "created_at",
@@ -27578,6 +29450,19 @@
           "page_info"
         ],
         "description": "Every active session of the current user: what `GET /v1/sessions`\nreturns.\n\nA connection, as every `/v1` list is, though a user has few enough\nsessions that it is never paged: `items` is the whole list, both of\n`page_info`'s `has_*_page` flags are `false`, and it carries no cursors."
+      },
+      "SessionRename": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The new name: 1 to 64 characters once trimmed, with no line break or\nother control character."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "description": "The body of `PATCH /v1/sessions/{id}`."
       },
       "AppLoginRequest": {
         "properties": {
@@ -27810,6 +29695,19 @@
           "interval_secs"
         ],
         "description": "A device login that has not finished yet."
+      },
+      "BackchannelLogout": {
+        "properties": {
+          "logout_token": {
+            "type": "string",
+            "description": "The signed logout token (OpenID Connect Back-Channel Logout 1.0)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "logout_token"
+        ],
+        "description": "The form an identity provider posts to `/v1/auth/backchannel-logout`."
       }
     },
     "securitySchemes": {
@@ -27829,7 +29727,7 @@
         "type": "apiKey",
         "name": "grant",
         "in": "query",
-        "description": "Short-lived signature over one file and one user, issued by `POST /v1/files/{file_id}/grant` (ADR-0022). Fetches that file's bytes and nothing else, under the user's access policy."
+        "description": "Short-lived signature over one file, one user and one session, issued by `POST /v1/files/{file_id}/grant` (ADR-0022). Fetches that file's bytes and nothing else, under the user's access policy, and stops working when the session ends."
       }
     }
   },

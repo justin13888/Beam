@@ -750,6 +750,17 @@ describe("failures", () => {
 		expect(within(alert).queryByRole("button")).not.toBeInTheDocument();
 	});
 
+	it("says an administrator stopped the stream, with nothing to press", async () => {
+		serveMovie([source("hd", 1080), source("sd", 480)]);
+		streamAnswers(() => problem(409, "Stopped"));
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await raise((p) => p.onError?.(4));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("An administrator stopped this stream.");
+		expect(within(alert).queryByRole("button")).not.toBeInTheDocument();
+	});
+
 	it("sends an expired session to sign in, and back to the same episode", async () => {
 		serveShow();
 		streamAnswers(() => problem(401, "No session"));

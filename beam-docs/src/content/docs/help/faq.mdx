@@ -35,8 +35,11 @@ explicitly out of scope ([#64](https://github.com/justin13888/beam/issues/64)).
 
 ### Does Beam send my data anywhere?
 
-Not unless you ask it to. A stock server has no analytics, crash reporting or update check, and
-contacts only your identity provider and the metadata providers.
+Not unless you ask it to. A stock server has no analytics or crash reporting, does not check for
+updates, and contacts only your identity provider and the metadata providers.
+
+With `BEAM_RELEASE_CHECK_ENABLED=true` it asks GitHub once a day whether a newer Beam is out. GitHub
+sees your server's address, and nothing about what it runs.
 
 There is one opt-in report: set `BEAM_TELEMETRY_URL` and the server sends a weekly, anonymous
 summary of your libraries' shape — counts (as ranges), codecs, containers and size ranges, never a

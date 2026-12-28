@@ -48,6 +48,50 @@ pub struct OidcIdentity {
     pub claims: serde_json::Value,
 }
 
+impl OidcIdentity {
+    /// The provider's session this identity came from, as Beam keeps it.
+    /// `None` when the ID token names none (`sid`).
+    #[must_use]
+    pub fn provider_session(&self) -> Option<String> {
+        let sid = self.claims.get("sid")?.as_str()?;
+        (!sid.is_empty()).then(|| provider_session(&self.issuer, sid))
+    }
+}
+
+/// How Beam keeps the session `sid` of the provider `issuer`: a SHA-256 of the
+/// two, enough to match a logout to and nothing to present to the provider.
+#[must_use]
+pub fn provider_session(issuer: &str, sid: &str) -> String {
+    // A URL holds no newline, so no two pairs run together into one string.
+    crate::utils::opaque_token::hash(&format!("{issuer}\n{sid}"))
+}
+
+/// What a verified logout token says ended. At least one of `subject` and
+/// `session` is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogoutClaims {
+    pub issuer: String,
+    /// Whose session (`sub`).
+    pub subject: Option<String>,
+    /// Which of the provider's sessions (`sid`).
+    pub session: Option<String>,
+    /// The token's own id (`jti`), for refusing it a second time.
+    pub token_id: String,
+    /// When the token would be refused for its age.
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Why a logout token was not accepted.
+#[derive(Debug, Clone, Error)]
+pub enum LogoutTokenError {
+    /// The token itself: forged, expired, or meant for somebody else.
+    #[error("the logout token was refused: {0}")]
+    Refused(&'static str),
+    /// Beam has no provider keys to check one with.
+    #[error(transparent)]
+    Unavailable(#[from] OidcError),
+}
+
 /// What the IdP's device authorization endpoint answered (RFC 8628 §3.2):
 /// the secret `device_code` the server polls with, and what the user is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +230,11 @@ pub trait OidcClient: Send + Sync + std::fmt::Debug {
     /// -- decides the pacing, so a request handler never sleeps waiting for a
     /// user who may never approve.
     async fn poll_device_token(&self, device_code: &str) -> Result<DevicePoll, OidcError>;
+
+    /// Checks a logout token (OpenID Connect Back-Channel Logout 1.0): that
+    /// this IdP signed it, for Beam, just now, to say a session ended. Whether
+    /// it was seen before is the caller's to know.
+    async fn verify_logout_token(&self, token: &str) -> Result<LogoutClaims, LogoutTokenError>;
 }
 
 #[cfg(feature = "oidc")]
@@ -199,6 +248,9 @@ mod fapi;
 
 #[cfg(feature = "oidc")]
 pub use fapi::{ClientKey, InvalidClientKey};
+
+#[cfg(feature = "oidc")]
+mod logout;
 
 #[cfg(feature = "oidc")]
 mod refreshing;
@@ -245,6 +297,10 @@ impl OidcClient for NotConfiguredOidcClient {
 
     async fn poll_device_token(&self, _device_code: &str) -> Result<DevicePoll, OidcError> {
         Err(OidcError::Discovery(self.reason.clone()))
+    }
+
+    async fn verify_logout_token(&self, _token: &str) -> Result<LogoutClaims, LogoutTokenError> {
+        Err(OidcError::Discovery(self.reason.clone()).into())
     }
 }
 

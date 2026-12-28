@@ -53,7 +53,8 @@ A phone app signs in through the system browser and collects the same credential
    the request. No session token ever appears in a URL, query string, or `<video>` `src`.
 7. **Logout.** `POST /v1/logout` deletes the session row server-side (so a stolen cookie value is
    useless after logout) and clears the cookie; `POST /v1/logout-all` and
-   `DELETE /v1/sessions/{id}` revoke other sessions.
+   `DELETE /v1/sessions/{id}` revoke other sessions. A sign-out at the IdP ends them too, where the
+   IdP announces it ([below](#provider-logout)).
 
 ### With a client key
 
@@ -83,17 +84,18 @@ handed a URL and fetches it itself, with no cookie. For it, a signed-in session 
 `POST /v1/files/{file_id}/grant` and receives `stream_url`, `download_url` and `expires_at`
 ([ADR-0022](decisions/ADR-0022-signed-media-grants.md)):
 
-- The URLs carry a `grant` query parameter: an HMAC-SHA256 signature over the file, the user and an
-  expiry four hours out, under a 32-byte key drawn at startup and never persisted. Nothing is
-  stored; a restart voids every grant outstanding.
+- The URLs carry a `grant` query parameter: an HMAC-SHA256 signature over the file, the user,
+  their session and an expiry four hours out, under a 32-byte key drawn at startup and never persisted.
+  Nothing is stored; a restart voids every grant outstanding.
 - `MediaGrant` is its own Kynos security scheme, and only the four delivery operations
   (`GET`/`HEAD` of `/stream` and `/download`) accept it, as an alternative to the cookie. Any other
   operation answers a grant with 401, so a leaked grant opens one file's bytes and nothing else.
 - A grant presented for a different file is 404. Every request made with a grant is held to the
   issuing user's access policy, so a title hidden after the grant was issued is hidden from it too.
 - An expired or altered grant is 401; the reason is logged at `debug`, and the grant itself never.
-- A grant of a disabled user is 401: the user row is read on every use, so disabling an account
-  stops its grants on their next request, as it revokes its sessions. A failed read is a 503.
+- A grant lives no longer than the session that asked for it: the session is read on every use, so
+  signing it out, revoking it, or disabling its user makes the grant a 401 on its next request
+  (issue #692). A failed read is a 503.
 - A request carrying both the session cookie and a grant is the session's: the cookie is tried
   first.
 
@@ -172,6 +174,57 @@ other. Unknown, used, expired and mismatched codes all get the same `400 app-log
 - **Server-side revocation:** revoking a session is a row delete — no JWT expiry windows or
   denylists. The cookie carries only an opaque token, never a signed claim bundle, sidestepping the
   JWT pitfall class (algorithm confusion, secret rotation, forgery on key leak) entirely.
+- **Named, not fingerprinted:** a session keeps a short name such as "Firefox on Linux", made from
+  the `User-Agent` at sign-in and changeable by its user. The `User-Agent` itself is not stored.
+
+### When access ends
+
+A session that is signed out, revoked or expired, a disabled user, and a title a policy no longer
+allows are refused on the next request. A response already being sent is cut off too (issue #692,
+`beam-server/src/services/stream_access.rs`): while it sends, a stream or download asks again every
+**five seconds** whether its session, its user and its access still stand, and ends if one does not.
+So the longest delay is five seconds.
+
+- **An outage of the database** is not an end of access. A response goes on for at most **60 seconds**
+  without an answer, then ends.
+- **The cost** is at most one check per response every five seconds, none for a response shorter than that, and
+  it does not extend the session.
+- **An administrator's stop** (`DELETE /v1/admin/streams/{id}`) ends the response at its next read, and
+  refuses that session that file for ten minutes with `409 stream-stopped`, or the player would just
+  ask again. It ends nothing else; revoking the session or disabling the user does.
+- **What was already sent stays sent.** A player goes on with what it buffered, and a finished
+  download is the user's.
+
+The list of running streams is in memory only: no history is kept. It shows user, device, address,
+version and start time. It never shows or logs which title, and no setting changes that.
+
+### Provider logout
+
+`POST /v1/auth/backchannel-logout` takes the logout token of OpenID Connect Back-Channel Logout 1.0.
+The token's signature, issuer, audience, age, event and `jti` are checked, a `nonce` is refused, and
+a token is accepted once. A token with a `sid` ends the sessions of that sign-in at the IdP; one with only a `sub`
+ends all of that user's. No session or origin check applies, because the IdP has neither.
+
+- **It says nothing about users.** A valid token answers `204` whether or not it ended a session, and
+  every refusal is the same `400 logout-token-refused`.
+- **It is rate-limited** at 300 a minute per address, apart from the sign-in budget: an IdP that ends
+  many sessions sends them all from one address.
+- **Used tokens are remembered in memory.** After a restart one could be replayed for the few minutes until it is too
+  old. It could only end sessions that began at the same sign-in, or that user's.
+- **Sessions from before the upgrade** have no `sid`, nor do those of an IdP that sends none. Only a
+  token with a `sub` alone ends them.
+- **An IdP without it** ends nothing at Beam. Shorter `BEAM_SESSION_IDLE_DAYS` and
+  `BEAM_SESSION_MAX_DAYS` bound how long a session outlives the account. Beam keeps no IdP token to ask with
+  ([ADR-0003](decisions/ADR-0003-oidc-bff-auth.md)).
+
+### Recent sign-in
+
+Deleting a library, changing a user's access or disabling them, and ending another user's sessions
+need a session signed in within the last **15 minutes**; an older one gets `403
+recent-sign-in-required`. Other administrator operations, stopping a stream included, do not.
+
+This limits what a stolen administrator cookie can do. It is no proof that the person is there: an
+IdP that still knows the browser signs it in again without asking.
 
 ## Cookie `Secure` resolution
 
@@ -457,6 +510,28 @@ seven is filed rather than fixed here.
 | IDOR on user-scoped resources | **Not vulnerable.** No user-scoped operation takes a user id: progress, history, lists, preferences and sessions are keyed by the caller's session, a session id names one only within the caller's own, and a subtitle id only within its file. `/v1/admin` operations all demand the admin scope. | `session_tests`: `one_user_cannot_revoke_another_users_session_by_its_id`; `playback_tests` and `lists_tests` (one viewer's state is not another's); `contract_tests` (every `/v1/admin` operation requires `admin`) |
 | Timing-unsafe comparisons | **Not exploitable; hardened.** Session tokens and device handles are looked up by their SHA-256, and a grant's tag is checked with `verify_slice`, so none is compared in memory. The one that was, the login `state` against its cookie, used `!=`; it is now `opaque_token::matches`, a constant-time comparison. | `opaque_token`: `a_secret_matches_only_itself`; `auth_tests`' state-mismatch cases |
 | Grant replay across users | **Not vulnerable beyond what ADR-0022 accepts.** A grant names one file and one user and is signed over both, so it cannot be moved to another file (404) or re-signed for another user (401); every use is held to the issuing user's current policy and their `disabled` flag; and a request that also carries a session is the session's. A leaked grant URL fetching its one file for up to four hours is the residual risk ADR-0022 records. | `stream_tests`: `a_tampered_grant_is_401`, `a_grant_for_one_file_is_not_found_for_another`, `a_grant_of_a_disabled_user_is_401_until_re_enabled`, `a_request_with_both_a_cookie_and_a_grant_is_the_sessions`; `access_tests`: `a_grant_is_held_to_its_users_access_on_every_request` |
+
+### Not yet tried for issue #692
+
+What issue #692 added is covered by automated tests only. To try during the release candidates:
+
+- on a real phone, tablet and TV, and with AirPlay and Cast: what each player shows when its stream is
+  cut off or stopped;
+- on real devices: the session names, and signing in again when a change needs it;
+- a sign-out at each provider that the
+  [provider table](https://beam.justinchung.net/operate/identity-and-access/#signing-out-at-your-provider)
+  lists as supporting it.
+
+### Added for issue #692
+
+| Threat | What stands against it | Evidence |
+|---|---|---|
+| A revoked session, disabled user or hidden title keeps streaming on an open response | Cut off within five seconds, 60 in a database outage (above) | `stream_cutoff_tests` |
+| A forged, expired, replayed or misdirected logout token ends somebody's sessions | Every check above, before any session is looked up | `logout_tests`, `backchannel_logout_tests` |
+| The logout endpoint tells whether somebody has an account | One answer for every valid token, one for every refused one | `backchannel_logout_tests` |
+| A stolen administrator cookie deletes libraries or locks people out | A recent sign-in for the riskiest changes | `admin_sessions_tests` |
+| An administrator watches what people watch | The stream list has no title, file or library | `admin_sessions_tests` |
+| The problems list tells an attacker where to look | Administrators only; no secret, path or address in it | `problems_tests` |
 
 Filed as follow-up:
 

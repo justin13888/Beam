@@ -13,6 +13,7 @@ fn login() -> AppLogin {
     AppLogin {
         user_id: Uuid::from_u128(7),
         challenge: AppChallenge::of("a-verifier"),
+        provider_session: Some("a-provider-session".to_owned()),
     }
 }
 
@@ -67,12 +68,17 @@ async fn using_a_secret_is_one_delete_of_its_own_stage() {
 #[tokio::test]
 async fn a_row_at_its_deadline_is_refused_and_one_a_second_inside_it_is_not() {
     for (ahead, accepted) in [(0, false), (1, true)] {
-        let AppLogin { user_id, challenge } = login();
+        let AppLogin {
+            user_id,
+            challenge,
+            provider_session,
+        } = login();
         let row = beam_entity::app_login::Model {
             secret_hash: hash(SECRET),
             confirmed: true,
             user_id,
             app_challenge: challenge.as_str().to_owned(),
+            provider_session,
             created_at: now().into(),
             expires_at: (now() + chrono::Duration::seconds(ahead)).into(),
         };

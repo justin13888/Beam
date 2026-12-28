@@ -211,8 +211,7 @@ async fn seed_session_token(fixture: &TestFixture) -> String {
                 user_id: user.id.to_string(),
                 device_hash: "test-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86400,
             86400,
@@ -752,29 +751,26 @@ async fn a_grant_opens_no_other_operation() {
         .assert_status(StatusCode::OK);
 }
 
-/// Disabling an account stops it acting until it is re-enabled, and a grant
-/// it minted beforehand is no exception: through the admin service's real
-/// disable, both URLs are refused on their next request, and work again once
-/// the account is re-enabled.
+/// A grant lives as long as the session that asked for it: signing out ends
+/// it, whichever URL it is used through.
 #[tokio::test]
-async fn a_grant_of_a_disabled_user_is_401_until_re_enabled() {
+async fn a_grant_ends_with_its_session() {
     let granted = grant_fixture(Arc::new(beam_domain::services::RealClock)).await;
     let grant = granted.grant(GRANT).await;
-    let user_id = granted
+    let user = granted
         .fixture
         .user_repo
         .find_by_oidc_identity("https://test.example", "subj-1")
         .await
         .unwrap()
-        .expect("the seeded user exists")
-        .id;
-    let admin = uuid::Uuid::from_u128(0xad);
-    let admin_users = granted.fixture.state.services.admin_users();
-
-    admin_users
-        .set_disabled(admin, user_id, true)
+        .expect("the seeded user exists");
+    granted
+        .fixture
+        .session_store
+        .delete_all_for_user(&user.id.to_string())
         .await
         .unwrap();
+
     for url in [&grant.stream_url, &grant.download_url] {
         granted
             .client
@@ -783,54 +779,70 @@ async fn a_grant_of_a_disabled_user_is_401_until_re_enabled() {
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
     }
-
-    admin_users
-        .set_disabled(admin, user_id, false)
-        .await
-        .unwrap();
-    granted
-        .client
-        .get(&grant.stream_url)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
 }
 
-/// A grant whose user cannot be read is neither honoured nor called invalid:
-/// the 503 `MediaGrant` declares, so a receiver retries rather than giving
-/// up on a grant that may be fine.
+/// A grant whose user or session cannot be read is neither honoured nor
+/// called invalid: the 503 `MediaGrant` declares, so a receiver retries rather
+/// than giving up on a grant that may be fine.
 #[tokio::test]
-async fn a_grant_whose_user_cannot_be_read_is_503() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("granted.mkv");
-    std::fs::write(&path, GRANTED_BYTES).unwrap();
-    let users = beam_auth::utils::repository::in_memory::FailingUserRepository::new(
-        InMemoryUserRepository::default(),
-        beam_auth::utils::repository::in_memory::UserRepositoryOperation::FindById,
-    );
-    let state = make_state(
-        StubLibraryService::new(vec![make_located_file(
-            TEST_FILE_ID,
-            path.to_str().unwrap(),
-        )]),
-        Arc::new(beam_domain::services::RealClock),
-        Arc::new(users),
-        Arc::new(InMemorySessionStore::default()),
-    );
-    let token = state
-        .media_grants()
-        .issue(
-            TEST_FILE_ID.parse().unwrap(),
-            uuid::Uuid::from_u128(1),
-            chrono::Utc::now(),
-        )
-        .token;
+async fn a_grant_that_cannot_be_checked_is_503() {
+    use beam_auth::utils::repository::in_memory::{FailingUserRepository, UserRepositoryOperation};
+    use beam_auth::utils::session_store::in_memory::{FailingSessionStore, SessionStoreOperation};
 
-    build_client_over(&state)
-        .get(&format!("{STREAM}?grant={token}"))
-        .send()
-        .await
-        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    let user_id = uuid::Uuid::from_u128(1);
+    let users_down = || -> Arc<dyn UserRepository> {
+        Arc::new(FailingUserRepository::new(
+            InMemoryUserRepository::default(),
+            UserRepositoryOperation::FindById,
+        ))
+    };
+    let sessions_down = || -> Arc<dyn SessionStore> {
+        Arc::new(FailingSessionStore::new(
+            InMemorySessionStore::default(),
+            SessionStoreOperation::GetById,
+        ))
+    };
+    for (users, sessions) in [
+        (
+            users_down(),
+            Arc::new(InMemorySessionStore::default()) as Arc<dyn SessionStore>,
+        ),
+        (Arc::new(InMemoryUserRepository::default()), sessions_down()),
+    ] {
+        let token = sessions
+            .create(
+                &SessionData {
+                    user_id: user_id.to_string(),
+                    ..SessionData::default()
+                },
+                86400,
+                86400,
+            )
+            .await
+            .unwrap();
+        let session_id = sessions.get(&token).await.unwrap().unwrap().id;
+        let state = make_state(
+            StubLibraryService::new(vec![]),
+            Arc::new(beam_domain::services::RealClock),
+            users,
+            sessions,
+        );
+        let token = state
+            .media_grants()
+            .issue(
+                TEST_FILE_ID.parse().unwrap(),
+                user_id,
+                session_id,
+                chrono::Utc::now(),
+            )
+            .token;
+
+        build_client_over(&state)
+            .get(&format!("{STREAM}?grant={token}"))
+            .send()
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    }
 }
 
 /// A request carrying both the session cookie and a grant is the session's:

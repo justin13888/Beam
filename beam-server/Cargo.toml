@@ -46,6 +46,8 @@ mutants = { workspace = true }
 # through beam-index.
 rustix = { version = "1.1", features = ["fs"] }
 sea-orm = { workspace = true }
+# Orders the releases of Beam (services/release_check.rs). Already in the tree.
+semver = "1"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -65,6 +67,9 @@ beam-auth = { path = "../beam-auth", features = ["test-utils"] }
 beam-domain = { path = "../beam-domain", features = ["test-utils"] }
 beam-index = { path = "../beam-index", features = ["test-utils"] }
 metrics-util = { workspace = true }
+# Reads a delivery one frame at a time, to end access between two of them.
+# Already in the tree through kynos.
+http-body = "1"
 # Paused time, so the metrics upkeep schedule is tested without waiting on it.
 tokio = { workspace = true, features = ["test-util"] }
 mockall = "0.15.0"

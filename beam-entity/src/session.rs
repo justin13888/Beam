@@ -19,6 +19,13 @@ pub struct Model {
     #[sea_orm(unique)]
     pub token_hash: String,
     pub device_hash: String,
+    /// What its user knows the session by: a short description of the client
+    /// ("Firefox on Linux"), or the name they gave it. Never a `User-Agent`.
+    pub name: String,
+    /// The identity provider's own session this one came from, as a SHA-256
+    /// of the issuer and its `sid`; `None` where the provider named none. A
+    /// back-channel logout is matched on it.
+    pub provider_session: Option<String>,
     pub ip: String,
     pub created_at: DateTimeWithTimeZone,
     pub last_active: DateTimeWithTimeZone,

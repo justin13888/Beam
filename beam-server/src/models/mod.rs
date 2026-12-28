@@ -10,7 +10,9 @@ pub mod people;
 pub mod playback;
 pub mod playback_telemetry;
 pub mod preferences;
+pub mod problems;
 pub mod search;
+pub mod streams;
 pub mod telemetry;
 pub(crate) mod time;
 
@@ -24,5 +26,7 @@ pub use people::*;
 pub use playback::*;
 pub use playback_telemetry::*;
 pub use preferences::*;
+pub use problems::*;
 pub use search::*;
+pub use streams::*;
 pub use telemetry::*;

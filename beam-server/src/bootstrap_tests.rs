@@ -340,7 +340,6 @@ mod served_router {
             })
             .await
             .unwrap();
-        let now = chrono::Utc::now().timestamp();
         state
             .services
             .session_store
@@ -349,8 +348,7 @@ mod served_router {
                     user_id: user.id.to_string(),
                     device_hash: "test-device".to_string(),
                     ip: "127.0.0.1".to_string(),
-                    created_at: now,
-                    last_active: now,
+                    ..SessionData::default()
                 },
                 86400,
                 86400,

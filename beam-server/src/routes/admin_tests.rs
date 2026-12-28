@@ -340,8 +340,7 @@ pub(super) async fn seed_user_session(fixture: &TestFixture, is_admin: bool) -> 
                 user_id: user.id.to_string(),
                 device_hash: "test-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86400,
             86400,

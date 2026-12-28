@@ -17,12 +17,14 @@ use crate::utils::models::{CreateUser, User};
 use crate::utils::oidc::{DevicePoll, OidcClient, OidcError, OidcIdentity};
 use crate::utils::oidc_config::OidcRuntimeConfig;
 use crate::utils::repository::UserRepository;
+use crate::utils::session_name::{describe_client, distinct_name};
 use crate::utils::session_store::{SessionData, SessionStore};
 
 /// Who is signing in from where, as the session record describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientContext {
-    /// The `User-Agent`, hashed into the session's device fingerprint.
+    /// The `User-Agent`: hashed into the session's device fingerprint, and
+    /// described in the session's name. Never stored as it is.
     pub user_agent: Option<String>,
     /// The client address, as the transport resolved it: the socket peer, or
     /// the client a trusted proxy names. Resolving it is the HTTP adapter's
@@ -72,7 +74,14 @@ pub async fn complete_login(
     config: &OidcRuntimeConfig,
 ) -> Result<MintedSession, LoginError> {
     let user = admit(identity, user_repo, config).await?;
-    mint_session(user, client, session_store, config).await
+    mint_session(
+        user,
+        identity.provider_session(),
+        client,
+        session_store,
+        config,
+    )
+    .await
 }
 
 /// Whom `identity` is here: evaluates admin, provisions or refreshes the user,
@@ -174,29 +183,38 @@ pub async fn admit(
     )
 }
 
-/// Mints a session for `user`, recorded as `client`'s.
+/// Mints a session for `user`, recorded as `client`'s and as coming from the
+/// identity provider's session `provider_session`.
 ///
 /// # Errors
 ///
 /// [`LoginError::Internal`] when the session store fails.
 pub(crate) async fn mint_session(
     user: User,
+    provider_session: Option<String>,
     client: &ClientContext,
     session_store: &dyn SessionStore,
     config: &OidcRuntimeConfig,
 ) -> Result<MintedSession, LoginError> {
     let idle_ttl_secs = config.idle_ttl_secs();
     let absolute_ttl_secs = config.absolute_ttl_secs();
-    // The store's clock, not the wall clock: every expiry the store enforces
-    // is measured against it, so the stamps it is handed must be too.
-    let now = session_store.now().timestamp();
-
+    let user_id = user.id.to_string();
+    // Two sign-ins at once may still take one name; the user can rename either.
+    // Nobody is refused a sign-in over a name.
+    let taken: Vec<String> = match session_store.list_for_user(&user_id).await {
+        Ok(sessions) => sessions.into_iter().map(|(_, s)| s.name).collect(),
+        Err(error) => {
+            tracing::warn!(%error, "could not read a user's other sessions to name a new one");
+            Vec::new()
+        }
+    };
     let session_data = SessionData {
-        user_id: user.id.to_string(),
+        user_id,
+        name: distinct_name(&describe_client(client.user_agent.as_deref()), &taken),
         device_hash: device_hash(client.user_agent.as_deref()),
+        provider_session,
         ip: client.ip.clone(),
-        created_at: now,
-        last_active: now,
+        ..SessionData::default()
     };
 
     let token = session_store
@@ -494,6 +512,25 @@ mod tests {
             .unwrap()
             .expect("the identity was provisioned");
         assert_eq!(stored.id, minted.user.id);
+    }
+
+    #[tokio::test]
+    async fn two_devices_of_one_model_get_names_that_tell_them_apart() {
+        let world = world();
+        login(&world, json!({ "sid": "s1" }), None).await;
+        let minted = login(&world, json!({ "sid": "s2" }), None).await;
+
+        let user_id = minted.user.id.to_string();
+        let mut sessions = world.sessions.list_for_user(&user_id).await.unwrap();
+        sessions.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
+        let names: Vec<&str> = sessions.iter().map(|(_, s)| s.name.as_str()).collect();
+        assert_eq!(names, ["Unknown device", "Unknown device (2)"]);
+        // Each also remembers which of the provider's sessions it came from.
+        assert_ne!(
+            sessions[0].1.provider_session,
+            sessions[1].1.provider_session
+        );
+        assert!(sessions.iter().all(|(_, s)| s.provider_session.is_some()));
     }
 
     #[tokio::test]

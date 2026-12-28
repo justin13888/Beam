@@ -14,6 +14,7 @@ describe("classifyPlaybackFailure", () => {
 		["a proxy refuses a good session", 4, 401, true, "server"],
 		["the file is not this viewer's", 4, 403, true, "missing"],
 		["the file is gone", 4, 404, true, "missing"],
+		["an administrator stopped it", 4, 409, true, "stopped"],
 		["the server is failing", 4, 503, true, "server"],
 		["the browser cannot decode it", 3, 200, true, "unsupported"],
 		["the browser cannot open it", 4, 200, true, "unsupported"],

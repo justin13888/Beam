@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,8 @@ type SessionSummary = components["schemas"]["SessionSummary"];
 
 const sessionA: SessionSummary = {
 	id: "sess-a",
+	name: "Firefox on Linux",
+	current: true,
 	device_hash: "a".repeat(64),
 	ip: "203.0.113.7",
 	created_at: "2023-11-14T22:13:20Z",
@@ -22,6 +24,8 @@ const sessionA: SessionSummary = {
 
 const sessionB: SessionSummary = {
 	id: "sess-b",
+	name: "Chrome on Android",
+	current: false,
 	device_hash: "b".repeat(64),
 	ip: "198.51.100.4",
 	created_at: "2023-11-03T08:26:40Z",
@@ -64,15 +68,56 @@ describe("/profile", () => {
 		);
 	});
 
-	it("renders a row per active session with device fingerprint and IP", async () => {
+	it("names each session's device, and marks this one", async () => {
 		serveSessions();
 		renderRoute("/profile");
 
 		expect(await screen.findByText("203.0.113.7")).toBeInTheDocument();
 		expect(screen.getByText("198.51.100.4")).toBeInTheDocument();
-		// Truncated device fingerprint (first 12 chars of the hash).
-		expect(screen.getByText(`${"a".repeat(12)}…`)).toBeInTheDocument();
+		const rows = screen
+			.getAllByRole("listitem")
+			.filter((row) => within(row).queryByRole("button", { name: "Revoke" }));
+		expect(within(rows[0]).getByText("Firefox on Linux")).toBeInTheDocument();
+		expect(within(rows[0]).getByText("This device")).toBeInTheDocument();
+		expect(within(rows[1]).getByText("Chrome on Android")).toBeInTheDocument();
+		expect(within(rows[1]).queryByText("This device")).toBeNull();
 		expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(2);
+	});
+
+	it("renames a session, and keeps what was typed when that is refused", async () => {
+		const requests = recordRequests();
+		serveSessions();
+		server.use(
+			http.patch(
+				`${BASE_URL}/v1/sessions/:id`,
+				() => problem(422, "Too odd a name", "#validation-failed"),
+				{ once: true },
+			),
+			http.patch(`${BASE_URL}/v1/sessions/:id`, () =>
+				HttpResponse.json<SessionSummary>(sessionB),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/profile");
+
+		await user.click(
+			await screen.findByRole("button", { name: "Rename Chrome on Android" }),
+		);
+		const field = screen.getByRole("textbox", { name: "Device name" });
+		await user.clear(field);
+		await user.type(field, " Kitchen tablet ");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByText(/Too odd a name/)).toBeInTheDocument();
+		expect(field).toHaveValue(" Kitchen tablet ");
+
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(field).not.toBeInTheDocument());
+		const renames = requests.matching("PATCH", "/v1/sessions/sess-b");
+		expect(renames.map(({ body }) => body)).toEqual([
+			{ name: "Kitchen tablet" },
+			{ name: "Kitchen tablet" },
+		]);
+		expect(requests.matching("GET", "/v1/sessions")).toHaveLength(2);
 	});
 
 	it("revokes a session by id and refetches the list", async () => {

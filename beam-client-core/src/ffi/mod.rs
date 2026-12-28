@@ -48,6 +48,22 @@ use crate::session::{
 use crate::telemetry::{TelemetryClientKind, TelemetryQueue};
 use crate::transport::{ABOUT_BLANK, FailureKind, SessionMiddleware, TransportFailure, classify};
 use secrecy::{ExposeSecret, SecretString};
+
+/// What the core's own requests call themselves. `beam-server` names the
+/// session after it ("Beam for Android"), so its user can tell their devices
+/// apart; it says no more than that needs.
+fn user_agent() -> String {
+    let system = if cfg!(target_os = "android") {
+        "Android"
+    } else if cfg!(target_os = "ios") {
+        "iOS"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        std::env::consts::OS
+    };
+    format!("Beam/{} ({system})", env!("CARGO_PKG_VERSION"))
+}
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -1095,6 +1111,7 @@ impl BeamClient {
         )?;
         let http = reqwest::Client::builder()
             .use_preconfigured_tls(tls)
+            .user_agent(user_agent())
             .redirect(client_certificate::same_origin_redirects())
             .build()
             .map_err(|error| BeamError::Network {

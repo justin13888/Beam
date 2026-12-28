@@ -20,7 +20,6 @@ use beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository;
 use beam_domain::repositories::show::in_memory::InMemoryShowRepository;
 use beam_domain::repositories::{ChapterRepository, MarkerRepository};
 use beam_domain::test_utils::media_file;
-use chrono::Utc;
 use kynos::http::StatusCode;
 use kynos::test::TestClient;
 use serde_json::{Value, json};
@@ -132,8 +131,7 @@ async fn session(state: &AppState, is_admin: bool) -> TestClient<AppState> {
                 user_id: user.id.to_string(),
                 device_hash: "test-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: Utc::now().timestamp(),
-                last_active: Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86_400,
             86_400,

@@ -97,6 +97,9 @@ impl Stage {
 pub struct AppLogin {
     pub user_id: Uuid,
     pub challenge: AppChallenge,
+    /// The identity provider's session it came from, for the session the app
+    /// collects ([`crate::utils::oidc::provider_session`]).
+    pub provider_session: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -157,12 +160,17 @@ impl AppLoginStore for SqlAppLoginStore {
             .exec(self.db.as_ref())
             .await?;
 
-        let AppLogin { user_id, challenge } = login;
+        let AppLogin {
+            user_id,
+            challenge,
+            provider_session,
+        } = login;
         AppLoginActiveModel {
             secret_hash: Set(hash(secret)),
             confirmed: Set(stage.confirmed()),
             user_id: Set(*user_id),
             app_challenge: Set(challenge.as_str().to_owned()),
+            provider_session: Set(provider_session.clone()),
             created_at: Set(now.into()),
             expires_at: Set((now + seconds(ttl_secs)).into()),
         }
@@ -188,6 +196,7 @@ impl AppLoginStore for SqlAppLoginStore {
             .map(|model| AppLogin {
                 user_id: model.user_id,
                 challenge: AppChallenge::from_stored(model.app_challenge),
+                provider_session: model.provider_session,
             }))
     }
 }

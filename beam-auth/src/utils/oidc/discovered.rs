@@ -1,7 +1,8 @@
 use super::fapi::{self, StrictClient};
+use super::logout::{LogoutVerifier, Refusal};
 use super::{
-    BeginAuth, ClientAuthMethod, ClientCredential, DeviceAuthStart, DevicePoll, OidcClient,
-    OidcError, OidcIdentity,
+    BeginAuth, ClientAuthMethod, ClientCredential, DeviceAuthStart, DevicePoll, LogoutClaims,
+    LogoutTokenError, OidcClient, OidcError, OidcIdentity,
 };
 use async_trait::async_trait;
 use beam_domain::services::{Clock, IdGenerator};
@@ -192,6 +193,8 @@ pub struct DiscoveredOidcClient {
     client_id: String,
     redirect_url: String,
     auth: Auth,
+    logout: LogoutVerifier,
+    clock: Arc<dyn Clock>,
 }
 
 /// How every request to the token and device endpoints authenticates.
@@ -229,6 +232,14 @@ impl DiscoveredOidcClient {
             .map_err(|e| OidcError::Discovery(e.to_string()))?;
         let device_url = device_endpoint(&provider_metadata);
         let discovered_issuer = provider_metadata.issuer().as_str().to_owned();
+        let logout = LogoutVerifier {
+            issuer: discovered_issuer.clone(),
+            client_id: client_id.to_owned(),
+            keys: provider_metadata.jwks().clone(),
+            algorithms: provider_metadata
+                .id_token_signing_alg_values_supported()
+                .clone(),
+        };
         let auth = match credential {
             ClientCredential::Secret { secret, method } => Auth::Secret {
                 secret: ClientSecret::new(secret.clone()),
@@ -239,7 +250,7 @@ impl DiscoveredOidcClient {
                 client_id,
                 key.clone(),
                 http_client.clone(),
-                clock,
+                clock.clone(),
                 ids,
             )?)),
         };
@@ -277,7 +288,14 @@ impl DiscoveredOidcClient {
             client_id: client_id.to_owned(),
             redirect_url: redirect_url.to_owned(),
             auth,
+            logout,
+            clock,
         })
+    }
+
+    /// Checks a logout token against the keys this discovery found.
+    pub(super) fn check_logout_token(&self, token: &str) -> Result<LogoutClaims, Refusal> {
+        self.logout.verify(token, self.clock.now())
     }
 
     /// Redeems an authorization code for the ID token it buys, unverified,
@@ -698,6 +716,10 @@ impl OidcClient for DiscoveredOidcClient {
                 Ok(DevicePoll::Complete(self.verify(&id_token, None)?))
             }
         }
+    }
+
+    async fn verify_logout_token(&self, token: &str) -> Result<LogoutClaims, LogoutTokenError> {
+        Ok(self.check_logout_token(token)?)
     }
 }
 

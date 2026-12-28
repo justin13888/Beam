@@ -11,7 +11,13 @@
 import { apiClient } from "@/lib/apiClient";
 
 export type PlaybackFailureKind =
-	"network" | "session" | "missing" | "unsupported" | "server" | "unknown";
+	| "network"
+	| "session"
+	| "missing"
+	| "stopped"
+	| "unsupported"
+	| "server"
+	| "unknown";
 
 export interface PlaybackFailure {
 	kind: PlaybackFailureKind;
@@ -39,6 +45,12 @@ const FAILURES: Record<PlaybackFailureKind, Omit<PlaybackFailure, "kind">> = {
 		message: "This file is no longer available to you.",
 		canRetry: false,
 		suggestsAnotherVersion: true,
+	},
+	// Offering another version would only invite the viewer around the stop.
+	stopped: {
+		message: "An administrator stopped this stream.",
+		canRetry: false,
+		suggestsAnotherVersion: false,
 	},
 	unsupported: {
 		message: "This browser cannot play this file.",
@@ -85,6 +97,9 @@ export function classifyPlaybackFailure(
 	// server, which a retry may get past.
 	if (status === 401) return sessionHonoured ? "server" : "session";
 	if (status === 403 || status === 404) return "missing";
+	// `stream-stopped` is the only 409 a stream answers with, and a `HEAD` has
+	// no body to say so.
+	if (status === 409) return "stopped";
 	if (status >= 400) return "server";
 	switch (mediaErrorCode) {
 		case MEDIA_ERR_NETWORK:

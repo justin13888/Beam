@@ -299,8 +299,7 @@ impl Delivery {
                     user_id: user_id.to_string(),
                     device_hash: "test-device".to_owned(),
                     ip: "127.0.0.1".to_owned(),
-                    created_at: chrono::Utc::now().timestamp(),
-                    last_active: chrono::Utc::now().timestamp(),
+                    ..SessionData::default()
                 },
                 86_400,
                 86_400,

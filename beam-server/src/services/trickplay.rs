@@ -326,6 +326,11 @@ impl TrickplayService {
         Ok(report)
     }
 
+    /// Whether previews wait for the disk to have the configured space free.
+    pub fn is_held_back_by_space(&self) -> bool {
+        self.config.enabled && !self.has_room()
+    }
+
     /// Whether the disk has the configured space free. One that cannot be
     /// read counts as full: sheets are a nicety, and the floor is there for
     /// what is not.

@@ -3,6 +3,7 @@ import {
 	AlertCircle,
 	Ban,
 	CheckCircle2,
+	LogOut,
 	Shield,
 	Users as UsersIcon,
 } from "lucide-react";
@@ -10,6 +11,7 @@ import { toast } from "sonner";
 import type { components } from "@/api.gen";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/auth";
+import { useFailureToast } from "@/hooks/failureToast";
 import { apiClient } from "@/lib/apiClient";
 import { useCursorPages } from "@/lib/cursorPages";
 import { apiError } from "@/lib/problem";
@@ -20,6 +22,7 @@ type AdminUser = components["schemas"]["AdminUser"];
 export function UsersTab() {
 	const { user: currentUser } = useAuth();
 	const queryClient = useQueryClient();
+	const reportFailure = useFailureToast();
 	const pages = useCursorPages();
 
 	const {
@@ -52,6 +55,30 @@ export function UsersTab() {
 		},
 	});
 
+	const signOutMutation = useMutation({
+		mutationFn: async ({ id }: AdminUser) => {
+			const { error, response } = await apiClient.DELETE(
+				"/v1/admin/users/{id}/sessions",
+				{ params: { path: { id } }, credentials: "include" },
+			);
+			if (error || !response.ok) throw apiError(error, "Failed to sign out");
+		},
+		onSuccess: (_, { display_name }) =>
+			toast.success(`Signed "${display_name}" out everywhere`),
+		onError: (err, { display_name }) =>
+			reportFailure(`Failed to sign "${display_name}" out`, err),
+	});
+
+	const handleSignOut = (target: AdminUser) => {
+		if (
+			confirm(
+				`Sign "${target.display_name}" out of every device? What they are playing stops, and they can sign in again.`,
+			)
+		) {
+			signOutMutation.mutate(target);
+		}
+	};
+
 	const handleToggle = async (target: AdminUser) => {
 		const nextDisabled = !target.disabled;
 		if (
@@ -74,11 +101,7 @@ export function UsersTab() {
 					: `Enabled "${target.display_name}"`,
 			);
 		} catch (err) {
-			toast.error(
-				`Failed to update "${target.display_name}": ${
-					err instanceof Error ? err.message : "unknown error"
-				}`,
-			);
+			reportFailure(`Failed to update "${target.display_name}"`, err);
 		}
 	};
 
@@ -172,7 +195,20 @@ export function UsersTab() {
 										</p>
 									)}
 								</div>
-								<div className="shrink-0">
+								<div className="shrink-0 flex flex-wrap justify-end gap-2">
+									{!isSelf && !u.disabled && (
+										<Button
+											variant="outline"
+											size="sm"
+											aria-label={`Sign ${u.display_name} out everywhere`}
+											onClick={() => handleSignOut(u)}
+											disabled={signOutMutation.isPending}
+											className="border-border text-foreground hover:bg-accent"
+										>
+											<LogOut size={14} className="mr-1.5" />
+											Sign out
+										</Button>
+									)}
 									{isSelf ? (
 										<span className="text-xs text-muted-foreground italic">
 											You

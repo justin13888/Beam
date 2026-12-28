@@ -4,6 +4,7 @@
     <string name="media_playback_cannot_decode">This device cannot decode this file.</string>
     <string name="media_playback_connection_lost">Lost the connection to the server.</string>
     <string name="media_playback_access_lost">This file is no longer available to you.</string>
+    <string name="media_playback_stopped_by_admin">An administrator stopped this stream.</string>
     <string name="media_playback_server_refused">The server refused to send this file.</string>
     <string name="media_playback_stopped_unexpectedly">Playback stopped unexpectedly.</string>
 

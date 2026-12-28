@@ -76,8 +76,8 @@ internal fun settingsIn(state: ScreenState): SettingsUiState {
             user = Fixtures.user(),
             sessions =
                 listOf(
-                    Fixtures.deviceSession(),
-                    Fixtures.deviceSession(id = "session-2", ip = "10.0.0.7"),
+                    Fixtures.deviceSession(isCurrent = true),
+                    Fixtures.deviceSession(id = "session-2", ip = "10.0.0.7", name = "Firefox on Linux"),
                 ),
             trustedCertificates = listOf("AB:CD:EF:01:23:45:67:89"),
             clientCertificate = "viewer@home",

@@ -382,19 +382,25 @@ internal fun SettingsScreen(
             item(key = "devices-header") { SectionHeader(title = stringResource(R.string.settings_signed_in_devices)) }
             items(state.sessions, key = { it.id }) { session ->
                 ListItem(
-                    headlineContent = { Text(session.ip) },
+                    overlineContent =
+                        if (session.isCurrent) {
+                            { Text(stringResource(R.string.settings_this_device)) }
+                        } else {
+                            null
+                        },
+                    headlineContent = { Text(session.name) },
                     supportingContent = {
-                        Text(
+                        val lastActive =
                             stringResource(
                                 R.string.settings_last_active,
                                 DateFormat
                                     .getDateInstance()
                                     .format(Date(session.lastActiveUnix * MILLIS_PER_SECOND)),
-                            ),
-                        )
+                            )
+                        Text("${session.ip}\n$lastActive")
                     },
                     trailingContent = {
-                        val revoke = stringResource(R.string.settings_revoke_session, session.ip)
+                        val revoke = stringResource(R.string.settings_revoke_session, session.name)
                         TextButton(
                             onClick = { onRevokeSession(session.id) },
                             modifier = Modifier.semantics { contentDescription = revoke },

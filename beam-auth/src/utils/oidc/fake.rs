@@ -1,4 +1,7 @@
-use super::{BeginAuth, DeviceAuthStart, DevicePoll, OidcClient, OidcError, OidcIdentity};
+use super::{
+    BeginAuth, DeviceAuthStart, DevicePoll, LogoutClaims, LogoutTokenError, OidcClient, OidcError,
+    OidcIdentity,
+};
 use async_trait::async_trait;
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -22,6 +25,8 @@ pub struct FakeOidcClient {
     callback_issuer: Mutex<Option<String>>,
     /// Every device code the server polled with, in order.
     polled_codes: Mutex<Vec<String>>,
+    /// The one logout token this IdP signed, and what it says.
+    logout_token: Option<(String, LogoutClaims)>,
 }
 
 impl Default for FakeOidcClient {
@@ -37,6 +42,7 @@ impl Default for FakeOidcClient {
             device_begins: Mutex::new(0),
             callback_issuer: Mutex::new(None),
             polled_codes: Mutex::new(Vec::new()),
+            logout_token: None,
         }
     }
 }
@@ -99,6 +105,14 @@ impl FakeOidcClient {
     #[must_use]
     pub fn without_device_flow(mut self) -> Self {
         self.device_flow = false;
+        self
+    }
+
+    /// Accepts `token` as a logout token saying `claims`, and refuses every
+    /// other.
+    #[must_use]
+    pub fn with_logout_token(mut self, token: &str, claims: LogoutClaims) -> Self {
+        self.logout_token = Some((token.to_owned(), claims));
         self
     }
 
@@ -191,5 +205,12 @@ impl OidcClient for FakeOidcClient {
             .unwrap()
             .pop_front()
             .unwrap_or(Ok(DevicePoll::Pending))
+    }
+
+    async fn verify_logout_token(&self, token: &str) -> Result<LogoutClaims, LogoutTokenError> {
+        match &self.logout_token {
+            Some((accepted, claims)) if accepted == token => Ok(claims.clone()),
+            _ => Err(LogoutTokenError::Refused("it is not the one expected")),
+        }
     }
 }
