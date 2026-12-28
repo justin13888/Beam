@@ -657,6 +657,25 @@ app afresh over the session the first one stored, and fails if it meets sign-in 
 Every journey turns on software decoding in Settings first, as a viewer with no hardware decoder
 would: an emulator has none, and without it every title reads as unavailable.
 
+### A server that accepts only the post-quantum key exchange
+
+`mise run android:hybrid` measures what `docs/architecture/security.md` says about a server that accepts
+no key exchange but `X25519MLKEM768` ([#620](https://github.com/justin13888/beam/issues/620)). The app's
+player and downloads use the platform's TLS and its sign-in page the WebView's, so the answer belongs to
+the device: boot an emulator of the version in question first, and the task uses it. It puts server A
+behind a terminator limited to that exchange and stops unless the terminator accepts a client that
+offers it and refuses one that offers only `X25519` or only `P-256`. Then it runs the sign-in, playback and download
+journeys, and prints the Android and WebView versions, the requests that got through the terminator by
+user agent, and the handshakes that failed there. On a version without the hybrid the last two journeys
+fail, which is the result.
+
+The sign-in journey approves a device code, which goes through the client core, and only passes the
+sign-in page on its way. So a line for the WebView (`; wv)`) shows that its handshake succeeds, and
+signing in on the page itself is done by hand: with `BEAM_ANDROID_E2E_HOLD=1` the stack stays up
+afterwards. Dex there is `dex.beam.localhost:8446`, whose certificate the run's private authority
+(`app/build/e2e-stack/private/ca.pem`) signed, so install that authority on the emulator first. The task
+needs openssl 3.5 or later besides what `android:e2e` needs.
+
 ### The release build in the background
 
 After an app leaves the screen Android caches its process and asks it to trim its memory, which
