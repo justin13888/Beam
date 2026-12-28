@@ -15,9 +15,7 @@ use kynos::http::StatusCode;
 use kynos::test::{TestClient, TestResponse};
 
 use crate::routes::rate_limit::BACKCHANNEL_LOGOUTS_PER_MINUTE;
-use crate::routes::test_support::{
-    WithSession, make_app_state_with_clock, served_client, state_with,
-};
+use crate::routes::test_support::{WithSession, served_client, state_with};
 use crate::state::AppState;
 
 const PATH: &str = "/v1/auth/backchannel-logout";
@@ -183,7 +181,14 @@ async fn a_store_that_fails_is_a_500() {
 #[tokio::test]
 async fn the_endpoint_has_a_budget_of_its_own() {
     // Time stands still, or a slow run would earn some of the budget back.
-    let state = make_app_state_with_clock(|_| {}, Arc::new(TestClock::new()));
+    let ticking = state(ends("sid-1"), Arc::new(InMemorySessionStore::default()));
+    let state = AppState::with_clock(
+        ticking.config.clone(),
+        ticking.services.clone(),
+        ticking.probe.clone(),
+        Arc::new(TestClock::new()),
+        None,
+    );
     let client = served_client(state).with_peer("198.51.100.9:4000".parse().unwrap());
     for _ in 0..BACKCHANNEL_LOGOUTS_PER_MINUTE {
         post(&client, "guess")
