@@ -5,9 +5,10 @@
 //! the rest of the server already knows, so one goes away when its cause does.
 //! None holds a path, an address or the value of a setting.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::fs::{Access, access};
 use sea_orm::DbErr;
 
 use crate::config::CookieSecurityVerdict;
@@ -22,7 +23,7 @@ use AdminProblemSeverity as Severity;
 /// The page every problem links to; each has a section named by its code.
 const HELP_BASE: &str = "https://beam.justinchung.net/operate/problems/#";
 
-/// How long the library folders may take to answer. A network mount whose
+/// How long the library folders may take to answer, all of them together. A network mount whose
 /// server is gone blocks whoever touches it.
 const FOLDER_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -136,16 +137,18 @@ fn settings(state: &AppState) -> Vec<AdminProblem> {
 /// What a library's folder is like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Folder {
+    /// Not there, or not one Beam may list and look into.
     Missing,
     Writable,
     ReadOnly,
 }
 
 impl Folder {
-    fn of(root: &std::path::Path) -> Self {
-        if !std::fs::metadata(root).is_ok_and(|metadata| metadata.is_dir()) {
+    fn of(root: &Path) -> Self {
+        let is_folder = std::fs::metadata(root).is_ok_and(|metadata| metadata.is_dir());
+        if !is_folder || access(root, Access::READ_OK | Access::EXEC_OK).is_err() {
             Self::Missing
-        } else if rustix::fs::access(root, rustix::fs::Access::WRITE_OK).is_ok() {
+        } else if access(root, Access::WRITE_OK).is_ok() {
             Self::Writable
         } else {
             Self::ReadOnly
@@ -153,21 +156,40 @@ impl Folder {
     }
 }
 
-async fn libraries(state: &AppState) -> Result<Vec<AdminProblem>, DbErr> {
-    let libraries = state.services.library_repo.find_all().await?;
-    let looks = libraries.into_iter().map(|library| async move {
-        let root: PathBuf = library.root_path;
-        let look = tokio::task::spawn_blocking(move || Folder::of(&root));
-        let folder = match tokio::time::timeout(FOLDER_TIMEOUT, look).await {
+/// What `look` says of each of `roots`, in their order.
+async fn look_at<F>(roots: Vec<PathBuf>, look: F) -> Vec<Folder>
+where
+    F: Fn(&Path) -> Folder + Copy + Send + 'static,
+{
+    // Every look starts, and its time with it, before the first is awaited, so
+    // several folders on one dead mount cost one timeout and not one each.
+    let looks: Vec<_> = roots
+        .into_iter()
+        .map(|root| {
+            let look = tokio::task::spawn_blocking(move || look(&root));
+            tokio::time::timeout(FOLDER_TIMEOUT, look)
+        })
+        .collect();
+    let mut folders = Vec::with_capacity(looks.len());
+    for look in looks {
+        folders.push(match look.await {
             Ok(Ok(folder)) => folder,
             // It does not answer, which is as good as gone.
             Ok(Err(_)) | Err(_) => Folder::Missing,
-        };
-        (library.name, folder)
-    });
+        });
+    }
+    folders
+}
+
+async fn libraries(state: &AppState) -> Result<Vec<AdminProblem>, DbErr> {
+    let libraries = state.services.library_repo.find_all().await?;
+    let (names, roots): (Vec<_>, Vec<_>) = libraries
+        .into_iter()
+        .map(|library| (library.name, library.root_path))
+        .unzip();
+    let folders = look_at(roots, Folder::of).await;
     let mut found = Vec::new();
-    for look in looks {
-        let (name, folder) = look.await;
+    for (name, folder) in names.into_iter().zip(folders) {
         found.extend(match folder {
             Folder::Missing => Some(problem(
                 Code::LibraryMissing,

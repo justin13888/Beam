@@ -62,7 +62,8 @@ A Prometheus server on your own network that reads Beam directly does not cause 
 The library's folder does not exist, cannot be read, or did not answer within five seconds. Usually a
 disk or network share is not mounted.
 
-Mount it again, or correct the container's volume. Until then a scan marks its files as missing, and
+Mount it again, or correct the container's volume. If the folder is there, give the user Beam runs as
+permission to read and open it. Until then a scan marks its files as missing, and
 removes them after `BEAM_MISSING_FILE_GRACE_DAYS`. If you moved the files for good, delete the
 library and [add it](/operate/libraries/) at its new path.
 

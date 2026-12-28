@@ -1,10 +1,12 @@
 //! Each problem is listed while its cause lasts and no longer, to
 //! administrators only, and gives nothing away (issue #692).
 
+use std::future::poll_fn;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::task::Poll;
 
 use beam_auth::utils::models::CreateUser;
 use beam_auth::utils::session_store::SessionData;
@@ -163,6 +165,45 @@ async fn a_library_is_listed_while_its_folder_is_missing_or_writable() {
     // Root may write whatever the mode says.
     let still_writable = std::fs::File::create(root.join("probe")).is_ok();
     assert_eq!(codes(&state).await.is_empty(), !still_writable);
+}
+
+/// A folder that is there, but not for the user Beam runs as.
+#[tokio::test]
+async fn a_library_beam_may_not_list_or_look_into_is_missing() {
+    let state = sound_state();
+    let root = tempfile::tempdir().unwrap();
+    add_library(&state, "Films", root.path()).await;
+    let set_mode = |mode| {
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o000);
+    // Root may read whatever the mode says.
+    let is_root = std::fs::read_dir(root.path()).is_ok();
+    // Neither, then listing without looking inside, then the reverse.
+    for mode in [0o000, 0o444, 0o111] {
+        set_mode(mode);
+        let is_missing = codes(&state).await == [Code::LibraryMissing];
+        assert_eq!(is_missing, !is_root, "{mode:o}");
+    }
+    set_mode(0o700);
+}
+
+/// Folders that never answer share one timeout, however many there are.
+#[tokio::test(start_paused = true)]
+async fn folders_that_do_not_answer_are_given_up_on_together() {
+    static ANSWERED: OnceLock<()> = OnceLock::new();
+    let roots = vec![PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
+    let mut looks = Box::pin(look_at(roots, |_| {
+        ANSWERED.wait();
+        Folder::ReadOnly
+    }));
+    let at_first = poll_fn(|cx| Poll::Ready(looks.as_mut().poll(cx))).await;
+    tokio::time::advance(FOLDER_TIMEOUT).await;
+    let in_the_end = poll_fn(|cx| Poll::Ready(looks.as_mut().poll(cx))).await;
+    // Before anything can fail: the runtime waits for the looks to end.
+    ANSWERED.set(()).unwrap();
+    assert_eq!(at_first, Poll::Pending);
+    assert_eq!(in_the_end, Poll::Ready(vec![Folder::Missing; 3]));
 }
 
 #[tokio::test]
