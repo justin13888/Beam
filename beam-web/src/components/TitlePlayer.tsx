@@ -7,6 +7,7 @@ import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
+import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
 import type { RefusedTracks } from "@/lib/matroska/playback";
 import { sourceDetails, sourceLabel } from "@/lib/mediaLabels";
 import {
@@ -590,10 +591,14 @@ export function TitlePlayer({
 		audioPlayed?.fileId === part.file_id
 			? audioPlayed.index
 			: startAudio(audio, source.default_audio_track_index, audioPick);
-	const imageSubtitleNames = imageSubtitles(part.subtitle_tracks);
+	const isDecodedHere = audio[audioIndex ?? -1]?.isDecodedHere ?? false;
+	// Only a repackaged file's own streams reach the page to be drawn.
+	const canDraw = isRepackaged && canDrawSubtitles();
+	const imageSubtitleNames = imageSubtitles(part.subtitle_tracks, canDraw);
 	const refusedSubtitleNames = refusedSubtitles(
 		part.subtitle_tracks,
 		refused.subtitles,
+		canDraw,
 	);
 	// The pick plays, but this browser decodes it in software: the core's
 	// `Playability::Software` case, which is said rather than hidden.
@@ -646,6 +651,7 @@ export function TitlePlayer({
 								part.default_subtitle_track_index,
 								part.file_id,
 								refused.subtitles,
+								canDraw,
 							)
 						: []),
 					...sidecarTextTracks(
@@ -726,9 +732,17 @@ export function TitlePlayer({
 				<p className="mb-4 text-sm text-warning">{softwareDecodeNotice}</p>
 			)}
 
+			{isDecodedHere && (
+				<p className="mb-4 text-sm text-muted-foreground">
+					This browser can't play this film's{" "}
+					{audio[audioIndex ?? -1].track.codec.toUpperCase()} sound itself, so
+					Beam decodes it here. That can use more battery.
+				</p>
+			)}
+
 			{imageSubtitleNames.length > 0 && (
 				<p className="mb-4 text-sm text-muted-foreground">
-					Subtitles stored as pictures can't be shown in a browser:{" "}
+					Subtitles stored as pictures that can't be shown here:{" "}
 					{imageSubtitleNames.join(", ")}
 				</p>
 			)}

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
 /**
@@ -20,6 +21,9 @@ const STILL_FILM = "Still Film";
 const LONG_FILM = "Long Film";
 const BROKEN_FILM = "Broken Film";
 const HEADLESS_FILM = "Headless Film";
+const DECODED_FILM = "Decoded Film";
+const DRAWN_FILM = "Drawn Film";
+const HOSTILE_FILM = "Hostile Film";
 
 test.describe.configure({ mode: "serial" });
 
@@ -113,6 +117,20 @@ async function seekTo(secs: number) {
 	}, secs);
 }
 
+/** Go to `secs` with the film read from its beginning up to there. A picture
+ * that began before the keyframe a seek lands on is not shown (ADR-0027), so
+ * one that began at the start has to have been read on the way. */
+async function readUpTo(secs: number) {
+	await seekTo(0);
+	await expect(async () => {
+		const { buffered } = await videoState();
+		expect(buffered.some(([start, end]) => start < 0.5 && end > secs + 1)).toBe(
+			true,
+		);
+	}).toPass({ timeout: 20_000 });
+	await seekTo(secs);
+}
+
 /** Press one of the player's own shortcuts. */
 async function press(key: string) {
 	await page.locator("[data-media-player]").focus();
@@ -138,6 +156,90 @@ function pitch() {
 		const isSilent = levels[peak] < 100;
 		await context.close();
 		return isSilent ? 0 : (peak * sampleRate) / analyser.fftSize;
+	});
+}
+
+/** Choose a subtitle track in the player's own menu, by its title. */
+async function chooseSubtitles(title: string) {
+	const player = page.locator("[data-media-player]");
+	await player.hover();
+	await player.getByRole("button", { name: "Settings" }).click();
+	await page.getByRole("menuitem", { name: /Captions/ }).click();
+	await page.getByRole("menuitemradio", { name: new RegExp(title) }).click();
+	await page.keyboard.press("Escape");
+	await page.keyboard.press("Escape");
+}
+
+/** How much of what is drawn over the film differs from a picture that FFmpeg
+ * rendered of the same subtitles (`subtitles/make.py`), from 0 to 1; without
+ * one, how much is drawn at all. Edges are smoothed differently, so a pixel is
+ * only different by a good deal. */
+async function drawnDifference(reference?: string): Promise<number> {
+	const png =
+		reference &&
+		readFileSync(
+			new URL(`./subtitles/${reference}`, import.meta.url),
+			"base64",
+		);
+	return page.evaluate(async (png) => {
+		const [width, height] = [640, 360];
+		const pixelsOf = (image: CanvasImageSource | null) => {
+			const context = new OffscreenCanvas(width, height).getContext("2d");
+			if (!context) throw new Error("no canvas");
+			context.fillRect(0, 0, width, height);
+			if (image) context.drawImage(image, 0, 0, width, height);
+			return context.getImageData(0, 0, width, height).data;
+		};
+		const canvas = document.querySelector<HTMLCanvasElement>(
+			"[data-testid=drawn-subtitles] canvas",
+		);
+		// Not as a `data:` address, which the policy refuses.
+		const bytes =
+			png && Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0));
+		const expected = bytes ? await createImageBitmap(new Blob([bytes])) : null;
+		const drawn = pixelsOf(canvas);
+		const wanted = pixelsOf(expected);
+		let different = 0;
+		for (let i = 0; i < drawn.length; i += 4) {
+			const isFar = [0, 1, 2].some(
+				(channel) => Math.abs(drawn[i + channel] - wanted[i + channel]) > 64,
+			);
+			if (isFar) different++;
+		}
+		return different / (width * height);
+	}, png);
+}
+
+/** How far into the film the sound changes pitch, played from where it is: 30
+ * seconds, if the sound is in step with the picture. */
+function turnsAt() {
+	return page.locator("video").evaluate(async (el: HTMLVideoElement) => {
+		const context = new AudioContext();
+		const stream = (
+			el as HTMLVideoElement & { captureStream(): MediaStream }
+		).captureStream();
+		const analyser = context.createAnalyser();
+		analyser.fftSize = 2048;
+		analyser.smoothingTimeConstant = 0;
+		context.createMediaStreamSource(stream).connect(analyser);
+		await context.resume();
+		const levels = new Uint8Array(analyser.frequencyBinCount);
+		const peak = () => {
+			analyser.getByteFrequencyData(levels);
+			const loudest = Math.max(...levels);
+			return loudest < 100 ? null : levels.indexOf(loudest);
+		};
+		let before: number | null = null;
+		while (el.currentTime < 34) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			const now = peak();
+			if (now === null) continue;
+			if (before !== null && Math.abs(now - before) > 5) break;
+			before = now;
+		}
+		const time = el.currentTime;
+		await context.close();
+		return before === null ? Number.NaN : time;
 	});
 }
 
@@ -169,7 +271,10 @@ test("an H.264 and AAC film plays through the page's own demuxer", async () => {
 	expect(state.duration).toBeCloseTo(60, 0);
 	// Its reordered frames are shown when the file says, not two frames later.
 	expect(state.buffered[0][0]).toBeLessThan(0.03);
-	expect(requested.some((url) => url.endsWith(".wasm"))).toBe(true);
+	expect(requested.some((url) => /beam_demux.*\.wasm$/.test(url))).toBe(true);
+	expect(requested.filter((url) => /audio|subtitle|jassub/i.test(url))).toEqual(
+		[],
+	);
 	expect(Math.abs((await pitch()) - 440)).toBeLessThan(30);
 });
 
@@ -201,7 +306,7 @@ test("another audio track takes over where the film is", async () => {
 	await seekTo(3);
 	await expectPlaying(3);
 	const audio = page.getByRole("combobox", { name: "Audio" });
-	await expect(audio.locator("option", { hasText: "DTS" })).toBeDisabled();
+	await expect(audio.locator("option", { hasText: "TRUEHD" })).toBeDisabled();
 	await audio.selectOption({ index: 1 });
 	await expect
 		.poll(async () => Math.abs((await pitch()) - 1760), { timeout: 20_000 })
@@ -285,4 +390,122 @@ test("a film cut short plays what there is, then says it failed", async () => {
 	await openTitle(VP9_FILM);
 	await press("k");
 	await expectPlaying();
+});
+
+test("sound the browser cannot decode is decoded, and in step", async () => {
+	test.setTimeout(120_000);
+	const modules: string[] = [];
+	page.on("request", (request) => {
+		if (/beam_audio.*\.wasm$/.test(request.url())) modules.push(request.url());
+	});
+	await openTitle(DECODED_FILM);
+	await expect(page.getByText(/DTS sound itself/)).toBeVisible();
+	await press("k");
+	await expectPlaying(1);
+	expect(modules).toHaveLength(1);
+	expect(Math.abs((await pitch()) - 440)).toBeLessThan(30);
+
+	// Sound and picture reach the change together after a seek, a pause, and at
+	// another speed.
+	await seekTo(27);
+	await expectPlaying(27);
+	await press("k");
+	await page.waitForTimeout(500);
+	await press("k");
+	expect(Math.abs((await turnsAt()) - 30)).toBeLessThan(0.25);
+
+	await page.locator("video").evaluate((el: HTMLVideoElement) => {
+		el.playbackRate = 1.5;
+	});
+	await seekTo(26);
+	expect(Math.abs((await turnsAt()) - 30)).toBeLessThan(0.4);
+	await page.locator("video").evaluate((el: HTMLVideoElement) => {
+		el.playbackRate = 1;
+	});
+
+	// The other codec, in six channels.
+	const audio = page.getByRole("combobox", { name: "Audio" });
+	await audio.selectOption({ index: 1 });
+	await expect(page.getByText(/AC3 sound itself/)).toBeVisible();
+	await seekTo(5);
+	await expect
+		.poll(async () => Math.abs((await pitch()) - 880), { timeout: 20_000 })
+		.toBeLessThan(30);
+	await seekTo(27);
+	expect(Math.abs((await turnsAt()) - 30)).toBeLessThan(0.25);
+});
+
+test("styled subtitles are drawn as the file sets them", async () => {
+	const requested: string[] = [];
+	page.on("request", (request) => requested.push(request.url()));
+	await openTitle(DRAWN_FILM);
+	await press("k");
+	await expectPlaying(1);
+	expect(requested.filter((url) => /jassub|subtitleW/.test(url))).toEqual([]);
+
+	await seekTo(2);
+	await chooseSubtitles("Styled");
+	await expect
+		.poll(() => drawnDifference("styled.png"), { timeout: 20_000 })
+		.toBeLessThan(0.01);
+	// Drawn, they are not written as well.
+	await expect(page.locator(".vds-captions")).toBeHidden();
+
+	// Another scene, and back.
+	await seekTo(35);
+	await expect.poll(() => drawnDifference()).toBeLessThan(0.02);
+	await expect.poll(() => drawnDifference()).toBeGreaterThan(0.002);
+	await seekTo(5);
+	await expect.poll(() => drawnDifference("styled.png")).toBeLessThan(0.01);
+});
+
+for (const title of ["Pictures", "Disc"]) {
+	test(`subtitles that are pictures are drawn: ${title}`, async () => {
+		await readUpTo(5);
+		await chooseSubtitles(title);
+		await expect
+			.poll(() => drawnDifference("pictures.png"), { timeout: 20_000 })
+			.toBeLessThan(0.01);
+		// Taken away at 20, and elsewhere at 30. FFmpeg writes a disc's without the
+		// first: each stays until the next.
+		if (title === "Pictures") {
+			await readUpTo(22);
+			await expect.poll(() => drawnDifference()).toBe(0);
+		}
+		await seekTo(29);
+		// Both where it was and where it is.
+		await expect
+			.poll(() => drawnDifference("pictures.png"))
+			.toBeGreaterThan(0.05);
+	});
+}
+
+test("subtitles made to do harm stop neither the film nor the page", async () => {
+	test.setTimeout(120_000);
+	await openTitle(HOSTILE_FILM);
+	await press("k");
+	await expectPlaying(1);
+	for (const title of ["Hostile", "Damaged"]) {
+		await seekTo(1);
+		await chooseSubtitles(title);
+		// The page's own thread is never away for long.
+		const longest = await page.evaluate(async () => {
+			let longest = 0;
+			let last = performance.now();
+			const until = last + 8_000;
+			while (last < until) {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				const now = performance.now();
+				longest = Math.max(longest, now - last);
+				last = now;
+			}
+			return longest;
+		});
+		expect(longest).toBeLessThan(1_000);
+		await expectPlaying(7);
+	}
+	// Past the damage is a subtitle that is whole.
+	await seekTo(31);
+	await expect.poll(() => drawnDifference()).toBeGreaterThan(0.02);
+	await expect(page.getByRole("alert")).toHaveCount(0);
 });

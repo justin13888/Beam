@@ -326,6 +326,33 @@ describe("judgeSource for a file the browser could be given repackaged", () => {
 		expect(asked?.video?.contentType).toMatch(/^video\/mp4; codecs="avc1/);
 	});
 
+	it("decodes DTS and AC-3 for a browser that takes FLAC, after its own", () => {
+		const withFlac = repackaging(["avc1", "mp4a", "flac"]);
+		const judged = (...audioCodecs: string[]) =>
+			judgeSource(src("a", { container: mkv, audioCodecs }), withFlac);
+		for (const codec of ["dts", "ac3"]) {
+			expect(judged("truehd", codec)).toMatchObject({
+				playable: true,
+				audio: { track: { codec }, codec: "flac" },
+			});
+			expect(judged(codec, "aac")).toMatchObject({
+				audio: { track: { codec: "aac" }, codec: "mp4a.40.2" },
+			});
+		}
+		for (const codec of ["truehd", "eac3"]) {
+			expect(judged(codec)).toMatchObject({ playable: false });
+		}
+		const choices = audioChoices(
+			src("a", { container: mkv, audioCodecs: ["dts", "aac"] }),
+			withFlac,
+			new Map(),
+		);
+		expect(choices.map((it) => [it.problem, it.isDecodedHere])).toEqual([
+			[null, true],
+			[null, false],
+		]);
+	});
+
 	it("lists every audio track, each refused one with its reason", () => {
 		const choices = audioChoices(
 			src("a", { container: mkv, audioCodecs: ["truehd", "aac", "aac"] }),
@@ -344,8 +371,17 @@ describe("startAudio", () => {
 	const choice = (
 		index: number,
 		language: string | null,
-		{ title = null as string | null, problem = null as string | null } = {},
-	) => ({ track: { ...audio("aac"), index, language, title }, problem });
+		{
+			title = null as string | null,
+			problem = null as string | null,
+			isDecodedHere = false,
+		} = {},
+	) => ({
+		track: { ...audio("aac"), index, language, title },
+		problem,
+		isDecodedHere,
+	});
+	const decoded = { isDecodedHere: true };
 	const refused = { problem: "no" };
 
 	it("starts on the track the server named, or the nearest that plays", () => {
@@ -367,6 +403,18 @@ describe("startAudio", () => {
 		expect(startAudio(choices, 0, pick)).toBe(2);
 		expect(startAudio(choices.slice(0, 2), 0, pick)).toBe(1);
 		expect(startAudio(choices.slice(0, 1), 0, pick)).toBe(0);
+	});
+
+	it("prefers what the browser decodes, in the language and to the picture", () => {
+		const dts = choice(1, "eng", decoded);
+		expect(startAudio([dts, choice(2, "eng")], 0, null)).toBe(1);
+		expect(startAudio([dts, choice(2, "fra")], 0, null)).toBe(0);
+		const talk = choice(2, "eng", { title: "Director's Commentary" });
+		expect(startAudio([dts, talk], 0, null)).toBe(0);
+		expect(startAudio([dts, talk], 1, null)).toBe(1);
+		// With nothing to go by, and with the viewer's word.
+		expect(startAudio([dts, choice(2, "fra")], null, null)).toBe(1);
+		expect(startAudio([dts, choice(2, "eng")], 1, dts.track)).toBe(0);
 	});
 
 	it("tells tracks apart that are named alike", () => {

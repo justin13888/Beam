@@ -13,7 +13,7 @@ fn codecs(bytes: &[u8]) -> Vec<String> {
         .iter()
         .filter_map(|track| match &track.output {
             TrackOutput::Media(format) => Some(format.codec.clone()),
-            TrackOutput::Text(_) | TrackOutput::Unplayable(_) => None,
+            _ => None,
         })
         .collect()
 }

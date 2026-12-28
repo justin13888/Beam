@@ -3,7 +3,7 @@
 use crate::byte_source::ByteSource;
 use crate::codec::{AudioCodec, VideoCodec};
 use crate::error::{ByteSourceError, ExtractorError};
-use crate::layout::Layout;
+use crate::layout::{Font, Layout};
 use crate::progress::{GuardedReader, ProgressGuard, REVISIT_READ_LIMIT};
 use crate::reader::{ByteSourceReader, FaultLog};
 use matroska_demuxer::{
@@ -144,6 +144,8 @@ pub struct MatroskaExtractor {
 enum FrameEncoding {
     /// The bytes every frame opens with were left out, to be put back.
     HeaderStripped(Vec<u8>),
+    /// Each is a zlib stream. Handed over as one.
+    Deflated,
     /// Something this extractor does not undo, by name.
     Unsupported(&'static str),
 }
@@ -376,9 +378,23 @@ impl MatroskaExtractor {
     /// Why no decoder could use this track's frames, where that is so.
     pub(crate) fn unreadable_reason(&self, track: u64) -> Option<String> {
         match self.encodings.get(&track)? {
-            FrameEncoding::HeaderStripped(_) => None,
+            FrameEncoding::HeaderStripped(_) | FrameEncoding::Deflated => None,
             FrameEncoding::Unsupported(name) => Some(format!("its frames are stored {name}")),
         }
+    }
+
+    /// Whether this track's samples are zlib streams, not undone here.
+    pub(crate) fn is_deflated(&self, track: u64) -> bool {
+        self.encodings.get(&track) == Some(&FrameEncoding::Deflated)
+    }
+
+    /// Where the file's attached fonts are, read through a reader of its own:
+    /// this does not move the one samples come from.
+    pub(crate) fn fonts(&self) -> Result<Vec<Font>, ExtractorError> {
+        let mut reader = self.start.clone();
+        clear_fault(&self.fault);
+        let fonts = self.layout.fonts(&mut reader);
+        last_fault(&self.fault).map_or(Ok(fonts), |error| Err(error.into()))
     }
 
     /// How a video track's picture is meant to be shown.
@@ -583,6 +599,7 @@ fn frame_encoding(track: &TrackEntry) -> Option<FrameEncoding> {
             ContentCompAlgo::Stripping => {
                 FrameEncoding::HeaderStripped(compression.settings().unwrap_or_default().to_vec())
             }
+            ContentCompAlgo::Zlib => FrameEncoding::Deflated,
             _ => FrameEncoding::Unsupported("compressed"),
         },
         ContentEncodingValue::Encryption(_) => FrameEncoding::Unsupported("encrypted"),

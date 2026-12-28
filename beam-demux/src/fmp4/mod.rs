@@ -2,9 +2,10 @@
 //!
 //! [`Remuxer`] reads a file through [`MatroskaExtractor`] and produces what a
 //! browser's source buffers take: an initialisation segment for each track, then
-//! segments of about a second. Text subtitles come out beside them, as the bytes
-//! the file stores. Nothing is decoded or re-encoded: every sample's bytes are
-//! the file's own.
+//! segments of about a second. Subtitles come out beside them, as the bytes the
+//! file stores. Every sample's bytes are the file's own, but for sound the
+//! browser has no decoder for: [`Remuxer::select_decoded`] passes that through a
+//! decoder it is given, and it comes out as FLAC.
 //!
 //! What it holds is bounded whatever the file's length: at most a second of each
 //! selected track, or [`SEGMENT_BYTES`], and the few frames a decoder may
@@ -13,15 +14,19 @@
 mod bits;
 mod boxes;
 mod codec;
+mod decoded;
 mod segment;
 mod silence;
 mod timing;
 
 pub use codec::MediaFormat;
+pub use decoded::{AudioDecoder, Pcm};
 
 use crate::byte_source::ByteSource;
 use crate::error::ExtractorError;
+use crate::layout::Font;
 use crate::mkv::{EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind};
+use decoded::{DecodedSound, FrameShape};
 use silence::Silence;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -53,6 +58,9 @@ const MAX_SILENCE_TICKS: u64 = 600 * TIMESCALE as u64;
 const PROBE_FRAMES: usize = 2_000;
 const PROBE_BYTES: usize = 16 * 1024 * 1024;
 
+/// How many frames of a track are tried for one that decodes: a few seconds.
+const DECODED_FRAMES: usize = 200;
+
 /// How long a caption stays when the file does not say.
 const DEFAULT_CAPTION_SECONDS: f64 = 5.0;
 
@@ -63,6 +71,9 @@ pub struct RemuxTrack {
     pub track: ExtractorTrack,
     /// What it comes out as.
     pub output: TrackOutput,
+    /// Whether [`Remuxer::select_decoded`] can hand it over as FLAC, given a
+    /// decoder for AC-3 and DTS.
+    pub is_decodable: bool,
 }
 
 /// What a track comes out as.
@@ -73,8 +84,16 @@ pub enum TrackOutput {
     Media(MediaFormat),
     /// Text, in this format.
     Text(SubtitleFormat),
+    /// Pictures, in this format.
+    Pictures(SubtitleFormat),
     /// Nothing, and why.
     Unplayable(String),
+}
+
+impl TrackOutput {
+    fn is_subtitle(&self) -> bool {
+        matches!(self, Self::Text(_) | Self::Pictures(_))
+    }
 }
 
 /// Something read out of the file, in the order it is stored.
@@ -93,12 +112,16 @@ pub enum Output {
     Caption {
         /// The track's number.
         track: u64,
-        /// The text, as the file stores it.
-        text: Vec<u8>,
+        /// The text or the pictures, as the file stores them.
+        data: Vec<u8>,
+        /// They are a zlib stream, which is for the caller to undo: the browser
+        /// can, and this crate has nothing that does.
+        is_deflated: bool,
         /// When it appears, in seconds.
         start: f64,
-        /// When it goes, in seconds.
-        end: f64,
+        /// When it goes, in seconds, where the file says so. Text it does not
+        /// say so of is given a few seconds.
+        end: Option<f64>,
     },
     /// The file has no more samples.
     End,
@@ -112,6 +135,9 @@ pub struct Remuxer {
     duration_seconds: Option<f64>,
     /// What fills a hole in each audio track.
     silences: HashMap<u64, Silence>,
+    /// The first frame of each track that can be decoded, which says how, or a
+    /// later one where that is damaged.
+    first_frames: HashMap<u64, Vec<u8>>,
     lanes: Vec<Lane>,
     sequence: u32,
     ready: VecDeque<Output>,
@@ -139,6 +165,8 @@ struct Lane {
     silent: Option<(u64, u64)>,
     /// When the keyframe a video lane started on is shown.
     first_keyframe: Option<u64>,
+    /// What this track's sound is decoded by, where the browser cannot.
+    decoded: Option<DecodedSound>,
 }
 
 impl Lane {
@@ -159,6 +187,27 @@ impl Lane {
             sound_ends: 0,
             silent: None,
             first_keyframe: None,
+            decoded: None,
+        }
+    }
+
+    fn decoding(track: u64, sound: DecodedSound) -> Self {
+        let silence = Silence::between(&sound);
+        Self {
+            decoded: Some(sound),
+            ..Self::new(track, false, Some(silence))
+        }
+    }
+
+    /// This lane with nothing read.
+    fn emptied(&mut self) -> Self {
+        let mut decoded = self.decoded.take();
+        if let Some(sound) = &mut decoded {
+            sound.reset();
+        }
+        Self {
+            decoded,
+            ..Self::new(self.track, self.is_video, self.silence.take())
         }
     }
 
@@ -167,7 +216,10 @@ impl Lane {
     ///
     /// Sound that starts late, or comes back after a hole, has silence put
     /// before it, for the reason [`Remuxer::fill_hole`] gives.
-    fn push(&mut self, sample: Sample) {
+    fn push(&mut self, mut sample: Sample) {
+        if let Some(sound) = &mut self.decoded {
+            sample.data = sound.transcode(&sample.data);
+        }
         if self.is_video {
             if self.first_keyframe.is_none() && sample.is_keyframe {
                 self.first_keyframe = Some(sample.presented_at);
@@ -276,7 +328,16 @@ impl Remuxer {
             .map(|track| {
                 let first_frame = first_frames.get(&track.number);
                 let output = describe_output(&extractor, &track, first_frame);
-                RemuxTrack { track, output }
+                let is_decodable = extractor.unreadable_reason(track.number).is_none()
+                    && decoded::is_decodable(
+                        &track,
+                        first_frame.map(|sample| sample.data.as_slice()),
+                    );
+                RemuxTrack {
+                    track,
+                    output,
+                    is_decodable,
+                }
             })
             .collect();
         let silences = tracks
@@ -287,12 +348,21 @@ impl Remuxer {
                 Some((track.number, Silence::of(track, first_frame)?))
             })
             .collect();
+        let first_frames = first_frames
+            .into_iter()
+            .filter(|(number, _)| {
+                let is_it = |track: &&RemuxTrack| track.track.number == *number;
+                tracks.iter().find(is_it).is_some_and(|it| it.is_decodable)
+            })
+            .map(|(number, sample)| (number, sample.data))
+            .collect();
 
         Ok(Self {
             extractor,
             tracks,
             duration_seconds,
             silences,
+            first_frames,
             lanes: Vec::new(),
             sequence: 0,
             ready: VecDeque::new(),
@@ -312,12 +382,12 @@ impl Remuxer {
         self.duration_seconds
     }
 
-    /// Read these audio and video tracks from now on, and every text subtitle
-    /// track beside them. [`Remuxer::seek`] says where from.
+    /// Read these audio and video tracks from now on, and every subtitle track
+    /// beside them. [`Remuxer::seek`] says where from.
     pub fn select(&mut self, tracks: &[u64]) {
         let mut selected = Vec::new();
         self.lanes.clear();
-        for RemuxTrack { track, output } in &self.tracks {
+        for RemuxTrack { track, output, .. } in &self.tracks {
             match output {
                 TrackOutput::Media(_) if tracks.contains(&track.number) => {
                     let is_video = track.kind == TrackKind::Video;
@@ -325,23 +395,92 @@ impl Remuxer {
                     self.lanes.push(Lane::new(track.number, is_video, silence));
                     selected.push(track.number);
                 }
-                TrackOutput::Text(_) => selected.push(track.number),
+                TrackOutput::Text(_) | TrackOutput::Pictures(_) => selected.push(track.number),
                 TrackOutput::Media(_) | TrackOutput::Unplayable(_) => {}
             }
         }
         self.extractor.select_tracks(selected);
     }
 
+    /// [`Remuxer::select`], with the sound of `audio` decoded by `decoder`.
+    ///
+    /// Where that fails, nothing near the start of the track decodes.
+    pub fn select_decoded(
+        &mut self,
+        video: u64,
+        audio: u64,
+        mut decoder: Box<dyn AudioDecoder>,
+    ) -> Result<(), ExtractorError> {
+        self.select(&[video]);
+        let shape = self.decoded_shape(audio, decoder.as_mut())?;
+        let track = self.tracks.iter().find(|it| it.track.number == audio);
+        let (it, shape) = track
+            .zip(shape)
+            .ok_or_else(|| ExtractorError::Unsupported {
+                detail: format!("track {audio} cannot be decoded"),
+            })?;
+        let sound = DecodedSound::new(&it.track, shape, decoder);
+        self.lanes.push(Lane::decoding(audio, sound));
+        let subtitles = self.tracks.iter().filter(|it| it.output.is_subtitle());
+        let subtitles = subtitles.map(|it| it.track.number);
+        self.extractor
+            .select_tracks(subtitles.chain([video, audio]).collect());
+        Ok(())
+    }
+
+    /// What `decoder` makes of a track's frames, from the first that is not
+    /// damaged. That one is kept, so that selecting the track again, as every
+    /// seek does, does not look for it again.
+    fn decoded_shape(
+        &mut self,
+        number: u64,
+        decoder: &mut dyn AudioDecoder,
+    ) -> Result<Option<FrameShape>, ExtractorError> {
+        let Some(first) = self.first_frames.get(&number) else {
+            return Ok(None);
+        };
+        if let Some(shape) = FrameShape::of(decoder, first) {
+            return Ok(Some(shape));
+        }
+        self.extractor.select_tracks(vec![number]);
+        self.extractor.seek(0.0)?;
+        for _ in 0..DECODED_FRAMES {
+            let Some(sample) = self.extractor.next_sample()? else {
+                break;
+            };
+            if let Some(shape) = FrameShape::of(decoder, &sample.data) {
+                self.first_frames.insert(number, sample.data);
+                return Ok(Some(shape));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The private bytes of a track: for subtitles, their styles or palette.
+    #[must_use]
+    pub fn codec_private(&self, number: u64) -> Option<&[u8]> {
+        let track = self.tracks.iter().find(|it| it.track.number == number)?;
+        Some(&track.track.codec_private)
+    }
+
+    /// Where the fonts attached to the file are, for its subtitles.
+    pub fn fonts(&self) -> Result<Vec<Font>, ExtractorError> {
+        self.extractor.fonts()
+    }
+
     /// The initialisation segment for a track, where it is one that has one.
     #[must_use]
     pub fn init_segment(&self, number: u64) -> Option<Vec<u8>> {
-        self.tracks
-            .iter()
-            .find(|track| track.track.number == number)
-            .and_then(|RemuxTrack { track, output }| match output {
-                TrackOutput::Media(format) => Some(segment::init_segment(track, format)),
-                TrackOutput::Text(_) | TrackOutput::Unplayable(_) => None,
-            })
+        let RemuxTrack { track, output, .. } =
+            self.tracks.iter().find(|it| it.track.number == number)?;
+        let lane = self.lanes.iter().find(|lane| lane.track == number);
+        if let Some(sound) = lane.and_then(|lane| lane.decoded.as_ref()) {
+            return Some(segment::init_segment(track, &sound.format()));
+        }
+        match output {
+            TrackOutput::Media(format) => Some(segment::init_segment(track, format)),
+            TrackOutput::Text(_) | TrackOutput::Pictures(_) | TrackOutput::Unplayable(_) => None,
+        }
     }
 
     /// Read on from the last keyframe at or before `seconds`, and say where
@@ -351,7 +490,7 @@ impl Remuxer {
         self.is_finished = false;
         let landed = self.extractor.seek(seconds)?;
         for lane in &mut self.lanes {
-            *lane = Lane::new(lane.track, lane.is_video, lane.silence.take());
+            *lane = lane.emptied();
             lane.reached = Some(ticks(landed));
         }
         Ok(landed)
@@ -381,12 +520,17 @@ impl Remuxer {
     fn take(&mut self, sample: EncodedSample) {
         let number = sample.track;
         let Some(index) = self.lanes.iter().position(|lane| lane.track == number) else {
+            let track = self.tracks.iter().find(|it| it.track.number == number);
+            let is_text = track.is_some_and(|it| matches!(it.output, TrackOutput::Text(_)));
+            let duration = sample
+                .duration_seconds
+                .or(is_text.then_some(DEFAULT_CAPTION_SECONDS));
             self.ready.push_back(Output::Caption {
                 track: number,
                 start: sample.pts_seconds,
-                end: sample.pts_seconds
-                    + sample.duration_seconds.unwrap_or(DEFAULT_CAPTION_SECONDS),
-                text: sample.data,
+                end: duration.map(|duration| sample.pts_seconds + duration),
+                data: sample.data,
+                is_deflated: self.extractor.is_deflated(number),
             });
             return;
         };
@@ -513,15 +657,18 @@ fn describe_output(
     if let Some(reason) = extractor.unreadable_reason(track.number) {
         return TrackOutput::Unplayable(reason);
     }
+    if extractor.is_deflated(track.number) && track.kind != TrackKind::Subtitle {
+        return TrackOutput::Unplayable("its frames are stored compressed".to_owned());
+    }
     if track.kind == TrackKind::Subtitle {
         return match track.subtitle_format {
             Some(
                 format @ (SubtitleFormat::SubRip | SubtitleFormat::Ass | SubtitleFormat::WebVtt),
             ) => TrackOutput::Text(format),
-            Some(SubtitleFormat::Pgs | SubtitleFormat::VobSub) => {
-                TrackOutput::Unplayable("its subtitles are pictures, not text".to_owned())
+            Some(format @ (SubtitleFormat::Pgs | SubtitleFormat::VobSub)) => {
+                TrackOutput::Pictures(format)
             }
-            _ => TrackOutput::Unplayable(format!("{} is not a known text format", track.codec_id)),
+            _ => TrackOutput::Unplayable(format!("{} is not a known format", track.codec_id)),
         };
     }
     let shape = extractor.video_shape(track.number);

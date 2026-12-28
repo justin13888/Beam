@@ -129,8 +129,9 @@ against the contract the server serves. Biome (`ts:check`) excludes the generate
 the repackaged timestamps of a film with reordered frames held to what `ffprobe` reported for it. What
 that cannot see is whether it still builds for a browser, and whether `beam-web` can drive the result.
 `mise run check:demux-wasm` does both, over the same files, and is in `mise run ci`; `ts:test` leaves
-its one test file out, so that the web suite needs no Rust toolchain. `playback.ts` is tested in jsdom
-against a fake Media Source and a fake demuxer, and against the real ones only in the browser tier.
+its one test file out, so that the web suite needs no Rust toolchain. The same task builds the audio
+decoders (`mise run audio:wasm`) and has them decode a DTS and an AC-3 file to a tone of the right
+pitch. `playback.ts` is tested in jsdom against a fake Media Source and a fake demuxer, and against the real ones only in the browser tier.
 
 ## What a real test asserts
 
@@ -394,8 +395,12 @@ episode with its speed, captions and fullscreen, or waits to be asked when autop
 ([ADR-0025](architecture/decisions/ADR-0025-browser-matroska-playback.md)). It makes Chromium refuse
 Matroska and WebM, so every file takes that path: H.264 with AAC and VP9 with Opus, seeking both
 ways, changing audio track (told apart by pitch), a subtitle inside the file, a film long enough to
-show that the buffer stays bounded, and a truncated one. Any Content-Security-Policy violation fails
-the test it happens in.
+show that the buffer stays bounded, and a truncated one. It also plays a film whose only sound is DTS and
+AC-3, and times the moment the sound changes pitch against the film's clock after a seek, a pause and
+at another speed. Styled and picture subtitles are compared with pictures FFmpeg rendered of the same
+files, and hostile ones must leave the film playing and the page answering. Those subtitles are
+committed, with the script that wrote them (`beam-web/e2e/subtitles/make.py`). Any
+Content-Security-Policy violation fails the test it happens in.
 
 The fixtures are generated per run, not committed: short H.264/AAC MP4s -- one title for the core
 loop, a movie in two versions, and two episodes with a subtitle file each -- and the Matroska films,
@@ -422,7 +427,9 @@ Two gaps are deliberate:
   decoders, and the cross-browser matrix is a separate question
   ([#139](https://github.com/justin13888/beam/issues/139)). For repackaged Matroska, **Safari,
   Firefox and HEVC in any browser are unverified**: the code asks each browser what it decodes, but
-  only Chromium on Linux, with H.264 and VP9, has been seen to play it.
+  only Chromium on Linux, with H.264 and VP9, has been seen to play it. The same goes for the sound
+  the page decodes and the subtitles it draws: no phone, tablet or television has been tried, nor how
+  much battery either uses, nor a commercial disc's own DTS, PGS or VobSub.
 
 ## The server end-to-end tier
 

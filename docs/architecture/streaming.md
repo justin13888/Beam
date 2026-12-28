@@ -164,8 +164,8 @@ Both endpoints authenticate via the session cookie like every other request; no 
 ## Matroska in the browser
 
 Where a browser refuses a Matroska file, `beam-web` gives its media element the same file as
-fragmented MP4 ([ADR-0025](decisions/ADR-0025-browser-matroska-playback.md)). Nothing is decoded and
-nothing changes at the server, which answers byte ranges of the original file:
+fragmented MP4 ([ADR-0025](decisions/ADR-0025-browser-matroska-playback.md)). The picture is never decoded by the
+page, and nothing changes at the server, which answers byte ranges of the original file:
 
 1. `judgeSource` (`beam-web/src/lib/playback-capability.ts`) finds that the browser refuses the file
    but accepts its video, and one of its audio tracks, as MP4 through Media Source Extensions.
@@ -179,11 +179,18 @@ nothing changes at the server, which answers byte ranges of the original file:
 The player is the same one, so progress, resuming, downgrades and failure notices work as for any
 file. The viewer also gets what a browser does not offer by itself:
 
-- **Audio.** Every track, in a menu. One the browser cannot decode (DTS, TrueHD, often AC-3) is
-  listed, disabled, with the reason. Playback starts on the track the server chose for the viewer
+- **Audio.** Every track, in a menu. One the browser cannot decode (TrueHD, some E-AC-3) is
+  listed, disabled, with the reason, unless it is DTS or AC-3: those `beam-web` decodes itself, in the
+  same worker, and passes on as FLAC, so the media element keeps them in step. The page says when it
+  does, because it can use more battery. Of a DTS-HD track the core is played. Playback starts on the track the server chose for the viewer
   (`default_audio_track_index`), or on the nearest that plays: the same language, then any.
-- **Subtitles inside the file.** SubRip, WebVTT and ASS, in the captions menu. ASS keeps its text and
-  loses its styling. PGS and VobSub are pictures; the page names them as not shown.
+  A track the browser decodes itself comes before one the page has to, in the same language and never
+  a commentary.
+- **Subtitles inside the file.** SubRip and WebVTT are written by the player. ASS, with the file's own
+  fonts, PGS and VobSub are drawn on a canvas over the film by a second worker (`subtitleWorker.ts`),
+  downloaded when such a track is chosen. The film never waits for it. If it fails, or is stuck for
+  ten seconds, it is stopped: ASS goes on as plain text, and pictures are named under the player as
+  not shown. DVB subtitles are not supported.
 - **Tracks the demuxer cannot read**, such as ones stored compressed or encrypted. The server lists
   them by codec alone, so this is known once the file is open: the subtitles leave the captions menu
   and are named under the player, and the audio is disabled in its menu, each with the reason.
@@ -192,6 +199,9 @@ A read that fails is tried again five times over sixteen seconds, and a `4xx` is
 whose script does not load, each time as a new worker. The viewer is
 told once what was already read has played, so a damaged file plays up to the damage. A truncated one
 whose index was at its end, where most writers put it, is refused at once.
+
+Which codecs are decoded, why the others are not, and the limits on subtitles are in
+[ADR-0027](decisions/ADR-0027-browser-audio-decoders-and-drawn-subtitles.md).
 
 ## Range requests and caching
 

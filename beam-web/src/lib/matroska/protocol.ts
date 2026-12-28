@@ -7,6 +7,7 @@ import {
 	type MatroskaDescription,
 	type MatroskaOutput,
 } from "./demuxer";
+import type { SoftwareCodec } from "./softwareAudio";
 
 /** The file to play. */
 export interface MatroskaFile {
@@ -19,7 +20,14 @@ export interface MatroskaFile {
 /** What the worker answers, by the name of the call. */
 export interface MatroskaCalls {
 	open(file: MatroskaFile): MatroskaDescription;
-	select(video: number, audio: number | null): void;
+	/** `softwareCodec` names the decoder to hand the sound over through, where
+	 * the browser has none. */
+	select(
+		video: number,
+		audio: number | null,
+		softwareCodec: SoftwareCodec | null,
+	): void;
+	codecPrivate(track: number): Uint8Array<ArrayBuffer>;
 	initSegment(track: number): Uint8Array<ArrayBuffer>;
 	seek(seconds: number): number;
 	next(): MatroskaOutput;
@@ -106,6 +114,7 @@ export function remoteDemuxer(start: () => WorkerLike): RemoteDemuxer {
 	return {
 		open: call("open"),
 		select: call("select"),
+		codecPrivate: call("codecPrivate"),
 		initSegment: call("initSegment"),
 		seek: call("seek"),
 		next: call("next"),

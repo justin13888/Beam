@@ -39,6 +39,7 @@
     "@vidstack/react": "1.15.7",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "jassub": "2.5.41",
     "lucide-react": "^1.96.0",
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",

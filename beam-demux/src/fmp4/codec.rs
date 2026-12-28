@@ -151,21 +151,51 @@ fn audio_format(track: &ExtractorTrack, first_frame: Option<&[u8]>) -> Result<Me
         }
     };
 
+    let entry = audio_entry(kind, track.channels, track.sample_rate, &config);
+    Ok(MediaFormat { codec, entry })
+}
+
+/// FLAC written here: sixteen-bit frames of `samples` at most.
+pub(super) fn flac_format(channels: u8, rate: u32, samples: u16) -> MediaFormat {
+    const SHORTEST_BLOCK: u32 = 16;
+    const BITS: u32 = 16;
+
+    let samples = u32::from(samples);
+    let mut stream_info = pack_bits(&[
+        (SHORTEST_BLOCK, 16),
+        (samples.max(SHORTEST_BLOCK), 16),
+        (0, 24), // the frames' sizes in bytes, not known
+        (0, 24),
+        (rate, 20),
+        (u32::from(channels) - 1, 3),
+        (BITS - 1, 5),
+        (0, 4), // the count of samples, not known
+        (0, 32),
+    ]);
+    put_zeros(&mut stream_info, 16); // nor their checksum
+    let config = flac_box(&stream_info);
+    MediaFormat {
+        codec: "flac".to_owned(),
+        entry: audio_entry(b"fLaC", channels.into(), rate, &config),
+    }
+}
+
+fn audio_entry(kind: &[u8; 4], channels: u16, rate: u32, config: &[u8]) -> Vec<u8> {
     let mut entry = Vec::new();
     mp4_box(&mut entry, kind, |out| {
         put_zeros(out, 6);
         put_u16(out, 1); // data_reference_index
         put_zeros(out, 8);
-        put_u16(out, track.channels);
+        put_u16(out, channels);
         put_u16(out, 16); // samplesize
         put_zeros(out, 4);
         // 16.16, so a rate past 65535 Hz does not fit; the codec's own
         // configuration states it.
-        put_u16(out, u16::try_from(track.sample_rate).unwrap_or(0));
+        put_u16(out, u16::try_from(rate).unwrap_or(0));
         put_u16(out, 0);
-        out.extend_from_slice(&config);
+        out.extend_from_slice(config);
     });
-    Ok(MediaFormat { codec, entry })
+    entry
 }
 
 fn missing_configuration() -> String {
@@ -430,12 +460,17 @@ fn flac_specific_box(private: &[u8]) -> Option<Vec<u8>> {
     let (header, rest) = blocks.split_first_chunk::<4>()?;
     let is_stream_info = header[0] & 0x7F == 0 && usize::from(header[3]) == STREAMINFO_BYTES;
     let stream_info = rest.get(..STREAMINFO_BYTES).filter(|_| is_stream_info)?;
+    Some(flac_box(stream_info))
+}
+
+/// `dfLa`, holding a `STREAMINFO` block alone.
+fn flac_box(stream_info: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     full_box(&mut out, b"dfLa", 0, 0, |out| {
-        out.extend([0x80, 0, 0, STREAMINFO_BYTES as u8]);
+        out.extend([0x80, 0, 0, stream_info.len() as u8]);
         out.extend_from_slice(stream_info);
     });
-    Some(out)
+    out
 }
 
 const AC3_SYNC_WORD: u32 = 0x0B77;

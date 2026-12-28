@@ -18,6 +18,7 @@
  * does (`decodingQualities`), without rejecting any.
  */
 import type { components } from "@/api.gen";
+import { DECODED_AUDIO } from "@/lib/matroska/playback";
 import { resolutionLabel } from "@/lib/resolution";
 
 type MediaSource = components["schemas"]["MediaSource"];
@@ -72,8 +73,9 @@ export type SourceVerdict =
 			mimeType: string;
 			/** The RFC 6381 string the browser accepted for the first video track. */
 			videoCodec: string;
-			/** The audio track the browser plays (the first it decodes) and its
-			 * RFC 6381 string; null for a file with no audio. */
+			/** The audio track the browser plays (the first it decodes, or else the
+			 * first decoded for it) and its RFC 6381 string; null for a file with no
+			 * audio. */
 			audio: { track: AudioTrack; codec: string } | null;
 			/** The browser cannot open the file itself, and gets it repackaged as
 			 * the MP4 `mimeType` names. */
@@ -144,6 +146,10 @@ export function containerOf(source: MediaSource): Container {
  * decode others, VP8 and Vorbis among them, but not out of MP4. */
 const REPACKAGED_VIDEO = new Set(["h264", "hevc", "av1", "vp9"]);
 const REPACKAGED_AUDIO = new Set(["aac", "mp3", "opus", "flac", "ac3", "eac3"]);
+
+/** What `beam-web` decodes itself where the browser does not (ADR-0027, which
+ * also says why TrueHD and E-AC-3 are not here). */
+const DECODED_AUDIO_CODECS = new Set(["ac3", "dts"]);
 
 const CONTAINER_LABEL = {
 	mp4: "MP4",
@@ -237,22 +243,38 @@ function judgeRepackaged(
 		isRepackaged: true,
 	});
 	if (source.audio_tracks.length === 0) return playable(null);
-	const track = source.audio_tracks.find((t) => repackagedAudio(t, canPlay));
-	return track
-		? playable({ track, codec: AUDIO_CODECS[normaliseAudio(track.codec)] })
+	const by = (decoder: AudioDecoding) =>
+		source.audio_tracks.find((t) => repackagedAudio(t, canPlay) === decoder);
+	const native = by("browser");
+	if (native) {
+		const codec = AUDIO_CODECS[normaliseAudio(native.codec)];
+		return playable({ track: native, codec });
+	}
+	const decoded = by("page");
+	return decoded
+		? playable({ track: decoded, codec: AUDIO_CODECS.flac })
 		: audioUnsupported(source.audio_tracks);
 }
 
-/** Whether an audio track plays out of a Matroska file repackaged as MP4. */
+/** Who decodes an audio track. */
+type AudioDecoding = "browser" | "page";
+
+/** Who decodes an audio track of a Matroska file repackaged as MP4, or null
+ * where nobody can. */
 function repackagedAudio(
 	track: AudioTrack,
 	canPlay: (type: string) => boolean,
-): boolean {
+): AudioDecoding | null {
 	const name = normaliseAudio(track.codec);
-	return (
+	if (
 		REPACKAGED_AUDIO.has(name) &&
 		canPlay(withCodecs("audio/mp4", [AUDIO_CODECS[name]]))
-	);
+	) {
+		return "browser";
+	}
+	return DECODED_AUDIO_CODECS.has(name) && canPlay(DECODED_AUDIO)
+		? "page"
+		: null;
 }
 
 /** An audio track the viewer can or cannot choose. */
@@ -260,6 +282,9 @@ export interface AudioChoice {
 	track: AudioTrack;
 	/** Why it cannot be played, for one that cannot. */
 	problem: string | null;
+	/** The page decodes it, because the browser cannot: more work for the
+	 * processor, and more from the battery. */
+	isDecodedHere: boolean;
 }
 
 /** Every audio track of a repackaged source, in the server's order. `refused`
@@ -269,13 +294,17 @@ export function audioChoices(
 	canPlay: MediaTypeSupport,
 	refused: ReadonlyMap<number, string>,
 ): AudioChoice[] {
-	return source.audio_tracks.map((track, index) => ({
-		track,
-		problem:
-			canPlay.repackaged && repackagedAudio(track, canPlay.repackaged)
+	return source.audio_tracks.map((track, index) => {
+		const decoding =
+			canPlay.repackaged && repackagedAudio(track, canPlay.repackaged);
+		return {
+			track,
+			problem: decoding
 				? (refused.get(index) ?? null)
 				: `this browser cannot decode ${track.codec.toUpperCase()}`,
-	}));
+			isDecodedHere: decoding === "page",
+		};
+	});
 }
 
 /** What the viewer picked in the audio menu, to be found again in the next
@@ -285,6 +314,10 @@ export type AudioPick = Pick<AudioTrack, "index" | "language" | "title">;
 /**
  * Which of `choices` to play: the viewer's pick, else the one the server named
  * for them, else one in that one's language, else the first that plays.
+ *
+ * But for the viewer's own pick, a track the browser decodes comes before one
+ * the page has to, in the same language and never a commentary for the film's
+ * own sound.
  */
 export function startAudio(
 	choices: readonly AudioChoice[],
@@ -296,17 +329,43 @@ export function startAudio(
 		(track) => isNamedAs(track, pick) && track.index === pick?.index,
 		(track) => isNamedAs(track, pick),
 		(track) => !!pick?.language && track.language === pick.language,
+	];
+	const likeNamed: typeof wanted = [
 		(_, index) => index === serverIndex,
 		(track) => !!named?.language && track.language === named.language,
-		() => true,
 	];
-	for (const isWanted of wanted) {
+	const find = (
+		isWanted: (typeof wanted)[number],
+		isAllowed: (choice: AudioChoice) => boolean = () => true,
+	) => {
 		const found = choices.findIndex(
-			({ track, problem }, index) => problem === null && isWanted(track, index),
+			(choice, index) =>
+				choice.problem === null &&
+				isAllowed(choice) &&
+				isWanted(choice.track, index),
 		);
-		if (found !== -1) return found;
+		return found === -1 ? null : found;
+	};
+	const isNative = ({ track, isDecodedHere }: AudioChoice) =>
+		!isDecodedHere && (track === named || !isCommentary(track));
+	for (const isWanted of wanted) {
+		const found = find(isWanted);
+		if (found !== null) return found;
 	}
-	return null;
+	for (const isWanted of likeNamed) {
+		const found = find(isWanted, isNative);
+		if (found !== null) return found;
+	}
+	for (const isWanted of likeNamed) {
+		const found = find(isWanted);
+		if (found !== null) return found;
+	}
+	return find(() => true, isNative) ?? find(() => true);
+}
+
+/** Whether a track says it is people talking over the film. */
+function isCommentary(track: AudioTrack): boolean {
+	return /comment/i.test(track.title ?? "");
 }
 
 function isNamedAs(track: AudioTrack, pick: AudioPick | null): boolean {

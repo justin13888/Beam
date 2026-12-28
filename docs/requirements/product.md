@@ -102,9 +102,11 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
 - Administration and downloads on a television, which the Android TV form factor leaves out
   ([#65](https://github.com/justin13888/beam/issues/65)).
 - Browser playback reach beyond what the browser decodes natively: a per-browser capability matrix
-  for direct play ([#139](https://github.com/justin13888/beam/issues/139)), and software decoders for
-  the audio a browser lacks (DTS, TrueHD, often AC-3). `beam-web` plays Matroska the browser cannot
-  open ([ADR-0025](../architecture/decisions/ADR-0025-browser-matroska-playback.md)).
+  for direct play ([#139](https://github.com/justin13888/beam/issues/139)), and TrueHD and DTS-HD
+  sound, whose patent position is not clear
+  ([ADR-0027](../architecture/decisions/ADR-0027-browser-audio-decoders-and-drawn-subtitles.md)).
+  `beam-web` plays Matroska the browser cannot open ([ADR-0025](../architecture/decisions/ADR-0025-browser-matroska-playback.md)), decodes DTS and
+  AC-3 where the browser does not, and draws ASS, PGS and VobSub subtitles.
 
 ## Non-goals
 

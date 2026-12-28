@@ -29,8 +29,11 @@ digest.
 
 Building the `web` image needs nothing but the clone. It takes the committed `beam-web/openapi.json`
 from the build context rather than compiling the Rust workspace to generate it, so after changing the
-API run `mise run codegen:openapi` first. The Matroska demuxer is not committed; a stage of the image
-builds it ([ADR-0025](../architecture/decisions/ADR-0025-browser-matroska-playback.md)).
+API run `mise run codegen:openapi` first. The Matroska demuxer and the audio decoders are not
+committed; two stages of the image build them
+([ADR-0025](../architecture/decisions/ADR-0025-browser-matroska-playback.md),
+[ADR-0027](../architecture/decisions/ADR-0027-browser-audio-decoders-and-drawn-subtitles.md)), and the
+second downloads FFmpeg's source.
 
 ## Compose topology
 

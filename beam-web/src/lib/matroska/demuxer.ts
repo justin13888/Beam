@@ -8,6 +8,8 @@
  * reading blocks.
  */
 
+import type { SoftwareAudio, SoftwareCodec } from "./softwareAudio";
+
 /** A track of the file, and what the browser can be given of it. */
 export interface MatroskaTrack {
 	number: number;
@@ -16,11 +18,16 @@ export interface MatroskaTrack {
 	codec?: string;
 	/** The format of a track that comes out as text. */
 	text?: TextFormat;
+	/** The format of a track that comes out as pictures. */
+	pictures?: PictureFormat;
+	/** Its sound can be decoded here, where the browser has no decoder. */
+	isDecodable?: true;
 	/** Why a track does not come out at all. */
 	problem?: string;
 }
 
 export type TextFormat = "subrip" | "ass" | "webvtt";
+export type PictureFormat = "pgs" | "vobsub";
 
 export interface MatroskaDescription {
 	/** In seconds, where it is known. */
@@ -42,8 +49,11 @@ export type MatroskaOutput =
 			type: "caption";
 			track: number;
 			start: number;
-			end: number;
-			/** The text as the file stores it. */
+			/** Null for pictures the file gives no end. */
+			end: number | null;
+			/** The bytes are a zlib stream (`inflate.ts`). */
+			isDeflated: boolean;
+			/** The text or the pictures as the file stores them. */
 			bytes: Uint8Array<ArrayBuffer>;
 	  }
 	| { type: "end" };
@@ -62,6 +72,12 @@ export class DemuxError extends Error {
 	}
 }
 
+/** Where a font attached to the file is. */
+export interface AttachedFont {
+	offset: number;
+	length: number;
+}
+
 /** Reads exactly `length` bytes from `offset`, or throws. */
 export type ReadRange = (offset: number, length: number) => Uint8Array;
 
@@ -69,6 +85,9 @@ interface Exports {
 	memory: WebAssembly.Memory;
 	open(length: number, duration: number): number;
 	select(video: number, audio: number): number;
+	select_decoded(video: number, audio: number): number;
+	codec_private(track: number): number;
+	fonts(): number;
 	init_segment(track: number): number;
 	seek(seconds: number): number;
 	next(): number;
@@ -78,9 +97,19 @@ interface Exports {
 	data_len(): number;
 }
 
+/** Where the frame is, how long it is, where its samples go, how many fit, and
+ * where its rate and its layout go. */
+type DecodeArgs = [number, number, number, number, number, number];
+
+/** Which decoder a track whose sound is decoded here needs. */
+export function softwareCodec({ codec }: MatroskaTrack): SoftwareCodec {
+	return codec === "ac-3" ? "ac3" : "dts";
+}
+
 export class Demuxer {
 	readonly #exports: Exports;
 	#readError: unknown = null;
+	#audio: SoftwareAudio | null = null;
 
 	/** One file, through one instance of the module. */
 	constructor(module: WebAssembly.Module, read: ReadRange) {
@@ -96,7 +125,11 @@ export class Demuxer {
 			}
 		};
 		const instance = new WebAssembly.Instance(module, {
-			env: { read_at: readAt },
+			env: {
+				read_at: readAt,
+				decode_audio: (...args: DecodeArgs) => this.#decodeAudio(...args),
+				reset_audio: () => this.#audio?.reset(),
+			},
 		});
 		this.#exports = instance.exports as unknown as Exports;
 	}
@@ -108,10 +141,32 @@ export class Demuxer {
 		return this.#meta();
 	}
 
-	/** Read these tracks, by number, from the next `seek` on. Every text
-	 * subtitle track is read beside them. */
-	select(video: number, audio: number | null): void {
-		this.#call(() => this.#exports.select(video, audio ?? 0));
+	/** Read these tracks, by number, from the next `seek` on. Every
+	 * subtitle track is read beside them. With a `decoder`, the sound comes out
+	 * as FLAC. */
+	select(
+		video: number,
+		audio: number | null,
+		decoder: SoftwareAudio | null = null,
+	): void {
+		this.#audio = decoder;
+		this.#call(() =>
+			decoder && audio !== null
+				? this.#exports.select_decoded(video, audio)
+				: this.#exports.select(video, audio ?? 0),
+		);
+	}
+
+	/** A subtitle track's styles or palette. */
+	codecPrivate(track: number): Uint8Array<ArrayBuffer> {
+		this.#call(() => this.#exports.codec_private(track));
+		return this.#data();
+	}
+
+	/** Where the fonts attached to the file are. */
+	fonts(): AttachedFont[] {
+		this.#call(() => this.#exports.fonts());
+		return this.#meta();
 	}
 
 	initSegment(track: number): Uint8Array<ArrayBuffer> {
@@ -132,6 +187,20 @@ export class Demuxer {
 		return (
 			meta.type === "end" ? meta : { ...meta, bytes: this.#data() }
 		) as MatroskaOutput;
+	}
+
+	#decodeAudio(
+		...[frame, length, target, room, rate, layout]: DecodeArgs
+	): number {
+		const memory = () => this.#exports.memory.buffer;
+		const decoded = this.#audio?.decode(
+			new Uint8Array(memory(), frame, length),
+		);
+		if (!decoded || decoded.samples.length > room) return 0;
+		new Float32Array(memory(), target, room).set(decoded.samples);
+		new Uint32Array(memory(), rate, 1)[0] = decoded.rate;
+		new Uint32Array(memory(), layout, 1)[0] = decoded.layout;
+		return decoded.count;
 	}
 
 	#call(call: () => number): void {
