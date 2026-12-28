@@ -117,6 +117,20 @@ async function seekTo(secs: number) {
 	}, secs);
 }
 
+/** Go to `secs` with the film read from its beginning up to there. A picture
+ * that began before the keyframe a seek lands on is not shown (ADR-0027), so
+ * one that began at the start has to have been read on the way. */
+async function readUpTo(secs: number) {
+	await seekTo(0);
+	await expect(async () => {
+		const { buffered } = await videoState();
+		expect(buffered.some(([start, end]) => start < 0.5 && end > secs + 1)).toBe(
+			true,
+		);
+	}).toPass({ timeout: 20_000 });
+	await seekTo(secs);
+}
+
 /** Press one of the player's own shortcuts. */
 async function press(key: string) {
 	await page.locator("[data-media-player]").focus();
@@ -447,7 +461,7 @@ test("styled subtitles are drawn as the file sets them", async () => {
 
 for (const title of ["Pictures", "Disc"]) {
 	test(`subtitles that are pictures are drawn: ${title}`, async () => {
-		await seekTo(5);
+		await readUpTo(5);
 		await chooseSubtitles(title);
 		await expect
 			.poll(() => drawnDifference("pictures.png"), { timeout: 20_000 })
@@ -455,7 +469,7 @@ for (const title of ["Pictures", "Disc"]) {
 		// Taken away at 20, and elsewhere at 30. FFmpeg writes a disc's without the
 		// first: each stays until the next.
 		if (title === "Pictures") {
-			await seekTo(22);
+			await readUpTo(22);
 			await expect.poll(() => drawnDifference()).toBe(0);
 		}
 		await seekTo(29);
