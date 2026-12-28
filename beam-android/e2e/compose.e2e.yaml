@@ -79,7 +79,7 @@ services:
   # the server's callback registered. The script derives its config from
   # dex/config.yaml.
   e2e-private-dex:
-    image: ghcr.io/dexidp/dex:v2.46.1
+    image: ghcr.io/dexidp/dex:v2.45.1
     profiles: [android-e2e-private]
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     ports:
