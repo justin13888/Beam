@@ -343,7 +343,7 @@ unconditional. Run it deliberately:
 
 ```
 docker compose -f compose.dependencies.yaml up -d
-BEAM_TEST_DATABASE_URL=postgres://beam:password@localhost:5432/beam mise run rust:test:pg
+BEAM_TEST_DATABASE_URL=postgres://beam:$POSTGRES_PASSWORD@localhost:5432/beam mise run rust:test:pg
 ```
 
 With the variable unset the tier fails loudly rather than skipping: a tier that silently passes
@@ -421,7 +421,7 @@ Two gaps are deliberate:
   `tsc`, which could not pass until [#146](https://github.com/justin13888/beam/issues/146)
   regenerated beam-web against the OpenAPI 3.2 contract. The bundle is the same `vite build`
   output, under the image's Content-Security-Policy, which `vite.config.ts` reads from the
-  `Containerfile`; what the suite does not exercise is the rest of the image's Caddy configuration.
+  `Caddyfile`; what the suite does not exercise is the rest of the image's Caddy configuration.
   Switching to the `web` service is now possible and not yet done.
 - **One browser engine.** Chromium only. Whether a title direct-plays is decided by the browser's
   decoders, and the cross-browser matrix is a separate question

@@ -175,18 +175,24 @@ mise tasks         # list every task
 Individual tasks, if you need them: `rust:fmt`, `rust:clippy`, `rust:check:e2e`, `rust:test`, `rust:deny`,
 `rust:lockfile`, `rust:coverage`, `rust:coverage:report`, `ts:check`, `ts:typecheck`, `ts:test`,
 `docs:build`, `codegen:openapi`, `codegen:openapi:check`, `check:ffmpeg-version`, `check:build-commit`,
-`check:mutants-skip-fakes`, `check:file-size`, `check:compose-invariants`, `check:hook-git-env`, `helm:lint`,
+`check:mutants-skip-fakes`, `check:pins`, `check:file-size`, `check:compose-invariants`, `check:hook-git-env`, `helm:lint`,
 `helm:template`, `check:chart-invariants`. The `:fix` variants (`rust:fmt:fix`, `ts:check:fix`) write their fixes.
 
 `rust:test:pg` runs the opt-in real-Postgres tier and is deliberately outside `ci`; it needs
-`docker compose -f compose.dependencies.yaml up -d` and `BEAM_TEST_DATABASE_URL`. `cargo test
+`docker compose -f compose.dependencies.yaml up -d postgres`, with a `POSTGRES_PASSWORD`, and
+`BEAM_TEST_DATABASE_URL`. `cargo test
 --workspace` must always pass with none of that running (NFR-201).
 
 `check:ffmpeg-build` builds the `ffmpeg-builder` stage of `beam-server/Containerfile`, proving the
 FFmpeg pin compiles on Debian and not only that the pinned versions agree. It needs a container
 runtime, so like `rust:test:pg` it is outside `ci` (an image build, which `ci` excludes by
 definition) and outside the pre-push hook. CI runs it in the `ffmpeg-build` job, on changes to
-`beam-server/Containerfile` alone -- the only file that stage reads.
+`beam-server/Containerfile` and `scripts/build-ffmpeg.sh` -- the only files that stage reads.
+
+`release:install-test` installs a release's Compose file with Pocket ID, signs in and plays a film. It
+needs a container runtime and images, so it is outside `ci`; the release and its rehearsal run it.
+
+Pin every action to a commit and every image to a digest, with the version beside it (`check:pins`).
 
 The `rust:mutants*` tasks are advisory and deliberately outside `ci` -- they take hours, and a
 surviving mutant is a prompt to harden the code, not a broken build. See the hardening loop above.

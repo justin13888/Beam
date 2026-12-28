@@ -55,7 +55,14 @@ Currently, there is one client app to interact with Beam:
 
 ## Installation & Deployment
 
-### Quick Start with Docker/Podman Compose
+### Install a release
+
+Each release after `v0.2.0-rc.2` has a `compose.yaml` that runs its signed, published images. Put it
+beside a `.env` with your address, media directory, database password and identity provider, and run
+`docker compose up -d`. [The install guide](https://beam.justinchung.net/install/) has every step, and
+[`docs/operations/deployment.md`](docs/operations/deployment.md#verify-a-release) the command that verifies a release.
+
+### Build from source with Docker/Podman Compose
 
 1. **Clone the repository**:
 
@@ -69,6 +76,8 @@ Currently, there is one client app to interact with Beam:
    ```bash
    cp .env.example .env
    ```
+
+   Set `POSTGRES_PASSWORD` in it to the output of `openssl rand -hex 24`. There is no default.
 
 3. **Start the services**:
 
@@ -91,7 +100,7 @@ Currently, there is one client app to interact with Beam:
 For production deployments, we recommend reviewing all configurations in `.env` but at least:
 
 1. **Security**:
-   - Change `POSTGRES_PASSWORD` to a strong, unique password
+   - Keep `POSTGRES_PASSWORD` out of version control
    - Use HTTPS with a reverse proxy (nginx, Caddy, Traefik)
    - Set `BEAM_SERVER_URL` and `C_STREAM_SERVER_URL` to your public domain
 

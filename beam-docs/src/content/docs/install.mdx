@@ -1,31 +1,108 @@
 ---
 title: Install Beam
-description: Bring up Beam and PostgreSQL with Docker or Podman Compose and reach the sign-in screen.
+description: Run Beam and PostgreSQL from published images with Docker or Podman Compose, and reach the sign-in screen.
 ---
 
 import { Aside, LinkCard, Steps, Tabs, TabItem } from "@astrojs/starlight/components";
 
-Beam runs as one server process alongside PostgreSQL. The repository ships a Compose file that
-brings both up, along with the web app.
+Beam runs as one server process alongside PostgreSQL. Each release has a Compose file that runs its
+published images. You need Docker or Podman with Compose, an identity provider, and a reverse proxy
+for TLS.
 
-<Aside type="note" title="The default stack starts more than Beam">
-The root `compose.yaml` also pulls in the development dependencies, which include **Traefik** —
-binding host ports **80 and 443** and mounting the Docker socket read-only. If you already run
-something on 80 or 443, or you do not want a container with access to the Docker socket, bring up
-`compose.beam.yaml` and your own Postgres instead of the default `compose.yaml`.
+## Install a release
+
+<Aside type="note" title="From the release after v0.2.0-rc.2">
+Earlier releases have no `compose.yaml` attached. Until the next one is out, [build from
+source](#build-from-source).
+</Aside>
+
+<Steps>
+
+1. **Register Beam with your identity provider.** Its redirect URI is your address for Beam followed
+   by `/v1/auth/callback`. If you have no provider yet, [Pocket ID](https://pocket-id.org) is a small
+   one that you can run beside Beam. See
+   [Identity provider and admin access](/operate/identity-and-access/).
+
+2. **Download `compose.yaml`** from the [release](https://github.com/justin13888/beam/releases) into a
+   directory of its own.
+
+3. **Write `.env` beside it.**
+
+   ```bash
+   # Where people open Beam
+   BEAM_URL=https://beam.example.com
+   # Your library, which Beam only reads
+   BEAM_MEDIA_DIR=/srv/media
+   # The output of: openssl rand -hex 24
+   POSTGRES_PASSWORD=
+   BEAM_OIDC_ISSUER=https://id.example.com
+   BEAM_OIDC_CLIENT_ID=
+   BEAM_OIDC_CLIENT_SECRET=
+   # Who may add libraries: here, the members of the group beam-admin
+   BEAM_OIDC_ADMIN_CLAIM=groups
+   BEAM_OIDC_ADMIN_VALUE=beam-admin
+   BEAM_OIDC_SCOPES="openid profile email groups"
+   ```
+
+   Compose names a required setting that is missing. Any other setting of the
+   [configuration reference](/reference/configuration/) can go in the same file.
+
+4. **Start it.**
+
+   <Tabs syncKey="runtime">
+     <TabItem label="Podman">
+     ```bash
+     podman compose up -d
+     ```
+     </TabItem>
+     <TabItem label="Docker">
+     ```bash
+     docker compose up -d
+     ```
+     </TabItem>
+   </Tabs>
+
+5. **Point your reverse proxy at `127.0.0.1:8080`** for `BEAM_URL`. That port serves the web app and
+   the API together, and is not reachable from other machines. With Caddy, the whole configuration is:
+
+   ```
+   beam.example.com {
+       reverse_proxy 127.0.0.1:8080
+   }
+   ```
+
+6. **Open Beam and sign in.** Add a library with the root path `/videos`.
+
+   <Aside type="tip" title="Scans find nothing on Fedora or RHEL?">
+   SELinux lets a container read a host directory only once it is labelled for one:
+   `chcon -R -t container_file_t /srv/media`.
+   </Aside>
+
+</Steps>
+
+To check that a release was made by Beam's own release workflow, see
+[Verify a release](https://github.com/justin13888/beam/blob/master/docs/operations/deployment.md#verify-a-release).
+
+## Build from source
+
+The rest of this page builds and runs a checkout of the repository, for contributors and for running
+a commit that no release has.
+
+<Aside type="note" title="What the default stack starts">
+The root `compose.yaml` starts Postgres, the server and the web app. A bundled **Traefik**, which
+binds host ports **80 and 443** and reads the container engine's socket, starts only with
+`COMPOSE_PROFILES=traefik`.
 
 The default stack starts **no identity provider**, so nobody can sign in until you configure one.
 That is deliberate — Beam is bring-your-own-IdP. The bundled Dex test provider is opt-in behind
 the `dev-idp` Compose profile and is for local development only.
 </Aside>
 
-<Aside type="caution" title="No release has been published yet">
-Beam has never been tagged, so there are no published container images to pull. Compose builds
-the images from the repository. The server image compiles FFmpeg from source, so **expect the
-first build to take a long time.** Later builds reuse the layer cache.
+<Aside type="caution" title="The first build is slow">
+Compose builds the images from the repository, FFmpeg included. Later builds reuse the layer cache.
 </Aside>
 
-## Bring up the stack
+### Bring up the stack
 
 <Steps>
 
@@ -48,8 +125,7 @@ first build to take a long time.** Later builds reuse the layer cache.
 
    | Variable | What it is for |
    |---|---|
-   | `POSTGRES_PASSWORD` | The database password. Change it from the default. |
-   | `BEAM_DATABASE_URL` | How the server reaches Postgres. **Contains the password** — update it whenever you change `POSTGRES_PASSWORD`, or the server cannot connect. |
+   | `POSTGRES_PASSWORD` | The database password: the output of `openssl rand -hex 24`. There is no default, and the server refuses a password that an example of Beam's has published. |
    | `HOST_VIDEO_DIR` | The directory on the host holding your media. |
    | `HOST_DATA_DIR` | Where Beam keeps its own writable state. |
    | `BEAM_SERVER_URL` | The URL browsers reach the server on. |
@@ -69,7 +145,7 @@ first build to take a long time.** Later builds reuse the layer cache.
    Do not point it at `http://<host>:8000` either. The server's port (`BEAM_SERVER_HOST_PORT`) is
    published on `127.0.0.1` only, so no other machine can reach it: the web app would load and
    then fail every API call. For browsers on other machines, set it to the reverse proxy's public
-   origin for the server, which forwards the API's `/v1` routes and nothing else. The bundled
+   origin for the server, which forwards the API's `/v1` routes and nothing else. The optional
    Traefik serves that as `https://server.beam.localhost`, a name only this host resolves; give
    its router your own domain to serve other machines.
 
@@ -124,14 +200,14 @@ first build to take a long time.** Later builds reuse the layer cache.
 
 </Steps>
 
-## Where things listen
+### Where things listen
 
 | Service | Default | Variable |
 |---|---|---|
 | Web app | `http://localhost:8080`, on this host only | `WEB_HOST_PORT` |
-| Web app through the bundled Traefik | `https://beam.localhost` | — |
+| Web app through the optional Traefik | `https://beam.localhost` | — |
 | Server API | `http://localhost:8000`, on this host only | `BEAM_SERVER_HOST_PORT` |
-| Server API through the bundled Traefik | `https://server.beam.localhost/v1` | — |
+| Server API through the optional Traefik | `https://server.beam.localhost/v1` | — |
 | Interactive API docs | `http://localhost:8000/openapi`, on this host only | — |
 
 The server's port is bound to `127.0.0.1`: it carries every route, including the unauthenticated
@@ -143,7 +219,7 @@ web app through the reverse proxy over TLS, and nothing off this host reaches th
 Open the web app and sign in. If sign-in fails, [Troubleshooting](/help/troubleshooting/) covers
 the usual causes.
 
-## Your media directory
+### Your media directory
 
 `HOST_VIDEO_DIR` is mounted into the container at `BEAM_VIDEO_DIR`, read-only. Beam's indexer never
 writes to it — it only reads — and the `:ro` in `compose.beam.yaml` means the container could not

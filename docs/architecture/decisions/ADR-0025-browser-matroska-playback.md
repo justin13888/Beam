@@ -66,7 +66,7 @@ it would become. The worker and the module are downloaded when such a file is op
 - **D641-8 -- the policy gains two entries.** `script-src 'wasm-unsafe-eval'` admits compiling
   WebAssembly and nothing else: `eval` and inline script stay refused. `media-src blob:` admits a
   Media Source, which only the page's own script can make. `vite preview` serves the image's policy,
-  read from `beam-web/Containerfile`, so the browser tests run under the one that ships.
+  read from `beam-web/Caddyfile`, so the browser tests run under the one that ships.
 - **D641-9 -- the image builds the module itself**, in a Rust stage that runs the script
   `mise run demux:wasm` runs. The module is gitignored, and `compose up` on a fresh clone has to work
   with only a container runtime. Rejected: taking it from the build context, which would add mise and

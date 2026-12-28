@@ -1,7 +1,8 @@
 # Deployment
 
 Beam has two supported deployments, both running exactly one `beam-server` process: a single host
-running Podman/Docker Compose (below), and Kubernetes through the Helm chart in `charts/beam`
+running Podman/Docker Compose, from [a release's images](#install-a-release) or
+[from source](#compose-topology), and Kubernetes through the Helm chart in `charts/beam`
 ([Kubernetes](#kubernetes-helm), [ADR-0018](../architecture/decisions/ADR-0018-kubernetes-helm-chart.md)).
 Running more than one server replica is not supported on either: the indexer and enrichment worker
 are not leader-elected. The modular-monolith design
@@ -35,7 +36,88 @@ committed; two stages of the image build them
 [ADR-0027](../architecture/decisions/ADR-0027-browser-audio-decoders-and-drawn-subtitles.md)), and the
 second downloads FFmpeg's source.
 
+## Install a release
+
+Each release after `v0.2.0-rc.2` has a `compose.yaml` attached that runs that release's published
+images, by digest. It needs Docker or Podman with Compose, an OpenID Connect provider and a TLS
+reverse proxy, and neither a checkout nor a build. Its source is
+[`compose.release.yaml`](../../compose.release.yaml).
+
+1. In a directory of its own, download it from the
+   [release's page](https://github.com/justin13888/beam/releases), and
+   [verify it](#verify-a-release).
+2. Beside it, write `.env`. The file's own header has a full example. Compose names any of these
+   that is missing, and starts nothing:
+
+   | Setting | Value |
+   |---|---|
+   | `BEAM_URL` | The one address people open Beam at, such as `https://beam.example.com` |
+   | `BEAM_MEDIA_DIR` | The directory your films and shows are in, mounted read-only |
+   | `POSTGRES_PASSWORD` | A password of your own making: `openssl rand -hex 24` |
+   | `BEAM_OIDC_ISSUER`, `BEAM_OIDC_CLIENT_ID` | Your identity provider, and the client you registered there, with the redirect URI `<BEAM_URL>/v1/auth/callback` |
+
+   Most providers also need `BEAM_OIDC_CLIENT_SECRET`, and nobody is an admin until
+   `BEAM_OIDC_ADMIN_CLAIM` says who is. `BEAM_PORT` (default `8080`) is the port on this host,
+   `BEAM_STATE_DIR` a host directory in place of the `data` volume (writable by uid 1000). Any other
+   `BEAM_*` setting of [`configuration.md`](configuration.md) goes in the same file.
+3. `docker compose up -d`, or `podman compose up -d`.
+4. Forward `BEAM_URL` from your TLS proxy to `127.0.0.1:8080`. That one port serves the web app and
+   `/v1`, and never `/metrics` or `/openapi`. The proxy must append to `X-Forwarded-For`, as Caddy,
+   nginx (`$proxy_add_x_forwarded_for`) and Traefik do: Beam takes its last address for the client.
+
+Where SELinux is enforcing, as on Fedora and RHEL, a container may read a host directory only if it is
+labelled for one, and a scan otherwise finds nothing and logs `Permission denied`. Label the library,
+and `BEAM_STATE_DIR` if you set it, once: `chcon -R -t container_file_t /srv/media`.
+
+To upgrade, [dump the database](backup-restore.md), replace `compose.yaml` with the new release's,
+and run `up -d` again. `.env` and the volumes stay.
+
+CI installs this file with [Pocket ID](https://pocket-id.org), a small identity provider, signs in,
+plays a film and upgrades from the release before (`mise run release:install-test`). For Pocket ID,
+create a client with the redirect URI above, put the users who administer Beam in a group
+`beam-admin`, and set `BEAM_OIDC_ADMIN_CLAIM=groups`, `BEAM_OIDC_ADMIN_VALUE=beam-admin` and
+`BEAM_OIDC_SCOPES="openid profile email groups"`.
+
+## Verify a release
+
+The release workflow signs each image, the Helm chart and every file attached to a release, starting
+with the release after `v0.2.0-rc.2`. The signature says which workflow of which repository made
+them, and there is no key to fetch. With the [GitHub CLI](https://cli.github.com), signed in:
+
+```sh
+gh attestation verify oci://ghcr.io/justin13888/beam-server:vX.Y.Z --repo justin13888/Beam \
+  --signer-workflow justin13888/Beam/.github/workflows/release-build.yml
+```
+
+It exits 0, and fails for anything else. The same command takes
+`oci://ghcr.io/justin13888/beam-web:vX.Y.Z`, `oci://ghcr.io/justin13888/charts/beam:X.Y.Z`, or a
+downloaded file such as `compose.yaml`. The images carry an SBOM and the record of their build
+(`docker buildx imagetools inspect IMAGE --format '{{json .SBOM}}'`), and the chart an SBOM naming
+the images it installs. The release workflow runs this check on the images before it moves `latest`
+and `X.Y` to them.
+
+## Changing the database password
+
+The server refuses to start on a password that Beam's own examples have published, such as
+`password` or `change_me`, on an installation that already exists as much as on a new one. A running
+Postgres keeps the password it was created with, so change it there first, then in `.env`:
+
+```sh
+openssl rand -hex 24                                   # the new password
+docker compose up -d postgres                          # or podman compose, throughout
+docker compose exec postgres psql -U beam -d beam -c "ALTER ROLE beam WITH PASSWORD 'NEW_PASSWORD'"
+# In .env: POSTGRES_PASSWORD=NEW_PASSWORD, and the same in BEAM_DATABASE_URL if you set one.
+docker compose up -d
+```
+
+`beam` is the role and database unless you set `POSTGRES_USER` and `POSTGRES_DB`. For a database
+Compose does not run, change the role there, then the URL that `BEAM_DATABASE_URL` or the chart's
+Secret holds. `mise run dev:up` does all of this for a development stack.
+
 ## Compose topology
+
+This is the stack of a checkout, which builds Beam from source: the way to develop it, or to run a
+commit no release has. To run a release, [install it](#install-a-release) instead.
 
 `compose.yaml` is the entry point and includes two files:
 
@@ -45,7 +127,7 @@ include:
   - compose.beam.yaml
 ```
 
-`podman compose up -d` (or `docker compose up -d`) brings up Postgres, Traefik, the server, and
+`podman compose up -d` (or `docker compose up -d`) brings up Postgres, the server, and
 the web client — but deliberately **no identity provider**. Beam is bring-your-own-IdP (FR-101),
 so that is the production shape: login stays disabled with a clear error until `BEAM_OIDC_*` point
 at your own provider.
@@ -54,20 +136,28 @@ The bundled dev Dex sits behind the `dev-idp` compose profile and is opt-in. `mi
 enables the profile and supplies the matching `BEAM_OIDC_*` wiring in one step; it is the
 supported way to get a working login locally, and is for development only.
 
+No container of the default stack can reach the container engine: Traefik, which reads the engine's
+socket, sits behind the `traefik` profile. Turn it on with `COMPOSE_PROFILES=traefik` in `.env`, or
+use a proxy of your own. `mise run dev:up` turns it on as well.
+
+Each Beam container, here and in a release's file, has a read-only root filesystem, no capabilities,
+`no-new-privileges`, and limits on memory (`BEAM_SERVER_MEMORY`, `BEAM_WEB_MEMORY`) and processes.
+`check:compose-invariants` fails if any of it, or the absence of a default database password, is lost.
+
 ### Dependency services (`compose.dependencies.yaml`)
 
 | Service | Role |
 |---|---|
 | `postgres` | Postgres 19, the sole datastore: catalog, sessions, enrichment state, admin logs. Healthchecked via `pg_isready`; data in the `postgres` named volume. Publishes its port (`POSTGRES_HOST_PORT`) on `127.0.0.1` only, for local tooling: the server reaches it over the compose network as `postgres:5432`. `check:compose-invariants` fails if the address is dropped. |
 | `dex` | Dev-only OIDC IdP with static test users (`admin@beam.localhost` / `user@beam.localhost`, password `password`; see `dex/config.yaml`). Only `admin@` is in the `beam-admin` group, which `mise run dev:up` maps to admin via `BEAM_OIDC_ADMIN_CLAIM=groups`, so `user@` is a non-admin. **Opt-in**: it is gated behind the `dev-idp` compose profile and does not start with a bare `compose up`. Use `mise run dev:up`, which enables the profile and sets the matching `BEAM_OIDC_*`. Production deployments point `BEAM_OIDC_ISSUER` at a real IdP (Keycloak, Authentik, Authelia, or a hosted provider) instead. Listens on `5556` on both the host and the container; that port is part of the issuer string, which the browser reaches via the host mapping and the server via the compose alias, so it has no `*_HOST_PORT` override. |
-| `traefik` | TLS termination and `Host()`-rule routing (`server.beam.localhost` under `/v1` → server, `beam.localhost` → web; the server's `/metrics` and `/openapi` are never routed, and `check:compose-invariants` fails if the path restriction is dropped), HTTP→HTTPS redirect, HTTP/3, dashboard bound to loopback. The server router disables response buffering (`flushInterval: "-1"`) for low-latency media delivery. The bundled setup uses self-signed certs for `*.beam.localhost`; bring your own domain/certificate configuration for production. |
+| `traefik` | **Opt-in**, behind the `traefik` profile. TLS termination and `Host()`-rule routing (`server.beam.localhost` under `/v1` → server, `beam.localhost` → web; the server's `/metrics` and `/openapi` are never routed, and `check:compose-invariants` fails if the path restriction is dropped), HTTP→HTTPS redirect, HTTP/3, dashboard bound to loopback. The server router disables response buffering (`flushInterval: "-1"`) for low-latency media delivery. The bundled setup uses self-signed certs for `*.beam.localhost`; bring your own domain/certificate configuration for production. |
 
 ### Application services (`compose.beam.yaml`)
 
 | Service | Role |
 |---|---|
-| `server` | The `beam-server` binary (built from `beam-server/Containerfile`): HTTP API, OIDC auth, in-process indexing/enrichment, direct-play streaming. Mounts the media library read-only (`:ro`, FR-202; `check:compose-invariants` fails if it is dropped) at `BEAM_VIDEO_DIR` and server-writable state at `BEAM_DATA_DIR` (host paths via `HOST_VIDEO_DIR`/`HOST_DATA_DIR`, or the `server_videos`/`server_data` named volumes by default). Publishes its port (`BEAM_SERVER_HOST_PORT`) on `127.0.0.1` only, so off-host clients reach it through Traefik's `/v1` router; `check:compose-invariants` fails if the address is dropped. Healthchecked via `GET /v1/health`. Depends only on `postgres` — deliberately not on `dex`, because a `depends_on` naming a profile-gated service makes the profile-less project invalid outright; `mise run dev:up` sequences Dex first instead. |
-| `web` | The `beam-web` SPA (built from `beam-web/Containerfile`, which generates the typed client from the `beam-web/openapi.json` supplied in the build context), served as static files by Caddy. Publishes its port (`WEB_HOST_PORT`) on `127.0.0.1` only, so off-host browsers reach it through Traefik's TLS router; `check:compose-invariants` fails if the address is dropped. Depends on a healthy `server`. |
+| `server` | The `beam-server` binary (built from `beam-server/Containerfile`): HTTP API, OIDC auth, in-process indexing/enrichment, direct-play streaming. Mounts the media library read-only (`:ro`, FR-202; `check:compose-invariants` fails if it is dropped) at `BEAM_VIDEO_DIR` and server-writable state at `BEAM_DATA_DIR` (host paths via `HOST_VIDEO_DIR`/`HOST_DATA_DIR`, or the `server_videos`/`server_data` named volumes by default). Publishes its port (`BEAM_SERVER_HOST_PORT`) on `127.0.0.1` only, so off-host clients reach it through a proxy, such as Traefik's `/v1` router; `check:compose-invariants` fails if the address is dropped. Healthchecked via `GET /v1/health`. Depends only on `postgres` — deliberately not on `dex`, because a `depends_on` naming a profile-gated service makes the profile-less project invalid outright; `mise run dev:up` sequences Dex first instead. |
+| `web` | The `beam-web` SPA (built from `beam-web/Containerfile`, which generates the typed client from the `beam-web/openapi.json` supplied in the build context), served as static files by Caddy. Publishes its port (`WEB_HOST_PORT`) on `127.0.0.1` only, so off-host browsers reach it through a TLS proxy, such as Traefik; `check:compose-invariants` fails if the address is dropped. Depends on a healthy `server`. |
 
 ## Database migrations
 
@@ -117,11 +207,14 @@ stored `v0.2.0-rc.1` database with data in it ([`beam-migration`](../../beam-mig
 
 ## Deploying on a real server
 
+These steps are for a checkout. A release's own file sets the addresses, ports and volumes itself.
+
 1. Copy `.env.example` to `.env` and edit it (full variable reference:
    [`configuration.md`](configuration.md)). Run [`verify-config.sh`](../../verify-config.sh) to
    preflight the result before starting anything.
 2. **Security**
-   - Change `POSTGRES_PASSWORD` from its default and reflect it in `BEAM_DATABASE_URL`.
+   - Set `POSTGRES_PASSWORD` to the output of `openssl rand -hex 24`. It has no default, and a
+     password from Beam's examples is [refused](#changing-the-database-password).
    - Set `BEAM_SERVER_URL` and `BEAM_WEB_URL` to your public HTTPS domains — not `localhost`.
      `C_STREAM_SERVER_URL`, a build argument of the web image, is what the *browser* uses to reach
      the API: leave it empty where the API is served on the web app's own host (a proxy routing

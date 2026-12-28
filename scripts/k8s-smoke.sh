@@ -229,8 +229,10 @@ for server in dex postgres; do
     kube create secret tls "$server-tls" --cert="$tls/$server.crt" --key="$tls/$server.key"
 done
 kube create secret generic beam-smoke-ca --from-file="ca.crt=$tls/ca.crt"
+database_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 kube create secret generic beam-database \
-    --from-literal="url=postgres://beam:password@$postgres_host:5432/beam?sslmode=verify-full"
+    --from-literal="password=$database_password" \
+    --from-literal="url=postgres://beam:$database_password@$postgres_host:5432/beam?sslmode=verify-full"
 kube apply --filename charts/beam/k8s-smoke/
 for dependency in postgres dex; do
     kube rollout status "deployment/$dependency" --timeout=300s ||

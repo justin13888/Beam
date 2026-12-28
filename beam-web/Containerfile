@@ -104,50 +104,7 @@ FROM docker.io/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d4610990
 # Copy built assets from builder stage (bun run build outputs to /app/beam-web/dist)
 COPY --from=builder /app/beam-web/dist /srv
 
-# Copy Caddyfile. Podman reads quotes even in its comments, so one apostrophe alone
-# fails the build.
-COPY <<EOF /etc/caddy/Caddyfile
-{
-    auto_https off
-    admin off
-}
-
-:8080 {
-    root * /srv
-    encode gzip zstd
-    file_server
-    try_files {path} /index.html
-
-    header {
-        # Security headers
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        # Defense in depth against XSS. @API_ORIGIN@ is replaced at build
-        # time with the origin of C_STREAM_SERVER_URL, or nothing (see below).
-        # - script-src 'self': the Vite build emits no inline script.
-        #   'wasm-unsafe-eval' lets the Matroska demuxer (ADR-0025), and the audio
-        #   decoders and the subtitle renderer (ADR-0027), compile. It
-        #   admits WebAssembly alone: eval and inline script stay refused.
-        # - style-src 'unsafe-inline': React, Radix and the player set
-        #   inline style attributes.
-        # - connect-src: the API, including the admin EventSource.
-        # - img-src: artwork is served by the API (/v1/artwork/...).
-        # - media-src: direct-play <video> streams from the API. blob: is a
-        #   Media Source the page feeds, which is how a repackaged file plays;
-        #   only a script of the page can make one.
-        # `mise run ts:e2e` serves the app under this very line, which
-        # beam-web/vite.config.ts reads from here.
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'@API_ORIGIN@; media-src 'self' blob:@API_ORIGIN@; connect-src 'self'@API_ORIGIN@; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-    }
-
-    # Cache static assets
-    @static {
-        path *.js *.css *.woff *.woff2 *.ttf *.eot *.ico *.png *.jpg *.jpeg *.gif *.svg *.webp
-    }
-    header @static Cache-Control "public, max-age=31536000, immutable"
-}
-EOF
+COPY beam-web/Caddyfile /etc/caddy/Caddyfile
 
 # Substitute the API origin into the CSP, then refuse to build an image whose
 # Caddyfile still holds the placeholder or does not parse.

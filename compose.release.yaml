@@ -1,0 +1,104 @@
+# Beam from its published images: nothing is built, and no checkout is needed.
+#
+# Each release has this file attached as `compose.yaml`, naming that release's
+# own images. Put it in a directory of its own beside a file named `.env`:
+#
+#   BEAM_URL=https://beam.example.com      # where people open Beam
+#   BEAM_MEDIA_DIR=/srv/media              # your library; Beam only reads it
+#   POSTGRES_PASSWORD=...                  # from: openssl rand -hex 24
+#   BEAM_OIDC_ISSUER=https://id.example.com
+#   BEAM_OIDC_CLIENT_ID=...
+#   BEAM_OIDC_CLIENT_SECRET=...
+#   BEAM_OIDC_ADMIN_CLAIM=groups           # who may add libraries
+#   BEAM_OIDC_ADMIN_VALUE=beam-admin
+#   BEAM_OIDC_SCOPES="openid profile email groups"
+#
+# then `docker compose up -d`, or `podman compose up -d`. Beam answers on
+# 127.0.0.1:8080, for your own TLS proxy to forward to. At the identity
+# provider, the client's redirect URI is BEAM_URL with /v1/auth/callback added.
+# Any other BEAM_* setting goes in `.env` as well.
+#
+# The guide: https://github.com/justin13888/Beam/blob/master/docs/operations/deployment.md
+name: beam
+
+services:
+  postgres:
+    # A new major refuses to start on the old one's data: the steps are in
+    # docs/operations/backup-restore.md, "Moving to a new PostgreSQL major".
+    image: docker.io/postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: beam
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env, to the output of openssl rand -hex 24}
+      POSTGRES_DB: beam
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U beam"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  server:
+    image: ghcr.io/justin13888/beam-server:v0.2.0-rc.2 # x-release-please-version
+    restart: unless-stopped
+    # Every BEAM_* setting of .env. What is listed below wins over it.
+    env_file: .env
+    environment:
+      BEAM_BIND_ADDRESS: 0.0.0.0:8000
+      # One address for the web app and the API, which `web` serves together.
+      BEAM_SERVER_URL: ${BEAM_URL:?set it in .env, to the address people open Beam at, such as https://beam.example.com}
+      BEAM_WEB_URL: ${BEAM_URL:?set it in .env, to the address people open Beam at, such as https://beam.example.com}
+      BEAM_DATABASE_URL: postgres://beam@postgres:5432/beam
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set it in .env, to the output of openssl rand -hex 24}
+      BEAM_VIDEO_DIR: /videos
+      BEAM_DATA_DIR: /data
+      BEAM_OIDC_ISSUER: ${BEAM_OIDC_ISSUER:?set it in .env, to the issuer URL of your identity provider}
+      BEAM_OIDC_CLIENT_ID: ${BEAM_OIDC_CLIENT_ID:?set it in .env, to the client Beam is registered as at your identity provider}
+      # Only `web` reaches the server. It passes on what your proxy wrote, whose
+      # last address is the client.
+      BEAM_RATE_LIMIT_TRUST_FORWARDED_FOR: "true"
+    volumes:
+      - ${BEAM_MEDIA_DIR:?set it in .env, to the directory your films and shows are in}:/videos:ro
+      - ${BEAM_STATE_DIR:-data}:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Beam writes to its data directory and nowhere else, needs no capability,
+    # and gains none by running another program. The limits keep a fault, or a
+    # hostile file, from taking the host with it; processes include threads.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${BEAM_SERVER_MEMORY:-2g}
+    pids_limit: 1024
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/v1/health"]
+      interval: 30s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
+
+  web:
+    image: ghcr.io/justin13888/beam-web:v0.2.0-rc.2 # x-release-please-version
+    restart: unless-stopped
+    environment:
+      BEAM_SERVER_ADDRESS: server:8000
+    ports:
+      # Loopback only: this is plain HTTP, and a TLS proxy goes in front of it.
+      - "127.0.0.1:${BEAM_PORT:-8080}:8080"
+    depends_on:
+      server:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${BEAM_WEB_MEMORY:-256m}
+    pids_limit: 256
+    tmpfs: [/data, /config]
+
+volumes:
+  postgres:
+  data:

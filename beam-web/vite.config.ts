@@ -7,16 +7,16 @@ import { defineConfig, type Plugin } from "vite";
 
 /**
  * The Content-Security-Policy the production image serves the app under, read
- * from the one place that states it (`Containerfile`), for `vite preview`:
+ * from the one place that states it (`Caddyfile`), for `vite preview`:
  * that is what the browser tests run against, and a policy they did not run
  * under would prove nothing about the one that ships.
  */
 function productionPolicy(): string {
-	const path = new URL("./Containerfile", import.meta.url);
+	const path = new URL("./Caddyfile", import.meta.url);
 	const [, policy] =
 		/^\s*Content-Security-Policy "(.+)"$/m.exec(readFileSync(path, "utf8")) ??
 		[];
-	if (!policy) throw new Error("Containerfile states no policy");
+	if (!policy) throw new Error("Caddyfile states no policy");
 	const api = process.env.C_STREAM_SERVER_URL;
 	return policy.replaceAll(
 		"@API_ORIGIN@",

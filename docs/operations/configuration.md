@@ -19,7 +19,7 @@ optional variables unset/commented rather than blank.
 |---|---|---|
 | `BEAM_BIND_ADDRESS` | `0.0.0.0:8000` | Address the HTTP server binds. |
 | `BEAM_SERVER_URL` | `http://localhost:8000` | Externally-visible origin of the server (`scheme://host[:port]`). A trailing `/` is dropped; a path, or anything else beyond the origin, **fails startup** -- Beam is served at the root of its host. Drives the OIDC redirect URL (`<BEAM_SERVER_URL>/v1/auth/callback`) and the cookie-`Secure` heuristic. Use the public HTTPS URL in production. |
-| `BEAM_DATABASE_URL` | `postgres://beam:password@localhost:5432/beam` | Postgres connection string. |
+| `BEAM_DATABASE_URL` | `postgres://beam@localhost:5432/beam` | Postgres connection string. Without a password in it, `PGPASSWORD` is used, which the Compose files set from `POSTGRES_PASSWORD`. The server refuses to start on a password one of Beam's examples has published, and says how to change it. |
 | `BEAM_AUTO_MIGRATE` | `true` | Apply pending schema migrations at startup. Set `false` for operator-managed migrations via the `beam-migration` CLI. |
 | `BEAM_DB_MAX_CONNECTIONS` | `20` | Maximum size of the Postgres connection pool. |
 | `BEAM_DB_MIN_CONNECTIONS` | `5` | Connections the pool keeps open even when idle. |
@@ -99,11 +99,13 @@ Read by the compose files, not by application code:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `beam` / `password` / `beam` | Postgres bootstrap credentials; keep in sync with `BEAM_DATABASE_URL`. Change the password in production. |
+| `POSTGRES_USER` / `POSTGRES_DB` | `beam` / `beam` | The role and database Postgres is created with. |
+| `POSTGRES_PASSWORD` | (required) | That role's password, for example the output of `openssl rand -hex 24`. Compose starts nothing without it. A running database keeps the password it was created with: see [Changing the database password](deployment.md#changing-the-database-password). |
+| `BEAM_SERVER_MEMORY` / `BEAM_WEB_MEMORY` | `2g` / `256m` | The most memory each container may take. |
 | `POSTGRES_HOST_PORT` | `5432` | Host port for Postgres, published on `127.0.0.1` only: it is for local tooling, and the server reaches Postgres over the compose network as `postgres:5432`. |
 | `BEAM_SERVER_HOST_PORT` | `8000` | Host port for the API server, published on `127.0.0.1` only: the port carries every route, `/metrics` and `/openapi` included, so off-host clients go through Traefik, which forwards only `/v1`. |
 | `WEB_HOST_PORT` | `8080` | Host port for the web app, published on `127.0.0.1` only: off-host browsers reach it through Traefik over TLS. |
-| `TRAEFIK_HTTP_PORT` / `TRAEFIK_HTTPS_PORT` / `TRAEFIK_DASHBOARD_PORT` | `80` / `443` / `8888` | Traefik entrypoints (dashboard is loopback-only). |
+| `TRAEFIK_HTTP_PORT` / `TRAEFIK_HTTPS_PORT` / `TRAEFIK_DASHBOARD_PORT` | `80` / `443` / `8888` | Traefik entrypoints (dashboard is loopback-only). Traefik starts only with the `traefik` Compose profile (`COMPOSE_PROFILES=traefik`). |
 | `HOST_VIDEO_DIR` | `server_videos` named volume | Host path mounted read-only at `BEAM_VIDEO_DIR`. |
 | `HOST_DATA_DIR` | `server_data` named volume | Host path mounted at `BEAM_DATA_DIR`. |
 

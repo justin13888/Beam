@@ -39,7 +39,10 @@ spec:
             - name: POSTGRES_USER
               value: beam
             - name: POSTGRES_PASSWORD
-              value: password
+              valueFrom:
+                secretKeyRef:
+                  name: beam-database
+                  key: password
             - name: POSTGRES_DB
               value: beam
           ports:

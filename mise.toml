@@ -769,11 +769,13 @@ deps() {
 
 port=${BEAM_E2E_POSTGRES_PORT:-55432}
 export POSTGRES_HOST_PORT="$port"
+POSTGRES_PASSWORD=$(random_password)
+export POSTGRES_PASSWORD
 deps down -v >/dev/null 2>&1 || true
 trap 'deps down -v >/dev/null 2>&1 || true' EXIT
 deps up -d --wait postgres dex
 
-export BEAM_E2E_DATABASE_URL="postgres://beam:password@localhost:$port/beam"
+export BEAM_E2E_DATABASE_URL="postgres://beam:$POSTGRES_PASSWORD@localhost:$port/beam"
 features="beam-server/e2e-server"
 case "${BEAM_CARGO_FEATURES:-}" in
     *prebuilt-ffmpeg*) features="$features,beam-server/prebuilt-ffmpeg" ;;
@@ -1248,6 +1250,8 @@ while IFS= read -r assignment; do
 done <<EOF
 $dev_up_env
 EOF
+POSTGRES_PASSWORD=$(random_password)
+export POSTGRES_PASSWORD
 export BEAM_SERVER_HOST_PORT=8000
 export BEAM_WEB_URL=http://localhost:8080
 # Hash the fixture the moment it is seen: the default settle window would
@@ -2171,6 +2175,25 @@ rewrite(config["changelog-path"], (text) => {
 '
 """
 
+[tasks."release:install-test"]
+description = "Install Beam from a release's Compose file, sign in and play a film, then upgrade to it (needs a container runtime)"
+# scripts/install-test.sh says what it proves, and scripts/release-compose.mjs
+# writes the files it takes. The release and its rehearsal run it over the
+# images they built, so like `ts:e2e` it stays outside `ci` (NFR-201). By hand,
+# over images of your own:
+#
+#   podman build -f beam-server/Containerfile -t localhost/beam-server .
+#   podman build -f beam-web/Containerfile -t localhost/beam-web .
+#   bun scripts/release-compose.mjs localhost/beam-server localhost/beam-web \
+#       < compose.release.yaml > target/compose.yaml
+#   mise run release:install-test target/compose.yaml
+depends = ["deps:js"]
+usage = '''
+arg "<compose>" help="The release's Compose file"
+arg "[previous]" help="The previous release's, to upgrade from"
+'''
+run = 'scripts/install-test.sh "$usage_compose" ${usage_previous:+"$usage_previous"}'
+
 [tasks."check:release-plan"]
 description = "Assert which tags each kind of release publishes, and that a bump reaches every versioned file"
 run = """
@@ -2602,11 +2625,11 @@ git clone -q "$tmp/src" "$tmp/clone"
 '''
 
 [tasks."check:compose-invariants"]
-description = "Assert the compose topology keeps the dev IdP opt-in, declares its networks, lets dev admin work, forwards what dev:up sets and .env.example names, mounts libraries read-only, proxies only the server's /v1, and publishes the server, web and Postgres ports on loopback only"
-# Nine properties the stack depends on, none of which any other gate sees.
+description = "Assert the compose topology keeps the dev IdP opt-in, declares its networks, lets dev admin work, forwards what dev:up sets and .env.example names, mounts libraries read-only, proxies only the server's /v1, publishes the server, web and Postgres ports on loopback only, contains the server and web, mounts no engine socket by default, and has no default database password"
+# Twelve properties the stack depends on, none of which any other gate sees.
 # `dev:verify-oidc` asserts the first two, but it needs a container runtime and
 # so sits outside `ci` (NFR-201) -- which means nothing runs them automatically.
-# These nine are pure configuration, hermetic, and belong here:
+# These twelve are pure configuration, hermetic, and belong here:
 #
 #   1. `dex` stays behind the `dev-idp` profile, so a bare `compose up` is the
 #      production shape and starts no IdP (FR-110, NFR-406).
@@ -2654,12 +2677,25 @@ description = "Assert the compose topology keeps the dev IdP opt-in, declares it
 #      port with no address listens on every interface: for `server` that
 #      hands the whole server -- `/metrics` included -- to the network and
 #      bypasses property 8; for `web` it is a plain-HTTP path around Traefik's
-#      TLS router; for `postgres` it hands the database, with the default
-#      POSTGRES_PASSWORD, to anything that can reach the host (#495). Traefik's
+#      TLS router; for `postgres` it hands the database to anything
+#      that can reach the host and has its password (#495). Traefik's
 #      own 80/443 are the stack's one intended public entrypoint, and `dex`'s
 #      5556 is part of its issuer string, so neither is under this property.
 #
-# Properties 8 and 9 are predicates, and each is run first over fixed
+#  10. Every `server` and `web` service is contained: a read-only root
+#      filesystem, no capability, `no-new-privileges`, and a limit on memory and
+#      on processes (#713).
+#  11. No service without a profile mounts a container engine's socket. What
+#      holds it controls the host, so a default stack gives it to nothing.
+#  12. No compose file states a database password or a default for one: each
+#      is an interpolation that fails when unset, or passes an empty one on
+#      for the server to be refused with.
+#
+# Properties 5 and 8 to 12 hold for compose.release.yaml too, the file a
+# release attaches, which compose.yaml does not include and which publishes the
+# web app alone.
+#
+# Properties 8 to 12 are predicates, and each is run first over fixed
 # fixtures: the shapes it must refuse (the unrestricted rule and the
 # all-interfaces ports these properties were written against) and ones it must
 # accept. A predicate weakened until it accepts everything fails there, even
@@ -2687,6 +2723,7 @@ const files = (root.include ?? []).flatMap((entry) =>
   typeof entry === "string" ? [entry] : [entry.path].flat(),
 );
 const docs = new Map();
+const release = "compose.release.yaml";
 for (const f of files) docs.set(f, Bun.YAML.parse(await Bun.file(f).text()));
 
 let status = 0;
@@ -2771,7 +2808,8 @@ for (const name of exampleNames)
 // Property 5. A volume is a short-form string or a long-form map.
 const libraryVar = /\b(HOST_VIDEO_DIR|BEAM_VIDEO_DIR)\b/;
 let libraryMounts = 0;
-for (const [f, doc] of docs)
+const shipped = new Map([...docs, [release, Bun.YAML.parse(await Bun.file(release).text())]]);
+for (const [f, doc] of shipped)
   for (const [name, svc] of Object.entries(doc.services ?? {}))
     for (const vol of svc?.volumes ?? []) {
       if (typeof vol === "string") {
@@ -2833,11 +2871,97 @@ check(serverRouters > 0, "some compose file routes the server through Traefik");
 
 // Property 9.
 for (const name of ["server", "web", "postgres"]) {
-  const declaring = [...docs].filter(([, doc]) => doc.services?.[name] !== undefined);
+  const declaring = [...shipped].filter(([, doc]) => doc.services?.[name] !== undefined);
   check(declaring.length > 0, `some compose file declares a ${name} service`);
   for (const [f, doc] of declaring)
     for (const port of doc.services[name]?.ports ?? [])
       check(loopbackPort(port), `${f}: ${name} publishes ${JSON.stringify(port)} on 127.0.0.1 only`);
+}
+const publishing = Object.entries(shipped.get(release).services).filter(([, svc]) => svc.ports?.length);
+check(
+  publishing.map(([name]) => name).join() === "web",
+  `${release}: web alone publishes a port (found: ${publishing.map(([name]) => name).join(", ") || "none"})`,
+);
+
+// Property 10. What a service lacks, by the name of its setting.
+const uncontained = (svc) =>
+  Object.entries({
+    read_only: svc.read_only === true,
+    cap_drop: (svc.cap_drop ?? []).includes("ALL") && !svc.cap_add?.length && svc.privileged !== true,
+    security_opt: (svc.security_opt ?? []).some((o) => /^no-new-privileges(:true)?$/.test(o)),
+    mem_limit: !!svc.mem_limit,
+    pids_limit: Number(svc.pids_limit) > 0,
+  })
+    .filter(([, held]) => !held)
+    .map(([setting]) => setting);
+const contained = {
+  read_only: true,
+  cap_drop: ["ALL"],
+  security_opt: ["no-new-privileges:true"],
+  mem_limit: "1g",
+  pids_limit: 100,
+};
+check(uncontained(contained).length === 0, "fixture: a contained service is accepted");
+for (const setting of Object.keys(contained))
+  check(
+    uncontained({ ...contained, [setting]: undefined }).join() === setting,
+    `fixture: a service without ${setting} is refused`,
+  );
+for (const extra of [{ cap_add: ["SYS_ADMIN"] }, { privileged: true }])
+  check(
+    uncontained({ ...contained, ...extra }).join() === "cap_drop",
+    `fixture: a service with ${JSON.stringify(extra)} is refused`,
+  );
+for (const [f, doc] of shipped)
+  for (const name of ["server", "web"])
+    if (doc.services?.[name] !== undefined) {
+      const lacks = uncontained(doc.services[name]);
+      check(lacks.length === 0, `${f}: ${name} is contained${lacks.length ? ` (lacks ${lacks.join(", ")})` : ""}`);
+    }
+
+// Property 11.
+const engineSocket = (svc) =>
+  !svc.profiles?.length &&
+  (svc.volumes ?? []).some((vol) =>
+    /(docker|podman|containerd)[^:]*\.sock/.test(typeof vol === "string" ? vol : `${vol.source}`),
+  );
+for (const [svc, want] of [
+  [{ volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"] }, true],
+  [{ volumes: [{ source: "/run/podman/podman.sock", target: "/s" }] }, true],
+  [{ profiles: ["traefik"], volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"] }, false],
+  [{ volumes: ["postgres:/var/lib/postgresql"] }, false],
+])
+  check(engineSocket(svc) === want, `fixture: the socket predicate ${want ? "finds" : "passes"} ${JSON.stringify(svc)}`);
+for (const [f, doc] of shipped)
+  for (const [name, svc] of Object.entries(doc.services))
+    check(!engineSocket(svc), `${f}: ${name} holds no container engine socket by default`);
+
+// Property 12, on the raw text, comments left out: a password in a URL, or
+// after the name of a variable that holds one.
+const statedPasswords = (text) =>
+  text
+    .replace(/^\s*#.*$/gm, "")
+    .split("\n")
+    .flatMap((line) => [
+      ...line.matchAll(/postgres(?:ql)?:\/\/(?:\$\{[^}]*\}|[^:@\s{}])*:((?!\/\/)[^@\s]+)@/g),
+      ...line.matchAll(/(?:POSTGRES_PASSWORD|PGPASSWORD)\s*[:=]\s*(\S.*)$/g),
+    ])
+    .map(([, value]) => value)
+    .filter((value) => !/^\$\{\w+(:?\?[^}]*|:-)\}$/.test(value));
+for (const [line, want] of [
+  ["POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}", 1],
+  ["POSTGRES_PASSWORD: hunter2", 1],
+  ["- X=${X:-postgres://beam:password@postgres:5432/beam}", 1],
+  ["- X=${X:-postgres://${POSTGRES_USER:-beam}:password@postgres:5432/beam}", 1],
+  ["POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it}", 0],
+  ["- PGPASSWORD=${POSTGRES_PASSWORD:-}", 0],
+  ["- X=${X:-postgres://beam@postgres:5432/beam}", 0],
+  ["- X=${X:-postgres://${POSTGRES_USER:-beam}@postgres:5432/beam}", 0],
+])
+  check(statedPasswords(line).length === want, `fixture: the password predicate ${want ? "finds" : "passes"} ${line}`);
+for (const f of shipped.keys()) {
+  const stated = statedPasswords(await Bun.file(f).text());
+  check(stated.length === 0, `${f}: states no database password (found: ${stated.join(", ") || "none"})`);
 }
 
 process.exit(status);
@@ -4840,11 +4964,22 @@ env = { BEAM_OIDC_ISSUER = "http://dex.beam.localhost:5556/dex", BEAM_OIDC_CLIEN
 run = '''
 set -eu
 . scripts/compose.sh
+# The database password lives in `.env`, made here on the first run. A database
+# made with another one, `password` before there was no default, is given it.
+if [ -z "${POSTGRES_PASSWORD:-}" ] && ! grep -qs '^POSTGRES_PASSWORD=.' .env; then
+    (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$(random_password)" >> .env)
+    echo "dev:up: wrote a new POSTGRES_PASSWORD to .env"
+fi
 # Dex first, and healthy, before the server: beam-server retries OIDC
 # discovery until the issuer answers, but sign-in is off until then, so losing
 # this race would leave the stack up and not yet usable.
 compose --profile dev-idp up -d --wait postgres dex
-compose --profile dev-idp up -d --wait
+# Over the container's own socket, which needs no password. psql quotes both.
+compose exec -T postgres sh -c \
+    'psql -Xq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -v role="$POSTGRES_USER" -v new="$POSTGRES_PASSWORD"' <<'SQL'
+ALTER ROLE :"role" WITH PASSWORD :'new';
+SQL
+compose --profile dev-idp --profile traefik up -d --wait
 echo
 echo "Web      $(published_url web 8080)"
 echo "API      $(published_url server 8000)"
@@ -4857,7 +4992,9 @@ description = "Tear down the dev stack, including the bundled Dex IdP"
 run = '''
 set -eu
 . scripts/compose.sh
-compose --profile dev-idp down
+# Nothing is started, so any value does where `.env` has none.
+export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-unused}"
+compose --profile dev-idp --profile traefik down
 '''
 
 [tasks."dev:verify-oidc"]
