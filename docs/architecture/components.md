@@ -325,7 +325,7 @@ so the suite runs with zero backend, mirroring the Rust side's zero-infrastructu
 ## Client core (`beam-client-core`)
 
 The logic every native client would otherwise reimplement, owned once in Rust and exposed to
-Kotlin and Swift over UniFFI 0.32 —
+Kotlin and Swift over UniFFI 0.33 —
 [ADR-0012](decisions/ADR-0012-native-client-rust-core.md). It deliberately depends on none of
 `beam-domain`, `beam-index`, or `beam-server`: `beam-domain` takes a non-optional `sea-orm`
 dependency and would drag a Postgres driver into an Android `.so`, and `beam-index` links FFmpeg,
@@ -344,7 +344,8 @@ which does not cross-compile to Android.
   ([ADR-0004](decisions/ADR-0004-never-transcode.md)) that is a permanent property the viewer may
   need to act on.
 - **`tls.rs`** — builds every connection on rustls's `aws-lc-rs` provider, which offers the
-  post-quantum hybrid `X25519MLKEM768` first and `X25519` beside it
+  post-quantum hybrid `X25519MLKEM768` first and P-384 beside it, and meets a server that has only
+  `X25519` or P-256 one round trip later
   ([what it covers](security.md#transport-trust-on-the-native-clients)), and implements
   trust-on-first-use. The public
   trust store is consulted first and its acceptance is final; only on failure is a user-accepted

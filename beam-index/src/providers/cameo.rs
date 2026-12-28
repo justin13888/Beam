@@ -347,9 +347,8 @@ impl EnrichmentProvider for CameoEnrichmentProvider {
     }
 
     async fn invalidate(&self, _id: &ExternalMediaRef) {
-        // cameo v0.2.0's cache backend only exposes `purge_expired` (no
-        // per-key delete), so an explicit refresh relies on the cache TTL
-        // expiring rather than a targeted invalidation.
+        // Nothing to forget: Beam builds cameo without its `cache` feature
+        // (ADR-0006), so every lookup already asks the provider.
     }
 }
 
@@ -489,8 +488,9 @@ fn map_show_enrichment(details: &cameo::UnifiedTvShowDetails) -> ShowEnrichment 
     ShowEnrichment {
         tmdb_id: is_tmdb.then_some(native_id).flatten(),
         anilist_id: is_anilist.then_some(native_id).flatten(),
-        // Neither TMDB nor AniList reports one through cameo; TheTVDB's own
-        // adapter does (`providers::tvdb`).
+        // cameo's show details carry none, and Beam does not use its separate
+        // external-id lookup; TheTVDB's own adapter does set it
+        // (`providers::tvdb`).
         tvdb_id: None,
         // cameo's UnifiedTvShowDetails doesn't surface an external IMDB id at
         // this level (TMDB's TV endpoints don't map one to the unified model).

@@ -1,10 +1,10 @@
 //! TheTVDB-backed [`EnrichmentProvider`] adapter (issue #267), over
 //! TheTVDB's v4 API.
 //!
-//! Written against the API directly, not through `cameo`: cameo 0.2.0 -- the
-//! latest release -- has no TheTVDB client (justin13888/cameo#60).
-//! When a cameo release carries one, this adapter is replaced by registering
-//! it with the cameo facade in [`super::cameo::build_client`], and the
+//! Written against the API directly, not through `cameo`, which had no TheTVDB
+//! client when this was added. It has one now (0.5.0), which Beam has not
+//! adopted yet (#723). Adopting it replaces this adapter by registering
+//! TheTVDB with the cameo facade in [`super::cameo::build_client`], and the
 //! composite in [`super::composite`] has one provider again.
 //!
 //! As in [`super::artwork`], the decisions are pure functions with no socket
