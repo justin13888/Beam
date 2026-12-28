@@ -10,6 +10,10 @@ use crate::servers::ServerRecord;
 pub struct DeviceSession {
     /// Stable identifier, used to revoke it.
     pub id: String,
+    /// What it is called: "Beam for Android", or what its user renamed it to.
+    pub name: String,
+    /// Whether it is the session this client is signed in with.
+    pub is_current: bool,
     /// Opaque per-device hash the server assigned.
     pub device_hash: String,
     /// Address the session was last seen from.
@@ -192,13 +196,17 @@ impl DeviceSession {
     pub fn from_generated(session: wire::SessionSummary) -> Self {
         let wire::SessionSummary {
             created_at,
+            current,
             device_hash,
             id,
             ip,
             last_active_at,
+            name,
         } = session;
         Self {
             id: id.to_string(),
+            name,
+            is_current: current,
             device_hash,
             ip,
             created_at_unix: created_at.0.unix_timestamp(),
@@ -456,9 +464,10 @@ mod tests {
     /// the apps whole Unix seconds. Two distinct instants, so a swapped pair
     /// cannot pass.
     #[test]
-    fn a_device_session_carries_its_instants_as_unix_seconds() {
+    fn a_device_session_carries_its_name_and_its_instants_as_unix_seconds() {
         let session: wire::SessionSummary = serde_json::from_str(
             r#"{"id":"5e551011-0000-4000-8000-000000000001","device_hash":"d","ip":"127.0.0.1",
+                "name":"Beam for Android","current":true,
                 "created_at":"2023-11-14T22:13:20Z","last_active_at":"2023-11-15T00:13:20Z"}"#,
         )
         .expect("the fixture should match the generated type");
@@ -466,6 +475,8 @@ mod tests {
         let session = DeviceSession::from_generated(session);
 
         assert_eq!(session.id, "5e551011-0000-4000-8000-000000000001");
+        assert_eq!(session.name, "Beam for Android");
+        assert!(session.is_current);
         assert_eq!(session.created_at_unix, 1_700_000_000);
         assert_eq!(session.last_active_unix, 1_700_007_200);
     }

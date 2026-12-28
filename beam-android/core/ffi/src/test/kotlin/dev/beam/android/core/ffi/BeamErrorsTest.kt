@@ -1,6 +1,7 @@
 package dev.beam.android.core.ffi
 
 import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.uiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -70,6 +71,16 @@ class BeamErrorsTest {
 
         assertFalse(failure.requiresSignIn)
         assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `a change refused to an old sign-in says to sign in again`() {
+        val code = "https://beam.justinchung.net/reference/errors/#recent-sign-in-required"
+        val tooOld = BeamException.Forbidden("too old", code).toFailure()
+
+        assertEquals(uiText(R.string.error_recent_sign_in), tooOld.message)
+        // The session is still good for everything else, so the screen stays.
+        assertFalse(tooOld.requiresSignIn)
     }
 
     @Test

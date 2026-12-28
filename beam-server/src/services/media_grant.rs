@@ -2,18 +2,17 @@
 //!
 //! A grant lets a client that holds no session cookie -- an AirPlay or
 //! Cast receiver, an external player such as VLC -- fetch one file's bytes for
-//! a bounded time. It is a capability, not a session: it names one file and
-//! one user, it expires, and it is accepted by the four delivery operations
-//! and nothing else. Access is still the user's policy, checked on every
-//! request the grant is presented with, so a grant outlives no restriction.
+//! a bounded time. It is a capability, not a session: it names one file, one
+//! user and the session that asked for it, it expires, and it is accepted by
+//! the four delivery operations and nothing else. Whoever presents one is held
+//! to that session still being live and to the user's policy, on every
+//! request, so a grant outlives no restriction.
 //!
-//! The token is `file_id || user_id || expiry || tag`, base64url without
-//! padding, where `tag` is HMAC-SHA256 under a key the process draws at start
-//! over a domain label and the first three fields. Nothing is stored: the
-//! signature is the whole of the server's state, so verifying a grant costs
-//! no read. The key is never persisted, so a restart voids every grant
-//! outstanding -- acceptable for a credential that lives hours, and the one
-//! way to revoke them all at once.
+//! The token is `file_id || user_id || session_id || expiry || tag`, base64url
+//! without padding, where `tag` is HMAC-SHA256 under a key the process draws at
+//! start over a domain label and the fields before it. Nothing is stored. The
+//! key is never persisted, so a restart voids every grant outstanding --
+//! acceptable for a credential that lives hours.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -33,10 +32,11 @@ use uuid::Uuid;
 pub const MEDIA_GRANT_TTL_SECS: i64 = 4 * 60 * 60;
 
 /// Separates this MAC's inputs from any other the key could ever sign.
-const DOMAIN: &[u8] = b"beam/media-grant/v1";
+const DOMAIN: &[u8] = b"beam/media-grant/v2";
 
-/// `file_id`, `user_id` and the expiry's whole seconds, big-endian.
-const CLAIMS_LEN: usize = 16 + 16 + 8;
+/// `file_id`, `user_id`, `session_id` and the expiry's whole seconds,
+/// big-endian.
+const CLAIMS_LEN: usize = 16 + 16 + 16 + 8;
 
 /// An HMAC-SHA256 tag.
 const TAG_LEN: usize = 32;
@@ -48,6 +48,8 @@ pub struct GrantClaims {
     pub file_id: Uuid,
     /// The user it was issued to, whose access policy every request applies.
     pub user_id: Uuid,
+    /// The session that asked for it, with which it ends.
+    pub session_id: Uuid,
     /// The first instant at which it is refused.
     pub expires_at: DateTime<Utc>,
 }
@@ -105,12 +107,18 @@ impl MediaGrantSigner {
         Self { key: key.to_vec() }
     }
 
-    /// A grant of `file_id` to `user_id`, honoured until
-    /// [`MEDIA_GRANT_TTL_SECS`] after `now`, to the whole second.
+    /// A grant of `file_id` to `user_id`'s session `session_id`, honoured
+    /// until [`MEDIA_GRANT_TTL_SECS`] after `now`, to the whole second.
     #[must_use]
-    pub fn issue(&self, file_id: Uuid, user_id: Uuid, now: DateTime<Utc>) -> IssuedGrant {
+    pub fn issue(
+        &self,
+        file_id: Uuid,
+        user_id: Uuid,
+        session_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> IssuedGrant {
         let expiry = now.timestamp().saturating_add(MEDIA_GRANT_TTL_SECS);
-        let claims = encode_claims(file_id, user_id, expiry);
+        let claims = encode_claims(file_id, user_id, session_id, expiry);
         let tag = self.tag(&claims);
 
         let mut token = Vec::with_capacity(CLAIMS_LEN + TAG_LEN);
@@ -146,7 +154,7 @@ impl MediaGrantSigner {
         mac.verify_slice(tag)
             .map_err(|_| GrantRefused::BadSignature)?;
 
-        let (file_id, user_id, expiry) = decode_claims(claims);
+        let (file_id, user_id, session_id, expiry) = decode_claims(claims);
         if now.timestamp() >= expiry {
             return Err(GrantRefused::Expired);
         }
@@ -154,6 +162,7 @@ impl MediaGrantSigner {
         Ok(GrantClaims {
             file_id,
             user_id,
+            session_id,
             expires_at: instant(expiry),
         })
     }
@@ -173,27 +182,25 @@ impl MediaGrantSigner {
     }
 }
 
-fn encode_claims(file_id: Uuid, user_id: Uuid, expiry: i64) -> [u8; CLAIMS_LEN] {
+fn encode_claims(file_id: Uuid, user_id: Uuid, session_id: Uuid, expiry: i64) -> [u8; CLAIMS_LEN] {
     let mut claims = [0u8; CLAIMS_LEN];
     claims[..16].copy_from_slice(file_id.as_bytes());
     claims[16..32].copy_from_slice(user_id.as_bytes());
-    claims[32..].copy_from_slice(&expiry.to_be_bytes());
+    claims[32..48].copy_from_slice(session_id.as_bytes());
+    claims[48..].copy_from_slice(&expiry.to_be_bytes());
     claims
 }
 
 /// [`encode_claims`] reversed. `claims` is exactly [`CLAIMS_LEN`] long.
-fn decode_claims(claims: &[u8]) -> (Uuid, Uuid, i64) {
-    let mut file_id = [0u8; 16];
-    let mut user_id = [0u8; 16];
+fn decode_claims(claims: &[u8]) -> (Uuid, Uuid, Uuid, i64) {
+    let id = |at: usize| {
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&claims[at..at + 16]);
+        Uuid::from_bytes(bytes)
+    };
     let mut expiry = [0u8; 8];
-    file_id.copy_from_slice(&claims[..16]);
-    user_id.copy_from_slice(&claims[16..32]);
-    expiry.copy_from_slice(&claims[32..]);
-    (
-        Uuid::from_bytes(file_id),
-        Uuid::from_bytes(user_id),
-        i64::from_be_bytes(expiry),
-    )
+    expiry.copy_from_slice(&claims[48..]);
+    (id(0), id(16), id(32), i64::from_be_bytes(expiry))
 }
 
 /// `secs` since the epoch as an instant. Out of range only for an expiry no

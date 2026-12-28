@@ -318,7 +318,8 @@ requirements (referenced below as FR-xxx).
   ([ADR-0019](../architecture/decisions/ADR-0019-telemetry-posture.md)). Playback telemetry
   (FR-511) is off by default and never leaves the server either: it MUST be kept only as daily
   counts per coarse dimension, with no user, session, file or title identifier and no time finer
-  than the UTC day, and MUST NOT be added to the outbound library report.
+  than the UTC day, and MUST NOT be added to the outbound library report. The release check (FR-614)
+  is off by default too, and its request MUST say nothing about the server, its version included.
 
 ## NFR-6xx — Extensibility
 

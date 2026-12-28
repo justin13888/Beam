@@ -141,7 +141,11 @@ public struct SettingsScreen: View {
             ForEach(sessions, id: \.id) { session in
                 HStack {
                     VStack(alignment: .leading) {
-                        Text(session.ip).font(.callout)
+                        Text(session.isCurrent ? "\(session.name) (this device)" : session.name)
+                            .font(.callout)
+                        Text(session.ip)
+                            .font(.caption)
+                            .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
                         Text(
                             "Last active \(Date(timeIntervalSince1970: TimeInterval(session.lastActiveUnix)).formatted(.relative(presentation: .named)))"
                         )

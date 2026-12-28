@@ -441,7 +441,7 @@ impl PlaybackTelemetryService {
 
     /// A file's dimensions, or `None` for a file no user could open -- one
     /// that is unknown, or missing from disk (a visible read, issue #179).
-    async fn resolve(&self, file_id: Uuid) -> Result<Option<ResolvedFile>, DbErr> {
+    pub(crate) async fn resolve(&self, file_id: Uuid) -> Result<Option<ResolvedFile>, DbErr> {
         let Some(file) = self.files.find_by_id(file_id).await? else {
             return Ok(None);
         };

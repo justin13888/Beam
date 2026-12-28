@@ -145,6 +145,7 @@ export default defineConfig({
 						},
 						{ slug: "operate/metadata", label: "Metadata and artwork" },
 						{ slug: "operate/monitoring", label: "Monitoring and logs" },
+						{ slug: "operate/problems", label: "Problems Beam reports" },
 						{ slug: "operate/telemetry", label: "Telemetry" },
 						{ slug: "operate/backup-and-upgrade" },
 						{ slug: "operate/production" },

@@ -22,7 +22,7 @@
 //! signed URL for one file that a cast receiver or external player can fetch
 //! without the cookie. They take [`DeliveryAuth`]; nothing else does.
 
-use beam_auth::utils::session_store::get_and_touch;
+use beam_auth::utils::session_store::{SessionData, SessionError, get_and_touch};
 use kynos::error::rejection::AuthRejection;
 use kynos::prelude::*;
 use kynos::security::{
@@ -62,6 +62,28 @@ pub struct AuthenticatedUser {
     /// The signed-in user's id, parsed once by [`SessionAuthenticator`] so no
     /// handler re-parses the session's stored string.
     pub user_id: Uuid,
+    /// The session the cookie named.
+    pub session: CallerSession,
+}
+
+/// Which session a caller is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallerSession {
+    pub id: Uuid,
+    /// What its user knows it by.
+    pub name: String,
+    /// When it was signed in, in Unix seconds on the session store's clock.
+    pub signed_in_at: i64,
+}
+
+impl From<SessionData> for CallerSession {
+    fn from(session: SessionData) -> Self {
+        Self {
+            id: session.id,
+            name: session.name,
+            signed_in_at: session.created_at,
+        }
+    }
 }
 
 /// The [`SESSION_COOKIE`] cookie, as both a runtime check and a documented
@@ -159,35 +181,45 @@ pub type SessionAuth = Auth<SessionCookies>;
 /// The signed-in caller behind a [`SessionAuth`] or [`AdminAuth`], whichever
 /// name of the cookie admitted them.
 pub trait SessionCaller {
+    /// The caller, whichever scheme resolved it: both name the same session.
+    fn caller(&self) -> &AuthenticatedUser;
+
     /// The session's user.
-    fn user_id(&self) -> Uuid;
+    fn user_id(&self) -> Uuid {
+        self.caller().user_id
+    }
+
+    /// The session itself.
+    fn session(&self) -> &CallerSession {
+        &self.caller().session
+    }
 }
 
-/// The user either cookie scheme resolved: both name the same session.
-fn session_user(credential: &Either2<AuthenticatedUser, AuthenticatedUser>) -> Uuid {
+fn either(credential: &Either2<AuthenticatedUser, AuthenticatedUser>) -> &AuthenticatedUser {
     match credential {
-        Either2::First(AuthenticatedUser { user_id })
-        | Either2::Second(AuthenticatedUser { user_id }) => *user_id,
+        Either2::First(user) | Either2::Second(user) => user,
     }
 }
 
 impl SessionCaller for SessionAuth {
-    fn user_id(&self) -> Uuid {
-        session_user(&self.0)
+    fn caller(&self) -> &AuthenticatedUser {
+        either(&self.0)
     }
 }
 
 impl SessionCaller for AdminAuth {
-    fn user_id(&self) -> Uuid {
-        session_user(&self.0)
+    fn caller(&self) -> &AuthenticatedUser {
+        either(&self.0)
     }
 }
 
 /// What a media grant authenticates: one file, on behalf of one user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantedFile {
     /// The user the grant was issued to, whose access policy still applies.
     pub user_id: Uuid,
+    /// The session that asked for the grant, still live.
+    pub session: CallerSession,
     /// The one file the grant may fetch.
     pub file_id: Uuid,
 }
@@ -198,17 +230,18 @@ pub struct GrantedFile {
 ///
 /// Accepted by the four delivery operations alone, through [`DeliveryAuth`];
 /// every other operation names only [`SessionCookie`], so a grant opens no
-/// part of the API. Its signature reads no store, but its user's `disabled`
-/// flag is read on every use, so it declares the 503 that read can fail with.
+/// part of the API. Its session and its user's `disabled` flag are read on
+/// every use, so it declares the 503 those reads can fail with.
 #[derive(SecurityScheme)]
 #[security(
     api_key(in = "query", name = "grant"),
     name = "MediaGrant",
     credential = GrantedFile,
     unavailable,
-    description = "Short-lived signature over one file and one user, issued by \
-                   `POST /v1/files/{file_id}/grant` (ADR-0022). Fetches that \
-                   file's bytes and nothing else, under the user's access policy."
+    description = "Short-lived signature over one file, one user and one session, \
+                   issued by `POST /v1/files/{file_id}/grant` (ADR-0022). Fetches \
+                   that file's bytes and nothing else, under the user's access \
+                   policy, and stops working when the session ends."
 )]
 pub struct MediaGrant;
 
@@ -222,38 +255,42 @@ pub type DeliveryAuth = Auth<AnyOf<(SessionCookie, PlainHttpSessionCookie, Media
 
 /// The caller of a delivery operation, whichever scheme admitted it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeliveryCaller {
-    /// A signed-in session, which may fetch any file its policy shows.
-    Session(Uuid),
-    /// A media grant, which may fetch only the file it names.
-    Grant(GrantedFile),
+pub struct DeliveryCaller<'a> {
+    /// Who the caller acts for: whose access policy applies.
+    pub user_id: Uuid,
+    /// The session it presented, or that asked for its grant.
+    pub session: &'a CallerSession,
+    /// The one file a media grant names. `None` for a session, which may fetch
+    /// any file its policy shows.
+    granted: Option<Uuid>,
 }
 
-impl DeliveryCaller {
-    /// Who the caller acts for: whose access policy applies.
-    pub fn user_id(self) -> Uuid {
-        match self {
-            Self::Session(user_id) => user_id,
-            Self::Grant(GrantedFile { user_id, .. }) => user_id,
-        }
-    }
-
+impl DeliveryCaller<'_> {
     /// Whether the caller may ask for `file_id` at all, before any policy: a
     /// grant names one file and is no credential for another.
     pub fn may_request(self, file_id: Uuid) -> bool {
-        match self {
-            Self::Session(_) => true,
-            Self::Grant(granted) => granted.file_id == file_id,
-        }
+        self.granted.is_none_or(|granted| granted == file_id)
     }
 }
 
-impl From<&DeliveryAuth> for DeliveryCaller {
-    fn from(auth: &DeliveryAuth) -> Self {
+impl<'a> From<&'a DeliveryAuth> for DeliveryCaller<'a> {
+    fn from(auth: &'a DeliveryAuth) -> Self {
         match &auth.0 {
-            Either3::First(AuthenticatedUser { user_id })
-            | Either3::Second(AuthenticatedUser { user_id }) => Self::Session(*user_id),
-            Either3::Third(granted) => Self::Grant(*granted),
+            Either3::First(AuthenticatedUser { user_id, session })
+            | Either3::Second(AuthenticatedUser { user_id, session }) => Self {
+                user_id: *user_id,
+                session,
+                granted: None,
+            },
+            Either3::Third(GrantedFile {
+                user_id,
+                session,
+                file_id,
+            }) => Self {
+                user_id: *user_id,
+                session,
+                granted: Some(*file_id),
+            },
         }
     }
 }
@@ -376,11 +413,7 @@ async fn resolve_session<S: kynos::security::SecurityScheme>(
         idle_ttl_secs,
     )
     .await
-    .map_err(|e| {
-        session_store_failed();
-        tracing::error!(error = %e, "session store failed while authenticating");
-        AuthRejection::unavailable::<S>()
-    })?
+    .map_err(|e| session_unavailable::<S>(&e))?
     .ok_or_else(AuthRejection::unauthenticated)?;
 
     let user_id = Uuid::parse_str(&session.user_id).map_err(|_| {
@@ -388,7 +421,17 @@ async fn resolve_session<S: kynos::security::SecurityScheme>(
         AuthRejection::unauthenticated()
     })?;
 
-    Ok(AuthenticatedUser { user_id })
+    Ok(AuthenticatedUser {
+        user_id,
+        session: session.into(),
+    })
+}
+
+/// The 503 of scheme `S` for a session store that could not be read.
+fn session_unavailable<S: kynos::security::SecurityScheme>(error: &SessionError) -> AuthRejection {
+    session_store_failed();
+    tracing::error!(%error, "session store failed while authenticating");
+    AuthRejection::unavailable::<S>()
 }
 
 /// Beam's only scope is `admin`, checked against the user row rather than
@@ -442,16 +485,15 @@ impl Authenticates<MediaGrant> for AppState {
 
 impl Authenticator<MediaGrant, AppState> for MediaGrantAuthenticator {
     /// A grant this process signed, whose expiry has not passed on the
-    /// injected clock, and whose user exists and is not disabled; anything
-    /// else is a 401, whichever check refused it.
+    /// injected clock, whose session is still live, and whose user exists and
+    /// is not disabled; anything else is a 401, whichever check refused it.
     ///
-    /// The user row is read on every use because disabling an account
-    /// revokes its sessions so that it cannot act again until re-enabled
-    /// (`PATCH /v1/admin/users/{id}`), and a grant minted before the disable
-    /// would otherwise keep fetching for the rest of its lifetime. A grant of
-    /// a re-enabled user works again until it expires, as the account does.
-    /// A *user store failure* is a 503, for the reason a session store
-    /// failure is one in [`SessionAuthenticator`].
+    /// Both rows are read on every use, so whatever ends the session -- signing
+    /// out, revoking it, disabling the account -- ends what it lent out, rather
+    /// than leaving a receiver fetching for the rest of the grant's lifetime.
+    /// Reading the session is not activity: a receiver playing alone does not
+    /// keep it from lapsing. A *store failure* is a 503, for the reason one is
+    /// in [`SessionAuthenticator`].
     ///
     /// The reason is logged at `debug`, never the grant: a grant read from a
     /// log can be presented again until it expires.
@@ -468,6 +510,16 @@ impl Authenticator<MediaGrant, AppState> for MediaGrantAuthenticator {
                 AuthRejection::unauthenticated()
             })?;
 
+        let session = context
+            .services
+            .session_store
+            .get_by_id(claims.session_id)
+            .await
+            .map_err(|e| session_unavailable::<MediaGrant>(&e))?
+            .ok_or_else(|| {
+                tracing::debug!(user_id = %claims.user_id, "media grant of an ended session refused");
+                AuthRejection::unauthenticated()
+            })?;
         let user = context
             .services
             .user_repo
@@ -491,6 +543,7 @@ impl Authenticator<MediaGrant, AppState> for MediaGrantAuthenticator {
 
         Ok(GrantedFile {
             user_id: claims.user_id,
+            session: session.into(),
             file_id: claims.file_id,
         })
     }

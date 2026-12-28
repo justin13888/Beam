@@ -1,0 +1,176 @@
+name: CodeQL
+
+# Code scanning (#732), in place of GitHub's default setup, whose guess at how
+# to build the Apple and Android clients fails here. GitHub refuses results
+# from this workflow while default setup is on: leave it off.
+#
+# JavaScript/TypeScript and the workflows themselves take a minute or two, so
+# they are scanned on every change. Rust, Kotlin and Swift are scanned weekly:
+# they are slow, and a Swift scan on each pull request would compete with
+# ci.yml's Apple job for scarce macOS runners. Not a merge gate, and ci-ok in
+# ci.yml must not depend on it.
+#
+# As with ci.yml, what builds is a `mise run <task>`; the commands live in
+# mise.toml (ADR-0009).
+#
+# Nothing here saves a cache, because master's own nearly fill the 10 GB
+# (ADR-0009). So the jobs install mise's tools directly instead of through
+# .github/actions/setup-mise, which saves them on master, and every cache the
+# CodeQL action keeps is turned off.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    # 08:15 UTC every Wednesday: days clear of the mutation run, which starts
+    # on Sundays at 03:00 and takes hours, and after the nightly runs at 04:30
+    # and 05:30. GitHub disables `schedule` after 60 days without repo
+    # activity, which is why workflow_dispatch is also wired up.
+    - cron: "15 8 * * 3"
+  workflow_dispatch:
+
+concurrency:
+  # The event is in the group so that a push to master never replaces a weekly
+  # scan that is waiting to start.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The one CodeQL cache that has no input: a database of master that pull
+  # requests are compared with.
+  CODEQL_OVERLAY_DATABASE_MODE: none
+
+jobs:
+  interpreted:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          trap-caching: false
+          dependency-caching: false
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
+
+  # CodeQL reads Rust through rust-analyzer, without building the workspace, so
+  # this needs neither FFmpeg nor a mise task.
+  rust:
+    name: CodeQL (rust)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: rust
+          build-mode: none
+          trap-caching: false
+          dependency-caching: false
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:rust
+
+  # CodeQL sees only the Kotlin that is compiled while it watches, so the build
+  # runs between `init` and `analyze`, and must compile everything: no
+  # setup-gradle, which would restore ci.yml's build cache.
+  kotlin:
+    name: CodeQL (java-kotlin)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Java 21, which `:build-logic:convention` needs, is one of these tools.
+      - uses: jdx/mise-action@v4
+        with:
+          cache: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache: false
+          # The toolchain floats on the latest stable. A warning a new Rust
+          # adds is ci.yml's to deny, not a reason to miss a scan.
+          build-warnings: warn
+      - uses: ./.github/actions/setup-android
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          trap-caching: false
+          dependency-caching: false
+      # Gradle builds the client core and its Kotlin bindings first. In-process,
+      # so that Kotlin is compiled by a process CodeQL is watching: files handed
+      # to a Kotlin daemon it did not see start are left out, and the scan still
+      # passes.
+      - run: >-
+          mise run android:build --no-daemon --no-build-cache
+          -Pkotlin.compiler.execution.strategy=in-process
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:java-kotlin
+
+  swift:
+    name: CodeQL (swift)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # The runner and Xcode of ci.yml's Apple job.
+    runs-on: macos-26
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.5"
+      - uses: jdx/mise-action@v4
+        with:
+          cache: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache: false
+          build-warnings: warn
+      # `apple:build` depends on this task too. Run before `init`, the Rust
+      # cross-compile is not slowed by CodeQL watching it.
+      - run: mise run core:apple
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: swift
+          build-mode: manual
+          trap-caching: false
+          dependency-caching: false
+      - run: mise run apple:build
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:swift

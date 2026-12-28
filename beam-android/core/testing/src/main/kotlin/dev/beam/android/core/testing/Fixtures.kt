@@ -370,9 +370,13 @@ public object Fixtures {
         id: String = "session-1",
         ip: String = "192.168.1.24",
         lastActiveUnix: Long = 1_700_000_000L,
+        name: String = "Beam for Android",
+        isCurrent: Boolean = false,
     ): DeviceSession =
         DeviceSession(
             id = id,
+            name = name,
+            isCurrent = isCurrent,
             deviceHash = "d41d8cd98f00b204",
             ip = ip,
             createdAtUnix = lastActiveUnix - 86_400L,

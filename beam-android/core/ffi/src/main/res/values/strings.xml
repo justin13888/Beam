@@ -8,6 +8,7 @@
     <string name="error_plain_http_refused">This app only connects over HTTPS. Set up HTTPS on your server, then enter its https:// address.</string>
     <string name="error_unauthenticated">Sign in to continue.</string>
     <string name="error_session_expired">Your session expired. Sign in again to continue.</string>
+    <string name="error_recent_sign_in">This change needs a sign-in within the last 15 minutes. Sign out, sign in again, then repeat it.</string>
     <string name="error_forbidden">You do not have permission to do that.</string>
     <plurals name="error_rate_limited">
         <item quantity="one">The server is busy. Try again in %d second.</item>

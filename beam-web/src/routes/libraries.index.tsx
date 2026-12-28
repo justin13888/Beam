@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/auth";
+import { useFailureToast } from "@/hooks/failureToast";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { apiClient } from "@/lib/apiClient";
 import { isUnderWay } from "@/lib/libraryScan";
@@ -132,6 +133,7 @@ export function LibrariesPage() {
 		}
 	};
 
+	const reportFailure = useFailureToast();
 	const handleDelete = async (libraryId: string, libraryName: string) => {
 		if (
 			!confirm(
@@ -145,9 +147,7 @@ export function LibrariesPage() {
 			invalidateLibraries();
 			toast.success(`Library "${libraryName}" deleted`);
 		} catch (err) {
-			toast.error(
-				`Failed to delete "${libraryName}": ${err instanceof Error ? err.message : "unknown error"}`,
-			);
+			reportFailure(`Failed to delete "${libraryName}"`, err);
 		}
 	};
 

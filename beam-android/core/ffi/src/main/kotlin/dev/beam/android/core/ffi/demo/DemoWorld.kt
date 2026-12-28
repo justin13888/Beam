@@ -56,8 +56,24 @@ internal class DemoWorld(
     // Addresses from the ranges kept for documentation, which no device has.
     val sessions =
         mutableListOf(
-            DeviceSession("${DEMO_ID_PREFIX}session-1", "demo-1", "192.0.2.24", daysAgo(30), startedAtUnix),
-            DeviceSession("${DEMO_ID_PREFIX}session-2", "demo-2", "198.51.100.7", daysAgo(12), daysAgo(3)),
+            DeviceSession(
+                id = "${DEMO_ID_PREFIX}session-1",
+                name = "Beam for Android",
+                isCurrent = true,
+                deviceHash = "demo-1",
+                ip = "192.0.2.24",
+                createdAtUnix = daysAgo(30),
+                lastActiveUnix = startedAtUnix,
+            ),
+            DeviceSession(
+                id = "${DEMO_ID_PREFIX}session-2",
+                name = "Firefox on Linux",
+                isCurrent = false,
+                deviceHash = "demo-2",
+                ip = "198.51.100.7",
+                createdAtUnix = daysAgo(12),
+                lastActiveUnix = daysAgo(3),
+            ),
         )
 
     val libraries =

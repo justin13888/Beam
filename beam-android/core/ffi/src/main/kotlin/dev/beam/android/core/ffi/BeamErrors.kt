@@ -82,8 +82,14 @@ public fun BeamException.sentence(): UiText =
             uiText(R.string.error_session_expired)
         }
 
+        // Not a permission the account lacks: the change is refused to an old
+        // sign-in, and works after a new one.
         is BeamException.Forbidden -> {
-            uiText(R.string.error_forbidden)
+            if (code.endsWith("#recent-sign-in-required")) {
+                uiText(R.string.error_recent_sign_in)
+            } else {
+                uiText(R.string.error_forbidden)
+            }
         }
 
         // These two already carry the server's own explanation, which is more

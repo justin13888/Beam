@@ -94,6 +94,22 @@ export const handlers = [
 	),
 
 	// ── admin ────────────────────────────────────────────────────────────
+	http.get(`${BASE_URL}/v1/admin/problems`, () =>
+		HttpResponse.json<Schemas["AdminProblemConnection"]>(
+			factory.connection([]),
+		),
+	),
+	http.get(`${BASE_URL}/v1/admin/streams`, () =>
+		HttpResponse.json<Schemas["AdminStreamConnection"]>(factory.connection([])),
+	),
+	http.delete(
+		`${BASE_URL}/v1/admin/streams/:id`,
+		() => new HttpResponse(null, { status: 204 }),
+	),
+	http.delete(
+		`${BASE_URL}/v1/admin/users/:id/sessions`,
+		() => new HttpResponse(null, { status: 204 }),
+	),
 	http.get(`${BASE_URL}/v1/admin/users`, () =>
 		HttpResponse.json<Schemas["AdminUserConnection"]>(
 			factory.countedConnection([]),

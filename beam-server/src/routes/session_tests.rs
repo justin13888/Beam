@@ -400,32 +400,6 @@ async fn a_session_records_the_client_a_trusted_proxy_names() {
     );
 }
 
-/// A stored second no `DateTime` can hold is a corrupt row: reported as
-/// an error rather than rendered as some other instant. The in-memory
-/// store stamps from a `DateTime` clock, so only the SQL store can hold
-/// such a row, and the conversion is exercised directly.
-#[test]
-fn a_session_with_an_unrepresentable_timestamp_is_an_error() {
-    use crate::models::auth::SessionSummary;
-    use beam_auth::utils::session_store::SessionData;
-
-    let id = uuid::Uuid::nil();
-    let data = |created_at: i64, last_active: i64| SessionData {
-        user_id: "00000000-0000-0000-0000-000000000001".to_string(),
-        device_hash: "device".to_string(),
-        ip: "127.0.0.1".to_string(),
-        created_at,
-        last_active,
-    };
-
-    assert!(SessionSummary::from_store(id, data(i64::MAX, 0)).is_err());
-    assert!(SessionSummary::from_store(id, data(0, i64::MAX)).is_err());
-    let summary = SessionSummary::from_store(id, data(1_700_000_000, 1_700_007_200))
-        .expect("representable seconds convert");
-    assert_eq!(summary.created_at.as_second(), 1_700_000_000);
-    assert_eq!(summary.last_active_at.as_second(), 1_700_007_200);
-}
-
 #[tokio::test]
 async fn logging_out_everywhere_revokes_every_session_of_that_user_only() {
     // The mutant this pins: replacing the handler body with `Ok(())`
@@ -699,6 +673,29 @@ impl SessionStore for FailsAfterRevoke {
             return Err(sea_orm::DbErr::Custom("store unavailable".to_owned()).into());
         }
         self.inner.get(token).await
+    }
+
+    async fn get_by_id(&self, id: uuid::Uuid) -> Result<Option<SessionData>, SessionError> {
+        self.inner.get_by_id(id).await
+    }
+
+    async fn rename(
+        &self,
+        id: uuid::Uuid,
+        user_id: &str,
+        name: &str,
+    ) -> Result<bool, SessionError> {
+        self.inner.rename(id, user_id, name).await
+    }
+
+    async fn delete_by_provider_session(
+        &self,
+        provider_session: &str,
+        user_id: Option<uuid::Uuid>,
+    ) -> Result<u64, SessionError> {
+        self.inner
+            .delete_by_provider_session(provider_session, user_id)
+            .await
     }
 
     async fn touch(&self, token: &str, idle_ttl_secs: u64) -> Result<(), SessionError> {

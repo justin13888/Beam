@@ -28,9 +28,10 @@ use crate::models::{
     UpdateAdminUserRequest, UserAccess, WatcherStatus,
 };
 use crate::routes::access::caller_access;
+use crate::routes::admin_sessions::require_recent_sign_in;
 use crate::routes::api_error::{
-    AdminListError, AdminUserError, InternalError, LibraryCreateError, LibraryFilesError,
-    LibraryRefError, LibraryScanError, LibraryScanReadError, MediaRefreshError,
+    AdminListError, AdminUserError, InternalError, LibraryCreateError, LibraryDeleteError,
+    LibraryFilesError, LibraryRefError, LibraryScanError, LibraryScanReadError, MediaRefreshError,
     PlaybackTelemetryReportError, ServerFault, UserAccessReadError, UserAccessUpdateError,
 };
 use crate::routes::session_auth::{AdminAuth, SessionAuth, SessionCaller};
@@ -109,6 +110,15 @@ impl From<AdminUsersError> for UserAccessUpdateError {
             AdminUsersError::Internal(cause) => Self::Internal(ServerFault::new(cause)),
             // Unreachable: replacing a policy does not touch the `disabled` flag.
             AdminUsersError::CannotDisableSelf => Self::Internal(ServerFault::new(err)),
+        }
+    }
+}
+
+impl From<LibraryError> for LibraryDeleteError {
+    fn from(err: LibraryError) -> Self {
+        match LibraryRefError::from(err) {
+            LibraryRefError::LibraryNotFound(detail) => Self::LibraryNotFound(detail),
+            LibraryRefError::Internal(fault) => Self::Internal(fault),
         }
     }
 }
@@ -540,7 +550,8 @@ pub async fn refresh_media_metadata(
     Ok(NoContent)
 }
 
-/// Remove a library and everything indexed under it.
+/// Remove a library and everything indexed under it. Needs a sign-in within
+/// the last 15 minutes.
 #[kynos::delete(
     "/admin/libraries/{id}",
     tag = Admin,
@@ -550,7 +561,8 @@ pub async fn delete_library(
     auth: AdminAuth,
     Path(path): Path<LibraryPath>,
     Inject(state): Inject<AppState>,
-) -> Result<NoContent, LibraryRefError> {
+) -> Result<NoContent, LibraryDeleteError> {
+    require_recent_sign_in(&state, &auth)?;
     if state.services.library.delete_library(path.id).await? {
         record_change(
             &state,
@@ -561,7 +573,7 @@ pub async fn delete_library(
         .await;
         Ok(NoContent)
     } else {
-        Err(LibraryRefError::LibraryNotFound(format!(
+        Err(LibraryDeleteError::LibraryNotFound(format!(
             "library {} not found",
             path.id
         )))
@@ -759,6 +771,8 @@ pub async fn list_admin_users(
 /// from the IdP-asserted admin claim and recomputed on every login, so a
 /// local toggle would be silently overwritten at the user's next login --
 /// admin grants/revocations belong at the IdP (issue #85).
+///
+/// Needs a sign-in within the last 15 minutes.
 #[kynos::patch("/admin/users/{id}", tag = Admin, operation_id = "updateAdminUser")]
 pub async fn update_admin_user(
     auth: AdminAuth,
@@ -766,6 +780,7 @@ pub async fn update_admin_user(
     Inject(state): Inject<AppState>,
     Json(body): Json<UpdateAdminUserRequest>,
 ) -> Result<NoContent, AdminUserError> {
+    require_recent_sign_in(&state, &auth)?;
     let UpdateAdminUserRequest { disabled } = body;
     let revoked_sessions = state
         .services
@@ -818,6 +833,8 @@ pub async fn get_admin_user_access(
 /// answers every route as one that does not exist and is never listed, so
 /// its existence does not leak. An administrator is held to their own
 /// access as any user is; the `/v1/admin` operations are not.
+///
+/// Needs a sign-in within the last 15 minutes.
 #[kynos::put(
     "/admin/users/{id}/access",
     tag = Admin,
@@ -829,6 +846,7 @@ pub async fn set_admin_user_access(
     Inject(state): Inject<AppState>,
     Json(body): Json<UserAccess>,
 ) -> Result<Json<UserAccess>, UserAccessUpdateError> {
+    require_recent_sign_in(&state, &auth)?;
     let policy = state
         .services
         .admin_users()
@@ -902,7 +920,7 @@ pub async fn get_admin_status(
         .into_iter()
         .map(|library| library.id);
     let watcher = WatcherStatus::from_snapshot(state.services.watch_status.snapshot(), library_ids);
-    let metadata_providers = crate::state::provider_statuses(
+    let metadata_providers = crate::services::provider_status::provider_statuses(
         &state.config,
         &state.services.enrichment_control.available_providers(),
     );

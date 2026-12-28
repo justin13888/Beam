@@ -70,8 +70,7 @@ async fn session(fixture: &Fixture) -> (Uuid, TestClient<AppState>) {
                 user_id: user.to_string(),
                 device_hash: "test-device".to_owned(),
                 ip: "127.0.0.1".to_owned(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86_400,
             86_400,
@@ -303,8 +302,7 @@ async fn a_preference_store_failure_is_a_500_never_the_defaults() {
                 user_id: Uuid::new_v4().to_string(),
                 device_hash: "test-device".to_owned(),
                 ip: "127.0.0.1".to_owned(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86_400,
             86_400,

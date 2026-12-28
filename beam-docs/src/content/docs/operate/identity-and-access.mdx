@@ -200,7 +200,15 @@ no button in Beam's own UI.
 
 An admin can disable a user. A disabled user gets stopped at sign-in — in the browser or on a
 device — with a clear message and no session is created — the identity still verifies, but Beam refuses it. Their existing sessions
-are revoked.
+are revoked, and what they are playing stops within about five seconds.
+
+**Admin → Users → Sign out** ends a user's sessions without disabling them.
+
+## Changes that need a recent sign-in
+
+Deleting a library, changing or disabling a user, and signing a user out work only within 15 minutes
+of signing in. After that Beam offers to sign you in again, and you repeat the change. Your provider
+may do so without asking for anything.
 
 ## Sessions
 
@@ -210,7 +218,34 @@ Two settings control lifetime:
 - `BEAM_SESSION_IDLE_DAYS` — expiry after inactivity.
 - `BEAM_SESSION_MAX_DAYS` — absolute maximum age regardless of activity.
 
-Because sessions live in the database, revoking one takes effect immediately.
+Because sessions live in the database, revoking one takes effect at the next request, and a stream
+already running stops within about five seconds.
+
+### Signing out at your provider
+
+Beam can end its sessions when you sign out at your provider, or when an account is blocked there.
+The provider must support **OpenID Connect Back-Channel Logout** and be able to reach Beam. Give it
+this address for Beam's client:
+
+```
+<BEAM_SERVER_URL>/v1/auth/backchannel-logout
+```
+
+| Provider | Support | Setting |
+| --- | --- | --- |
+| [authentik](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/frontchannel_and_backchannel_logout/) | 2025.8 or later, marked as a preview | **Logout URI**, with **Logout Method** set to **Back-channel** |
+| Keycloak | Yes | **Backchannel logout URL**, with **Front channel logout** off and **Backchannel logout session required** on |
+| Pocket ID | 2.17 or later | **Back-channel logout URL** |
+| Authelia | Not in 4.39. Its documentation describes it for a later version | `backchannel_logout_uri` |
+| symbolon | 0.7 or later | `backchannel_logout_uri` |
+
+This table comes from each provider's documentation and source. Beam's tests send it logout tokens as
+the standard describes them; none of these providers was run against it. For another provider, look for
+`"backchannel_logout_supported": true` in its discovery document.
+
+If your provider does not support it, a Beam session goes on after a sign-out there, until it
+expires or you end it in Beam. Set shorter limits, for example `BEAM_SESSION_IDLE_DAYS=2` and
+`BEAM_SESSION_MAX_DAYS=7`. When somebody leaves, disable them in Beam too.
 
 <Aside type="tip">
 `BEAM_COOKIE_SECURE` must match how browsers actually reach you. If Beam thinks it is on HTTPS and

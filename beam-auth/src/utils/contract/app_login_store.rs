@@ -22,6 +22,7 @@ macro_rules! app_login_store_contract {
             AppLogin {
                 user_id,
                 challenge: AppChallenge::of("an-apps-verifier"),
+                provider_session: Some("a-provider-session".to_owned()),
             }
         }
 

@@ -120,8 +120,24 @@ impl AdminUserService {
         }
         // Revoke every live session so the disable takes effect immediately,
         // not just at the next login attempt.
+        self.end_sessions(target.id).await
+    }
+
+    /// Ends every session of the account `id` names, and answers how many
+    /// there were.
+    ///
+    /// # Errors
+    ///
+    /// [`AdminUsersError::UserNotFound`] for an id naming no account;
+    /// [`AdminUsersError::Internal`] when a store fails.
+    pub async fn revoke_sessions(&self, id: Uuid) -> Result<u64, AdminUsersError> {
+        let target = self.target(id).await?;
+        self.end_sessions(target.id).await
+    }
+
+    async fn end_sessions(&self, id: Uuid) -> Result<u64, AdminUsersError> {
         self.sessions
-            .delete_all_for_user(&target.id.to_string())
+            .delete_all_for_user(&id.to_string())
             .await
             .map_err(|e| {
                 crate::metrics::session_store_failed();

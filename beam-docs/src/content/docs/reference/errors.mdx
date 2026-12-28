@@ -456,7 +456,7 @@ problem.
 
 ### session-not-found
 
-**404.** From `DELETE /v1/sessions/{id}`. No such session. The caller's own session is unaffected:
+**404.** From `PATCH` or `DELETE /v1/sessions/{id}`. No such session. The caller's own session is unaffected:
 it is the id that named nothing, not the credential that failed.
 
 **What to do.** Nothing. A session id that does not exist and one belonging to somebody else answer
@@ -479,6 +479,37 @@ sessions.
 Beam on a hostname it was never told about. A request carrying *neither* header is allowed through —
 non-browser clients send neither, and `SameSite=Lax` on the session cookie is what actually stops
 the browser case.
+
+### logout-token-refused
+
+**400.** From `POST /v1/auth/backchannel-logout`, which your identity provider calls and no client
+does. The logout token was not one Beam accepts: not signed by the provider, not meant for Beam,
+expired, or used already. The response does not say which; the server's log does.
+
+**What to do.** Look for `refused a logout token` in the server's log. The usual cause is a clock
+that differs from the provider's by more than a minute.
+
+### stream-stopped
+
+**409.** From `/v1/files/{file_id}/stream`, `/download` and `/grant`. An administrator stopped this
+session on this file. It is refused the file for ten minutes; everything else plays.
+
+**What to do.** Do not retry. Tell the user an administrator stopped it.
+
+### stream-not-found
+
+**404.** From `DELETE /v1/admin/streams/{id}`. The stream ended by itself, or never was.
+
+**What to do.** Read `GET /v1/admin/streams` again.
+
+### recent-sign-in-required
+
+**403.** The change needs a sign-in within the last 15 minutes, and this session is older. It
+applies to deleting a library, disabling or enabling a user, changing what a user may see, and
+signing a user out everywhere. Nothing was changed.
+
+**What to do.** Sign in again and repeat the change. A client offers the sign-in rather than an
+error: a new session is all that is missing.
 
 ### admin-required
 

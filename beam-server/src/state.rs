@@ -31,9 +31,6 @@ use beam_index::services::notification::{LocalNotificationService, NotificationS
 use beam_index::services::watch_status::WatchStatus;
 use metrics_exporter_prometheus::PrometheusHandle;
 
-use crate::models::enrichment::{
-    EnrichmentProviderState, MetadataProvider, MetadataProviderStatus,
-};
 use crate::{
     config::ServerConfig,
     services::{
@@ -47,12 +44,14 @@ use crate::{
             audit_existing_roots,
         },
         lists::{ListDependencies, ListService},
+        live::LiveState,
         markers::{MarkerDependencies, MarkerService},
         media_grant::MediaGrantSigner,
         metadata::{DbMetadataService, MetadataRepositories, MetadataService},
         people::PeopleService,
         playback::{DbPlaybackService, PlaybackRepositories, PlaybackService},
         playback_telemetry::PlaybackTelemetryService,
+        release_check::ReleaseCheck,
         sources::{SourceCatalog, SourceRepositories},
         stream_cache::BoundedStreamGrantCache,
         subtitle::{DbSubtitleService, SubtitleService},
@@ -86,10 +85,9 @@ pub struct AppStateInner {
     /// and therefore the exported description -- does not depend on
     /// configuration.
     metrics: Option<PrometheusHandle>,
-    /// Signs and verifies the file-scoped media grants (ADR-0022) under a key
-    /// drawn when the state is built and never persisted, so a restart voids
-    /// every grant outstanding.
-    media_grants: MediaGrantSigner,
+    /// What a restart forgets: the media-grant key, the running streams, the
+    /// logout tokens used.
+    pub live: LiveState,
 }
 
 impl AppState {
@@ -115,9 +113,9 @@ impl AppState {
                 services,
                 probe,
                 start_instant: clock.monotonic(),
+                live: LiveState::new(clock.clone()),
                 clock,
                 metrics,
-                media_grants: MediaGrantSigner::random(),
             }),
         }
     }
@@ -133,7 +131,7 @@ impl AppState {
 
     /// The signer of this process's media grants (ADR-0022).
     pub fn media_grants(&self) -> &MediaGrantSigner {
-        &self.inner.media_grants
+        &self.inner.live.media_grants
     }
 
     /// The Prometheus handle, or `None` when no recorder was installed.
@@ -277,6 +275,8 @@ pub struct AppServices {
     /// pass loop `main` always runs, located by
     /// `GET /v1/files/{file_id}/trickplay/{sheet}`.
     pub trickplay: Arc<TrickplayService>,
+    /// Whether a newer release is out, where the operator allowed asking.
+    pub release_check: Arc<ReleaseCheck>,
     /// Skip markers Beam keeps for each file (issue #332): set and cleared
     /// by `/v1/admin/files/{file_id}/markers`, and detected in the
     /// background by the pass loop `main` always runs.
@@ -600,6 +600,17 @@ impl AppServices {
         })
         .with_config(config.markers);
 
+        let release_source = if config.release_check.enabled {
+            let source = beam_index::providers::GitHubReleaseSource::new()?;
+            Some(Arc::new(source) as Arc<dyn beam_domain::providers::ReleaseSource>)
+        } else {
+            None
+        };
+        let release_check = Arc::new(ReleaseCheck::new(
+            release_source,
+            clock.clone(),
+            ReleaseCheck::running_version(),
+        ));
         let telemetry = Arc::new(LibraryReportService::new(
             config.library_report_config(),
             library_shape_repo,
@@ -692,6 +703,7 @@ impl AppServices {
             telemetry,
             playback_telemetry,
             trickplay,
+            release_check,
             markers: Arc::new(markers),
         };
 
@@ -842,60 +854,6 @@ pub(crate) fn provider_from_build(
             Ok(Arc::new(NoopEnrichmentProvider))
         }
     }
-}
-
-/// Whether each metadata provider is configured, for the admin status
-/// (FR-307): what the configuration asks for, against what the running
-/// provider reports it can use (`available`). A provider in use is
-/// configured; one the configuration asks for but the provider lacks could
-/// not be built; one it does not ask for is not configured -- and a title
-/// only it could match stays un-enriched.
-pub(crate) fn provider_statuses(
-    config: &ServerConfig,
-    available: &[String],
-) -> Vec<MetadataProviderStatus> {
-    let set = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.is_empty());
-    [
-        (
-            MetadataProvider::Tmdb.as_str(),
-            set(&config.tmdb_api_token),
-            "set BEAM_TMDB_API_TOKEN to enrich titles from TMDB",
-        ),
-        (
-            MetadataProvider::Anilist.as_str(),
-            config.anilist_enabled,
-            "set BEAM_ANILIST_ENABLED=true to enrich titles from AniList",
-        ),
-        (
-            beam_index::providers::tvdb::PROVIDER,
-            set(&config.tvdb_api_key),
-            "set BEAM_TVDB_API_KEY to enrich titles from TheTVDB",
-        ),
-    ]
-    .into_iter()
-    .map(|(provider, requested, hint)| {
-        let in_use = available.iter().any(|name| name == provider);
-        let (state, detail) = match (in_use, requested) {
-            (true, _) => (EnrichmentProviderState::Configured, None),
-            (false, true) => (
-                EnrichmentProviderState::Unavailable,
-                Some(
-                    "configured, but its client could not be built; the server log says why"
-                        .to_owned(),
-                ),
-            ),
-            (false, false) => (
-                EnrichmentProviderState::NotConfigured,
-                Some(hint.to_owned()),
-            ),
-        };
-        MetadataProviderStatus {
-            provider: provider.to_owned(),
-            state,
-            detail,
-        }
-    })
-    .collect()
 }
 
 #[cfg(test)]

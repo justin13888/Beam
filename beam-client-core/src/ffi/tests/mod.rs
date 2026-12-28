@@ -19,6 +19,7 @@ mod progress;
 mod session_observer;
 mod stored_formats;
 mod telemetry;
+mod user_agent;
 
 /// The library the library and scan tests name.
 const LIBRARY_ID: &str = "00000000-0000-0000-0000-00000000000a";
@@ -2243,9 +2244,9 @@ async fn the_signed_in_devices_are_the_servers_list() {
     let body: &'static str = Box::leak(
         format!(
             r#"{{"items":[
-                {{"id":"5e551011-0000-4000-8000-000000000001","device_hash":"d1","ip":"127.0.0.1",
+                {{"id":"5e551011-0000-4000-8000-000000000001","device_hash":"d1","ip":"127.0.0.1","name":"A","current":true,
                   "created_at":"2023-11-14T22:13:20Z","last_active_at":"2023-11-15T00:13:20Z"}},
-                {{"id":"5e551011-0000-4000-8000-000000000002","device_hash":"d2","ip":"127.0.0.2",
+                {{"id":"5e551011-0000-4000-8000-000000000002","device_hash":"d2","ip":"127.0.0.2","name":"B","current":false,
                   "created_at":"2023-11-14T22:13:20Z","last_active_at":"2023-11-15T00:13:20Z"}}],
                {NO_PAGES}}}"#
         )

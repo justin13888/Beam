@@ -3,7 +3,7 @@
 //!
 //! # Scope (deliberate)
 //!
-//! Three limiter *classes*, each keyed per client:
+//! Four limiter *classes*, each keyed per client:
 //!
 //! * **auth** — `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`,
 //!   `/v1/auth/app/confirm` and `/v1/auth/app/token`. These carry a sign-in and are the classic credential-stuffing /
@@ -15,6 +15,12 @@
 //! * **search** — `GET /v1/media` (the browse/search endpoint), the single
 //!   most expensive read path (it fans out into metadata queries), and
 //!   `GET /v1/people` (people search), which shares its budget.
+//!
+//! * **backchannel_logout** — `POST /v1/auth/backchannel-logout`. The caller
+//!   is the identity provider, one address that posts once per session it ends
+//!   and seldom tries again, so it must not share the budget people sign in on.
+//!   What it caps is how fast anybody else can have tokens checked. Not a
+//!   setting: no deployment's own provider comes near it.
 //!
 //! Everything else is intentionally *not* limited:
 //!
@@ -89,7 +95,12 @@ pub enum Class {
     Search,
     /// `POST /v1/auth/device/token`.
     DevicePoll,
+    /// `POST /v1/auth/backchannel-logout`.
+    BackchannelLogout,
 }
+
+/// [`Class::BackchannelLogout`]'s requests per minute.
+pub(crate) const BACKCHANNEL_LOGOUTS_PER_MINUTE: u32 = 300;
 
 impl Class {
     /// The name this class reports in `X-RateLimit-*`.
@@ -98,6 +109,7 @@ impl Class {
             Self::Auth => "auth",
             Self::Search => "search",
             Self::DevicePoll => "device_poll",
+            Self::BackchannelLogout => "backchannel_logout",
         }
     }
 
@@ -107,6 +119,7 @@ impl Class {
             Self::Auth => config.rate_limit_auth_per_minute,
             Self::Search => config.rate_limit_search_per_minute,
             Self::DevicePoll => config.rate_limit_device_poll_per_minute,
+            Self::BackchannelLogout => BACKCHANNEL_LOGOUTS_PER_MINUTE,
         }
         .max(1)
     }

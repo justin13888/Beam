@@ -567,6 +567,8 @@ mod expiry_rules {
             user_id: Uuid::from_u128(2),
             token_hash: "hash".to_string(),
             device_hash: "device".to_string(),
+            name: "Firefox on Linux".to_string(),
+            provider_session: None,
             ip: "203.0.113.7".to_string(),
             created_at: offset(now()),
             last_active: offset(now()),
@@ -697,6 +699,42 @@ mod expiry_rules {
                 .any(|v| v.contains(&bound_instant(now() + chrono::Duration::seconds(3_600)))),
             "the requested deadline is past the ceiling and must be clamped to it"
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_looked_up_by_id_is_held_to_both_deadlines_too() {
+        // What a running stream and a media grant are checked with.
+        let ahead = now() + chrono::Duration::days(30);
+        let behind = now() - chrono::Duration::seconds(1);
+        for (idle, absolute, live) in [
+            (ahead, ahead, true),
+            (behind, ahead, false),
+            (ahead, behind, false),
+        ] {
+            let (store, db) = store_returning(session_row(idle, absolute));
+            let found = store.get_by_id(Uuid::from_u128(1)).await.unwrap();
+            assert_eq!(found.is_some(), live);
+            drop(store);
+            assert_filters(&statements(db)[0], "sessions", "id", "=");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_provider_logout_is_scoped_to_the_user_only_when_it_names_one() {
+        for user in [None, Some(Uuid::from_u128(2))] {
+            let (store, db) = store_returning(session_row(now(), now()));
+            store.delete_by_provider_session("ps", user).await.unwrap();
+            drop(store);
+
+            let sql = statements(db);
+            assert_contains(&sql[0], r#"DELETE FROM "sessions""#);
+            assert_filters(&sql[0], "sessions", "provider_session", "=");
+            assert_bound(&sql[0], "ps");
+            assert_eq!(
+                bound_values(&sql[0]).len(),
+                if user.is_some() { 2 } else { 1 }
+            );
+        }
     }
 
     #[tokio::test]

@@ -20,6 +20,8 @@ pub struct Model {
     pub user_id: Uuid,
     /// The challenge of the verifier the app must present with the code.
     pub app_challenge: String,
+    /// The provider's own session, as `sessions.provider_session` keeps it.
+    pub provider_session: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
 }
