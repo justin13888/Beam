@@ -773,7 +773,7 @@ jobs:
   # Xcode is pinned explicitly. The snapshot references are pixel comparisons
   # recorded against one renderer, and a runner image that silently moved to a
   # newer Xcode would fail them for a reason that has nothing to do with the
-  # change under test. 26.5 because its SDK matches the iOS 26.5 simulator the
+  # change under test. 27.2 because its SDK matches the iOS 27.2 simulator the
   # `apple:*` tasks name, which the image has: an Xcode whose own runtime is
   # missing refuses every iOS destination until several GB are downloaded.
   #
@@ -783,13 +783,13 @@ jobs:
     name: Apple lint, tests, snapshots and build
     needs: [changes]
     if: needs.changes.outputs.apple == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: "26.5"
+          xcode-version: "27.2"
       - uses: ./.github/actions/setup-mise
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:

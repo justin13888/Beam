@@ -4620,10 +4620,10 @@ fi
 #
 # Every `apple:*` task that takes an iOS destination pins the OS as well as the
 # device (#269). A name alone means `OS:latest`, so it stops resolving on a host
-# whose newest runtime has no iPhone 17 Pro, and drifts when a runner image
-# gains a runtime. 26.5 is the runtime the snapshot references pass on, and the
+# whose newest runtime has no iPhone 18 Pro, and drifts when a runner image
+# gains a runtime. 27.2 is the runtime the snapshot references pass on, and the
 # one the Xcode that ci.yml pins ships. On a host without it, install it
-# with `xcodebuild -downloadPlatform iOS -buildVersion 26.5`, or name another
+# with `xcodebuild -downloadPlatform iOS -buildVersion 27.2`, or name another
 # simulator in BEAM_IOS_DESTINATION.
 xcrun xcodebuild test \
     -scheme BeamKit \
@@ -4632,7 +4632,7 @@ xcrun xcodebuild test \
 
 xcrun xcodebuild test \
     -scheme BeamKit \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2}" \
     -skip-testing:SnapshotTests
 '''
 
@@ -4640,9 +4640,9 @@ xcrun xcodebuild test \
 description = "Stop unless the selected Xcode has the major version CI renders the snapshots with"
 hide = true
 # The references are tied to the Xcode that builds the views, not only to the
-# simulator: under Xcode 27 all of them differ even on an iOS 26 simulator
-# (#269). Left to run, that reads as four broken views, or records references
-# CI then rejects. A dependency of both snapshot tasks, so it stops them before
+# simulator: moving from Xcode 26 to 27 changed all of them, even on an iOS 26
+# simulator (#269). Left to run, that reads as four broken views, or records
+# references CI then rejects. A dependency of both snapshot tasks, so it stops them before
 # the cross-compile. The major is read from ci.yml, the only place that pins
 # Xcode, so there is no second copy to move.
 run = '''
@@ -4690,7 +4690,7 @@ fi
 # equivalent of beam-android pinning Robolectric to one API level.
 xcrun xcodebuild test \
     -scheme BeamKit \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2}" \
     -only-testing:SnapshotTests
 '''
 
@@ -4722,7 +4722,7 @@ trap 'rm -f "$marker"' EXIT
 # actually happen.
 xcrun xcodebuild test \
     -scheme BeamKit \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2}" \
     -only-testing:SnapshotTests || true
 
 echo "References rewritten. Review \`git diff\` before committing them."
@@ -4747,7 +4747,7 @@ fi
 xcrun xcodebuild build \
     -project beam-apple/Beam.xcodeproj \
     -scheme "Beam (iOS)" \
-    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5}" \
+    -destination "${BEAM_IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2}" \
     CODE_SIGNING_ALLOWED=NO
 
 xcrun xcodebuild build \

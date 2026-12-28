@@ -15,7 +15,7 @@ options:
   generateEmptyDirectories: true
   # Schemes are declared below rather than generated per target, so
   # `mise run apple:test` and `apple:build` name schemes that are stable.
-  xcodeVersion: "2600"
+  xcodeVersion: "2700"
 
 configs:
   Debug: debug
