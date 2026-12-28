@@ -387,6 +387,7 @@ public final class DownloadCoordinator {
         case 401: "Your session has expired. Sign in again, then retry."
         case 403: "You do not have access to this file."
         case 404: "The file is no longer in the library."
+        case 409: "An administrator stopped this download."
         default: "The server had a problem (\(status)). Try again shortly."
         }
     }
