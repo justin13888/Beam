@@ -84,8 +84,8 @@ handed a URL and fetches it itself, with no cookie. For it, a signed-in session 
 `POST /v1/files/{file_id}/grant` and receives `stream_url`, `download_url` and `expires_at`
 ([ADR-0022](decisions/ADR-0022-signed-media-grants.md)):
 
-- The URLs carry a `grant` query parameter: an HMAC-SHA256 signature over the file, the issuing
-  session and an expiry four hours out, under a 32-byte key drawn at startup and never persisted.
+- The URLs carry a `grant` query parameter: an HMAC-SHA256 signature over the file, the user,
+  their session and an expiry four hours out, under a 32-byte key drawn at startup and never persisted.
   Nothing is stored; a restart voids every grant outstanding.
 - `MediaGrant` is its own Kynos security scheme, and only the four delivery operations
   (`GET`/`HEAD` of `/stream` and `/download`) accept it, as an alternative to the cookie. Any other

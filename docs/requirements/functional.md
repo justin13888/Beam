@@ -574,7 +574,7 @@ strength. Each requirement is independently testable. See `product.md` for narra
   cookie established per FR-103, or a media grant for the file the path names. A media grant is
   issued to a signed-in session by `POST /v1/files/{file_id}/grant` for a client that holds no
   cookie (an AirPlay or Cast receiver, an external player); it is a signature over one file, one
-  session and an expiry, it MUST be accepted by the streaming and download endpoints and by no other,
+  user, their session and an expiry, it MUST be accepted by the streaming and download endpoints and by no other,
   it MUST end with that session, and the requests made with it MUST be held to that user's access
   policy. A response being sent MUST end within five seconds of its session, its user or its access
   to the title ending (60 while the database cannot be asked). The server MUST NOT

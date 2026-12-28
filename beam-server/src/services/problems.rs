@@ -3,8 +3,7 @@
 //!
 //! Every entry is worked out when asked for, from the configuration and what
 //! the rest of the server already knows, so one goes away when its cause does.
-//! None says more than an administrator may be shown: no path, address,
-//! address of a provider, or value of a setting.
+//! None holds a path, an address or the value of a setting.
 
 use std::path::PathBuf;
 use std::time::Duration;

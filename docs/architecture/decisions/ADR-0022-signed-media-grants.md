@@ -30,8 +30,8 @@ worth far less to whoever reads it.
 `expires_at`. Both URLs are the ordinary delivery paths with a `grant` query parameter, relative to
 the server's origin as every source URL is.
 
-- **Token.** `file_id || session_id || expiry || tag`, base64url without padding, where `tag` is
-  HMAC-SHA256 over a domain label and the first three fields. Verifying the signature reads no
+- **Token.** `file_id || user_id || session_id || expiry || tag`, base64url without padding, where
+  `tag` is HMAC-SHA256 over a domain label and the fields before it. Verifying the signature reads no
   store, and the tag is checked in constant time before the expiry.
 - **Key.** 32 random bytes drawn when the server builds its state, never persisted or configured.
   A restart voids every grant outstanding, which is also the only way to revoke them all; Beam
