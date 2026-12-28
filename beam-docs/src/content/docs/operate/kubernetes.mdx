@@ -104,7 +104,7 @@ kubectl -n beam create secret generic beam-database \
   --from-literal=url='postgres://beam:<password>@beam-db-rw:5432/beam'
 kubectl -n beam create secret generic beam-oidc \
   --from-literal=client-secret='<client secret>'
-helm install beam oci://ghcr.io/justin13888/charts/beam --version 0.2.0-rc.1 \
+helm install beam oci://ghcr.io/justin13888/charts/beam --version 0.2.0-rc.2 \
   -n beam -f beam-values.yaml
 kubectl -n beam rollout status deployment/beam
 ```
@@ -294,7 +294,7 @@ spec:
   source:
     repoURL: ghcr.io/justin13888/charts
     chart: beam
-    targetRevision: 0.2.0-rc.1
+    targetRevision: 0.2.0-rc.2
     helm:
       valuesObject:
         server:

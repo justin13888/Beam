@@ -5,6 +5,61 @@ Conventional Commit messages on `master`. Do not edit it by hand — write a goo
 instead, and `convco` will hold you to the grammar. See
 [ADR-0009](docs/architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
+## [0.2.0-rc.2](https://github.com/justin13888/Beam/compare/v0.2.0-rc.1...v0.2.0-rc.2) (2026-12-28)
+
+
+### Features
+
+* **android:** publish the Play listing's images taken from the running app ([#637](https://github.com/justin13888/Beam/issues/637)) ([ff878a7](https://github.com/justin13888/Beam/commit/ff878a7a5e1885da022cdfe77192407f3b7af3d6))
+* **android:** run the app on Android TV with a remote ([#667](https://github.com/justin13888/Beam/issues/667)) ([b869ee2](https://github.com/justin13888/Beam/commit/b869ee2dac628fc275f47864573a6481c4c0dc53))
+* **android:** take the Play listing's images from the running app ([#635](https://github.com/justin13888/Beam/issues/635)) ([33383f1](https://github.com/justin13888/Beam/commit/33383f130e05f557cfeac627a68c1107ea3e53b6))
+* **android:** try the app on sample data, with no server or network ([#622](https://github.com/justin13888/Beam/issues/622)) ([cc7d1d2](https://github.com/justin13888/Beam/commit/cc7d1d279e7344008cfcf66f0282492c336cebf2))
+* **apple:** remove a server, and trust authorities installed on the device ([#634](https://github.com/justin13888/Beam/issues/634)) ([41091aa](https://github.com/justin13888/Beam/commit/41091aa6fa3152277962f31c891fb08d3bec7472))
+* **apple:** sign in through the system browser, so passkeys work ([#632](https://github.com/justin13888/Beam/issues/632)) ([f60659c](https://github.com/justin13888/Beam/commit/f60659c2bd03ca14d154ea0776ea02e75c51218c))
+* **apple:** use the client core for trust, playback, sign-in and browsing ([#674](https://github.com/justin13888/Beam/issues/674)) ([0861fc0](https://github.com/justin13888/Beam/commit/0861fc0375ddf92b61f3275f7aca337d36ba80f2))
+* **auth:** sign in to FAPI 2.0 providers with a client key ([#668](https://github.com/justin13888/Beam/issues/668)) ([82ddbe6](https://github.com/justin13888/Beam/commit/82ddbe6f3720a19d1c4083ae6fd621bda498e82f))
+* **client-core:** offer post-quantum key exchange (X25519MLKEM768) ([#621](https://github.com/justin13888/Beam/issues/621)) ([6842848](https://github.com/justin13888/Beam/commit/6842848086a6ed57b152333e0376f05af0e27e27))
+* **index:** index a library in the order someone would browse it ([#656](https://github.com/justin13888/Beam/issues/656)) ([3ce8743](https://github.com/justin13888/Beam/commit/3ce8743f98e1541e370642931cb6e9d53ac53217))
+* **server:** add a setting to turn off skip-marker detection ([#657](https://github.com/justin13888/Beam/issues/657)) ([fe57785](https://github.com/justin13888/Beam/commit/fe57785dd254a0eebc06f8774289dab31262acab)), refs [#658](https://github.com/justin13888/Beam/issues/658)
+* sign in through the system browser, so providers that take only passkeys work ([#626](https://github.com/justin13888/Beam/issues/626)) ([69cd9a3](https://github.com/justin13888/Beam/commit/69cd9a3a9b805bf07f73c5d24f1cc84f2832c838))
+* **web:** bring the title page, home, browse and app shell level with Android ([#647](https://github.com/justin13888/Beam/issues/647)) ([d7de92c](https://github.com/justin13888/Beam/commit/d7de92c03ccae071202c23e221ec51fb781ec238))
+* **web:** keep the viewer's place, retry reports, explain failures and step down on stalls ([#643](https://github.com/justin13888/Beam/issues/643)) ([d841051](https://github.com/justin13888/Beam/commit/d84105125497e7fccbd463af1a81b7f84885c1ea))
+* **web:** play Matroska in the browser with the shared Rust demuxer ([#648](https://github.com/justin13888/Beam/issues/648)) ([c479e54](https://github.com/justin13888/Beam/commit/c479e54f6c9ca7812bc99298bca0e52d6c993cb1))
+* **web:** run libraries and metadata from the web, for administrators only ([#642](https://github.com/justin13888/Beam/issues/642)) ([9091526](https://github.com/justin13888/Beam/commit/9091526da604bcb8b3209b9b6b3df9bf5a478e1c))
+
+
+### Bug Fixes
+
+* **android:** put the TV remote on the content after a retry that works ([#671](https://github.com/justin13888/Beam/issues/671)) ([5c005f8](https://github.com/justin13888/Beam/commit/5c005f8c9732a3060a15321e091b2991a03951dc))
+* **android:** start the media session when playback begins ([#672](https://github.com/justin13888/Beam/issues/672)) ([8dae899](https://github.com/justin13888/Beam/commit/8dae89901953795b952341d28a3195d9da1c8ad3))
+* **apple:** keep downloads through suspension, relaunch and failure ([#679](https://github.com/justin13888/Beam/issues/679)) ([6bb752c](https://github.com/justin13888/Beam/commit/6bb752c64174f082a84ce9a308a6b4145998ce97))
+* **apple:** report progress again after a failed version switch ([#677](https://github.com/justin13888/Beam/issues/677)) ([5ece058](https://github.com/justin13888/Beam/commit/5ece0585a85e6edfb2844f48722b22f4a364b4c7))
+* **apple:** request artwork with the current session's cookie ([#636](https://github.com/justin13888/Beam/issues/636)) ([84f6668](https://github.com/justin13888/Beam/commit/84f66680cbd65663d77a7b116d59a05188138f2f)), refs [#633](https://github.com/justin13888/Beam/issues/633)
+* **apple:** restore telemetry and a late-loading version after a failed switch ([#680](https://github.com/justin13888/Beam/issues/680)) ([f2fa56e](https://github.com/justin13888/Beam/commit/f2fa56e94f4f11645d5835993e6b45272ce8ad8c))
+* **clients:** play every part of a download offline, with its subtitles ([#682](https://github.com/justin13888/Beam/issues/682)) ([cd5e0af](https://github.com/justin13888/Beam/commit/cd5e0afc73956bb8bd22f1637783fe6860559f89))
+* **docs:** build the site straight into dist, so preview and deploy work ([#625](https://github.com/justin13888/Beam/issues/625)) ([532f62c](https://github.com/justin13888/Beam/commit/532f62cef70682cdd859a0366340bfa41846fbb2))
+* **index:** free each packet that marker detection and trickplay read ([#655](https://github.com/justin13888/Beam/issues/655)) ([cba4346](https://github.com/justin13888/Beam/commit/cba4346dc70519c338e34e4d431c10d014209bbf)), refs [#649](https://github.com/justin13888/Beam/issues/649)
+* **index:** keep one bad file from ending a scan or the watcher ([#661](https://github.com/justin13888/Beam/issues/661)) ([e90cbf1](https://github.com/justin13888/Beam/commit/e90cbf1771271c638a6ebdd9b32909e3ac0fa506))
+* **web:** time the admin feed's silent-scan wait per scan ([#645](https://github.com/justin13888/Beam/issues/645)) ([fc2f388](https://github.com/justin13888/Beam/commit/fc2f38862d0bf7ebc6ebe55e8be67f9b0d13d398))
+
+
+### Documentation
+
+* **android:** name Compose's shadow cache as withheld by the trim guard ([#617](https://github.com/justin13888/Beam/issues/617)) ([98e8b15](https://github.com/justin13888/Beam/commit/98e8b1557a3415041b6f2f349b562a7e958bc632))
+* **clients:** record which Android versions work with a hybrid-only server ([#683](https://github.com/justin13888/Beam/issues/683)) ([943671d](https://github.com/justin13888/Beam/commit/943671d26e0dc6d24721ce85cd10779cccf67036))
+* send tracker sync to Stacks and record the Jellyfin API as a non-goal ([#690](https://github.com/justin13888/Beam/issues/690)) ([2931f51](https://github.com/justin13888/Beam/commit/2931f51828b93cb0b75cda9e5637a70556d32c23))
+
+
+### Continuous Integration
+
+* build the Apple client in one job, and let only master save caches ([#685](https://github.com/justin13888/Beam/issues/685)) ([83cb795](https://github.com/justin13888/Beam/commit/83cb795824dc74291dc2076553b0e27ee83666bb))
+* **cache:** stop pull requests saving vibe-check's dependency cache ([#733](https://github.com/justin13888/Beam/issues/733)) ([4796885](https://github.com/justin13888/Beam/commit/479688529e6703686495a52d53c61d5d8447230f))
+* give each group of similar jobs one cache writer ([#689](https://github.com/justin13888/Beam/issues/689)) ([fade225](https://github.com/justin13888/Beam/commit/fade225b451676557936e4fcb172cb019ab7dc1e))
+* open release pull requests as a GitHub App ([#681](https://github.com/justin13888/Beam/issues/681)) ([0fb55ff](https://github.com/justin13888/Beam/commit/0fb55ff2cf1c9325cc20ca05a55339495498300d))
+* **release:** warn when the docs deploy is skipped, and check the live privacy page ([#619](https://github.com/justin13888/Beam/issues/619)) ([3683c5a](https://github.com/justin13888/Beam/commit/3683c5acd78397bc0cbabe2a9bdde9b97ccdeb5f))
+* run the checks vibe-check matches in one job ([#663](https://github.com/justin13888/Beam/issues/663)) ([743fa16](https://github.com/justin13888/Beam/commit/743fa16a6850dbf7878f7b135e3caf069ebe7e1a))
+* run the server end-to-end tier on compose-only changes ([#664](https://github.com/justin13888/Beam/issues/664)) ([9caf838](https://github.com/justin13888/Beam/commit/9caf838f0673185433a866d0190adf47c28c6369)), refs [#662](https://github.com/justin13888/Beam/issues/662)
+
 ## [0.2.0-rc.1](https://github.com/justin13888/Beam/compare/v0.1.0...v0.2.0-rc.1) (2026-12-25)
 
 
