@@ -120,15 +120,6 @@ function isDex(url) {
   return origin(url) === origin(ISSUER) && pathOf(url).startsWith(issuerPath);
 }
 
-/**
- * `url` with the issuer's path restored where Dex dropped it (dexidp/dex#4571,
- * documented in dex/config.yaml) -- a no-op once Dex is fixed.
- */
-function onIssuer(url) {
-  if (origin(url) !== origin(ISSUER) || pathOf(url) !== "/device/callback") return url;
-  return origin(url) + deviceCallbackPath + url.slice(origin(url).length + "/device/callback".length);
-}
-
 function dex(method, url, body) {
   return http.request(method, url, body || null, {
     redirects: 0,
@@ -141,7 +132,6 @@ function dex(method, url, body) {
 function throughDex(start, account) {
   let at = start;
   for (let hop = 0; hop < MAX_HOPS; hop++) {
-    at = onIssuer(at);
     if (!isDex(at) || pathOf(at) === deviceCallbackPath) return at;
     const page = dex("GET", at);
     if (page.status >= 300 && page.status < 400) {

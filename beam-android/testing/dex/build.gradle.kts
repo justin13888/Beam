@@ -5,8 +5,7 @@ plugins {
 // Signing in at Dex as the person at a browser would (#535): the device-code
 // approval and the client that trusts the stack's one certificate. Shared by
 // the end-to-end journeys (`:app`'s androidTest) and `:benchmark:journeys`,
-// which sign in to the same stack, so Dex's flow -- and the dexidp/dex#4571
-// callback fix inside it -- has one copy to keep right.
+// which sign in to the same stack, so Dex's flow has one copy to keep right.
 android {
     namespace = "dev.beam.android.testing.dex"
 }
