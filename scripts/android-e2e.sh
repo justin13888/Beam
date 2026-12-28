@@ -86,6 +86,16 @@
 # rendered test patterns, so it needs no FFmpeg; its artwork comes from the
 # private Dex, as server C's does; and servers B and C are not started. The
 # captures are left in beam-android/app/build/outputs/play-captures/.
+#
+# A first argument of `--hybrid` asks which Android versions work with a server
+# that accepts no key exchange but X25519MLKEM768 (#620), for
+# `mise run android:hybrid`. Server A is then reached through a terminator that
+# accepts nothing else, on https://10.0.2.2:8445, signs in with the private Dex,
+# and is the only server. The run first proves the terminator refuses a client
+# that offers X25519 alone, and ends by listing who got through it, by user
+# agent: the app's core, its player and downloads (OkHttp), and its sign-in page
+# (the WebView, with its version). BEAM_ANDROID_E2E_HOLD=1 keeps the stack up
+# afterwards until the script is interrupted, for trying the app by hand.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -98,6 +108,7 @@ case "${1:-}" in
     --benchmark) mode=benchmark; shift ;;
     --background) mode=background; shift ;;
     --store) mode=store; shift ;;
+    --hybrid) mode=hybrid; shift ;;
 esac
 filter=${1:-}
 # Whether to run server C, which takes a client certificate.
@@ -105,7 +116,7 @@ private_server=false
 case "$mode" in journeys | background) private_server=true ;; esac
 # Whether to run server C's Dex, which is also what serves artwork over TLS.
 private_dex=$private_server
-[ "$mode" != store ] || private_dex=true
+case "$mode" in store | hybrid) private_dex=true ;; esac
 # The titles rendered for the grid to scroll: several phone screens of
 # posters, so three flings down never reach its end.
 catalogue=0
@@ -166,6 +177,11 @@ mkdir -p "$work/tls" "$work/private/artwork"
 export POSTGRES_HOST_PORT="$pg_port"
 export BEAM_ANDROID_E2E_TLS_DIR="$work/tls"
 export BEAM_ANDROID_E2E_PRIVATE_DIR="$work/private"
+if [ "$mode" = hybrid ]; then
+    export BEAM_ANDROID_E2E_PRIVATE_ROUTES=traefik-hybrid.yaml
+    # Where the tests approve a sign-in: the Dex server A signs in with.
+    export BEAM_ANDROID_E2E_DEX_PORT=5559
+fi
 stack down -v --remove-orphans >/dev/null 2>&1 || true
 trap teardown EXIT
 trap 'exit 130' INT TERM
@@ -196,7 +212,7 @@ else
 # resume journey relies on. The titles are what the journeys look for
 # (beam-android/app/src/androidTest/.../E2eStack.kt).
 render "$work/videos-a/Films" "Beam Android Journey (2026)" 180
-render "$work/videos-b/Films" "Beam Second Server (2025)" 30
+[ "$mode" = hybrid ] || render "$work/videos-b/Films" "Beam Second Server (2025)" 30
 [ "$private_server" != true ] || render "$work/videos-c/Films" "Beam Private Server (2024)" 30
 # The catalogue's titles are what `:benchmark:journeys` looks for
 # (`Stack.CATALOGUE_TITLE_PREFIX`); one second each, since only their posters
@@ -264,6 +280,11 @@ extendedKeyUsage=serverAuth" rsa:2048
     printf '\nfrontend:\n  dir: /srv/dex/web\n' >>"$private/dex.yaml"
     chmod -R a+rX "$private"
 fi
+# The tests trust one certificate, so both terminators present it.
+if [ "$mode" = hybrid ]; then
+    cp "$work/tls/cert.pem" "$private/pinned.pem"
+    cp "$work/tls/key.pem" "$private/pinned.key"
+fi
 
 # --- 2. Postgres, Dex and the terminators -----------------------------------
 
@@ -318,7 +339,7 @@ libraries='[{"name":"Films","path":"Films"}]'
 if [ "$mode" = store ]; then
     libraries='[{"name":"Films","path":"Films"},{"name":"Series","path":"Series"}]'
     serve a 8000 https://10.0.2.2:8443 beam "$work/videos-a" "$issuer" "$private/ca.pem"
-else
+elif [ "$mode" != hybrid ]; then
     serve a 8000 https://10.0.2.2:8443 beam "$work/videos-a" "$issuer"
     serve b 8001 https://10.0.2.2:8444 beam_b "$work/videos-b" "$issuer"
 fi
@@ -343,6 +364,9 @@ if [ "$private_dex" = true ]; then
     until_ok 60 "server C's Dex to answer through TLS" \
         curl -fs --cacert "$private/ca.pem" "$private_issuer/healthz"
 fi
+if [ "$mode" = hybrid ]; then
+    serve a 8000 https://10.0.2.2:8445 beam "$work/videos-a" "$private_issuer" "$private/ca.pem"
+fi
 if [ "$private_server" = true ]; then
     serve c 8002 https://10.0.2.2:8445 beam_c "$work/videos-c" "$private_issuer" "$private/ca.pem"
 fi
@@ -353,7 +377,7 @@ indexed() {
     [ "${count:-0}" -ge "$2" ]
 }
 until_ok 180 "server A to answer through TLS" curl -fsk https://127.0.0.1:8443/v1/health
-[ "$mode" = store ] || until_ok 180 "server B to answer through TLS" curl -fsk https://127.0.0.1:8444/v1/health
+case "$mode" in store | hybrid) ;; *) until_ok 180 "server B to answer through TLS" curl -fsk https://127.0.0.1:8444/v1/health ;; esac
 until_ok 30 "Dex to answer through TLS" curl -fsk https://127.0.0.1:5558/dex/healthz
 if [ "$mode" = store ]; then
     films=$(find "$work/videos-a" -name '*.mp4' | wc -l)
@@ -363,7 +387,7 @@ if [ "$mode" = store ]; then
         -v artwork="$private_issuer/theme/artwork" <beam-android/e2e/store/catalog.sql
 else
     until_ok 180 "server A to index its library" indexed beam $((1 + catalogue))
-    until_ok 180 "server B to index its library" indexed beam_b 1
+    [ "$mode" = hybrid ] || until_ok 180 "server B to index its library" indexed beam_b 1
 fi
 if [ "$private_server" = true ]; then
     until_ok 180 "server C to answer a client with a certificate" \
@@ -372,6 +396,34 @@ if [ "$private_server" = true ]; then
     until_ok 180 "server C to index its library" indexed beam_c 1
     stack exec -T postgres psql -U beam -d beam_c --quiet \
         -c "update movies set poster_url = '$private_issuer/theme/logo.png'"
+fi
+
+if [ "$mode" = hybrid ]; then
+    # handshake GROUP: whether the terminator completes one with a client that
+    # offers GROUP alone, and that the exchange agreed on is that one.
+    handshake() {
+        openssl s_client -connect 127.0.0.1:8445 -tls1_3 -groups "$1" </dev/null >"$work/handshake-$1.log" 2>&1 &&
+            grep -q "Negotiated TLS1.3 group: $1" "$work/handshake-$1.log"
+    }
+    # Asked first: a terminator that is down, or an openssl older than 3.5,
+    # would otherwise pass for one that refuses.
+    handshake X25519MLKEM768 || {
+        cat "$work/handshake-X25519MLKEM768.log" >&2
+        echo "android:e2e: the hybrid-only terminator refused X25519MLKEM768; this needs openssl 3.5 or later" >&2
+        exit 1
+    }
+    for group in X25519 P-256; do
+        if handshake "$group"; then
+            echo "android:e2e: the hybrid-only terminator accepted $group" >&2
+            exit 1
+        fi
+        grep -q "handshake failure" "$work/handshake-$group.log" || {
+            cat "$work/handshake-$group.log" >&2
+            echo "android:e2e: $group failed, but not by the terminator refusing it" >&2
+            exit 1
+        }
+    done
+    echo "android:e2e: the terminator accepts X25519MLKEM768 and refuses X25519 and P-256"
 fi
 
 # --- 4. The device ----------------------------------------------------------
@@ -429,8 +481,17 @@ fi
 
 # --- 5. The journeys --------------------------------------------------------
 
+server_a=https://10.0.2.2:8443
+if [ "$mode" = hybrid ]; then
+    server_a=https://10.0.2.2:8445
+    issuer=$private_issuer
+    # Where the sign-in page finds Dex, by the name it is redirected to.
+    "$adb" reverse tcp:8446 tcp:8446 >/dev/null
+    journeys=dev.beam.android.e2e.JourneysTest
+    filter=${filter:-$journeys#j1_deviceCodeSignIn,$journeys#j3_playSeekBackgroundResume,$journeys#j4_downloadAndPlayOffline}
+fi
 set -- \
-    "-Pandroid.testInstrumentationRunnerArguments.beamServerA=https://10.0.2.2:8443" \
+    "-Pandroid.testInstrumentationRunnerArguments.beamServerA=$server_a" \
     "-Pandroid.testInstrumentationRunnerArguments.beamServerB=https://10.0.2.2:8444" \
     "-Pandroid.testInstrumentationRunnerArguments.beamDex=https://10.0.2.2:5558" \
     "-Pandroid.testInstrumentationRunnerArguments.beamIssuer=$issuer" \
@@ -459,6 +520,7 @@ case "$mode" in
         task=:app:connectedDebugAndroidTest
         screens_out="$root/beam-android/app/build/outputs/play-captures"
         ;;
+    hybrid) task=:app:connectedDebugAndroidTest ;;
     profile)
         # Runs `:baselineprofile`'s generators on this device and copies the
         # profile into app/src/release/generated/baselineProfiles/.
@@ -496,7 +558,7 @@ esac
 tests=0
 # shellcheck disable=SC2086 # $task is one or more words
 (cd beam-android && ./gradlew --max-workers="$BEAM_GRADLE_WORKERS" $task "$@") || tests=$?
-case "$mode" in journeys | store) ;; *) exit "$tests" ;; esac
+case "$mode" in journeys | store | hybrid) ;; *) exit "$tests" ;; esac
 
 # Which step failed and why, here rather than only in Gradle's HTML report:
 # the runner logs each failure under this tag.
@@ -512,4 +574,20 @@ mkdir -p "$screens_out"
 "$adb" pull "$screens_device/." "$screens_out" >/dev/null 2>&1 || true
 [ "$mode" != store ] || "$adb" shell getprop ro.build.fingerprint | tr -d '\r' >"$screens_out/system-image.txt"
 echo "android:e2e: screenshots in ${screens_out#"$root"/}"
+if [ "$mode" = hybrid ]; then
+    webview=$("$adb" shell dumpsys webviewupdate | tr -d '\r' | sed -n 's/.*Current WebView package (name, version): (\(.*\)).*/\1/p')
+    echo "android:e2e: Android $("$adb" shell getprop ro.build.version.release | tr -d '\r')," \
+        "API $("$adb" shell getprop ro.build.version.sdk_full | tr -d '\r')" \
+        "($("$adb" shell getprop ro.build.version.sdk | tr -d '\r')), WebView ${webview:-unknown}"
+    echo "android:e2e: requests that got through the hybrid-only terminator, by client:"
+    stack logs e2e-private-tls 2>/dev/null | grep '"RouterName":"hybrid@file"' |
+        sed -n 's/.*"request_User-Agent":"\([^"]*\)".*/\1/p; t; s/.*/(no user agent: the core)/p' | sort | uniq -c
+    # This script's own two refusals, of X25519 and P-256 alone, are among them.
+    echo "android:e2e: handshakes it refused, by what the client offered:"
+    stack logs e2e-private-tls 2>/dev/null | sed -n 's/.*\(tls: .*offered[^"]*\).*/\1/p' | sort | uniq -c
+    if [ "${BEAM_ANDROID_E2E_HOLD:-0}" = 1 ]; then
+        echo "android:e2e: holding the stack up; interrupt this script to take it down"
+        wait
+    fi
+fi
 exit "$tests"

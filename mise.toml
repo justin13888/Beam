@@ -4344,6 +4344,22 @@ set -eu
 exec scripts/android-e2e.sh ${usage_test:+"$usage_test"}
 '''
 
+[tasks."android:hybrid"]
+description = "Opt-in tier: sign-in, playback and a download on the attached device against a server that accepts only X25519MLKEM768 (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:sdk"]
+# How the Android and WebView versions in docs/architecture/security.md were
+# measured (#620): scripts/android-e2e.sh --hybrid puts server A behind a
+# terminator that refuses every other key exchange, and proves that it does.
+# Playback, downloads and the sign-in page use the platform's TLS and the
+# WebView's, so the answer is the device's: boot an emulator of the version in
+# question first and the script uses it. On a version without the hybrid the
+# player's and the download's journeys fail, which is the result and not a
+# fault. Outside `ci` for every reason `android:e2e` is.
+run = '''
+set -eu
+exec scripts/android-e2e.sh --hybrid
+'''
+
 [tasks."android:stack:server"]
 description = "Build the beam-server binary the emulator tiers run on the host"
 hide = true
