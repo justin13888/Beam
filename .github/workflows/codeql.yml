@@ -141,8 +141,12 @@ jobs:
   swift:
     name: CodeQL (swift)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    # The runner and Xcode of ci.yml's Apple job.
-    runs-on: xcode-27
+    # Not ci.yml's Xcode 27: there, resolving the Swift packages fails while
+    # CodeQL watches the build ("Bad CPU type in executable"), and CodeQL 2.27.7
+    # supports Swift only up to 6.3, where Xcode 27.2 has 6.4. Once CodeQL
+    # supports Swift 6.4, move this to ci.yml's runner and Xcode, drop
+    # BEAM_IOS_DESTINATION below, and start a scan by hand to check it.
+    runs-on: macos-26
     timeout-minutes: 120
     permissions:
       contents: read
@@ -153,7 +157,7 @@ jobs:
           persist-credentials: false
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: "27.2"
+          xcode-version: "26.5"
       - uses: jdx/mise-action@v4
         with:
           cache: false
@@ -171,6 +175,8 @@ jobs:
           trap-caching: false
           dependency-caching: false
       - run: mise run apple:build
+        env:
+          BEAM_IOS_DESTINATION: platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:swift
