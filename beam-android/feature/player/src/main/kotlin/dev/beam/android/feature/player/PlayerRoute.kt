@@ -1,12 +1,10 @@
-// The Cast button is Media3's own, which marks it @UnstableApi like the player.
-@file:UnstableApi
-
 package dev.beam.android.feature.player
 
 import android.app.Activity
 import android.content.Intent
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +32,7 @@ import dev.beam.android.core.model.PlaybackRequest
 import kotlinx.coroutines.delay
 
 /** The player, wired to its view model. */
+@OptIn(UnstableApi::class)
 @Composable
 public fun PlayerRoute(
     request: PlaybackRequest,
@@ -86,6 +85,7 @@ public fun PlayerRoute(
     // the chrome to disappear. Never while the settings sheet or the list of
     // televisions is open over them, and on a television not while the remote is
     // moving among them.
+    // Media3's own button, which it marks @UnstableApi like the player.
     val castButton = rememberMediaRouteButtonState()
     val isDialogOpen = state.isSettingsOpen || castButton.isPickerVisible
     LaunchedEffect(state.areControlsVisible, state.playback.isPlaying, isDialogOpen, focus.presses) {

@@ -13,6 +13,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import dev.beam.android.core.testing.Fixtures
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import org.robolectric.Shadows.shadowOf
+import uniffi.beam_client_core.MediaSourceView
 
 /**
  * A television that does what it is told and is where the test puts it.
@@ -45,6 +51,13 @@ internal class Television : SimpleBasePlayer(Looper.getMainLooper()) {
 
     /** It has nothing more to play: the end, or a file it could not go on fetching. */
     fun fallIdle() = change { isBegun = false }
+
+    /** The grant in the link it is playing from. */
+    fun grant(): String? =
+        currentMediaItem
+            ?.localConfiguration
+            ?.uri
+            ?.getQueryParameter("grant")
 
     private fun change(what: () -> Unit) {
         what()
@@ -119,3 +132,22 @@ internal class Television : SimpleBasePlayer(Looper.getMainLooper()) {
         const val PART_MS: Long = 3_000_000L
     }
 }
+
+/** Let everything due now happen: Media3 tells its listeners through the main looper. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun TestScope.settle() {
+    runCurrent()
+    shadowOf(Looper.getMainLooper()).idle()
+    runCurrent()
+}
+
+/** A version every Chromecast plays. */
+internal fun playable(fileId: String): MediaSourceView =
+    Fixtures.source(
+        fileId = fileId,
+        container = "mov,mp4,m4a",
+        videoCodec = "h264",
+        width = 1920u,
+        height = 1080u,
+        audioTracks = listOf(Fixtures.audioTrack(codec = "aac")),
+    )

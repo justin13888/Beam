@@ -1,16 +1,13 @@
 package dev.beam.android.core.media.cast
 
 import android.content.res.Resources
-import androidx.media3.common.C
 import androidx.media3.common.Player
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.R
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.PlaybackFailure
-import dev.beam.android.core.media.player.PlaybackPosition
 import dev.beam.android.core.media.player.PlaybackUiState
-import dev.beam.android.core.media.player.ProgressReporter
 import dev.beam.android.core.media.player.asPlaybackFailure
 import dev.beam.android.core.media.session.PlaybackSessionConnector
 import dev.beam.android.core.model.PlaybackRequest
@@ -18,13 +15,10 @@ import dev.beam.android.core.model.uiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.SwitchTrigger
@@ -50,15 +44,13 @@ internal class CastingBeamPlayer(
     private val scope: CoroutineScope,
     private val sessions: PlaybackSessionConnector,
     private val nowUnix: () -> Long,
-) : BeamPlayer,
-    Player.Listener {
-    /** What the television is doing; null while [local] is the player. */
-    private val remote = MutableStateFlow<PlaybackUiState?>(null)
+) : BeamPlayer {
+    private var renewal: Job? = null
+    private val television = CastFollower(repository, scope, onStopped = { renewal?.cancel() })
     override val state: StateFlow<PlaybackUiState> =
-        combine(local.state, remote) { here, there -> there ?: here }
+        combine(local.state, television.state) { here, there -> there ?: here }
             .stateIn(scope, SharingStarted.Eagerly, local.state.value)
 
-    private val reporter = ProgressReporter(repository, scope)
     private var receiver: CastReceiver? = null
 
     /** What was last asked for, and what the television was given for it. */
@@ -66,14 +58,6 @@ internal class CastingBeamPlayer(
     private var handedOver: CastHandover? = null
 
     private var handingOver: Job? = null
-    private var renewal: Job? = null
-    private var ticker: Job? = null
-
-    /**
-     * Whether the television has begun what it was last given. Until then an
-     * idle one is one that has not got to it, not one that has stopped.
-     */
-    private var hasBegun = false
 
     init {
         scope.launch {
@@ -93,13 +77,16 @@ internal class CastingBeamPlayer(
     override fun seekTo(positionMs: Long): Unit =
         receiver.driving({ local.seekTo(positionMs) }) {
             it.seekTo(positionMs.coerceAtLeast(0L))
-            follow(it)
-            report()
+            television.follow(it)
+            television.report()
         }
 
     override fun seekBy(deltaMs: Long): Unit =
         receiver.driving({ local.seekBy(deltaMs) }) {
-            val duration = remote.value?.durationMs?.takeIf { known -> known > 0L } ?: Long.MAX_VALUE
+            val duration =
+                television.state.value
+                    ?.durationMs
+                    ?.takeIf { known -> known > 0L } ?: Long.MAX_VALUE
             seekTo((it.currentPosition + deltaMs).coerceIn(0L, duration))
         }
 
@@ -117,7 +104,7 @@ internal class CastingBeamPlayer(
         trigger: SwitchTrigger,
     ) {
         val receiver = receiver
-        val playing = remote.value
+        val playing = television.state.value
         val request = playing?.request
         if (receiver == null || request == null) return local.switchSource(fileId, trigger)
         val atMs =
@@ -131,8 +118,8 @@ internal class CastingBeamPlayer(
 
     override fun stop() {
         handingOver?.cancel()
-        stopFollowing()
-        if (remote.value != null) {
+        television.stop()
+        if (television.state.value != null) {
             receiver?.player?.stop()
             receiver?.player?.clearMediaItems()
         }
@@ -147,7 +134,7 @@ internal class CastingBeamPlayer(
 
     private fun onConnected(connected: CastReceiver) {
         receiver = connected
-        connected.player.addListener(this)
+        connected.player.addListener(television)
         val here = local.state.value
         val request = here.request ?: return
         if (here.hasEnded) return
@@ -170,9 +157,9 @@ internal class CastingBeamPlayer(
     private fun onDisconnected() {
         val left = receiver ?: return
         receiver = null
-        left.player.removeListener(this)
+        left.player.removeListener(television)
         handingOver?.cancel()
-        stopFollowing()
+        television.stop()
         val resumed = whereItWasLeft()
         forget()
         // Still loaded here when the television never took it.
@@ -188,7 +175,7 @@ internal class CastingBeamPlayer(
      * where a moment in one is the same moment in the other.
      */
     private fun whereItWasLeft(): PlaybackRequest? {
-        val playing = remote.value ?: return null
+        val playing = television.state.value ?: return null
         val request = playing.request ?: return null
         val handedOver = handedOver ?: return asked
         val isWhole = playing.parts.size == 1 && handedOver.askedPartCount == 1
@@ -204,22 +191,23 @@ internal class CastingBeamPlayer(
         atMs: Long?,
     ): Job {
         handingOver?.cancel()
-        stopFollowing()
+        television.stop()
         asked = request
         handedOver = null
-        remote.value =
+        television.expect(
             PlaybackUiState(
                 request = request,
                 isBuffering = true,
                 positionMs = (request.startPositionSecs * MILLIS_PER_SECOND).toLong(),
                 castingTo = receiver.name,
-            )
+            ),
+        )
         return scope
             .launch {
                 try {
                     val handover = repository.castHandover(request, atMs)
                     if (handover == null) {
-                        fail(
+                        television.fail(
                             PlaybackFailure(uiText(R.string.media_cast_unplayable, receiver.name), isRetryable = false),
                         )
                         return@launch
@@ -228,7 +216,7 @@ internal class CastingBeamPlayer(
                     local.stop()
                     handedOver = handover
                     val index = handover.start.index.toInt()
-                    remote.value =
+                    television.expect(
                         PlaybackUiState(
                             request = handover.request,
                             isBuffering = true,
@@ -238,13 +226,14 @@ internal class CastingBeamPlayer(
                             partIndex = index,
                             partCount = handover.parts.size,
                             castingTo = receiver.name,
-                        )
+                        ),
+                    )
                     receiver.player.playWhenReady = true
                     load(receiver, links, index, handover.start.offsetMs)
                     sessions.open()
-                    startTicker(receiver)
+                    television.start(receiver.player)
                 } catch (failure: BeamException) {
-                    fail(failure.toFailure().asPlaybackFailure())
+                    television.fail(failure.toFailure().asPlaybackFailure())
                 }
             }.also { handingOver = it }
     }
@@ -255,7 +244,7 @@ internal class CastingBeamPlayer(
         index: Int,
         positionMs: Long,
     ) {
-        hasBegun = false
+        television.onLoading()
         receiver.player.setMediaItems(links.items, index, positionMs)
         receiver.player.prepare()
         renewal = scope.launch { renewBefore(links.expiresAtUnix, receiver) }
@@ -282,102 +271,10 @@ internal class CastingBeamPlayer(
         }
     }
 
-    private fun startTicker(receiver: CastReceiver) {
-        ticker =
-            scope.launch {
-                while (isActive) {
-                    follow(receiver.player)
-                    delay(POSITION_POLL_MS)
-                }
-            }
-    }
-
-    override fun onEvents(
-        player: Player,
-        events: Player.Events,
-    ): Unit = follow(player)
-
-    /** Take the television's word for where it is. */
-    private fun follow(player: Player) {
-        val before = remote.value ?: return
-        if (handedOver == null || before.error != null || before.hasEnded) return
-        val playback = player.playbackState
-        if (playback == Player.STATE_IDLE || playback == Player.STATE_ENDED) {
-            if (hasBegun) finish(before)
-            return
-        }
-        val index = before.parts.indexOfFirst { it.fileId == player.currentMediaItem?.mediaId }
-        // Still on the title before this one: where it is says nothing here.
-        if (index < 0) return
-        hasBegun = true
-        // From here progress is the new part's, which is what the server records.
-        if (index != before.partIndex) reporter.stop()
-        remote.value =
-            before.copy(
-                isPlaying = player.isPlaying,
-                isBuffering = playback == Player.STATE_BUFFERING,
-                partIndex = index,
-                positionMs = player.currentPosition.coerceAtLeast(0L),
-                durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: before.parts[index].durationMs(),
-                speed = player.playbackParameters.speed,
-            )
-        if (player.playWhenReady == reporter.isRunning) return
-        if (player.playWhenReady) {
-            reporter.start(before.parts[index].fileId, ::sample)
-        } else {
-            reporter.stop()
-            report()
-        }
-    }
-
-    /**
-     * The television has nothing more to play. Cast says the same for a title
-     * that finished and one it gave up on, so where it had got to decides.
-     */
-    private fun finish(before: PlaybackUiState) {
-        val hasEnded =
-            before.partIndex == before.parts.lastIndex &&
-                before.durationMs > 0L &&
-                before.positionMs >= before.durationMs - END_MARGIN_MS
-        stopFollowing()
-        if (hasEnded) {
-            remote.value = before.copy(isPlaying = false, isBuffering = false, hasEnded = true)
-        } else {
-            fail(
-                PlaybackFailure(
-                    uiText(R.string.media_cast_stopped, before.castingTo.orEmpty()),
-                    isRetryable = false,
-                ),
-            )
-        }
-    }
-
-    private fun fail(failure: PlaybackFailure) {
-        remote.update { it?.copy(error = failure, isPlaying = false, isBuffering = false) }
-    }
-
-    private fun stopFollowing() {
-        ticker?.cancel()
-        renewal?.cancel()
-        reporter.stop()
-        report()
-    }
-
     private fun forget() {
-        remote.value = null
+        television.expect(null)
         asked = null
         handedOver = null
-    }
-
-    private fun sample(): PlaybackPosition? =
-        remote.value?.let { PlaybackPosition(it.positionMs, it.durationMs.takeIf { known -> known > 0L }) }
-
-    /** Send the position now. Nothing to send before the television has begun, or once it has ended. */
-    private fun report() {
-        val playing = remote.value ?: return
-        if (!hasBegun || playing.hasEnded) return
-        val fileId = playing.part?.fileId ?: return
-        sample()?.let { reporter.forceReport(fileId, it) }
     }
 
     /** [there] on the television's player while one is connected, else [here]. */
@@ -389,13 +286,6 @@ internal class CastingBeamPlayer(
     }
 
     private companion object {
-        const val POSITION_POLL_MS = 500L
         const val RENEWAL_RETRY_MS = 60_000L
-
-        /** A receiver stops a moment short of a file's stated length. */
-        const val END_MARGIN_MS = 5_000L
     }
 }
-
-private fun uniffi.beam_client_core.PlaybackPart.durationMs(): Long =
-    durationSecs?.let { (it * MILLIS_PER_SECOND).toLong() } ?: PlaybackUiState.UNKNOWN_DURATION

@@ -3,7 +3,6 @@
 
 package dev.beam.android.core.media.cast
 
-import android.os.Looper
 import androidx.media3.cast.DefaultMediaItemConverter
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.test.utils.TestExoPlayerBuilder
@@ -22,7 +21,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -35,7 +33,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.MediaSourceView
 
@@ -147,7 +144,7 @@ class CastingBeamPlayerTest {
             advanceTimeBy(RENEWAL_MS + 1)
 
             assertEquals(2, television.given.size)
-            assertTrue(television.currentMediaItem?.url().orEmpty(), television.grant() == "grant-2")
+            assertEquals("grant-2", television.grant())
             assertEquals(900_000L, television.currentPosition)
             assertTrue(television.playWhenReady)
             television.begin()
@@ -264,13 +261,6 @@ class CastingBeamPlayerTest {
         body(player)
     }
 
-    /** Let everything due now happen: Media3 tells its listeners through the main looper. */
-    private fun TestScope.settle() {
-        runCurrent()
-        shadowOf(Looper.getMainLooper()).idle()
-        runCurrent()
-    }
-
     private fun player(scope: CoroutineScope) =
         CastingBeamPlayer(
             local =
@@ -297,10 +287,6 @@ class CastingBeamPlayerTest {
             nowUnix = { 0L },
         )
 
-    private fun Television.grant(): String? = currentMediaItem?.url()?.substringAfter("grant=")
-
-    private fun androidx.media3.common.MediaItem.url(): String = localConfiguration?.uri.toString()
-
     private fun offline() = BeamException.Network("connection refused", retryable = true)
 
     private val LIVING_ROOM get() = CastReceiver(television, "Living Room")
@@ -320,17 +306,6 @@ class CastingBeamPlayerTest {
                 title = "Arrival",
                 artworkUrl = ARTWORK,
                 startPositionSecs = START_MS / 1_000.0,
-            )
-
-        /** What every Chromecast plays. */
-        fun playable(fileId: String): MediaSourceView =
-            Fixtures.source(
-                fileId = fileId,
-                container = "mov,mp4,m4a",
-                videoCodec = "h264",
-                width = 1920u,
-                height = 1080u,
-                audioTracks = listOf(Fixtures.audioTrack(codec = "aac")),
             )
     }
 }
