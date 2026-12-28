@@ -58,6 +58,17 @@ These stay jobs of their own, because vibe-check would be weaker, or costlier fo
 - The TypeScript type check, tests and builds, the docs build, the Postgres and end-to-end tiers,
   and the Android and Apple jobs: vibe-check has no equivalent check.
 
+**CodeQL scans from a workflow, the compiled languages weekly.** (Added — issue #732.)
+`.github/workflows/codeql.yml` replaces GitHub's default setup, which guesses how to build a project
+and guessed wrong for the Apple and Android clients. JavaScript/TypeScript and the workflows are
+scanned on every pull request and every push to `master`. Rust, Kotlin and Swift are scanned on
+Wednesdays at 08:15 UTC and by hand (`gh workflow run codeql.yml`), because they are slow and macOS
+runners are scarce. Kotlin and Swift are built by `android:build` and `apple:build`, which build the
+client core first. The cost is that a flaw in one of those three languages can be on `master` for up
+to a week before a scan reports it. It is not a merge gate: `ci-ok` does not depend on it. It saves no
+caches. Default setup must stay off (Settings → Advanced Security → CodeQL analysis), because GitHub
+rejects a workflow's results while it is on.
+
 **`hk` runs the git hooks.** `pre-commit` is staged-file-scoped and auto-fixing; `commit-msg` runs
 `convco` so that non-Conventional Commits are rejected at authorship; `pre-push` approximates CI,
 omitting only coverage instrumentation and container builds. (Amended — issue #478 — `pre-push`
