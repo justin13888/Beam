@@ -101,6 +101,16 @@ class PlaybackUiStateTest {
     }
 
     @Test
+    fun `a stream an administrator stopped says so and offers no retry`() {
+        val failure = httpFailure(409).asPlaybackFailure()
+
+        assertFalse(failure.isRetryable)
+        assertFalse(failure.requiresSignIn)
+        assertFalse(failure.suggestsAnotherSource)
+        assertEquals(uiText(R.string.media_playback_stopped_by_admin), failure.message)
+    }
+
+    @Test
     fun `any other refusal stays a retryable server failure`() {
         for (status in listOf(400, 416, 500, 503)) {
             val failure = httpFailure(status).asPlaybackFailure()

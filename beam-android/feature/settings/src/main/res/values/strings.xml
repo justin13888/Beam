@@ -64,9 +64,10 @@
     <string name="settings_signed_in_devices">Signed-in devices</string>
     <string name="settings_last_active">Last active %1$s</string>
     <string name="settings_revoke">Revoke</string>
-    <!-- What a screen reader says for a device's revoke button, naming the
-         device by its address: "Revoke 192.168.1.24". -->
+    <!-- Marks the session this app is signed in with. -->
     <string name="settings_this_device">This device</string>
+    <!-- What a screen reader says for a device's revoke button, naming the
+         session: "Revoke Firefox on Linux". -->
     <string name="settings_revoke_session">Revoke %1$s</string>
     <string name="settings_trusted_certificates">Trusted certificates</string>
     <string name="settings_forget_certificates">Forget these certificates</string>

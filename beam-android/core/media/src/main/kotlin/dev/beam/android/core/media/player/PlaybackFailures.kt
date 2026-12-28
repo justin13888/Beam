@@ -22,6 +22,7 @@ internal fun PlaybackException.asPlaybackFailure(): PlaybackFailure {
     val status = if (errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) httpStatus() else null
     val sessionRefused = status == HTTP_UNAUTHORIZED
     val accessLost = status in ACCESS_LOST_STATUSES
+    val stoppedByAdmin = status == HTTP_CONFLICT
     return PlaybackFailure(
         message =
             when {
@@ -44,6 +45,10 @@ internal fun PlaybackException.asPlaybackFailure(): PlaybackFailure {
                     uiText(R.string.media_playback_access_lost)
                 }
 
+                stoppedByAdmin -> {
+                    uiText(R.string.media_playback_stopped_by_admin)
+                }
+
                 errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
                     uiText(R.string.media_playback_server_refused)
                 }
@@ -52,9 +57,9 @@ internal fun PlaybackException.asPlaybackFailure(): PlaybackFailure {
                     localizedMessage?.verbatim() ?: uiText(R.string.media_playback_stopped_unexpectedly)
                 }
             },
-        // Neither a refused session nor a withdrawn file answers differently
-        // to the same request sent again.
-        isRetryable = !decoderProblem && !sessionRefused && !accessLost,
+        // A refused session, a withdrawn file and a stopped stream all answer
+        // the same request the same way again.
+        isRetryable = !decoderProblem && !sessionRefused && !accessLost && !stoppedByAdmin,
         suggestsAnotherSource = decoderProblem,
         requiresSignIn = sessionRefused,
     )
@@ -97,6 +102,9 @@ private fun PlaybackException.httpStatus(): Int? =
 private const val MAX_CAUSE_DEPTH = 8
 
 private const val HTTP_UNAUTHORIZED = 401
+
+/** `stream-stopped`, the only conflict a stream answers with. */
+private const val HTTP_CONFLICT = 409
 
 /**
  * The statuses that mean this viewer can no longer reach this file: refused
