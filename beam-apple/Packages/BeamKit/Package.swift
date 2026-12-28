@@ -107,10 +107,10 @@ allTargets.append(
     )
 )
 
-// The UniFFI output, alone in its own target: generated code that nobody
-// edits, apart from the code in `BeamFFI` that we do. UniFFI 0.33 generates Swift that
-// builds in Swift 6 language mode, so it takes the package's mode like every
-// other target.
+// The UniFFI output, alone in its own target to keep generated code apart from
+// the code in `BeamFFI` that we write. It needs UniFFI 0.33 or later to build
+// in Swift 6 language mode, which it takes from the package like every other
+// target.
 allTargets.append(
     .target(
         name: "BeamCoreBindings",
