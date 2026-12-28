@@ -61,6 +61,9 @@ updates:
       - "/beam-android/e2e"
     schedule:
       interval: "weekly"
+    # compose.release.yaml's own images, which release-please moves.
+    ignore:
+      - dependency-name: "*justin13888/beam-*"
     groups:
       compose-images:
         update-types:
