@@ -132,6 +132,8 @@ jobs:
           # The toolchain floats on the latest stable, so a warning a new Rust
           # adds must not stop a release: ci.yml is where warnings are denied.
           build-warnings: warn
+          # Nothing waits for this job, so it leaves the cache budget to CI.
+          cache-save-if: false
 
       - name: Refresh workspace entries in Cargo.lock
         run: mise run release:sync-lockfile
