@@ -6,9 +6,10 @@ name: Release build
 #   - release-rehearsal.yml, with `publish: false`, which runs the same jobs and
 #     stops each short of the step that would publish.
 #
-# No `permissions` here on purpose: every job gets what its caller grants. The
-# rehearsal grants read access alone, so its token could not publish even if a
-# condition below were wrong.
+# A job that publishes or signs has no `permissions` on purpose: it gets what its
+# caller grants, and the rehearsal grants read access alone, so its token could
+# not publish even if a condition below were wrong. The others can only read, so
+# that nothing they run can sign as Beam.
 #
 # A release keeps the artifacts its jobs hand to each other for 7 days, which is
 # how long re-running its failed jobs works; after that, repair it (release.yml).
@@ -53,6 +54,8 @@ jobs:
   plan:
     name: Plan the release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
@@ -128,6 +131,8 @@ jobs:
     name: Export OpenAPI spec
     needs: [plan]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       BEAM_CARGO_FEATURES: ""
     steps:
@@ -492,6 +497,8 @@ jobs:
     name: Build the Android APK and App Bundle
     needs: [plan]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     # Whether each secret exists, never the secret itself. The keystore and its
     # three passwords are handed only to the steps that decode, sign and
     # upload, and the Play key only to the upload, so the third-party setup
@@ -702,6 +709,8 @@ jobs:
     # release-assets runs without.
     if: ${{ !cancelled() && needs.release-assets.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 30
     env:
       TAG: ${{ needs.plan.outputs.tag }}
@@ -775,6 +784,8 @@ jobs:
     needs: [plan]
     if: needs.plan.outputs.newest == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       deployed: ${{ steps.deploy.outcome == 'success' }}
     steps:
@@ -843,6 +854,8 @@ jobs:
     needs: [docs-deploy]
     if: needs.docs-deploy.outputs.deployed == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
