@@ -1,6 +1,8 @@
 services:
   postgres:
-    image: docker.io/postgres:18.6
+    # A new major refuses to start on the old one's data: the steps are in
+    # docs/operations/backup-restore.md, "Moving to a new PostgreSQL major".
+    image: docker.io/postgres:19.0
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-beam}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
@@ -46,7 +48,7 @@ services:
   # Rebasing it on Alpine, or onto a base with a newer resolver, breaks dev
   # login; `mise run dev:verify-oidc` is what catches it.
   dex:
-    image: ghcr.io/dexidp/dex:v2.45.1
+    image: ghcr.io/dexidp/dex:v2.46.1
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     profiles: [dev-idp]
     volumes:
@@ -78,7 +80,7 @@ services:
       start_period: 5s
 
   traefik:
-    image: docker.io/traefik:v3.7.12
+    image: docker.io/traefik:v3.8.3
     command:
       # Dashboard (bound to loopback only)
       - --api.dashboard=true

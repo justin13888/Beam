@@ -55,7 +55,7 @@ supported way to get a working login locally, and is for development only.
 
 | Service | Role |
 |---|---|
-| `postgres` | Postgres 18, the sole datastore: catalog, sessions, enrichment state, admin logs. Healthchecked via `pg_isready`; data in the `postgres` named volume. Publishes its port (`POSTGRES_HOST_PORT`) on `127.0.0.1` only, for local tooling: the server reaches it over the compose network as `postgres:5432`. `check:compose-invariants` fails if the address is dropped. |
+| `postgres` | Postgres 19, the sole datastore: catalog, sessions, enrichment state, admin logs. Healthchecked via `pg_isready`; data in the `postgres` named volume. Publishes its port (`POSTGRES_HOST_PORT`) on `127.0.0.1` only, for local tooling: the server reaches it over the compose network as `postgres:5432`. `check:compose-invariants` fails if the address is dropped. |
 | `dex` | Dev-only OIDC IdP with static test users (`admin@beam.localhost` / `user@beam.localhost`, password `password`; see `dex/config.yaml`). Only `admin@` is in the `beam-admin` group, which `mise run dev:up` maps to admin via `BEAM_OIDC_ADMIN_CLAIM=groups`, so `user@` is a non-admin. **Opt-in**: it is gated behind the `dev-idp` compose profile and does not start with a bare `compose up`. Use `mise run dev:up`, which enables the profile and sets the matching `BEAM_OIDC_*`. Production deployments point `BEAM_OIDC_ISSUER` at a real IdP (Keycloak, Authentik, Authelia, or a hosted provider) instead. Listens on `5556` on both the host and the container; that port is part of the issuer string, which the browser reaches via the host mapping and the server via the compose alias, so it has no `*_HOST_PORT` override. |
 | `traefik` | TLS termination and `Host()`-rule routing (`server.beam.localhost` under `/v1` → server, `beam.localhost` → web; the server's `/metrics` and `/openapi` are never routed, and `check:compose-invariants` fails if the path restriction is dropped), HTTP→HTTPS redirect, HTTP/3, dashboard bound to loopback. The server router disables response buffering (`flushInterval: "-1"`) for low-latency media delivery. The bundled setup uses self-signed certs for `*.beam.localhost`; bring your own domain/certificate configuration for production. |
 
@@ -221,7 +221,7 @@ port 8080. The modes are compared in
 
 **Database.** Postgres is external: set `database.url` or `database.existingSecret` (key
 `existingSecretKey`, default `url`). The chart refuses to render with neither. Use the version
-Compose and CI run (18); the database user needs `CREATE` in the database, because a migration
+Compose and CI run (19); the database user needs `CREATE` in the database, because a migration
 creates the `pg_trgm` extension (a trusted extension, so the owner does not need superuser).
 [CloudNativePG](https://cloudnative-pg.io/) is the recommended way to run Postgres on the same
 cluster. To have the server check the database's certificate, add `?sslmode=verify-full` to the URL,
@@ -282,7 +282,7 @@ has less than `trickplay.minFreeBytes` (2 GiB) free, and making them resumes onc
 `trickplay.enabled: false` makes none.
 
 **Backups.** `backup.enabled` adds a `CronJob` that dumps the database with `pg_dump` from the
-`postgres` image (`backup.image`, default `18.6`; its major version must be at least the server's)
+`postgres` image (`backup.image`, default `19.0`; its major version must be at least the server's)
 to a claim mounted at `/backups`, and keeps the newest `backup.keep` dumps. Leave it off where
 Postgres is already backed up where it runs (CloudNativePG, a managed database). Under `helm --wait`
 or Flux, on a StorageClass that binds on first use (k3s's default does), create the claim yourself

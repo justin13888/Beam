@@ -28,7 +28,7 @@ services:
   # is also where the emulator's 10.0.2.2 lands. Every entrypoint is bound to
   # 127.0.0.1, so nothing off this host reaches the stack.
   e2e-tls:
-    image: docker.io/traefik:v3.7.12
+    image: docker.io/traefik:v3.8.3
     profiles: [android-e2e]
     network_mode: host
     environment:
@@ -58,7 +58,7 @@ services:
   # certificate. The script reads who got through it from the access log, and
   # the handshakes it refused from the debug log.
   e2e-private-tls:
-    image: docker.io/traefik:v3.7.12
+    image: docker.io/traefik:v3.8.3
     profiles: [android-e2e-private]
     network_mode: host
     command:
@@ -79,7 +79,7 @@ services:
   # the server's callback registered. The script derives its config from
   # dex/config.yaml.
   e2e-private-dex:
-    image: ghcr.io/dexidp/dex:v2.45.1
+    image: ghcr.io/dexidp/dex:v2.46.1
     profiles: [android-e2e-private]
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     ports:
