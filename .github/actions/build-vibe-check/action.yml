@@ -36,6 +36,9 @@ runs:
       env:
         SHA: ${{ steps.pin.outputs.sha }}
         ROOT: ${{ steps.pin.outputs.root }}
+        # setup-rust-toolchain exports `deny`, which is for Beam's own code.
+        # vibe-check's manifest has a warning, and that would fail the build.
+        CARGO_BUILD_WARNINGS: warn
       run: |
         cargo install --locked --root "$ROOT" --bin vibe-check \
           --git https://github.com/getkono/vibe-check --rev "$SHA" vibe-check-cli
