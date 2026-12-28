@@ -570,8 +570,7 @@ pub(crate) async fn signed_in(state: &AppState) -> String {
                 user_id: uuid::Uuid::new_v4().to_string(),
                 device_hash: "test-device".to_owned(),
                 ip: "127.0.0.1".to_owned(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..beam_auth::utils::session_store::SessionData::default()
             },
             86_400,
             86_400,

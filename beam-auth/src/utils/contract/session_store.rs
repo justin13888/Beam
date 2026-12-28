@@ -430,6 +430,106 @@ macro_rules! session_store_contract {
         }
 
         #[tokio::test]
+        async fn a_session_is_found_by_its_id_until_it_ends() {
+            let fixture = $setup().await;
+            let user = fixture.new_user().await;
+            let store = fixture.store();
+            let session = SessionData {
+                provider_session: Some("ps".to_owned()),
+                ..session_for(&user)
+            };
+            let token = store.create(&session, 60, ABSOLUTE_TTL).await.unwrap();
+            let by_token = store.get(&token).await.unwrap().expect("live");
+
+            let by_id = store.get_by_id(by_token.id).await.unwrap().expect("live");
+            assert_eq!(by_id.id, by_token.id);
+            assert_eq!(by_id.user_id, user.to_string());
+            assert_eq!(by_id.name, session.name);
+            assert_eq!(by_id.provider_session, session.provider_session);
+            assert!(
+                store
+                    .get_by_id(::uuid::Uuid::new_v4())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+
+            fixture.clock().advance(Duration::from_secs(61));
+            assert!(
+                store.get_by_id(by_token.id).await.unwrap().is_none(),
+                "an expired session ends what runs on it"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_session_is_renamed_only_by_its_owner() {
+            let fixture = $setup().await;
+            let user = fixture.new_user().await;
+            let other = fixture.new_user().await;
+            let store = fixture.store();
+            let token = store
+                .create(&session_for(&user), IDLE_TTL, ABSOLUTE_TTL)
+                .await
+                .unwrap();
+            let id = store.get(&token).await.unwrap().expect("live").id;
+
+            assert!(
+                !store
+                    .rename(id, &other.to_string(), "Theirs")
+                    .await
+                    .unwrap()
+            );
+            assert!(store.rename(id, &user.to_string(), "Den TV").await.unwrap());
+
+            let named = store.get(&token).await.unwrap().expect("live");
+            assert_eq!(named.name, "Den TV");
+        }
+
+        #[tokio::test]
+        async fn a_provider_logout_ends_the_sessions_of_that_provider_session() {
+            let fixture = $setup().await;
+            let user = fixture.new_user().await;
+            let other = fixture.new_user().await;
+            let store = fixture.store();
+            let mut tokens = Vec::new();
+            for (owner, provider_session) in [
+                (&user, Some("one")),
+                (&user, Some("one")),
+                (&user, Some("two")),
+                (&user, None),
+                (&other, Some("one")),
+            ] {
+                let session = SessionData {
+                    provider_session: provider_session.map(str::to_owned),
+                    ..session_for(owner)
+                };
+                tokens.push(
+                    store
+                        .create(&session, IDLE_TTL, ABSOLUTE_TTL)
+                        .await
+                        .unwrap(),
+                );
+            }
+
+            assert_eq!(
+                store
+                    .delete_by_provider_session("one", Some(user))
+                    .await
+                    .unwrap(),
+                2
+            );
+            for (token, live) in tokens.iter().zip([false, false, true, true, true]) {
+                assert_eq!(store.get(token).await.unwrap().is_some(), live);
+            }
+
+            assert_eq!(
+                store.delete_by_provider_session("one", None).await.unwrap(),
+                1
+            );
+            assert!(store.get(&tokens[4]).await.unwrap().is_none());
+        }
+
+        #[tokio::test]
         async fn get_and_touch_slides_the_window_only_past_the_throttle() {
             use $crate::utils::session_store::get_and_touch;
 

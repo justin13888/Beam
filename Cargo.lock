@@ -735,6 +735,7 @@ dependencies = [
  "eyre",
  "hmac 0.13.0",
  "http",
+ "http-body",
  "image",
  "jiff 1.1.0",
  "kynos",

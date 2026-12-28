@@ -2,10 +2,12 @@
 
 pub mod access;
 pub mod admin;
+pub mod admin_sessions;
 pub mod api_error;
 pub mod app_login;
 pub mod artwork;
 pub mod auth;
+pub mod backchannel_logout;
 pub mod collections;
 pub mod enrichment;
 pub mod genres;
@@ -83,25 +85,32 @@ pub type SameOriginOnWrites = When<UnsafeMethods, middleware::EnforceSameOrigin>
 /// return type that silently widens. The last group mounted comes first, and
 /// within a group its last interceptor does.
 pub type RestScopes = Cons<
-    // Device-login polls.
+    // The identity provider's logouts.
     BeamLimiter,
     Cons<
         SameOriginOnWrites,
         Cons<
-            // The operations a sign-in is made of.
+            // Device-login polls.
             BeamLimiter,
             Cons<
                 SameOriginOnWrites,
                 Cons<
-                    // `member_routes`.
-                    SameOriginOnWrites,
+                    // The operations a sign-in is made of.
+                    BeamLimiter,
                     Cons<
-                        // Search.
-                        BeamLimiter,
+                        SameOriginOnWrites,
                         Cons<
+                            // `member_routes`.
                             SameOriginOnWrites,
-                            // `catalogue_routes`.
-                            Cons<SameOriginOnWrites, ()>,
+                            Cons<
+                                // Search.
+                                BeamLimiter,
+                                Cons<
+                                    SameOriginOnWrites,
+                                    // `catalogue_routes`.
+                                    Cons<SameOriginOnWrites, ()>,
+                                >,
+                            >,
                         >,
                     >,
                 >,
@@ -175,6 +184,14 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
             v1_group()
                 .mount(kynos::routes![auth::poll_device_login])
                 .intercept(BeamRateLimit::interceptor(Class::DevicePoll)),
+        )
+        // The identity provider's logouts, which must not be refused because
+        // people behind the same proxy are signing in. A server's request
+        // carries no `Origin`, so the same-origin check lets it through.
+        .group(
+            v1_group()
+                .mount(kynos::routes![backchannel_logout::backchannel_logout])
+                .intercept(BeamRateLimit::interceptor(Class::BackchannelLogout)),
         )
 }
 
@@ -266,6 +283,11 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             admin::get_playback_telemetry,
         ])
         .mount(kynos::routes![
+            admin_sessions::revoke_admin_user_sessions,
+            admin_sessions::list_admin_streams,
+            admin_sessions::stop_admin_stream,
+        ])
+        .mount(kynos::routes![
             enrichment::list_enrichment,
             enrichment::get_media_enrichment,
             enrichment::search_match_candidates,
@@ -280,6 +302,7 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             auth::oidc_logout,
             auth::oidc_logout_all,
             auth::oidc_list_sessions,
+            auth::rename_session,
             auth::oidc_delete_session,
         ])
         // Not in the auth budget: it touches no store and no identity

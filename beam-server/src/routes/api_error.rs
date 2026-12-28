@@ -377,6 +377,24 @@ pub enum LibraryRefError {
     Internal(#[source] ServerFault),
 }
 
+/// `DELETE /v1/admin/libraries/{id}`.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum LibraryDeleteError {
+    /// The administrator signed in too long ago for this change.
+    #[error("{0}")]
+    #[problem(status = 403, title = "Recent sign-in required")]
+    RecentSignInRequired(String),
+
+    #[error("{0}")]
+    #[problem(status = 404, title = "Library not found")]
+    LibraryNotFound(String),
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
 /// `POST /v1/admin/libraries`. No 404: nothing is looked up by id.
 #[derive(Debug, thiserror::Error, ApiError)]
 #[problem(base = ERROR_BASE)]
@@ -500,6 +518,11 @@ pub enum AdminUserError {
     )]
     CannotDisableSelf(String),
 
+    /// The administrator signed in too long ago for this change.
+    #[error("{0}")]
+    #[problem(status = 403, title = "Recent sign-in required")]
+    RecentSignInRequired(String),
+
     #[error("{0}")]
     #[problem(status = 404, title = "User not found")]
     UserNotFound(String),
@@ -544,6 +567,10 @@ pub enum UserAccessReadError {
 #[derive(Debug, thiserror::Error, ApiError)]
 #[problem(base = ERROR_BASE)]
 pub enum UserAccessUpdateError {
+    /// The administrator signed in too long ago for this change.
+    #[error("{0}")]
+    #[problem(status = 403, title = "Recent sign-in required")]
+    RecentSignInRequired(String),
     #[error("{0}")]
     #[problem(status = 404, title = "User not found")]
     UserNotFound(String),
@@ -879,6 +906,15 @@ pub enum PlaybackTelemetryReportError {
 #[derive(Debug, thiserror::Error, ApiError)]
 #[problem(base = ERROR_BASE)]
 pub enum DeliveryError {
+    /// An administrator stopped this session on this file. It is refused the
+    /// file for ten minutes, since a player asks again the moment its response
+    /// breaks.
+    ///
+    /// Not a 403: Kynos declares one of any `type` for every guarded
+    /// operation, which would leave this code out of the document.
+    #[error("{0}")]
+    #[problem(status = 409, title = "Stream stopped")]
+    StreamStopped(String),
     #[error("{0}")]
     #[problem(status = 404, title = "File not found")]
     FileNotFound(String),

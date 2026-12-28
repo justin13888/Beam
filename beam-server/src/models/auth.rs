@@ -39,6 +39,11 @@ pub struct SessionConnection {
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub struct SessionSummary {
     pub id: Uuid,
+    /// What the user knows the session by: a description of the client that
+    /// signed in, such as `Firefox on Linux`, or the name they gave it.
+    pub name: String,
+    /// Whether this is the session the request was made with.
+    pub current: bool,
     pub device_hash: String,
     pub ip: String,
     /// When the session was signed in.
@@ -54,10 +59,13 @@ impl SessionSummary {
     /// The store keeps whole Unix seconds, which a `Timestamp` holds for any
     /// time a session can have; one it cannot is a corrupt row, reported as
     /// such rather than rendered as some other instant.
-    pub(crate) fn from_store(id: Uuid, data: SessionData) -> Result<Self, String> {
+    pub(crate) fn from_store(id: Uuid, data: SessionData, caller: Uuid) -> Result<Self, String> {
         let SessionData {
+            id: _,
             user_id: _,
+            name,
             device_hash,
+            provider_session: _,
             ip,
             created_at,
             last_active,
@@ -68,12 +76,29 @@ impl SessionSummary {
         };
         Ok(Self {
             id,
+            name,
+            current: id == caller,
             device_hash,
             ip,
             created_at: instant(created_at)?,
             last_active_at: instant(last_active)?,
         })
     }
+}
+
+/// The body of `PATCH /v1/sessions/{id}`.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub struct SessionRename {
+    /// The new name: 1 to 64 characters once trimmed, with no line break or
+    /// other control character.
+    pub name: String,
+}
+
+/// The form an identity provider posts to `/v1/auth/backchannel-logout`.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub struct BackchannelLogout {
+    /// The signed logout token (OpenID Connect Back-Channel Logout 1.0).
+    pub logout_token: String,
 }
 
 /// What `POST /v1/auth/device` answers: what to show the user, and the handle

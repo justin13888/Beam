@@ -19,11 +19,13 @@
 //!   guarantee `If-Range` exists to provide.
 
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use bytes::Bytes;
 use kynos::http::etag::ETag;
+use kynos::http::forwarded::Forwarded;
 use kynos::http::media::MediaRanges;
 use kynos::prelude::*;
 use kynos::response::range::served::{Conditions, Delivery, Served};
@@ -35,10 +37,13 @@ use uuid::Uuid;
 use beam_index::library_file::{open_regular_file, relative_to};
 
 use crate::routes::api_error::{DeliveryError, ServerFault};
+use crate::routes::auth::client_address;
 use crate::routes::session_auth::{DeliveryAuth, DeliveryCaller, SessionAuth, SessionCaller};
 use crate::routes::tags::Playback;
 use crate::services::library::LocatedFile;
 use crate::services::media_grant::IssuedGrant;
+use crate::services::stream_access::{StreamAccess, StreamAccessDependencies};
+use crate::services::stream_registry::{OpenStream, StreamKey, StreamKind, Viewer};
 use crate::state::AppState;
 
 /// What both delivery endpoints capture.
@@ -205,6 +210,47 @@ impl Drop for MeteredSource {
     }
 }
 
+/// A [`MeteredSource`] that stops when its caller's access does (issue #692).
+///
+/// A span is read only while the session, its user and their access policy
+/// still allow it ([`StreamAccess`]) and no administrator has stopped the
+/// stream. Failing the read breaks the response off: its headers, and its
+/// length, were sent long ago, so there is no other way to refuse the rest.
+///
+/// The first read also puts the stream on the administrators' list, so an
+/// answer that carries no bytes is never on it.
+struct GuardedSource {
+    inner: MeteredSource,
+    access: StreamAccess,
+    state: AppState,
+    key: StreamKey,
+    viewer: Viewer,
+    /// `None` inside when an administrator had stopped it before it began.
+    open: OnceLock<Option<OpenStream>>,
+}
+
+impl ByteSource for GuardedSource {
+    type Error = std::io::Error;
+
+    async fn complete_length(&self) -> Result<u64, Self::Error> {
+        self.inner.complete_length().await
+    }
+
+    async fn read_span(&self, first: u64, last: u64) -> Result<Bytes, Self::Error> {
+        let open = self
+            .open
+            .get_or_init(|| self.state.live.streams.open(self.key, self.viewer.clone()));
+        if open.as_ref().is_none_or(OpenStream::is_stopped) {
+            return Err(std::io::Error::other("an administrator stopped the stream"));
+        }
+        if let Err(reason) = self.access.confirm().await {
+            tracing::info!(user_id = %self.viewer.user_id, %reason, "ended a running stream");
+            return Err(std::io::Error::other(reason));
+        }
+        self.inner.read_span(first, last).await
+    }
+}
+
 /// The media-type ranges a source-file delivery answers with.
 ///
 /// Beam serves whatever the indexer detected, which is decided per file and
@@ -236,6 +282,20 @@ async fn locate_file(state: &AppState, file_id: Uuid) -> Result<LocatedFile, Del
     }
 }
 
+/// Refuses a session the file an administrator stopped it on.
+fn refuse_if_stopped(
+    state: &AppState,
+    session_id: Uuid,
+    file_id: Uuid,
+) -> Result<(), DeliveryError> {
+    if state.live.streams.is_held(session_id, file_id) {
+        return Err(DeliveryError::StreamStopped(
+            "An administrator stopped this stream".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The file `file_id` names, if the caller may have it.
 ///
 /// A grant resolved within the last few seconds is served from the access
@@ -251,13 +311,14 @@ async fn locate_file(state: &AppState, file_id: Uuid) -> Result<LocatedFile, Del
 /// issued is hidden from it too.
 async fn granted_file(
     state: &AppState,
-    caller: DeliveryCaller,
+    caller: DeliveryCaller<'_>,
     file_id: Uuid,
 ) -> Result<LocatedFile, DeliveryError> {
     if !caller.may_request(file_id) {
         return Err(DeliveryError::FileNotFound("File not found".into()));
     }
-    let user_id = caller.user_id();
+    refuse_if_stopped(state, caller.session.id, file_id)?;
+    let user_id = caller.user_id;
     let stream_grants = state.services.access.stream_grants();
     let ticket = match stream_grants.map(|grants| grants.lookup(user_id, file_id)) {
         Some(Ok(file)) => return Ok(file),
@@ -337,16 +398,21 @@ pub(crate) fn validator_tag(modified: SystemTime, length: u64) -> String {
 async fn deliver(
     state: &AppState,
     auth: &DeliveryAuth,
+    forwarded: &Forwarded,
     file_id: Uuid,
     conditions: &Conditions,
     attachment: bool,
 ) -> Result<MediaDelivery, DeliveryError> {
+    let caller = DeliveryCaller::from(auth);
     let LocatedFile {
         id: _,
         path,
         library_root,
         mime_type,
-    } = granted_file(state, DeliveryCaller::from(auth), file_id).await?;
+    } = granted_file(state, caller, file_id).await?;
+    let DeliveryCaller {
+        user_id, session, ..
+    } = caller;
     let content_type = mime_type.unwrap_or_else(|| "application/octet-stream".to_owned());
     // Missing, or no longer a regular file reached without a link: either
     // way the file indexed is not there to serve.
@@ -357,12 +423,38 @@ async fn deliver(
             DeliveryError::SourceFileMissing("Source video file not found".into())
         })?;
 
-    let endpoint = if attachment {
-        DeliveryEndpoint::Download
+    let (endpoint, kind) = if attachment {
+        (DeliveryEndpoint::Download, StreamKind::Download)
     } else {
-        DeliveryEndpoint::Stream
+        (DeliveryEndpoint::Stream, StreamKind::Playback)
     };
-    let mut served = Served::<_, SourceFileRanges>::new(MeteredSource::new(source, endpoint))
+    let source = GuardedSource {
+        inner: MeteredSource::new(source, endpoint),
+        access: StreamAccess::granted(
+            StreamAccessDependencies {
+                sessions: state.services.session_store.clone(),
+                users: state.services.user_repo.clone(),
+                access: state.services.access.clone(),
+                clock: state.clock().clone(),
+            },
+            session.id,
+            user_id,
+            file_id,
+        ),
+        state: state.clone(),
+        key: StreamKey {
+            session_id: session.id,
+            file_id,
+            kind,
+        },
+        viewer: Viewer {
+            user_id,
+            device: session.name.clone(),
+            address: client_address(forwarded),
+        },
+        open: OnceLock::new(),
+    };
+    let mut served = Served::<_, SourceFileRanges>::new(source)
         .content_type(&content_type)
         .etag(validator(modified, length))
         .last_modified(modified)
@@ -397,11 +489,12 @@ fn download_filename(path: &FsPath, file_id: Uuid) -> String {
 #[tracing::instrument(skip_all)]
 pub async fn stream_file(
     auth: DeliveryAuth,
+    forwarded: Forwarded,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, path.file_id, &conditions, false).await
+    deliver(&state, &auth, &forwarded, path.file_id, &conditions, false).await
 }
 
 /// The same fields with no body, for a player sizing the stream before it
@@ -410,11 +503,12 @@ pub async fn stream_file(
 #[tracing::instrument(skip_all)]
 pub async fn head_stream_file(
     auth: DeliveryAuth,
+    forwarded: Forwarded,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, path.file_id, &conditions, false).await
+    deliver(&state, &auth, &forwarded, path.file_id, &conditions, false).await
 }
 
 /// Download the full source file as an attachment. Same auth and Range
@@ -425,11 +519,12 @@ pub async fn head_stream_file(
 #[tracing::instrument(skip_all)]
 pub async fn download_file(
     auth: DeliveryAuth,
+    forwarded: Forwarded,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, path.file_id, &conditions, true).await
+    deliver(&state, &auth, &forwarded, path.file_id, &conditions, true).await
 }
 
 /// The same fields with no body, for a client sizing the download first.
@@ -437,11 +532,12 @@ pub async fn download_file(
 #[tracing::instrument(skip_all)]
 pub async fn head_download_file(
     auth: DeliveryAuth,
+    forwarded: Forwarded,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, path.file_id, &conditions, true).await
+    deliver(&state, &auth, &forwarded, path.file_id, &conditions, true).await
 }
 
 /// A media grant (ADR-0022): URLs that fetch one file with no session
@@ -471,8 +567,9 @@ pub struct MediaGrantUrls {
 /// too. A file the caller may not see answers `404`, as an id naming nothing
 /// does.
 ///
-/// Nothing is stored, so a grant cannot be revoked on its own; it lapses at
-/// `expires_at`, and every grant outstanding lapses when the server restarts.
+/// A grant belongs to the session that asked for it: signing out, or having
+/// the session revoked, ends the grant with it. It also lapses at `expires_at`,
+/// and every grant outstanding lapses when the server restarts.
 #[kynos::post("/files/{file_id}/grant", tag = Playback, operation_id = "grantFile")]
 #[tracing::instrument(skip_all)]
 pub async fn grant_file(
@@ -482,6 +579,7 @@ pub async fn grant_file(
 ) -> Result<Json<MediaGrantUrls>, DeliveryError> {
     let FilePath { file_id } = path;
     let user_id = auth.user_id();
+    refuse_if_stopped(&state, auth.session().id, file_id)?;
     if hides_file_for(&state, user_id, file_id)
         .await
         .map_err(DeliveryError::Internal)?
@@ -495,7 +593,7 @@ pub async fn grant_file(
     let IssuedGrant { token, expires_at } =
         state
             .media_grants()
-            .issue(file_id, user_id, state.clock().now());
+            .issue(file_id, user_id, auth.session().id, state.clock().now());
     Ok(Json(MediaGrantUrls {
         stream_url: format!("/v1/files/{file_id}/stream?grant={token}"),
         download_url: format!("/v1/files/{file_id}/download?grant={token}"),
@@ -534,3 +632,7 @@ mod validator_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stream_cutoff_tests.rs"]
+mod stream_cutoff_tests;

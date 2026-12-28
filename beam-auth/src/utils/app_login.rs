@@ -62,10 +62,15 @@ impl From<AppLoginStoreError> for AppLoginError {
 pub async fn await_confirmation(
     user_id: Uuid,
     challenge: AppChallenge,
+    provider_session: Option<String>,
     store: &dyn AppLoginStore,
 ) -> Result<String, AppLoginError> {
     let ticket = generate();
-    let login = AppLogin { user_id, challenge };
+    let login = AppLogin {
+        user_id,
+        challenge,
+        provider_session,
+    };
     store
         .create(Stage::Ticket, &ticket, &login, TICKET_TTL_SECS)
         .await?;
@@ -108,7 +113,11 @@ pub async fn exchange(
     session_store: &dyn SessionStore,
     config: &OidcRuntimeConfig,
 ) -> Result<MintedSession, AppLoginError> {
-    let AppLogin { user_id, challenge } = store
+    let AppLogin {
+        user_id,
+        challenge,
+        provider_session,
+    } = store
         .consume(Stage::Code, code)
         .await?
         .ok_or(AppLoginError::Unknown)?;
@@ -125,7 +134,7 @@ pub async fn exchange(
         return Err(AppLoginError::AccountDisabled { user_id });
     }
 
-    mint_session(user, client, session_store, config)
+    mint_session(user, provider_session, client, session_store, config)
         .await
         .map_err(|e| match e {
             LoginError::AccountDisabled { user_id } => AppLoginError::AccountDisabled { user_id },

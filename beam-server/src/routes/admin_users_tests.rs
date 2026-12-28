@@ -53,8 +53,7 @@ async fn seed_session_for(fixture: &TestFixture, user_id: &str) {
                 user_id: user_id.to_string(),
                 device_hash: "target-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86400,
             86400,
@@ -127,8 +126,7 @@ async fn an_admin_whose_row_is_gone_is_401_on_admin_routes() {
                 user_id: orphan.to_string(),
                 device_hash: "orphan-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86400,
             86400,
@@ -621,8 +619,7 @@ async fn seed_named_user(
                 user_id: user.id.to_string(),
                 device_hash: "test-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86400,
             86400,
@@ -1024,15 +1021,13 @@ async fn a_failed_revocation_on_disable_is_a_counted_session_store_error() {
         })
         .await
         .unwrap();
-    let now = chrono::Utc::now().timestamp();
     let admin_token = sessions
         .create(
             &SessionData {
                 user_id: admin.id.to_string(),
                 device_hash: "admin-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: now,
-                last_active: now,
+                ..SessionData::default()
             },
             86400,
             86400,

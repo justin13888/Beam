@@ -111,8 +111,7 @@ async fn session(state: &AppState, is_admin: bool) -> (Uuid, TestClient<AppState
                 user_id: user.id.to_string(),
                 device_hash: "test-device".to_string(),
                 ip: "127.0.0.1".to_string(),
-                created_at: Utc::now().timestamp(),
-                last_active: Utc::now().timestamp(),
+                ..SessionData::default()
             },
             86400,
             86400,

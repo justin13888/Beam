@@ -181,3 +181,39 @@ async fn the_client_secret_is_not_in_the_debug_output() {
     let client = connect(&idp, &clock).await;
     assert!(!format!("{client:?}").contains(CLIENT_SECRET));
 }
+
+#[tokio::test]
+async fn a_logout_token_is_checked_with_the_providers_keys_even_a_new_one() {
+    use crate::utils::oidc::logout::tests::{claims, signed};
+
+    let clock = Arc::new(TestClock::new());
+    let idp = FakeIdp::start(ClientAuthMethod::ClientSecretBasic).await;
+    let client = connect(&idp, &clock).await;
+    let logout = |kid: &str| {
+        signed(
+            &serde_json::json!({ "alg": "RS256", "kid": kid }),
+            &claims(&idp.issuer, clock.now()),
+            kid,
+        )
+    };
+
+    // The IdP publishes a key Beam has not seen, and signs with it.
+    idp.rotate_key("second");
+    let ended = client
+        .verify_logout_token(&logout("second"))
+        .await
+        .expect("the new key is fetched");
+    assert_eq!(ended.session.as_deref(), Some("their-session"));
+
+    // Forgeries naming a key that does not exist are not a way to make Beam
+    // ask the IdP once per request.
+    let before = idp.discoveries();
+    for _ in 0..3 {
+        let refused = client.verify_logout_token(&logout("forged")).await;
+        assert!(
+            matches!(refused, Err(LogoutTokenError::Refused(_))),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(idp.discoveries(), before);
+}

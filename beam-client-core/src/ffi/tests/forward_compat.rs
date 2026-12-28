@@ -34,6 +34,7 @@ fn every_enum_in_the_contract_decodes_a_value_it_does_not_list() {
     let checked = decode_a_later_value![
         AdminEventCategory,
         AdminLogCategory,
+        AdminStreamKind,
         ArtworkKind,
         ArtworkSize,
         ArtworkVariant,

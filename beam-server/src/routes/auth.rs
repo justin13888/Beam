@@ -42,6 +42,7 @@ use beam_auth::utils::oidc::{OidcClient, OidcError};
 use beam_auth::utils::oidc_config::OidcRuntimeConfig;
 use beam_auth::utils::pending_auth_store::{PendingAuth, PendingAuthStore};
 use beam_auth::utils::repository::UserRepository;
+use beam_auth::utils::session_name::parse_session_name;
 use beam_auth::utils::session_store::SessionStore;
 use beam_domain::models::{AdminLogCategory, AdminLogLevel};
 use beam_domain::repositories::AdminLogRepository;
@@ -58,7 +59,7 @@ use uuid::Uuid;
 use crate::metrics::session_store_failed;
 use crate::models::auth::{
     CurrentUser, DeviceLoginComplete, DeviceLoginPending, DeviceLoginPoll, DeviceLoginStart,
-    DeviceLoginWait, SessionConnection, SessionSummary,
+    DeviceLoginWait, SessionConnection, SessionRename, SessionSummary,
 };
 use crate::routes::api_error::{
     ERROR_BASE, INTERNAL_DETAIL, InternalError, OIDC_UNAVAILABLE_DETAIL, ServerFault,
@@ -444,6 +445,27 @@ pub enum SessionRevokeError {
     Internal(#[source] ServerFault),
 }
 
+/// `PATCH /v1/sessions/{id}`: the 404 of [`SessionRevokeError`], and a name the
+/// server will not keep.
+#[derive(Debug, thiserror::Error, kynos::ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum SessionRenameError {
+    #[error("{0}")]
+    #[problem(status = 404, title = "Session not found")]
+    SessionNotFound(String),
+
+    #[error("the request body breaks {} rule(s)", errors.len())]
+    #[problem(status = 422, title = "Validation failed")]
+    ValidationFailed {
+        #[problem(extension)]
+        errors: Vec<crate::models::FieldError>,
+    },
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
 // A redirect target that is not a field value is a server fault: the IdP's URL
 // and the configured web URL are both the server's own to get right.
 
@@ -596,12 +618,17 @@ fn sanitize_redirect_path(raw: Option<&str>) -> String {
 pub(super) fn client_context(headers: &ClientHeaders, forwarded: &Forwarded) -> ClientContext {
     ClientContext {
         user_agent: headers.user_agent.clone(),
-        // `None` only where no socket and no trusted hop named an address: an
-        // in-process request, or trust ending on `for=unknown`.
-        ip: forwarded
-            .client()
-            .map_or_else(|| "unknown".to_owned(), |address| address.to_string()),
+        ip: client_address(forwarded),
     }
+}
+
+/// The caller's address as text, for a person to read. `unknown` only where no
+/// socket and no trusted hop named one: an in-process request, or trust ending
+/// on `for=unknown`.
+pub(super) fn client_address(forwarded: &Forwarded) -> String {
+    forwarded
+        .client()
+        .map_or_else(|| "unknown".to_owned(), |address| address.to_string())
 }
 
 /// Which of the logins an outcome belongs to.
@@ -936,9 +963,14 @@ pub async fn oidc_callback(
                     return Err(LoginCallbackError::Internal(ServerFault::new(message)));
                 }
             };
-            let ticket = await_confirmation(user.id, challenge, app_login_store.as_ref())
-                .await
-                .map_err(|e| LoginCallbackError::Internal(ServerFault::new(e)))?;
+            let ticket = await_confirmation(
+                user.id,
+                challenge,
+                identity.provider_session(),
+                app_login_store.as_ref(),
+            )
+            .await
+            .map_err(|e| LoginCallbackError::Internal(ServerFault::new(e)))?;
             return Ok(CallbackReply::Confirm(confirmation_page(&user, &ticket)));
         }
 
@@ -1338,13 +1370,46 @@ pub async fn oidc_list_sessions(
 
     let summaries = sessions
         .into_iter()
-        .map(|(id, data)| SessionSummary::from_store(id, data))
+        .map(|(id, data)| SessionSummary::from_store(id, data, auth.session().id))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| InternalError::Internal(ServerFault::new(e)))?;
     Ok(Json(SessionConnection {
         items: summaries,
         page_info: crate::models::PageInfo::complete(),
     }))
+}
+
+/// Names one of the current user's sessions, so they can tell their devices
+/// apart. A session that does not exist, or is somebody else's, is the same
+/// 404.
+#[kynos::patch("/sessions/{id}", tag = Auth, operation_id = "renameSession")]
+pub async fn rename_session(
+    auth: SessionAuth,
+    Path(path): Path<SessionPath>,
+    Inject(session_store): Inject<Arc<dyn SessionStore>>,
+    Json(body): Json<SessionRename>,
+) -> Result<NoContent, SessionRenameError> {
+    let SessionRename { name } = body;
+    let name = parse_session_name(&name).map_err(|e| SessionRenameError::ValidationFailed {
+        errors: vec![crate::models::FieldError {
+            pointer: "/name".to_owned(),
+            detail: e.to_string(),
+        }],
+    })?;
+    let renamed = session_store
+        .rename(path.id, &auth.user_id().to_string(), &name)
+        .await
+        .map_err(|e| {
+            session_store_failed();
+            SessionRenameError::Internal(ServerFault::new(e))
+        })?;
+    if renamed {
+        Ok(NoContent)
+    } else {
+        Err(SessionRenameError::SessionNotFound(
+            "Session not found".to_owned(),
+        ))
+    }
 }
 
 /// Revokes a specific session by its listing id, scoped to the current user
@@ -1416,6 +1481,10 @@ pub(crate) mod auth_tests;
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod session_tests;
+
+#[cfg(test)]
+#[path = "session_names_tests.rs"]
+mod session_names_tests;
 
 #[cfg(test)]
 #[path = "device_login_tests.rs"]

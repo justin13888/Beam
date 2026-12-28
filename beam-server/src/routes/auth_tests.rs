@@ -1509,8 +1509,7 @@ pub(crate) mod tests {
                     user_id: uuid::Uuid::from_u128(0xdead).to_string(),
                     device_hash: "test-device".to_owned(),
                     ip: "127.0.0.1".to_owned(),
-                    created_at: chrono::Utc::now().timestamp(),
-                    last_active: chrono::Utc::now().timestamp(),
+                    ..beam_auth::utils::session_store::SessionData::default()
                 },
                 86_400,
                 86_400,
@@ -1571,9 +1570,29 @@ pub(crate) mod tests {
                 user_id: self.user_id.to_owned(),
                 device_hash: "test-device".to_owned(),
                 ip: "127.0.0.1".to_owned(),
-                created_at: chrono::Utc::now().timestamp(),
-                last_active: chrono::Utc::now().timestamp(),
+                ..SessionData::default()
             }))
+        }
+
+        async fn get_by_id(&self, _id: uuid::Uuid) -> Result<Option<SessionData>, SessionError> {
+            unreachable!("the corrupted store is only read by token")
+        }
+
+        async fn rename(
+            &self,
+            _id: uuid::Uuid,
+            _user_id: &str,
+            _name: &str,
+        ) -> Result<bool, SessionError> {
+            unreachable!("the corrupted store is only read")
+        }
+
+        async fn delete_by_provider_session(
+            &self,
+            _provider_session: &str,
+            _user_id: Option<uuid::Uuid>,
+        ) -> Result<u64, SessionError> {
+            unreachable!("the corrupted store is only read")
         }
 
         async fn touch(&self, _token: &str, _idle_ttl_secs: u64) -> Result<(), SessionError> {

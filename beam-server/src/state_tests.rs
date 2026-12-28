@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::config::ServerConfig;
+use crate::services::provider_status::provider_statuses;
 
 /// The providers the chosen implementation reports as available. Empty means
 /// enrichment is effectively off, which is how `NoopEnrichmentProvider`
