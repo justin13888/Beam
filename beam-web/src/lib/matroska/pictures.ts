@@ -36,6 +36,9 @@ export interface Screen {
 /** One subtitle track, given its packets in any order. */
 export interface PictureTrack {
 	add(packet: SubtitlePacket): void;
+	/** Let go of every packet: those that come next are from elsewhere in the
+	 * file, and what lies between was not read. */
+	forget(): void;
 	/** What to show at `time`, the same object for as long as it stays, or null
 	 * for nothing. */
 	at(time: number): Screen | null;
@@ -59,14 +62,38 @@ function checkSize(width: number, height: number): void {
 	}
 }
 
-/** Packets in the order they are shown, each start once. */
+/** The most of one track to hold. A whole film's pictures rarely come to it. */
+const MOST_BYTES = 64 * 1024 * 1024;
+/** What a packet takes beside its bytes, so that empty ones count too. */
+const PACKET_BYTES = 256;
+
+const sizeOf = ({ bytes }: SubtitlePacket) => bytes.length + PACKET_BYTES;
+
+/** Packets in the order they are shown, each start once. Past `MOST_BYTES` the
+ * first shown are let go, which the viewer has long passed. */
 class Packets {
-	readonly #packets: SubtitlePacket[] = [];
+	#packets: SubtitlePacket[] = [];
+	#bytes = 0;
 
 	add(packet: SubtitlePacket): void {
 		const at = this.indexAt(packet.start);
 		const isHeld = this.#packets[at]?.start === packet.start;
-		this.#packets.splice(isHeld ? at : at + 1, isHeld ? 1 : 0, packet);
+		const [replaced] = this.#packets.splice(
+			isHeld ? at : at + 1,
+			isHeld ? 1 : 0,
+			packet,
+		);
+		this.#bytes += sizeOf(packet) - (replaced ? sizeOf(replaced) : 0);
+		while (this.#bytes > MOST_BYTES) {
+			const first = this.#packets.shift();
+			if (!first) break;
+			this.#bytes -= sizeOf(first);
+		}
+	}
+
+	clear(): void {
+		this.#packets = [];
+		this.#bytes = 0;
 	}
 
 	/** The last one that starts at or before `time`, or -1. */
@@ -127,10 +154,18 @@ class PgsTrack implements PictureTrack {
 		this.#packets.add(packet);
 	}
 
+	forget(): void {
+		this.#packets.clear();
+		this.#shown = null;
+	}
+
 	at(time: number): Screen | null {
 		const index = this.#packets.indexAt(time);
 		const packet = this.#packets.get(index);
 		if (!packet) return null;
+		const { start, end } = packet;
+		// Most say no end, or none that is one: the next set takes it away.
+		if (end !== null && end > start && time >= end) return null;
 		if (this.#shown?.packet !== packet) {
 			// Before it is drawn, so that one that cannot be is tried only once.
 			this.#shown = { packet, screen: null };
@@ -392,6 +427,11 @@ class VobSubTrack implements PictureTrack {
 
 	add(packet: SubtitlePacket): void {
 		this.#packets.add(packet);
+	}
+
+	forget(): void {
+		this.#packets.clear();
+		this.#shown = null;
 	}
 
 	at(time: number): Screen | null {

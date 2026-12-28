@@ -48,7 +48,10 @@ This is an engineering record of what was found in public sources, not legal adv
 
 FFmpeg is LGPL-2.1-or-later. The module is built from the unmodified 9.1 release, with only these two
 decoders. JASSUB is LGPL-2.1-or-later with permissive parts. Both are compatible with Beam's
-AGPL-3.0-only, and their licences are in the bundle under `licenses/`.
+AGPL-3.0-only. Their licences are in the bundle under `licenses/`, with those of the libraries compiled
+into JASSUB and of the Liberation Sans it falls back to. JASSUB's package has only its own, so
+`beam-web/src/lib/matroska/jassub.LICENSE` collects the rest from its sources; the build fails when
+that file is for another release than the one installed.
 
 ### Decision log
 
@@ -72,7 +75,9 @@ AGPL-3.0-only, and their licences are in the bundle under `licenses/`.
   a few hundred lines. Rejected: FFmpeg's decoders, another module for less work.
 - **D709-8 -- hostile subtitles are contained, not trusted.** At most 64 fonts, 32 MiB each and 64 MiB
   in all; pictures are bounded by their pixel count, compressed subtitles by what they inflate to. The
-  film never waits for a frame. A worker that fails, or takes ten seconds over one, is stopped:
+  page keeps 64 MiB of subtitles at most, and the worker 64 MiB of pictures; both let the oldest go. The
+  film never waits for a frame. A worker that fails, takes ten seconds over a frame, or has fallen
+  128 MiB of subtitles behind, is stopped:
   ASS goes back to plain text, and pictures are named as not shown.
 
 ## Consequences
@@ -84,6 +89,10 @@ AGPL-3.0-only, and their licences are in the bundle under `licenses/`.
 - ASS is only styled inside a Matroska file the page repackages. A subtitle file beside the video is
   still text ([ADR-0020](ADR-0020-text-subtitle-delivery.md)).
 - As with text, a subtitle that began before the keyframe a seek lands on is not shown until the next.
+  Pictures read before such a seek are forgotten, since what would have taken them away may lie in the
+  part passed over.
+- Up to 200 frames of a track are tried for one that decodes. Where none does, the film plays on with
+  another track or without sound, and the page says why.
 - Verified in Chromium on Linux only. Safari, Firefox, phones, tablets and any effect on battery are
   untested (`docs/testing.md`).
 - Revisit TrueHD after October 2028, or on a clearer source.

@@ -145,6 +145,8 @@ export class MatroskaPlayback {
 	#drawn: DrawnSubtitles | null = null;
 	/** The tracks that could not be drawn, though they can be read. */
 	readonly #undrawn = new Map<number, string>();
+	/** The audio tracks that could not be decoded here, though they looked it. */
+	readonly #undecoded = new Map<number, string>();
 
 	/** `media` finds the element `src` was given to, once it has been. */
 	constructor(
@@ -259,7 +261,10 @@ export class MatroskaPlayback {
 			return subtitles[index]?.pictures !== undefined;
 		});
 		this.#events.onRefusedTracks({
-			audio: refusedTracks(this.#description, "audio"),
+			audio: new Map([
+				...refusedTracks(this.#description, "audio"),
+				...this.#undecoded,
+			]),
 			subtitles: new Map([
 				...refusedTracks(this.#description, "subtitle"),
 				...lost,
@@ -284,9 +289,21 @@ export class MatroskaPlayback {
 	#sought(): void {
 		const now = this.#now();
 		if (this.#aheadOf(now) === null && now !== this.#awaited) {
+			this.#forgetPictures();
 			this.#restartAt(now, {});
 		}
 		this.#wake();
+	}
+
+	/** What was read before a seek says nothing of what is on the screen after
+	 * it: a picture stays until the file takes it away, which may be in the part
+	 * passed over. Text has its own end. */
+	#forgetPictures(): void {
+		for (const [index, { pictures }] of this.#subtitles().entries()) {
+			if (!pictures) continue;
+			this.#packets.forget(index);
+			if (index === this.#drawnIndex) this.#drawn?.forget();
+		}
 	}
 
 	/** Begin again at `at`, whatever went wrong elsewhere in the file. */
@@ -409,7 +426,10 @@ export class MatroskaPlayback {
 				track,
 				isDecoded: !isPlayable(track, "audio"),
 			}))
-			.filter(({ track, isDecoded }) => !isDecoded || canDecode(track));
+			.filter(
+				({ index, track, isDecoded }) =>
+					!isDecoded || (canDecode(track) && !this.#undecoded.has(index)),
+			);
 		return (
 			playable.find(({ index }) => index === this.#audioIndex) ??
 			playable.find(({ isDecoded }) => !isDecoded) ??
@@ -432,11 +452,20 @@ export class MatroskaPlayback {
 		const lane = (kind: Lane["kind"]) =>
 			this.#lanes.find((lane) => lane.kind === kind);
 		const audio = lane("audio");
-		await this.#demuxer.select(
-			lane("video")?.track.number ?? 0,
-			audio?.track.number ?? null,
-			audio?.isDecoded ? softwareCodec(audio.track) : null,
-		);
+		try {
+			await this.#demuxer.select(
+				lane("video")?.track.number ?? 0,
+				audio?.track.number ?? null,
+				audio?.isDecoded ? softwareCodec(audio.track) : null,
+			);
+		} catch (error) {
+			const isUndecoded =
+				error instanceof DemuxError && error.kind !== "source";
+			if (!audio?.isDecoded || !isUndecoded) throw error;
+			// The film goes on without it: this is begun again.
+			this.#giveUpOn(audio);
+			return;
+		}
 		await this.#demuxer.seek(restart.at);
 		// Unless the viewer asked for somewhere else meanwhile. Only now, so that
 		// a read that fails begins all of it again.
@@ -449,6 +478,24 @@ export class MatroskaPlayback {
 		}
 	}
 
+	/** Play another audio track in place of one that does not decode, or none. */
+	#giveUpOn(lane: Lane): void {
+		const tracks = this.#description?.tracks ?? [];
+		const audio = tracks.filter((track) => track.kind === "audio");
+		this.#undecoded.set(audio.indexOf(lane.track), "it could not be decoded");
+		const next = this.#playableAudio();
+		if (next) {
+			lane.track = next.track;
+			lane.isDecoded = next.isDecoded;
+		} else {
+			this.#mediaSource.removeSourceBuffer(lane.buffer);
+			this.#lanes = this.#lanes.filter((other) => other !== lane);
+		}
+		this.#audioIndex = next?.index ?? null;
+		this.#tellRefused();
+		this.#events.onAudioTrack(this.#audioIndex);
+	}
+
 	/** Hand bytes to a track's buffer; false when there is no room for them
 	 * until the viewer has watched some more. */
 	async #append(lane: Lane, bytes: Uint8Array<ArrayBuffer>): Promise<boolean> {
@@ -456,7 +503,9 @@ export class MatroskaPlayback {
 		if (lane.described !== track) {
 			const description = await this.#demuxer.initSegment(track.number);
 			if (this.#restart || this.#isDestroyed) return true;
-			if (lane.described) buffer.changeType(mimeType(lane));
+			// Also before the first: the track may have changed since the buffer
+			// was made.
+			buffer.changeType(mimeType(lane));
 			await settled(buffer, () => buffer.appendBuffer(description));
 			lane.described = track;
 		}

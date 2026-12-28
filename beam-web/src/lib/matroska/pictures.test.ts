@@ -111,6 +111,27 @@ describe("PGS", () => {
 		expect(track.at(11)).toBe(screen);
 	});
 
+	it("shows nothing past the end a set states, where it states one", () => {
+		const track = pictureTrack("pgs", new Uint8Array());
+		track.add({ ...shown, end: 11 });
+		expect(track.at(10.9)?.pictures).toHaveLength(1);
+		expect(track.at(11)).toBeNull();
+		// No time at all is a muxer's way of not saying.
+		track.add({ ...shown, end: 10 });
+		expect(track.at(11)?.pictures).toHaveLength(1);
+	});
+
+	it("shows and refers to nothing from before it was told to forget", () => {
+		const track = pictureTrack("pgs", new Uint8Array());
+		track.add(shown);
+		expect(track.at(11)?.pictures).toHaveLength(1);
+		track.forget();
+		expect(track.at(11)).toBeNull();
+		const moved = composition(NORMAL, [{ id: 7, x: 5, y: 6 }]);
+		track.add(packet(500, moved, END));
+		expect(track.at(500)?.pictures).toEqual([]);
+	});
+
 	it("draws a set that refers to what an earlier one defined", () => {
 		const track = pictureTrack("pgs", new Uint8Array());
 		track.add(shown);
@@ -219,4 +240,55 @@ describe("VobSub", () => {
 			expect(track.at(0)).toBeNull();
 		}
 	});
+});
+
+describe("many large packets", () => {
+	const LARGE = 16 * 1024 * 1024;
+	/** One buffer, however many packets have it. */
+	const padded = (bytes: Uint8Array) => {
+		const large = new Uint8Array(LARGE);
+		large.set(bytes);
+		// Segments no player knows, as long as they get.
+		for (let at = bytes.length; at + 3 < LARGE; at += 3 + 0xffff) {
+			const length = Math.min(0xffff, LARGE - at - 3);
+			large.set([1, ...u16(length)], at);
+		}
+		return large;
+	};
+	const pgs = new Uint8Array(
+		[
+			composition(EPOCH, [{ id: 7, x: 0, y: 0 }]),
+			PALETTE,
+			object(7, 3, 2, RUNS),
+		].flat(),
+	);
+	/** Two pixels of nothing much, for a second. */
+	const vobsub = new Uint8Array([
+		...[...u16(0), ...u16(4)],
+		...[...u16(0), ...u16(4), 0x00],
+		...[0x05, ...u24(1), ...u24(1), 0x06, ...u16(0), ...u16(0), 0xff],
+	]);
+
+	it.each([
+		["pgs", pgs],
+		["vobsub", vobsub],
+	] as const)(
+		"holds a bounded number of %s, the last ones",
+		(format, bytes) => {
+			const track = pictureTrack(format, new Uint8Array());
+			const large = padded(bytes);
+			for (let start = 0; start < 20; start++) {
+				track.add({ start, end: start + 1, bytes: large });
+			}
+			const held = Array.from({ length: 20 }, (_, time) => time).filter(
+				(time) => track.at(time) !== null,
+			);
+			expect(held).toEqual([17, 18, 19]);
+
+			// The same one again takes no more room.
+			for (let i = 0; i < 9; i++)
+				track.add({ start: 19, end: 20, bytes: large });
+			expect(track.at(17)).not.toBeNull();
+		},
+	);
 });

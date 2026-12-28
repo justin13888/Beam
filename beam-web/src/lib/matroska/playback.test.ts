@@ -88,6 +88,9 @@ class FakeMediaSource extends EventTarget {
 		this.buffers.push(buffer);
 		return buffer;
 	}
+	removeSourceBuffer(buffer: FakeSourceBuffer) {
+		this.buffers.splice(this.buffers.indexOf(buffer), 1);
+	}
 	endOfStream() {
 		this.hasEnded = true;
 	}
@@ -124,6 +127,10 @@ class FakeFilm {
 	/** Where the film stops being readable. */
 	damagedAt = Number.POSITIVE_INFINITY;
 	firstPicture = 0;
+	/** What each picture subtitle is, where that matters. */
+	picture: Uint8Array<ArrayBuffer> | null = null;
+	/** Tracks whose sound no frame of decodes. */
+	undecodable: number[] = [];
 	isClosed = false;
 	#at = 0;
 	#queue: MatroskaOutput[] = [];
@@ -134,6 +141,9 @@ class FakeFilm {
 			return { duration: this.lengthSecs, tracks: this.tracks };
 		},
 		select: async (video, audio, codec) => {
+			if (codec && this.undecodable.includes(audio ?? 0)) {
+				throw new DemuxError("malformed", "cannot be decoded");
+			}
 			this.softwareCodec = codec;
 			this.selected = [video, ...(audio === null ? [] : [audio])];
 		},
@@ -187,14 +197,14 @@ class FakeFilm {
 			isDeflated: false,
 			bytes: new TextEncoder().encode(`line ${start}`),
 		});
-		for (const { number } of this.tracks.filter(isDrawn)) {
+		for (const { number, pictures } of this.tracks.filter(isDrawn)) {
 			this.#queue.push({
 				type: "caption",
 				track: number,
 				start,
 				end: null,
 				isDeflated: false,
-				bytes: json({ track: number, start }),
+				bytes: (pictures && this.picture) || json({ track: number, start }),
 			});
 		}
 	}
@@ -559,6 +569,34 @@ describe("MatroskaPlayback", () => {
 		expect(buffers()[1].type).toBe('audio/mp4; codecs="mp4a.40.2"');
 	});
 
+	it("plays on without sound that does not decode after all, and says so", async () => {
+		film.tracks = [VIDEO, DTS];
+		film.undecodable = [DTS.number];
+		await open(null);
+		expect(film.selected).toEqual([VIDEO.number]);
+		expect(ranges()).toEqual([[[0, 30]]]);
+		expect(events.onAudioTrack).toHaveBeenLastCalledWith(null);
+		expect(events.onRefusedTracks.mock.lastCall?.[0].audio).toEqual(
+			new Map([[0, "it could not be decoded"]]),
+		);
+		expect(events.onError).not.toHaveBeenCalled();
+	});
+
+	it("goes to another track where the one picked does not decode", async () => {
+		film.tracks = [VIDEO, DTS, AAC];
+		film.undecodable = [DTS.number];
+		await open(0);
+		expect(film.selected).toEqual([VIDEO.number, AAC.number]);
+		expect(buffers()[1].type).toBe('audio/mp4; codecs="mp4a.40.2"');
+		expect(buffers()[1].descriptions).toEqual(["track 2"]);
+		expect(ranges()).toEqual([[[0, 30]], [[0, 30]]]);
+		expect(events.onAudioTrack).toHaveBeenLastCalledWith(1);
+		playback.selectAudio(0);
+		await settle();
+		expect(film.selected).toEqual([VIDEO.number, AAC.number]);
+		expect(events.onError).not.toHaveBeenCalled();
+	});
+
 	it("leaves DTS be in a browser that takes no FLAC either", async () => {
 		supported = (type) => !type.includes("flac");
 		film.tracks = [VIDEO, DTS, AAC];
@@ -633,6 +671,66 @@ describe("MatroskaPlayback", () => {
 			media.currentTime = 0;
 			await settle();
 			expect(new Set(starts()).size).toBe(starts().length);
+		});
+
+		it("forgets the pictures from before a seek past what was read", async () => {
+			const worker = await draw(2);
+			worker.answer({ type: "ready" });
+			worker.answer({ type: "drawn" });
+			// Within what was read there is nothing to forget.
+			media.currentTime = 20;
+			await settle();
+			expect(worker.of("forget")).toEqual([]);
+			worker.answer({ type: "drawn" });
+
+			const before = worker.requests.length;
+			media.currentTime = 400;
+			await settle();
+			const [first, second, ...rest] = worker.requests.slice(before);
+			expect(first).toEqual({ type: "forget" });
+			// At once, not when the next picture comes.
+			expect(second).toMatchObject({ type: "draw", time: 400 });
+			expect(rest[0]).toMatchObject({ type: "add", packet: { start: 400 } });
+
+			// Nor does a worker started later get them, or go without them when
+			// the viewer comes back.
+			await draw(null);
+			const later = await draw(2);
+			const starts = () => later.of("add").map(({ packet }) => packet.start);
+			expect(Math.min(...starts())).toBe(400);
+			media.currentTime = 0;
+			await settle();
+			expect(Math.min(...starts())).toBe(0);
+		});
+
+		it("keeps the pictures when only the audio track changes", async () => {
+			film.tracks = [VIDEO, AAC, OPUS, TEXT, ASS, PGS];
+			playback.destroy();
+			await open();
+			const worker = await draw(2);
+			playback.selectAudio(1);
+			await settle();
+			expect(film.selected).toEqual([VIDEO.number, OPUS.number]);
+			expect(worker.of("forget")).toEqual([]);
+		});
+
+		it("gives up on pictures that pile up before the worker takes them", async () => {
+			film.picture = new Uint8Array(16 * 1024 * 1024);
+			const worker = await draw(2);
+			media.playTo(4);
+			await settle();
+			expect(worker.isStopped).toBe(false);
+			for (const { packet } of worker.of("add")) {
+				worker.answer({ type: "added", bytes: packet.bytes.length });
+			}
+			media.playTo(10);
+			await settle();
+			expect(worker.isStopped).toBe(false);
+			media.playTo(18);
+			await settle();
+			expect(worker.isStopped).toBe(true);
+			expect(events.onRefusedTracks.mock.lastCall?.[0].subtitles.size).toBe(1);
+			expect(events.onError).not.toHaveBeenCalled();
 		});
 
 		it("asks for one frame at a time, the latest, as large as the film is shown", async () => {

@@ -23,6 +23,8 @@ export type SubtitleRequest =
 			file: MatroskaFile;
 	  }
 	| { type: "add"; packet: SubtitlePacket }
+	/** The viewer went where the packets so far do not reach. For pictures. */
+	| { type: "forget" }
 	| {
 			type: "draw";
 			time: number;
@@ -33,9 +35,12 @@ export type SubtitleRequest =
 			videoHeight: number;
 	  };
 
-/** What it answers: `drawn` to each `draw`. */
+/** What it answers: `drawn` to each `draw`, and `added` to each `add`. */
 export type SubtitleResponse =
-	{ type: "ready" } | { type: "drawn" } | { type: "failed"; problem: string };
+	| { type: "ready" }
+	| { type: "added"; bytes: number }
+	| { type: "drawn" }
+	| { type: "failed"; problem: string };
 
 export interface DrawnSubtitlesEvents {
 	/** The canvas shows this track from now on. */
@@ -46,6 +51,9 @@ export interface DrawnSubtitlesEvents {
 
 /** How long one frame may take. Past this it is not slow but stuck. */
 const STUCK_MS = 10_000;
+/** The most to have on its way to the worker, which holds a packet to its own
+ * limit only once it gets to it. Twice what a `PacketStore` hands over. */
+const MOST_UNREAD_BYTES = 128 * 1024 * 1024;
 /** The most pixels worth drawing: those of an ultra high definition film. */
 const MOST_PIXELS = 3840 * 2160;
 
@@ -70,6 +78,7 @@ export class DrawnSubtitles {
 	readonly #events: DrawnSubtitlesEvents;
 	readonly #listeners = new AbortController();
 	#isReady = false;
+	#unreadBytes = 0;
 	/** The time of the frame to draw once the worker is done with the last. */
 	#wanted: number | null = null;
 	#stuck: ReturnType<typeof setTimeout> | null = null;
@@ -110,9 +119,20 @@ export class DrawnSubtitles {
 	}
 
 	add(packet: SubtitlePacket): void {
+		this.#unreadBytes += packet.bytes.length;
+		if (this.#unreadBytes > MOST_UNREAD_BYTES) {
+			this.#failed();
+			return;
+		}
 		this.#send({ type: "add", packet });
 		// One that came late, for a film standing still.
 		if (this.#media.paused) this.#want(this.#media.currentTime);
+	}
+
+	/** Show none of the pictures given so far. */
+	forget(): void {
+		this.#send({ type: "forget" });
+		this.#want(this.#media.currentTime);
 	}
 
 	destroy(): void {
@@ -179,6 +199,9 @@ export class DrawnSubtitles {
 				this.#events.onReady();
 				this.#want(this.#media.currentTime);
 				return;
+			case "added":
+				this.#unreadBytes -= response.bytes;
+				return;
 			case "drawn":
 				if (this.#stuck !== null) clearTimeout(this.#stuck);
 				this.#stuck = null;
@@ -228,6 +251,15 @@ export class PacketStore {
 			this.#bytes -= packet.bytes.length;
 		}
 		return true;
+	}
+
+	/** Let go of a track's. */
+	forget(subtitleIndex: number): void {
+		for (const [key, held] of this.#packets) {
+			if (held.subtitleIndex !== subtitleIndex) continue;
+			this.#packets.delete(key);
+			this.#bytes -= held.packet.bytes.length;
+		}
 	}
 
 	of(subtitleIndex: number): SubtitlePacket[] {

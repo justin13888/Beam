@@ -25,6 +25,8 @@ type Add = Extract<SubtitleRequest, { type: "add" }>;
 
 interface Renderer {
 	add(packet: Add["packet"]): void;
+	/** Only pictures are ever asked to. */
+	forget?(): void;
 	draw(request: Draw): void;
 }
 
@@ -76,6 +78,10 @@ class PictureRenderer implements Renderer {
 		this.#track.add(packet);
 	}
 
+	forget(): void {
+		this.#track.forget();
+	}
+
 	draw({ time, videoWidth, videoHeight }: Draw): void {
 		const screen = this.#at(time);
 		if (screen === this.#shown) return;
@@ -125,6 +131,11 @@ scope.onmessage = async ({ data }) => {
 		const ready = await renderer;
 		if (data.type === "add") {
 			ready?.add(data.packet);
+			scope.postMessage({ type: "added", bytes: data.packet.bytes.length });
+			return;
+		}
+		if (data.type === "forget") {
+			ready?.forget?.();
 			return;
 		}
 		ready?.draw(data);
