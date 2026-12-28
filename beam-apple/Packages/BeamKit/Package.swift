@@ -108,8 +108,9 @@ allTargets.append(
 )
 
 // The UniFFI output, alone in its own target so it can be built in Swift 5
-// language mode. UniFFI 0.32's async scaffolding does not satisfy Swift 6's
-// `sending` closure rules, and this is generated code -- editing it would be
+// language mode. UniFFI 0.32's async scaffolding did not satisfy Swift 6's
+// `sending` closure rules, 0.33's has not been tried against them, and this is
+// generated code -- editing it would be
 // undone by the next `core:bindgen:swift`, and relaxing the mode package-wide
 // would give up strict concurrency on every line we actually wrote.
 allTargets.append(
@@ -218,7 +219,7 @@ let package = Package(
         // with nothing in the diff to explain the failure.
         .package(
             url: "https://github.com/pointfreeco/swift-snapshot-testing",
-            exact: "1.19.4"
+            exact: "1.19.7"
         )
     ],
     targets: allTargets
