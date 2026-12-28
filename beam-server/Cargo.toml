@@ -46,6 +46,8 @@ mutants = { workspace = true }
 # through beam-index.
 rustix = { version = "1.1", features = ["fs"] }
 sea-orm = { workspace = true }
+# Orders the releases of Beam (services/release_check.rs). Already in the tree.
+semver = "1"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

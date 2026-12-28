@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::models::streams::{
     AdminStream, AdminStreamConnection, AdminStreamKind, AdminStreamVersion,
 };
-use crate::models::{PageInfo, time};
+use crate::models::{AdminProblemConnection, PageInfo, time};
 use crate::routes::admin::{UserPath, record_change};
 use crate::routes::api_error::{
     AdminUserError, ERROR_BASE, INTERNAL_DETAIL, InternalError, LibraryDeleteError, ServerFault,
@@ -24,6 +24,7 @@ use crate::routes::api_error::{
 use crate::routes::session_auth::{AdminAuth, SessionCaller};
 use crate::routes::tags::Admin;
 use crate::services::admin_users::AdminUsersError;
+use crate::services::problems;
 use crate::services::stream_registry::{LiveStream, StreamKey, StreamKind, Viewer};
 use crate::state::AppState;
 
@@ -152,6 +153,26 @@ pub async fn revoke_admin_user_sessions(
     )
     .await;
     Ok(NoContent)
+}
+
+/// Everything about this server that is insecure or broken now, the most
+/// severe first.
+///
+/// Worked out on each request, so a problem is listed only while it is there.
+/// Each says what is wrong and links to how to fix it. It holds no secret,
+/// path or address.
+#[kynos::get("/admin/problems", tag = Admin, operation_id = "listAdminProblems")]
+pub async fn list_admin_problems(
+    _auth: AdminAuth,
+    Inject(state): Inject<AppState>,
+) -> Result<Json<AdminProblemConnection>, InternalError> {
+    let items = problems::current(&state)
+        .await
+        .map_err(|e| InternalError::Internal(ServerFault::new(e)))?;
+    Ok(Json(AdminProblemConnection {
+        items,
+        page_info: PageInfo::complete(),
+    }))
 }
 
 /// The streams and downloads running now, the longest-running first.

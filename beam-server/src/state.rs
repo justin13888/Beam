@@ -51,6 +51,7 @@ use crate::{
         people::PeopleService,
         playback::{DbPlaybackService, PlaybackRepositories, PlaybackService},
         playback_telemetry::PlaybackTelemetryService,
+        release_check::ReleaseCheck,
         sources::{SourceCatalog, SourceRepositories},
         stream_cache::BoundedStreamGrantCache,
         subtitle::{DbSubtitleService, SubtitleService},
@@ -274,6 +275,8 @@ pub struct AppServices {
     /// pass loop `main` always runs, located by
     /// `GET /v1/files/{file_id}/trickplay/{sheet}`.
     pub trickplay: Arc<TrickplayService>,
+    /// Whether a newer release is out, where the operator allowed asking.
+    pub release_check: Arc<ReleaseCheck>,
     /// Skip markers Beam keeps for each file (issue #332): set and cleared
     /// by `/v1/admin/files/{file_id}/markers`, and detected in the
     /// background by the pass loop `main` always runs.
@@ -597,6 +600,17 @@ impl AppServices {
         })
         .with_config(config.markers);
 
+        let release_source = if config.release_check.enabled {
+            let source = beam_index::providers::GitHubReleaseSource::new()?;
+            Some(Arc::new(source) as Arc<dyn beam_domain::providers::ReleaseSource>)
+        } else {
+            None
+        };
+        let release_check = Arc::new(ReleaseCheck::new(
+            release_source,
+            clock.clone(),
+            ReleaseCheck::running_version(),
+        ));
         let telemetry = Arc::new(LibraryReportService::new(
             config.library_report_config(),
             library_shape_repo,
@@ -689,6 +703,7 @@ impl AppServices {
             telemetry,
             playback_telemetry,
             trickplay,
+            release_check,
             markers: Arc::new(markers),
         };
 

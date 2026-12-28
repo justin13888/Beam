@@ -38,7 +38,9 @@ Cookie-backed sessions with hash-at-rest credentials and two-tier expiry. See
 | `id` | UUID | no | PK; stable internal identifier for listing/revoking a session without re-exposing its credential |
 | `user_id` | UUID | no | FK → `users.id`, `ON DELETE CASCADE` |
 | `token_hash` | TEXT | no | unique; SHA-256 of the opaque session token — the raw token is never stored, only ever held by the client as the `beam_session` cookie |
-| `device_hash` | TEXT | no | best-effort device fingerprint for the session list |
+| `device_hash` | TEXT | no | best-effort device fingerprint |
+| `name` | TEXT | no | what the session list calls the device: made from the `User-Agent` at sign-in, then the user's to change. The `User-Agent` is not stored. `Unknown device` for a session from before the column |
+| `provider_session` | TEXT | yes | hash of the issuer and the IdP's `sid` for the sign-in, by which a back-channel logout finds it; indexed. Null where the IdP named none |
 | `ip` | TEXT | no | best-effort, for user/admin visibility only, not an auth decision input |
 | `created_at` | TIMESTAMPTZ | no | |
 | `last_active` | TIMESTAMPTZ | no | updated as activity slides the idle expiry forward |
@@ -77,6 +79,7 @@ confirmation page's ticket, then the app's code. Each is deleted by the request 
 | `confirmed` | BOOLEAN | no | false for a ticket, true for a code; neither is accepted as the other |
 | `user_id` | UUID | no | FK to `users` |
 | `app_challenge` | TEXT | no | the challenge the app's verifier must match |
+| `provider_session` | TEXT | yes | as `sessions.provider_session`, for the session the code is exchanged for |
 | `created_at` | TIMESTAMPTZ | no | |
 | `expires_at` | TIMESTAMPTZ | no | ten minutes after creation for a ticket, one for a code |
 

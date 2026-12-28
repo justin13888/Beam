@@ -10,7 +10,7 @@ import {
 	rebufferHistogram,
 	usePlaybackTelemetry,
 } from "@/hooks/usePlaybackTelemetry";
-import { cardClass, StatBlock } from "./shared";
+import { cardClass, HEIGHT_LABELS, StatBlock } from "./shared";
 
 const RANGE_PRESETS: { days: number; label: string }[] = [
 	{ days: 7, label: "7 days" },
@@ -30,14 +30,6 @@ const CLIENT_LABELS: Record<string, string> = {
 	web_safari: "Safari",
 	web_other: "Other browsers",
 	other: "Other",
-};
-
-const HEIGHT_LABELS: Record<string, string> = {
-	sd: "SD",
-	hd: "720p",
-	fhd: "1080p",
-	uhd: "4K",
-	unknown: "Unknown",
 };
 
 const BUCKET_LABELS: Record<RebufferBucket, string> = {

@@ -4,14 +4,17 @@ import {
 	LogOut,
 	MapPin,
 	Monitor,
+	Pencil,
 	RefreshCw,
 	ShieldOff,
 	User as UserIcon,
 } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import type { components } from "@/api.gen";
 import { LanguagePreferencesForm } from "@/components/LanguagePreferencesForm";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/auth";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { apiClient } from "@/lib/apiClient";
@@ -46,28 +49,90 @@ function formatRelative(at: string): string {
 	return new Date(at).toLocaleDateString();
 }
 
+/** The server refuses a longer one. */
+const NAME_MAX_LENGTH = 64;
+
+/** Renames a session in place. Answers `true` once it is stored. */
+function RenameForm({
+	session,
+	onRename,
+	onClose,
+}: {
+	session: Session;
+	onRename: (id: string, name: string) => Promise<boolean>;
+	onClose: () => void;
+}) {
+	const [name, setName] = useState(session.name);
+	const [isSaving, setIsSaving] = useState(false);
+	return (
+		<form
+			className="flex flex-wrap items-center gap-2"
+			onSubmit={async (event) => {
+				event.preventDefault();
+				setIsSaving(true);
+				if (await onRename(session.id, name.trim())) onClose();
+				else setIsSaving(false);
+			}}
+		>
+			<Input
+				autoFocus
+				aria-label="Device name"
+				value={name}
+				maxLength={NAME_MAX_LENGTH}
+				onChange={(event) => setName(event.target.value)}
+				className="h-8 w-56"
+			/>
+			<Button type="submit" size="sm" disabled={isSaving || !name.trim()}>
+				Save
+			</Button>
+			<Button type="button" size="sm" variant="ghost" onClick={onClose}>
+				Cancel
+			</Button>
+		</form>
+	);
+}
+
 function SessionRow({
 	session,
 	onRevoke,
+	onRename,
 	revoking,
 }: {
 	session: Session;
 	onRevoke: (id: string) => void;
+	onRename: (id: string, name: string) => Promise<boolean>;
 	revoking: boolean;
 }) {
+	const [isRenaming, setIsRenaming] = useState(false);
 	return (
 		<li className="flex flex-col gap-3 rounded-lg bg-card border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
 			<div className="min-w-0 space-y-1">
 				<div className="flex items-center gap-2 text-foreground">
 					<Monitor size={16} className="text-link shrink-0" />
-					{/* device_hash is an opaque SHA-256 of the user-agent, not a
-					    human-readable device name -- show a truncated fingerprint. */}
-					<span
-						className="font-mono text-sm truncate"
-						title={session.device_hash}
-					>
-						{session.device_hash.slice(0, 12)}…
-					</span>
+					{isRenaming ? (
+						<RenameForm
+							session={session}
+							onRename={onRename}
+							onClose={() => setIsRenaming(false)}
+						/>
+					) : (
+						<>
+							<span className="font-medium truncate">{session.name}</span>
+							{session.current && (
+								<span className="shrink-0 rounded border border-link/40 bg-link/10 px-2 py-0.5 text-xs font-medium text-link">
+									This device
+								</span>
+							)}
+							<Button
+								variant="ghost"
+								size="sm"
+								aria-label={`Rename ${session.name}`}
+								onClick={() => setIsRenaming(true)}
+							>
+								<Pencil size={14} />
+							</Button>
+						</>
+					)}
 				</div>
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
 					<span className="flex items-center gap-1.5">
@@ -126,15 +191,31 @@ export function ProfilePage() {
 				throw apiError(error, "Failed to revoke session");
 			toast.success("Session revoked");
 			await queryClient.invalidateQueries({ queryKey: ["sessions"] });
-			// The current session is not identifiable from the client (the list
-			// id is a row id, not the httpOnly session token), so a revoke may
-			// have targeted this very session. Re-check /me; if the cookie is now
-			// gone, drop back to the login flow rather than sitting half-signed-in.
+			// This device's own session may be the one that ended: without it
+			// there is nobody signed in here any more.
 			await refresh();
 		} catch (err) {
 			toast.error(
 				`Failed to revoke session: ${err instanceof Error ? err.message : "unknown error"}`,
 			);
+		}
+	};
+
+	const handleRename = async (id: string, name: string): Promise<boolean> => {
+		try {
+			const { error } = await apiClient.PATCH("/v1/sessions/{id}", {
+				params: { path: { id } },
+				body: { name },
+				credentials: "include",
+			});
+			if (error) throw apiError(error, "The server did not answer");
+			await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+			return true;
+		} catch (err) {
+			toast.error(
+				`Failed to rename the device: ${err instanceof Error ? err.message : "unknown error"}`,
+			);
+			return false;
 		}
 	};
 
@@ -261,6 +342,7 @@ export function ProfilePage() {
 									key={session.id}
 									session={session}
 									onRevoke={handleRevoke}
+									onRename={handleRename}
 									revoking={false}
 								/>
 							))}

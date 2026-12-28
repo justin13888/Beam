@@ -17707,6 +17707,165 @@
         ]
       }
     },
+    "/v1/admin/problems": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Everything about this server that is insecure or broken now, the most severe first.",
+        "description": "Worked out on each request, so a problem is listed only while it is there.\nEach says what is wrong and links to how to fix it. It holds no secret,\npath or address.",
+        "operationId": "listAdminProblems",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProblemConnection"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/admin/enrichment": {
       "get": {
         "tags": [
@@ -28851,6 +29010,84 @@
           "page_info"
         ],
         "description": "Every stream running now: what `GET /v1/admin/streams` returns, always as\none complete page."
+      },
+      "AdminProblemCode": {
+        "type": "string",
+        "enum": [
+          "cookies_not_secure",
+          "proxy_not_trusted",
+          "no_admin_claim",
+          "metrics_exposed",
+          "library_missing",
+          "library_writable",
+          "metadata_provider_unavailable",
+          "metadata_failing",
+          "preview_space_low",
+          "newer_release"
+        ],
+        "description": "Which problem it is."
+      },
+      "AdminProblemSeverity": {
+        "type": "string",
+        "enum": [
+          "critical",
+          "caution",
+          "notice"
+        ],
+        "description": "How much it matters."
+      },
+      "AdminProblem": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/AdminProblemCode"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AdminProblemSeverity"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is about where there can be several: a library's or a metadata\nprovider's name, or a version."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "What is wrong and what it leads to, in a sentence or two."
+          },
+          "help_url": {
+            "type": "string",
+            "description": "The page that says how to fix it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "explanation",
+          "help_url"
+        ],
+        "description": "One thing about this server that is insecure or broken, or could be better."
+      },
+      "AdminProblemConnection": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminProblem"
+            },
+            "type": "array"
+          },
+          "page_info": {
+            "$ref": "#/components/schemas/PageInfo",
+            "description": "Always a single, complete page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page_info"
+        ],
+        "description": "Everything wrong now: what `GET /v1/admin/problems` returns, the most\nsevere first, always as one complete page."
       },
       "PinSource": {
         "type": "string",

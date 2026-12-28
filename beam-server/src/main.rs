@@ -148,6 +148,12 @@ async fn main() -> Result<()> {
         let playback_telemetry = services.playback_telemetry.clone();
         tokio::spawn(async move { playback_telemetry.run_retention().await });
     }
+    // Looks for a newer release once a day, only where the operator allowed it
+    // (BEAM_RELEASE_CHECK_ENABLED). Off, the task ends at once.
+    {
+        let release_check = services.release_check.clone();
+        tokio::spawn(async move { release_check.run().await });
+    }
     // Trickplay sheets are made in the background for every file that needs
     // them, one file at a time (issue #265).
     {

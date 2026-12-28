@@ -1,0 +1,105 @@
+---
+title: Problems Beam reports
+description: What each entry on the admin Problems tab means, and how to fix it.
+---
+
+**Admin → Problems** lists what is insecure or broken on this server now, the most serious first.
+Beam works the list out each time you open it, so an entry goes away once its cause does. Beam
+changes nothing by itself.
+
+| Severity | Meaning |
+| --- | --- |
+| Critical | Something is unsafe or does not work. |
+| Caution | Something is weaker or worse than it should be. |
+| Notice | Worth knowing. |
+
+Settings are environment variables; change them and restart the server. Each is described in the
+[configuration reference](/reference/configuration/).
+
+## Cookies not secure
+
+The session cookie has no `Secure` attribute, so a browser also sends it over plain HTTP. Whoever
+reads it on the way is signed in as its owner.
+
+Serve Beam over HTTPS and set `BEAM_SERVER_URL` and `BEAM_WEB_URL` to its `https://` addresses. If
+they already are, remove `BEAM_COOKIE_SECURE=false`. See [Going to production](/operate/production/).
+
+On a network you trust without HTTPS, this entry stays. It is still true there.
+
+## Proxy not trusted
+
+Requests carry an `X-Forwarded-For` header from an address Beam was not told to trust, so Beam
+ignores it and treats the proxy as the client. Everybody then shares one sign-in limit, and the
+session and stream lists show the proxy's address.
+
+Set `BEAM_TRUSTED_PROXIES` to the proxy's address or network, for example `172.18.0.0/16`. Name only
+networks your own proxies are on: whoever is trusted can claim any address.
+
+Fixed, the entry goes away at the restart. Beam forgets it a day after the last such request in any
+case.
+
+## No admin claim
+
+`BEAM_OIDC_ADMIN_CLAIM` is not set. Beam decides who is an administrator at each sign-in, from that
+claim alone, so the next sign-in makes nobody one.
+
+Set `BEAM_OIDC_ADMIN_CLAIM`, and `BEAM_OIDC_ADMIN_VALUE` for a group's name, as
+[Identity and access](/operate/identity-and-access/) describes. Then sign in again.
+
+## Metrics exposed
+
+In the last day somebody read `/metrics` from a public address or through a proxy. The page asks for
+no sign-in. It shows how this server is used, though no names or titles.
+
+Stop your proxy from forwarding `/metrics`, and keep the server's own port off the internet. If you
+do not collect metrics, set `BEAM_ENABLE_METRICS=false`. The entry goes away a day after the last
+such request, or at a restart.
+
+A Prometheus server on your own network that reads Beam directly does not cause this.
+
+## Library missing
+
+The library's folder does not exist, cannot be read, or did not answer within five seconds. Usually a
+disk or network share is not mounted.
+
+Mount it again, or correct the container's volume. Until then a scan marks its files as missing, and
+removes them after `BEAM_MISSING_FILE_GRACE_DAYS`. If you moved the files for good, delete the
+library and [add it](/operate/libraries/) at its new path.
+
+## Library writable
+
+Beam can write to the library's folder. It never does, so nothing is wrong yet, but read-only access
+would keep your files safe from a fault in Beam.
+
+Mount the folder read-only: add `:ro` to the volume in Compose, or `readOnly: true` in Kubernetes.
+
+## Metadata provider unavailable
+
+A provider is set up, but Beam could not start its client, so nothing is looked up there.
+
+Look in the server's log at startup, which says why. See [Metadata and artwork](/operate/metadata/).
+
+## Metadata failing
+
+Looking up some titles failed even after retrying. Common causes are a wrong or expired API key and a
+server that cannot reach the internet.
+
+**Admin → Status** shows the counts. Correct the cause, then refresh the metadata of the library or
+title. Titles that were looked up but not found do not count here.
+
+## Preview space low
+
+The disk holding `BEAM_DATA_DIR` has less free than `BEAM_TRICKPLAY_MIN_FREE_BYTES`, so Beam makes no
+more scrubbing previews.
+
+Free some space or move the data directory to a larger disk. You can also lower the limit, or set
+`BEAM_TRICKPLAY_ENABLED=false` to stop making previews.
+
+## Newer release
+
+A newer release of Beam is out. Read its notes, then follow
+[Backup and upgrade](/operate/backup-and-upgrade/).
+
+This appears only if you set `BEAM_RELEASE_CHECK_ENABLED=true`. Beam then asks GitHub once a day for
+its list of releases. GitHub sees your server's address, and nothing else about it. Beam never
+downloads or installs a release.

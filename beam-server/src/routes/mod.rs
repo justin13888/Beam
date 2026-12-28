@@ -286,6 +286,7 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             admin_sessions::revoke_admin_user_sessions,
             admin_sessions::list_admin_streams,
             admin_sessions::stop_admin_stream,
+            admin_sessions::list_admin_problems,
         ])
         .mount(kynos::routes![
             enrichment::list_enrichment,

@@ -15,11 +15,14 @@
 //! emitted spec entirely. A Kynos `Interceptor` declares what it answers with
 //! and what it reads, so both now appear on every operation it covers.
 
+use kynos::extract::connection::{Connection, TransportAddress};
 use kynos::http::Request;
+use kynos::http::forwarded::Forwarded;
 use kynos::middleware::{Continued, Interceptor, Next};
 use kynos::prelude::*;
 
 use crate::bootstrap::AllowedOrigins;
+use crate::services::live::Arrival;
 use crate::state::AppState;
 
 /// Extracts `scheme://host[:port]` from an Origin or Referer header value,
@@ -119,6 +122,30 @@ impl Interceptor<AppState> for EnforceSameOrigin {
     }
 }
 
+/// Tells the problems list what a request shows about how the server is
+/// reached: through a proxy it does not trust, or at `/metrics` from outside.
+fn note_arrival(request: &Request, next: &Next<'_, AppState>, context: &AppState) {
+    let peer = request
+        .extensions()
+        .get::<Connection>()
+        .and_then(|connection| match connection.peer() {
+            TransportAddress::Ip(address) => Some(address.ip().to_canonical()),
+            _ => None,
+        });
+    let Some(peer) = peer else {
+        return;
+    };
+    let arrival = Arrival {
+        peer,
+        client: Forwarded::of(request).and_then(Forwarded::client),
+        was_forwarded: request.headers().contains_key("x-forwarded-for"),
+        is_for_metrics: next
+            .route()
+            .is_some_and(|route| route.operation_id() == "renderMetrics"),
+    };
+    context.live.observe(arrival, context.clock().monotonic());
+}
+
 /// The two transport-policy headers [`ResponseHeaders`] may send.
 ///
 /// Not described, for the reason CORS headers are not: whether either is sent
@@ -162,9 +189,10 @@ impl Interceptor<AppState> for ResponseHeaders {
         let is_sign_in_callback = next
             .route()
             .is_some_and(|route| route.operation_id() == "oidcCallback");
+        note_arrival(&request, &next, context);
         let policy = &context.config.response_headers;
-        let secure = kynos::http::forwarded::Forwarded::of(&request)
-            .and_then(kynos::http::forwarded::Forwarded::client_is_secure)
+        let secure = Forwarded::of(&request)
+            .and_then(Forwarded::client_is_secure)
             .unwrap_or_else(|| context.config.resolved_cookie_secure());
         let response = next.run(request).await;
         // The sign-in callback's one page is served with a policy written for

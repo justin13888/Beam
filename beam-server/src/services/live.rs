@@ -18,7 +18,11 @@ pub struct LiveState {
     pub media_grants: MediaGrantSigner,
     pub streams: Arc<StreamRegistry>,
     pub used_logout_tokens: UsedLogoutTokens,
-    pub untrusted_proxy: UntrustedProxy,
+    /// Requests arriving through a proxy Beam was not told to trust, so every
+    /// client looks like that proxy (`BEAM_TRUSTED_PROXIES`).
+    pub untrusted_proxy: Sighting,
+    /// Requests for `/metrics` that came from outside.
+    pub public_metrics: Sighting,
 }
 
 impl LiveState {
@@ -27,37 +31,66 @@ impl LiveState {
             media_grants: MediaGrantSigner::random(),
             streams: Arc::new(StreamRegistry::new(clock)),
             used_logout_tokens: UsedLogoutTokens::default(),
-            untrusted_proxy: UntrustedProxy::default(),
+            untrusted_proxy: Sighting::default(),
+            public_metrics: Sighting::default(),
         }
     }
 }
 
-/// Whether requests are arriving through a proxy Beam was not told to trust,
-/// so every client looks like that proxy (`BEAM_TRUSTED_PROXIES`).
-#[derive(Debug, Default)]
-pub struct UntrustedProxy(Mutex<Option<Instant>>);
+/// Where a request came from, as far as the problems list needs to know.
+#[derive(Debug, Clone, Copy)]
+pub struct Arrival {
+    /// The address on the other end of the connection.
+    pub peer: IpAddr,
+    /// Who the request is from, as far as proxies are trusted.
+    pub client: Option<IpAddr>,
+    /// Whether something named the client in `X-Forwarded-For`.
+    pub was_forwarded: bool,
+    pub is_for_metrics: bool,
+}
 
-impl UntrustedProxy {
-    /// How long one sighting counts for. A server somebody uses sees another
-    /// well within it, and a fixed setup needs a restart, which forgets this.
-    pub const REMEMBERED: Duration = Duration::from_secs(24 * 60 * 60);
-
-    /// Notes a request that carried a forwarding header its peer is not
-    /// trusted to set. A peer on a public address is ignored: that is a
-    /// stranger writing headers, not a proxy.
-    pub fn saw(&self, peer: IpAddr, now: Instant) {
-        let near = match peer.to_canonical() {
-            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
-            IpAddr::V6(v6) => {
-                v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
-            }
-        };
-        if near {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+impl LiveState {
+    /// Notes what `arrival` shows about how this server is set up.
+    pub fn observe(&self, arrival: Arrival, now: Instant) {
+        let Arrival {
+            peer,
+            client,
+            was_forwarded,
+            is_for_metrics,
+        } = arrival;
+        // A trusted proxy's word is taken for who the client is. A peer on a
+        // public address is a stranger writing headers rather than a proxy.
+        if was_forwarded && client == Some(peer) && is_nearby(peer) {
+            self.untrusted_proxy.note(now);
+        }
+        if is_for_metrics && (was_forwarded || !is_nearby(peer)) {
+            self.public_metrics.note(now);
         }
     }
+}
 
-    pub fn is_suspected(&self, now: Instant) -> bool {
+/// Whether `address` is on this machine or a private network.
+fn is_nearby(address: IpAddr) -> bool {
+    match address.to_canonical() {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+/// When something was last seen, for as long as that counts.
+#[derive(Debug, Default)]
+pub struct Sighting(Mutex<Option<Instant>>);
+
+impl Sighting {
+    /// How long one sighting counts. A server somebody uses sees another well
+    /// within it, so what was fixed goes away by itself.
+    pub const REMEMBERED: Duration = Duration::from_secs(24 * 60 * 60);
+
+    pub fn note(&self, now: Instant) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+    }
+
+    pub fn is_recent(&self, now: Instant) -> bool {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -67,24 +100,58 @@ impl UntrustedProxy {
 
 #[cfg(test)]
 mod tests {
+    use beam_domain::services::TestClock;
+
     use super::*;
 
+    /// Whether the proxy looks untrusted, and the metrics public, after one
+    /// request from `peer`.
+    fn after(peer: &str, client: &str, was_forwarded: bool, is_for_metrics: bool) -> (bool, bool) {
+        let live = LiveState::new(Arc::new(TestClock::new()));
+        let now = Instant::now();
+        let arrival = Arrival {
+            peer: peer.parse().unwrap(),
+            client: Some(client.parse().unwrap()),
+            was_forwarded,
+            is_for_metrics,
+        };
+        live.observe(arrival, now);
+        let seen = |now| {
+            (
+                live.untrusted_proxy.is_recent(now),
+                live.public_metrics.is_recent(now),
+            )
+        };
+        assert_eq!(seen(now + Sighting::REMEMBERED), (false, false));
+        seen(now)
+    }
+
     #[test]
-    fn only_a_nearby_peer_is_a_proxy_and_only_for_a_day() {
-        let start = Instant::now();
-        for (peer, near) in [
-            ("127.0.0.1", true),
-            ("172.18.0.2", true),
-            ("::ffff:10.0.0.1", true),
-            ("fd00::1", true),
-            ("203.0.113.9", false),
-            ("2001:db8::1", false),
-        ] {
-            let seen = UntrustedProxy::default();
-            assert!(!seen.is_suspected(start));
-            seen.saw(peer.parse().unwrap(), start);
-            assert_eq!(seen.is_suspected(start), near, "{peer}");
-            assert!(!seen.is_suspected(start + UntrustedProxy::REMEMBERED));
+    fn a_nearby_proxy_whose_word_is_not_taken_is_untrusted() {
+        for nearby in ["127.0.0.1", "172.18.0.2", "::ffff:10.0.0.1", "fd00::1"] {
+            assert_eq!(
+                after(nearby, nearby, true, false),
+                (true, false),
+                "{nearby}"
+            );
+            assert_eq!(after(nearby, nearby, false, false), (false, false));
         }
+        let trusted = after("172.18.0.2", "203.0.113.9", true, false);
+        assert_eq!(trusted, (false, false));
+        let stranger = after("203.0.113.9", "203.0.113.9", true, false);
+        assert_eq!(stranger, (false, false));
+    }
+
+    #[test]
+    fn metrics_read_from_outside_or_through_a_proxy_are_public() {
+        assert_eq!(after("10.0.0.5", "10.0.0.5", false, true), (false, false));
+        assert_eq!(
+            after("203.0.113.9", "203.0.113.9", false, true),
+            (false, true)
+        );
+        assert_eq!(
+            after("172.18.0.2", "203.0.113.9", true, true),
+            (false, true)
+        );
     }
 }

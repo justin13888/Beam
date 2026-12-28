@@ -775,6 +775,11 @@ fn services_over(
         telemetry,
         playback_telemetry,
         trickplay: idle_trickplay(),
+        release_check: Arc::new(crate::services::release_check::ReleaseCheck::new(
+            None,
+            Arc::new(beam_domain::services::RealClock),
+            crate::services::release_check::ReleaseCheck::running_version(),
+        )),
         markers: idle_markers(),
     }
 }

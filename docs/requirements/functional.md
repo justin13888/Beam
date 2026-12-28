@@ -57,8 +57,9 @@ strength. Each requirement is independently testable. See `product.md` for narra
   `device_authorization_endpoint`, `POST /v1/auth/device` MUST answer `501` so a client can fall
   back to the browser flow. See [ADR-0017](../architecture/decisions/ADR-0017-device-authorization-grant.md).
 - **FR-112**: The server MUST let a signed-in user manage their own sessions: `GET /v1/sessions`
-  lists every active session of theirs (an opaque row id, a device hash, the IP, when it was signed
-  in and when it was last used, to the hour), never the session credential; `DELETE
+  lists every active session of theirs (an opaque row id, a short device name, whether it is the
+  caller's own, the IP, when it was signed in and when it was last used, to the hour), never the
+  session credential or the full `User-Agent`; `PATCH /v1/sessions/{id}` renames one; `DELETE
   /v1/sessions/{id}` revokes one of them, answering `404` alike for a session that does not exist
   and for one of another user's; and `POST /v1/logout-all` deletes every session of theirs and
   clears the session cookie.
@@ -70,6 +71,9 @@ strength. Each requirement is independently testable. See `product.md` for narra
   exchanged for is FR-103's. `beam-android` and `beam-apple` MUST sign in this way unless the server does not offer
   it, the server is trusted by a pinned certificate, or the device has no browser to do it with. See
   [ADR-0024](../architecture/decisions/ADR-0024-system-browser-sign-in.md).
+- **FR-114**: The server MUST accept OpenID Connect Back-Channel Logout 1.0 notices at
+  `POST /v1/auth/backchannel-logout`: it MUST verify the logout token fully, refuse one already
+  used, end only the sessions the token names, and answer alike whether or not there were any.
 
 ## FR-2xx — Library & Indexing
 
@@ -570,8 +574,10 @@ strength. Each requirement is independently testable. See `product.md` for narra
   cookie established per FR-103, or a media grant for the file the path names. A media grant is
   issued to a signed-in session by `POST /v1/files/{file_id}/grant` for a client that holds no
   cookie (an AirPlay or Cast receiver, an external player); it is a signature over one file, one
-  user and an expiry, it MUST be accepted by the streaming and download endpoints and by no other,
-  and the requests made with it MUST be held to that user's access policy. The server MUST NOT
+  session and an expiry, it MUST be accepted by the streaming and download endpoints and by no other,
+  it MUST end with that session, and the requests made with it MUST be held to that user's access
+  policy. A response being sent MUST end within five seconds of its session, its user or its access
+  to the title ending (60 while the database cannot be asked). The server MUST NOT
   accept a session or bearer token supplied via URL query string. (Amended for
   [#461](https://github.com/justin13888/beam/issues/461); see
   [ADR-0022](../architecture/decisions/ADR-0022-signed-media-grants.md).)
@@ -724,6 +730,15 @@ strength. Each requirement is independently testable. See `product.md` for narra
   administrator); set one kind, which replaces a detected marker of that kind, overrides a
   chapter's and is never replaced by detection, refusing (422) a span whose end is not after its
   start or lies past the file's end; and clear one kind, so the file's chapters decide it again.
+- **FR-612**: The server MUST let an administrator list what is playing or downloading now (user,
+  device, address, version, start time) and stop any of it. The list MUST be kept in memory only,
+  and MUST NOT name the title, by any setting.
+- **FR-613**: Deleting a library, changing a user's access and ending another user's sessions MUST
+  require a session signed in within the last 15 minutes.
+- **FR-614**: The server MUST provide an admin-only list of what is insecure or broken on it now,
+  each with a severity, a plain explanation and a link to its fix. An entry MUST be there only while
+  it is true, and MUST contain no secret, path or address. Whether a newer release exists MUST be
+  checked only where the operator turned that on.
 
 ## FR-7xx — Client Behavior (Resume, Search, Player)
 

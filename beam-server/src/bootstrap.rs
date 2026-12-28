@@ -93,6 +93,31 @@ pub(crate) fn origin_setting(name: &str, raw: &str) -> Result<String, ConfigErro
         })
 }
 
+/// What the two telemetry services are configured with.
+impl ServerConfig {
+    /// What the anonymous library report is scheduled with (issue #93): the
+    /// collector, its printable origin, and where deliveries are recorded --
+    /// `BEAM_DATA_DIR/telemetry/library-report.json`.
+    pub fn library_report_config(&self) -> crate::services::telemetry::LibraryReportConfig {
+        crate::services::telemetry::LibraryReportConfig {
+            destination: self.telemetry_url.clone(),
+            destination_origin: self.telemetry_url.as_deref().and_then(url_origin),
+            state_path: self.data_dir.join("telemetry").join("library-report.json"),
+            server_version: env!("CARGO_PKG_VERSION").to_string(),
+        }
+    }
+
+    /// What the playback telemetry service is configured with (issue #143).
+    pub fn playback_telemetry_config(
+        &self,
+    ) -> crate::services::playback_telemetry::PlaybackTelemetryConfig {
+        crate::services::playback_telemetry::PlaybackTelemetryConfig {
+            enabled: self.playback_telemetry_enabled,
+            retention_days: self.playback_telemetry_retention_days,
+        }
+    }
+}
+
 /// Environment variables Beam no longer reads, and what replaced each.
 const RETIRED_ENV_VARS: &[(&str, &str)] = &[(
     "BEAM_HASH_UNKNOWN_FILES",
