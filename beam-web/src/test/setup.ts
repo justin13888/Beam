@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
+import { noteFetch } from "./requests";
 import { server } from "./server";
 
 // `renderRoute` mounts a real router: a page is not on screen until the auth
@@ -137,13 +138,15 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
 
 // MSW sees a request when it reaches the socket, some time after the `fetch`
 // call that makes it. A page sends its last reports as it unmounts, so without
-// this wait they would arrive during the next test and be recorded as its own.
+// this wait they would arrive during the next test and be answered by its
+// handlers.
 const unanswered = new Set<Promise<Response>>();
 const originalFetch = globalThis.fetch;
 beforeAll(() => {
 	server.listen({ onUnhandledFrame: "error" });
 	const interceptedFetch = globalThis.fetch;
 	globalThis.fetch = (...args) => {
+		noteFetch(...args);
 		const answer = interceptedFetch(...args);
 		unanswered.add(answer);
 		const settle = () => unanswered.delete(answer);

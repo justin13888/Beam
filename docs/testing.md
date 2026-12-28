@@ -96,8 +96,8 @@ Coverage spans the pure modules (`src/hooks`, `src/lib`), the components, and th
 which are exercised through the shared harness in `beam-web/src/test/harness.tsx`. `renderRoute`
 mounts the **generated route tree** over `createMemoryHistory` with a real `AuthProvider` and
 `QueryClientProvider`, so `beforeLoad` guards, `validateSearch` parsers, loaders and
-`errorComponent` wiring all execute. Requests are asserted at the wire (`src/test/requests.ts`
-records what MSW actually saw) rather than against a mocked client's call arguments, and every
+`errorComponent` wiring all execute. Requests are asserted as sent (`src/test/requests.ts`
+records each one the moment it is handed to `fetch`, as the client built it) rather than against a mocked client's call arguments, and every
 handler and factory is typed against `components["schemas"]` from the generated client.
 
 Because a route is not on screen until the auth check and the page's own query have both
