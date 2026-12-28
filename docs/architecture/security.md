@@ -242,10 +242,12 @@ image ships, and not on phones, whose vendors and Play system updates may change
 
 No image tried ships a WebView between 124 and 133, so the first that works may be an earlier one than
 133. API 26, 30, 35, 36, 36.1, 37.0, 37.1 and 37.2 were tried. On a device older than
-API 37.2 the app signs in and browses but plays nothing, so keep a classical exchange such as `X25519`
-enabled beside the hybrid. Not measured: the system browser, which sign-in uses in place of the in-app
-page for a server whose certificate the device already trusts ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)), and the
-iPhone, iPad and Mac app.
+API 37.2 the app signs in and browses but plays nothing. Posters and other artwork should be missing
+there too: they were not measured, but the app fetches them from the server with the OkHttp client it
+plays through. So keep a classical exchange such as `X25519` enabled beside the hybrid. Also not
+measured: the system browser, which sign-in uses in place of the in-app page for a server whose
+certificate the device already trusts ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)), and
+the iPhone, iPad and Mac app.
 
 Offering the hybrid is what the core's `aws-lc-rs` provider is for, and it is larger than `ring`, which
 it replaced. The core built for `aarch64-apple-ios` in release, linked and stripped, went from 9.01 MB
