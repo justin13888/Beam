@@ -56,7 +56,7 @@ services:
   # For `android-e2e.sh --hybrid` (#620) it is the terminator that accepts no
   # key exchange but X25519MLKEM768 instead, with other routes, and asks for no
   # certificate. The script reads who got through it from the access log, and
-  # what a client it refused had offered from the debug log.
+  # the handshakes it refused from the debug log.
   e2e-private-tls:
     image: docker.io/traefik:v3.7.12
     profiles: [android-e2e-private]

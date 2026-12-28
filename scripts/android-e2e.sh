@@ -257,7 +257,11 @@ if [ "$private_dex" = true ]; then
         -addext "keyUsage=critical,keyCertSign,cRLSign" \
         -keyout "$private/ca.key" -out "$private/ca.pem" 2>/dev/null
     openssl x509 -in "$private/ca.pem" -outform DER -out "$private/ca.crt.der"
-    sign server "subjectAltName=IP:10.0.2.2,IP:127.0.0.1,DNS:dex.beam.localhost
+    # Named for the provider alone under `--hybrid`, or Traefik would present it
+    # to a client that connects by address, in place of the one to be pinned.
+    names=IP:10.0.2.2,IP:127.0.0.1,DNS:dex.beam.localhost
+    [ "$mode" != hybrid ] || names=DNS:dex.beam.localhost
+    sign server "subjectAltName=$names
 extendedKeyUsage=serverAuth" rsa:2048
     sign client-rsa "extendedKeyUsage=clientAuth" rsa:2048
     sign client-ec "extendedKeyUsage=clientAuth" ec -pkeyopt ec_paramgen_curve:P-256
@@ -583,8 +587,8 @@ if [ "$mode" = hybrid ]; then
     stack logs e2e-private-tls 2>/dev/null | grep '"RouterName":"hybrid@file"' |
         sed -n 's/.*"request_User-Agent":"\([^"]*\)".*/\1/p; t; s/.*/(no user agent: the core)/p' | sort | uniq -c
     # This script's own two refusals, of X25519 and P-256 alone, are among them.
-    echo "android:e2e: handshakes it refused, by what the client offered:"
-    stack logs e2e-private-tls 2>/dev/null | sed -n 's/.*\(tls: .*offered[^"]*\).*/\1/p' | sort | uniq -c
+    echo "android:e2e: handshakes that failed there, by reason:"
+    stack logs e2e-private-tls 2>/dev/null | sed -n 's/.*TLS handshake error from [^ ]*: \([^[:cntrl:]]*\).*/\1/p' | sort | uniq -c
     if [ "${BEAM_ANDROID_E2E_HOLD:-0}" = 1 ]; then
         echo "android:e2e: holding the stack up; interrupt this script to take it down"
         wait
