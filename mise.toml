@@ -1310,7 +1310,7 @@ teardown() {
 e2e down -v --remove-orphans > /dev/null 2>&1 || true
 trap teardown EXIT INT TERM
 
-e2e run --rm e2e-fixtures
+tar -c -C beam-web/e2e/subtitles . | e2e run --rm -T e2e-fixtures
 # Dex first, and healthy, before the server, for the reason dev:up gives:
 # the first sign-in then never meets a server still retrying discovery.
 e2e up -d --wait postgres dex

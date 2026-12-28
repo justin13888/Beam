@@ -68,7 +68,7 @@ RUN test -f openapi.json || { \
 
 # After the source, so that it replaces a module the host built earlier.
 COPY --from=demuxer /app/beam-web/src/lib/matroska/beam_demux.wasm ./src/lib/matroska/
-COPY --from=audio /app/beam-web/src/lib/matroska/beam_audio.wasm ./src/lib/matroska/
+COPY --from=audio /app/beam-web/src/lib/matroska/ ./src/lib/matroska/
 
 # Generate TypeScript types from the OpenAPI spec (src/api.gen.ts is gitignored)
 RUN bun run codegen:openapi
@@ -104,10 +104,6 @@ FROM docker.io/caddy:2.11.4-alpine
 # Copy built assets from builder stage (bun run build outputs to /app/beam-web/dist)
 COPY --from=builder /app/beam-web/dist /srv
 
-# The licences of the libraries among those assets that ask to go with them.
-COPY --from=audio /app/target/audio-wasm/COPYING.LGPLv2.1 /licenses/ffmpeg/
-COPY --from=builder /app/node_modules/jassub/LICENSE /licenses/jassub/
-
 # Copy Caddyfile. Podman reads quotes even in its comments, so one apostrophe alone
 # fails the build.
 COPY <<EOF /etc/caddy/Caddyfile
@@ -130,7 +126,8 @@ COPY <<EOF /etc/caddy/Caddyfile
         # Defense in depth against XSS. @API_ORIGIN@ is replaced at build
         # time with the origin of C_STREAM_SERVER_URL, or nothing (see below).
         # - script-src 'self': the Vite build emits no inline script.
-        #   'wasm-unsafe-eval' lets the Matroska demuxer compile (ADR-0025). It
+        #   'wasm-unsafe-eval' lets the Matroska demuxer (ADR-0025), and the audio
+        #   decoders and the subtitle renderer (ADR-0027), compile. It
         #   admits WebAssembly alone: eval and inline script stay refused.
         # - style-src 'unsafe-inline': React, Radix and the player set
         #   inline style attributes.

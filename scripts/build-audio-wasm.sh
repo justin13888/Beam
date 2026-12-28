@@ -18,10 +18,11 @@ source=ffmpeg-9.1
 sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 
 out=beam-web/src/lib/matroska/beam_audio.wasm
+licence=beam-web/src/lib/matroska/beam_audio.LICENSE
 root=$PWD
 work=target/audio-wasm
 stamp=$(cat scripts/build-audio-wasm.sh scripts/audio-wasm.c | cksum)
-if [ -f "$out" ] && [ "$(cat "$work/stamp" 2> /dev/null)" = "$stamp" ]; then
+if [ -f "$out" ] && [ -f "$licence" ] && [ "$(cat "$work/stamp" 2> /dev/null)" = "$stamp" ]; then
     exit 0
 fi
 
@@ -61,8 +62,8 @@ fi
     -o "$root/$work/beam_audio.wasm" "$root/scripts/audio-wasm.c" \
     libavcodec/libavcodec.a libavutil/libavutil.a -lm -lwasi-emulated-process-clocks
 cd "$root"
-# LGPL: the text goes wherever the module does.
-cp "$work/$source/COPYING.LGPLv2.1" "$work/"
+# LGPL: the text goes wherever the module does (beam-web/vite.config.ts).
+cp "$work/$source/COPYING.LGPLv2.1" "$licence"
 rm -rf "${work:?}/$source" "$archive"
 mv "$work/beam_audio.wasm" "$out"
 echo "$stamp" > "$work/stamp"

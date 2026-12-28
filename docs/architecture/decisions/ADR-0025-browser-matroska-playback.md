@@ -71,7 +71,8 @@ it would become. The worker and the module are downloaded when such a file is op
   `mise run demux:wasm` runs. The module is gitignored, and `compose up` on a fresh clone has to work
   with only a container runtime. Rejected: taking it from the build context, which would add mise and
   a Rust toolchain to the install steps; committing the module, a binary no review can read.
-- **D641-10 -- no software decoders.** DTS, TrueHD, and AC-3 where the browser lacks it stay
+- **D641-10 -- no software decoders.** *Replaced by
+  [ADR-0027](ADR-0027-browser-audio-decoders-and-drawn-subtitles.md), which adds DTS and AC-3.* DTS, TrueHD, and AC-3 where the browser lacks it stay
   unplayable, and are reported so. Decoders would be a larger download and raise a licensing question.
 - **D641-11 -- a hole in a track is filled.** A gap in one buffer stops playback, so a commentary that
   ends before the film would stop the film. Sound is followed by silent frames in its own codec, one
@@ -89,7 +90,9 @@ it would become. The worker and the module are downloaded when such a file is op
 - Building `beam-web` outside its image needs the Rust toolchain, with the target
   `rust-toolchain.toml` names. Building the image takes longer by one small crate.
 - ASS subtitles lose their styling and position: only the text, italics, bold and underline
-  survive into WebVTT. A subtitle that began before the keyframe a seek lands on is not shown.
+  survive into WebVTT. (Since
+  [ADR-0027](ADR-0027-browser-audio-decoders-and-drawn-subtitles.md) this is only the fallback.) A
+  subtitle that began before the keyframe a seek lands on is not shown.
 - Verified in Chromium on Linux only. Safari, Firefox and HEVC are unverified (`docs/testing.md`).
   A browser without Media Source Extensions, or with only iPhone's managed variety, is offered what
   it was before.

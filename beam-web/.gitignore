@@ -25,6 +25,7 @@ src/api.gen.ts
 src/lib/matroska/beam_demux.wasm
 # The decoders `mise run audio:wasm` builds from FFmpeg.
 src/lib/matroska/beam_audio.wasm
+src/lib/matroska/beam_audio.LICENSE
 
 # Playwright output (playwright.config.ts): traces, screenshots and the report
 # from `mise run ts:e2e`.
