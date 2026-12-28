@@ -1839,6 +1839,35 @@ mkdir -p "$frameworks"
 xcrun xcodebuild -create-xcframework $args -output "$xcframework"
 '''
 
+[tasks."core:apple:slices"]
+description = "Build every Apple slice of beam-client-core in release and print each one's size (macOS only)"
+# `apple:*` and CI's Apple jobs build the slices one Apple silicon host needs,
+# so the iPhone device slice and the Intel ones are built only here and by a
+# release. `.github/workflows/apple-slices.yml` runs this on demand (#620).
+#
+# Two sizes for each: the static library Xcode is given, which holds a good
+# deal the linker drops, and the same code linked as a dynamic library and
+# stripped, which is close to what an app grows by.
+run = '''
+set -eu
+if [ "$(uname -s)" != "Darwin" ]; then
+    echo "core:apple:slices: skipping -- the Apple slices can only be built on macOS."
+    exit 0
+fi
+
+BEAM_APPLE_ALL_SLICES=1 BEAM_CARGO_PROFILE=release mise run core:apple
+
+stripped="$(mktemp -d)"
+trap 'rm -rf "$stripped"' EXIT
+echo "| Slice | Static library (bytes) | Linked and stripped (bytes) |"
+echo "| --- | --- | --- |"
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
+    built="target/$target/release"
+    xcrun strip -x -o "$stripped/$target.dylib" "$built/libbeam_client_core.dylib"
+    echo "| $target | $(stat -f %z "$built/libbeam_client_core.a") | $(stat -f %z "$stripped/$target.dylib") |"
+done
+'''
+
 [tasks."codegen:openapi:core"]
 description = "Re-export the OpenAPI document beam-client-core generates from"
 depends = ["deps:ffmpeg-build"]
@@ -4313,6 +4342,22 @@ arg "[test]" help="Run only this test class, or CLASS#method"
 run = '''
 set -eu
 exec scripts/android-e2e.sh ${usage_test:+"$usage_test"}
+'''
+
+[tasks."android:hybrid"]
+description = "Opt-in tier: sign-in, playback and a download on the attached device against a server that accepts only X25519MLKEM768 (needs KVM and a container runtime)"
+depends = ["android:stack:server", "android:sdk"]
+# How the Android and WebView versions in docs/architecture/security.md were
+# measured (#620): scripts/android-e2e.sh --hybrid puts server A behind a
+# terminator that refuses every other key exchange, and proves that it does.
+# Playback, downloads and the sign-in page use the platform's TLS and the
+# WebView's, so the answer is the device's: boot an emulator of the version in
+# question first and the script uses it. On a version without the hybrid the
+# player's and the download's journeys fail, which is the result and not a
+# fault. Outside `ci` for every reason `android:e2e` is.
+run = '''
+set -eu
+exec scripts/android-e2e.sh --hybrid
 '''
 
 [tasks."android:stack:server"]

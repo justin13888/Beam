@@ -1,5 +1,6 @@
 # Traefik's routes for the Android end-to-end tier: one TLS entrypoint per
-# backend, each passing everything through (compose.e2e.yaml says why).
+# backend, each passing everything through (compose.e2e.yaml says why). Dex's is
+# whichever one server A signs in with, which `--hybrid` changes.
 http:
   routers:
     server-a:
@@ -35,7 +36,7 @@ http:
     dex:
       loadBalancer:
         servers:
-          - url: http://127.0.0.1:5556
+          - url: http://127.0.0.1:{{ env "BEAM_E2E_DEX_PORT" }}
 
 tls:
   stores:

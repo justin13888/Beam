@@ -1,0 +1,50 @@
+# Routes of the end-to-end tier's terminator that accepts no key exchange but
+# X25519MLKEM768 (`scripts/android-e2e.sh --hybrid`, #620), in the place of
+# traefik-private.yaml. By *default* for the reason it is there: a client that
+# connects by address sends no server name to choose options by.
+http:
+  routers:
+    hybrid:
+      entryPoints: [private]
+      rule: PathPrefix(`/`)
+      service: hybrid
+      tls: {}
+    # The identity provider keeps the usual key exchanges. It is another host
+    # than the server, and the host-run server reaches it here too.
+    hybrid-dex:
+      entryPoints: [private-dex]
+      rule: Host(`dex.beam.localhost`)
+      service: hybrid-dex
+      tls:
+        options: classical
+  services:
+    hybrid:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8000
+        responseForwarding:
+          flushInterval: -1
+    hybrid-dex:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:5559
+
+tls:
+  options:
+    default:
+      # The exchange exists only in TLS 1.3. Without this floor a TLS 1.2 client
+      # would be refused too, but for want of a common curve.
+      minVersion: VersionTLS13
+      curvePreferences: [X25519MLKEM768]
+    classical: {}
+  # The server presents the certificate the app asks to pin, because that is
+  # what sends sign-in to the in-app browser: one it already trusts is signed in
+  # to in the system's. The provider presents one the private authority signed.
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/pinned.pem
+        keyFile: /certs/pinned.key
+  certificates:
+    - certFile: /certs/server.pem
+      keyFile: /certs/server.key

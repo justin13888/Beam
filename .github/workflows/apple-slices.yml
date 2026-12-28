@@ -1,0 +1,37 @@
+name: Apple slices
+
+# Every Apple slice of beam-client-core, built in release, with its size in the
+# job's log (#620). ci.yml's Apple jobs build only what an Apple silicon runner
+# needs, macOS and the simulator, so the iPhone device slice and the Intel ones
+# are not built there. On demand, after a change to what the core links: not a
+# merge gate, and ci-ok in ci.yml must not depend on it.
+#
+# As with ci.yml, the job body is a `mise run <task>`; the commands live in
+# mise.toml (ADR-0009).
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apple-slices:
+    name: Every Apple slice of the client core
+    runs-on: macos-26
+    # As ci.yml's Apple jobs: a backstop, so a hang does not hold a scarce
+    # macOS runner for the six-hour default.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.0"
+      - uses: jdx/mise-action@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - run: mise run core:apple:slices

@@ -31,6 +31,8 @@ services:
     image: docker.io/traefik:v3.7.12
     profiles: [android-e2e]
     network_mode: host
+    environment:
+      BEAM_E2E_DEX_PORT: ${BEAM_ANDROID_E2E_DEX_PORT:-5556}
     command:
       - --entrypoints.server-a.address=127.0.0.1:8443
       - --entrypoints.server-b.address=127.0.0.1:8444
@@ -50,6 +52,11 @@ services:
   # client sends no server name for one, so a per-host option would never
   # apply. A process of its own for the same reason: e2e-tls's default has to
   # ask for nothing.
+  #
+  # For `android-e2e.sh --hybrid` (#620) it is the terminator that accepts no
+  # key exchange but X25519MLKEM768 instead, with other routes, and asks for no
+  # certificate. The script reads who got through it from the access log, and
+  # the handshakes it refused from the debug log.
   e2e-private-tls:
     image: docker.io/traefik:v3.7.12
     profiles: [android-e2e-private]
@@ -58,8 +65,12 @@ services:
       - --entrypoints.private.address=127.0.0.1:8445
       - --entrypoints.private-dex.address=127.0.0.1:8446
       - --providers.file.filename=/etc/traefik/dynamic.yaml
+      - --log.level=DEBUG
+      - --accesslog=true
+      - --accesslog.format=json
+      - --accesslog.fields.headers.names.User-Agent=keep
     volumes:
-      - ./beam-android/e2e/traefik-private.yaml:/etc/traefik/dynamic.yaml:ro,z
+      - ./beam-android/e2e/${BEAM_ANDROID_E2E_PRIVATE_ROUTES:-traefik-private.yaml}:/etc/traefik/dynamic.yaml:ro,z
       - ${BEAM_ANDROID_E2E_PRIVATE_DIR:?set by scripts/android-e2e.sh}:/certs:ro,z
 
   # That server's identity provider. The journey signs in in the app's browser,

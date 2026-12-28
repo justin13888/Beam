@@ -228,8 +228,31 @@ or proxy has it, so that what is recorded on the way stays unreadable to a quant
 server without it is met on a classical exchange such as `X25519`. This covers what goes through the
 core and nothing else: the sign-in page, playback, artwork and the bytes of a download have
 TLS stacks of their own (on Android the WebView and OkHttp), and whether those offer the hybrid depends
-on the platform's version. From which versions playback and sign-in work with a server that accepts *only*
-the hybrid is untested, so keep a classical exchange enabled beside it.
+on the platform's version.
+
+From these versions the Android app works with a server that accepts *only* the hybrid. They were
+measured on emulators (`mise run android:hybrid`, `../testing.md`), each with the WebView its system
+image ships, and not on phones, whose vendors and Play system updates may change either stack:
+
+| Path | Lowest version that works | Newest version that does not |
+| --- | --- | --- |
+| Playback, and the bytes of a download | Android 17 at API 37.2 | Android 17 at API 37.1 |
+| Sign-in on the in-app page | WebView 133, on Android 16 (API 36) | WebView 124, on Android 15 (API 35) |
+| Sign-in with a device code | Android 8.0 (API 26), the oldest the app supports | none |
+
+No image tried ships a WebView between 124 and 133, so the first that works may be an earlier one than
+133. API 26, 30, 35, 36, 36.1, 37.0, 37.1 and 37.2 were tried. On a device older than
+API 37.2 the app signs in and browses but plays nothing. Posters and other artwork should be missing
+there too: they were not measured, but the app fetches them from the server with the OkHttp client it
+plays through. So keep a classical exchange such as `X25519` enabled beside the hybrid. Also not
+measured: the system browser, which sign-in uses in place of the in-app page for a server whose
+certificate the device already trusts ([ADR-0024](decisions/ADR-0024-system-browser-sign-in.md)), and
+the iPhone, iPad and Mac app.
+
+Offering the hybrid is what the core's `aws-lc-rs` provider is for, and it is larger than `ring`, which
+it replaced. The core built for `aarch64-apple-ios` in release, linked and stripped, went from 9.01 MB
+to 10.42 MB (+1.41 MB, 16%), or +0.62 MB compressed. `.github/workflows/apple-slices.yml` builds every
+Apple slice on demand and prints its size.
 
 ## Admin gating
 
