@@ -1,10 +1,12 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { Download, RefreshCw } from "lucide-react";
+import { Cast, Download, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "@/api.gen";
+import { OpenElsewhere } from "@/components/OpenElsewhere";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
+import { canCast, useCasting } from "@/hooks/useCasting";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
 import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
@@ -43,11 +45,15 @@ import {
 import {
 	PlayerPreferences,
 	readAutoplayNext,
+	readSkipModes,
 	writeAutoplayNext,
 } from "@/lib/playerPreferences";
 import { apiError } from "@/lib/problem";
 import { isSuperseded } from "@/lib/progressQueue";
 import { progressReporterFor } from "@/lib/progressReporter";
+import { browserReceiver, receiverSource } from "@/lib/receiver";
+import { previewImages } from "@/lib/scrubPreviews";
+import { SkipMonitor, type SkipOffer } from "@/lib/skipMarkers";
 import {
 	embeddedTextTracks,
 	imageSubtitles,
@@ -289,7 +295,23 @@ export function TitlePlayer({
 			qualities,
 		],
 	);
-	const source = choice.chosen;
+	const [element, setElement] = useState<HTMLVideoElement | null>(null);
+	const [isCasting, setIsCasting] = useState(false);
+	// A television gets the file as it is, so one the browser opens only
+	// repackaged is no use to it.
+	const castSource = useMemo(
+		() =>
+			receiverSource(
+				(sources ?? []).filter((s) => {
+					const verdict = verdicts.get(s.file_id);
+					return verdict?.playable === true && !verdict.isRepackaged;
+				}),
+				choice.chosen?.file_id ?? null,
+				browserReceiver(),
+			),
+		[sources, verdicts, choice.chosen],
+	);
+	const source = (isCasting && castSource) || choice.chosen;
 	const parts = source ? partsOf(source) : [];
 	const opening = source && openingIn(source);
 	const openingSecs = opening && opening.at.offsetMs / 1000;
@@ -308,6 +330,10 @@ export function TitlePlayer({
 	const sourceId = source?.file_id ?? null;
 	const fileId = part?.file_id ?? null;
 	const streamUrl = part ? absoluteUrl(part.stream_url) : null;
+	const previews = useMemo(
+		() => (part?.trickplay ? previewImages(part.trickplay, absoluteUrl) : null),
+		[part?.trickplay],
+	);
 
 	const { report, flush, discard } = usePlaybackBeacon(userId);
 	// Another episode was picked: the place in this one is kept.
@@ -418,6 +444,77 @@ export function TitlePlayer({
 		});
 	}
 
+	const casting = useCasting({
+		video: element,
+		isCasting,
+		onCastingChange: setIsCasting,
+		fileId: castSource && fileId,
+		onSwap: () => {
+			if (source) jump(source, here(), { autoPlay: wantsPlay() });
+		},
+	});
+	const cannotCast = isCasting && !!sources && !castSource;
+	const stopCasting = casting.stop;
+	useEffect(() => {
+		if (cannotCast) stopCasting("There is no version of this to cast.");
+	}, [cannotCast, stopCasting]);
+	const castUrl =
+		casting.grant?.fileId === fileId ? casting.grant?.url : undefined;
+	// The next file waits for its own grant, while the television keeps the
+	// address it has: one from this page's session would open nothing there.
+	const isAwaitingGrant = casting.isConnected && castUrl === undefined;
+
+	function startCasting() {
+		if (castSource) switchTo(castSource, "manual");
+		casting.start();
+	}
+
+	const [skipModes] = useState(readSkipModes);
+	const [skips] = useState(() => new SkipMonitor());
+	const markers = part?.markers;
+	useEffect(() => {
+		skips.load(markers ?? [], skipModes);
+	}, [skips, markers, skipModes]);
+	/** The skip on offer, and the load it was offered in. */
+	const [offer, setOffer] = useState<(SkipOffer & { load: string }) | null>(
+		null,
+	);
+	/** The load whose first position has come: where a start part of the way in
+	 * lands is somewhere the viewer was put, not somewhere playback reached. */
+	const arrivedLoad = useRef<string | null>(null);
+	/** The start to come is a skip's, after which playback simply goes on. */
+	const isSkipping = useRef(false);
+
+	const isLastPart = partIndex >= parts.length - 1;
+
+	/** Go past the span on offer. One that runs to the end goes on to what
+	 * follows this file, where something does. */
+	function skip(offer: SkipOffer, isAsked: boolean) {
+		if (!source) return;
+		setOffer(null);
+		const durationSecs = element?.duration || part?.duration_secs || null;
+		if (offer.reachesEnd && (!isLastPart || next)) {
+			if (isLastPart && isAsked) {
+				finish(durationSecs ?? 0);
+				onPlayNext();
+			} else {
+				handleEnded(durationSecs ?? 0);
+			}
+			return;
+		}
+		const endSecs = Math.min(
+			offer.endMs / 1000,
+			durationSecs ?? Number.POSITIVE_INFINITY,
+		);
+		jump(
+			source,
+			{ index: partIndex, offsetMs: endSecs * 1000 },
+			{ autoPlay: wantsPlay() },
+		);
+		isSkipping.current = true;
+		reportPosition(endSecs, durationSecs, true);
+	}
+
 	/** Play another version from the same moment. */
 	function switchTo(
 		to: MediaSource,
@@ -446,6 +543,35 @@ export function TitlePlayer({
 		if (!fileId) return;
 		position.current = positionSecs;
 		if (session.placement === null && placement) patch({ placement });
+		reportPosition(positionSecs, durationSecs, force);
+		const isLanding =
+			arrivedLoad.current !== load &&
+			!isSkipping.current &&
+			(placement?.startSecs ?? 0) > 0;
+		arrivedLoad.current = load;
+		isSkipping.current = false;
+		const found = skips.offer(
+			positionSecs * 1000,
+			durationSecs === null ? null : durationSecs * 1000,
+			force || isLanding,
+		);
+		if (found?.isAutomatic) {
+			skip(found, false);
+		} else if (
+			found?.kind !== offer?.kind ||
+			found?.endMs !== offer?.endMs ||
+			offer?.load !== load
+		) {
+			setOffer(found && { ...found, load });
+		}
+	}
+
+	function reportPosition(
+		positionSecs: number,
+		durationSecs: number | null,
+		force: boolean,
+	) {
+		if (!fileId) return;
 		report(
 			{
 				titleId,
@@ -486,16 +612,24 @@ export function TitlePlayer({
 			jump(source, { index: partIndex + 1, offsetMs: 0 }, { autoPlay: true });
 			return;
 		}
-		const end = durationSecs > 0 ? durationSecs : part?.duration_secs;
-		if (end) handlePosition(end, end, true);
-		void telemetry.flush();
+		finish(durationSecs);
 		if (!next) return;
 		if (autoplaysNext) onPlayNext();
 		else patch({ isOfferingNext: true });
 	}
 
+	/** The title has been watched to its end. */
+	function finish(durationSecs: number) {
+		const end = durationSecs > 0 ? durationSecs : part?.duration_secs;
+		if (end) {
+			position.current = end;
+			reportPosition(end, end, true);
+		}
+		void telemetry.flush();
+	}
+
 	function handleSustainedStall() {
-		if (!sources || !source || session.isPinned) return;
+		if (!sources || !source || session.isPinned || isCasting) return;
 		if (session.downgradedFrom.includes(source.file_id)) return;
 		const lighter = selectDowngrade(
 			sources,
@@ -540,6 +674,8 @@ export function TitlePlayer({
 
 	function retry() {
 		if (!source) return;
+		// The retry has an element of its own, which no device is playing.
+		if (isCasting) casting.stop();
 		telemetry.retried();
 		jump(source, here(), { autoPlay: true, attempt: session.attempt + 1 });
 	}
@@ -572,7 +708,9 @@ export function TitlePlayer({
 		) : null;
 	}
 	if (nothingPlayable) {
-		return <UnplayableSources sources={sources} verdicts={verdicts} />;
+		return (
+			<UnplayableSources title={title} sources={sources} verdicts={verdicts} />
+		);
 	}
 	if (!source || !part || !placement || !streamUrl) {
 		return <p className="mb-6 text-muted-foreground">No streamable file.</p>;
@@ -638,7 +776,7 @@ export function TitlePlayer({
 			<VideoPlayer
 				key={session.attempt}
 				title={title}
-				src={streamUrl}
+				src={castUrl ?? ((isAwaitingGrant && casting.grant?.url) || streamUrl)}
 				type={verdict?.playable ? verdict.mimeType : undefined}
 				poster={posterUrl}
 				// The subtitle files beside the part, and the tracks the server
@@ -678,7 +816,7 @@ export function TitlePlayer({
 				defaultAudioTrackIndex={source.default_audio_track_index ?? null}
 				preferences={preferences}
 				startKey={session.startKey}
-				startTime={placement.startSecs}
+				startTime={isAwaitingGrant ? null : placement.startSecs}
 				autoPlay={session.autoPlay}
 				onStarted={handleStarted}
 				onPlayingChange={handlePlayingChange}
@@ -687,6 +825,9 @@ export function TitlePlayer({
 				onStall={(durationMs) => telemetry.stalled(durationMs)}
 				onSustainedStall={handleSustainedStall}
 				onError={handleError}
+				chapters={part.chapters}
+				previews={previews}
+				onVideo={setElement}
 				className="mb-4 w-full max-w-4xl"
 			>
 				<div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col items-center gap-2 p-4">
@@ -726,6 +867,22 @@ export function TitlePlayer({
 						</Notice>
 					)}
 				</div>
+				{offer?.load === load && (
+					<div
+						role="status"
+						className="absolute right-4 bottom-24 z-20 text-sm shadow-lg"
+					>
+						<button
+							type="button"
+							onClick={() => skip(offer, true)}
+							className="rounded-md border border-border bg-card px-4 py-2 font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+						>
+							{offer.reachesEnd && isLastPart && next
+								? "Next episode"
+								: `Skip ${offer.kind}`}
+						</button>
+					</div>
+				)}
 			</VideoPlayer>
 
 			{softwareDecodeNotice && (
@@ -758,6 +915,8 @@ export function TitlePlayer({
 				{sources.length > 1 && (
 					<select
 						aria-label="Version"
+						// The television has the version it can play.
+						disabled={isCasting}
 						value={source.file_id}
 						onChange={(e) => pickVersion(e.target.value)}
 						className="max-w-full rounded-md border border-border bg-muted px-3 py-1.5 text-sm text-foreground"
@@ -830,6 +989,27 @@ export function TitlePlayer({
 						Autoplay next episode
 					</label>
 				)}
+				{canCast() && castSource && (
+					<button
+						type="button"
+						onClick={isCasting ? casting.choose : startCasting}
+						disabled={isCasting && !casting.needsPress && !casting.isConnected}
+						className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+					>
+						<Cast size={16} />
+						{casting.isConnected
+							? "Casting"
+							: casting.needsPress
+								? "Choose a device"
+								: "Cast"}
+					</button>
+				)}
+				{casting.problem && (
+					<span role="status" className="text-sm text-muted-foreground">
+						{casting.problem}
+					</span>
+				)}
+				<OpenElsewhere title={title} source={source} fileId={part.file_id} />
 				<a
 					href={absoluteUrl(part.download_url)}
 					className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground"
@@ -897,9 +1077,11 @@ function primarySource(sources: readonly MediaSource[]) {
 /** The title is in the library, but not in a form this browser can play: each
  * source with its reason, and the primary's download, which still works. */
 function UnplayableSources({
+	title,
 	sources,
 	verdicts,
 }: {
+	title: string;
 	sources: MediaSource[];
 	verdicts: Map<string, SourceVerdict>;
 }) {
@@ -921,13 +1103,20 @@ function UnplayableSources({
 				})}
 			</ul>
 			{primary && (
-				<a
-					href={absoluteUrl(primary.download_url)}
-					className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground"
-				>
-					<Download size={16} />
-					Download to play it in a desktop player
-				</a>
+				<div className="flex flex-wrap items-center gap-3">
+					<OpenElsewhere
+						title={title}
+						source={primary}
+						fileId={primary.file_id}
+					/>
+					<a
+						href={absoluteUrl(primary.download_url)}
+						className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground"
+					>
+						<Download size={16} />
+						Download to play it in a desktop player
+					</a>
+				</div>
 			)}
 		</section>
 	);

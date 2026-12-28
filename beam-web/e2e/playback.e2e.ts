@@ -152,6 +152,82 @@ test("another version goes on from the same moment, still playing", async () => 
 	expect((await videoState()).time).toBeLessThan(before.time + 15);
 });
 
+test("chapters, a skip and scrub previews come with the file, and no sheet before it is looked for", async () => {
+	// The server finds these in its own time, so the page is given some at once.
+	const sources = /\/v1\/media\/[^/]+\/sources$/;
+	const sheets = /\/v1\/files\/[^/]+\/trickplay\/\d+$/;
+	await page.route(sources, async (route) => {
+		const response = await route.fetch();
+		const body = await response.json();
+		for (const { parts } of body.items) {
+			parts[0].chapters = [
+				{ start_ms: 0, end_ms: 30_000, title: "Opening" },
+				{ start_ms: 30_000, end_ms: 60_000, title: null },
+			];
+			parts[0].markers = [{ kind: "intro", start_ms: 10_000, end_ms: 45_000 }];
+			parts[0].trickplay = {
+				interval_ms: 10_000,
+				tile_width: 160,
+				tile_height: 90,
+				columns: 3,
+				rows: 1,
+				tile_count: 6,
+				sheet_urls: [0, 1].map(
+					(sheet) => `/v1/files/${parts[0].file_id}/trickplay/${sheet}`,
+				),
+			};
+		}
+		await route.fulfill({ response, json: body });
+	});
+	const asked: string[] = [];
+	await page.route(sheets, async (route) => {
+		asked.push(route.request().url().slice(-1));
+		await route.fulfill({
+			headers: {
+				"access-control-allow-origin": "http://localhost:8080",
+				"access-control-allow-credentials": "true",
+				"cache-control": "private, max-age=3600",
+			},
+			contentType: "image/svg+xml",
+			body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="90"/>',
+		});
+	});
+
+	await openTitle(MOVIE);
+	await press("k");
+	await expectPlaying();
+	await seekTo(12);
+	const skip = page.getByRole("button", { name: "Skip intro" });
+	await expect(skip).toBeVisible();
+	expect(asked).toEqual([]);
+	const reported = nextReport();
+	await skip.press("Enter");
+	expect(await reported).toBe(45);
+	await expectPlaying(45);
+	await expect(skip).toBeHidden();
+	expect((await videoState()).time).toBeLessThan(55);
+
+	const slider = page.getByRole("slider", { name: "Seek" });
+	const box = await slider.boundingBox();
+	if (!box) throw new Error("the seek bar is not on screen");
+	const hover = (fraction: number) =>
+		page.mouse.move(box.x + box.width * fraction, box.y + box.height / 2);
+	await expect(page.locator(".vds-slider-chapter")).toHaveCount(2);
+	for (const fraction of [0.1, 0.9, 0.2, 0.8]) await hover(fraction);
+	const preview = slider.locator(".vds-slider-preview");
+	await expect(preview).toContainText("Chapter 2");
+	await expect(preview.locator("img")).toHaveAttribute("src", /trickplay\/1$/);
+	await hover(0.1);
+	await expect(preview).toContainText("Opening");
+	await expect(preview.locator("img")).toHaveAttribute("src", /trickplay\/0$/);
+	// A set: routing turns off the browser's cache, which is what keeps a sheet
+	// from being fetched again.
+	expect(new Set(asked)).toEqual(new Set(["0", "1"]));
+
+	await page.unroute(sources);
+	await page.unroute(sheets);
+});
+
 test("a position is kept when the page is left while playing", async () => {
 	await seekTo(40);
 	await expectPlaying(41);

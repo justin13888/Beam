@@ -3,6 +3,7 @@
  * move to the next part, episode or version does not undo it.
  */
 import type { MediaStorage } from "@vidstack/react";
+import { type MarkerKind, SKIP_MODES, type SkipModes } from "@/lib/skipMarkers";
 import type { PlayerTextTrack } from "@/lib/startTracks";
 
 /** The viewer's own choice in the captions menu. */
@@ -103,5 +104,34 @@ export function writeAutoplayNext(enabled: boolean): void {
 		localStorage.setItem(AUTOPLAY_NEXT_KEY, String(enabled));
 	} catch {
 		// Storage is disabled: the choice holds until the page reloads.
+	}
+}
+
+const SKIP_MODES_KEY = "beam:skip";
+
+/** What to do about each kind of span: a button, until this browser's viewer
+ * chooses otherwise for that kind. */
+export function readSkipModes(): SkipModes {
+	let stored: Partial<Record<string, unknown>> = {};
+	try {
+		stored = Object(JSON.parse(localStorage.getItem(SKIP_MODES_KEY) ?? "{}"));
+	} catch {
+		// Storage is disabled, or holds something else.
+	}
+	const mode = (kind: MarkerKind) =>
+		SKIP_MODES.find((mode) => mode === stored[kind]) ?? "button";
+	return {
+		recap: mode("recap"),
+		intro: mode("intro"),
+		credits: mode("credits"),
+		preview: mode("preview"),
+	};
+}
+
+export function writeSkipModes(modes: SkipModes): void {
+	try {
+		localStorage.setItem(SKIP_MODES_KEY, JSON.stringify(modes));
+	} catch {
+		// Storage is disabled: there is nowhere to keep it.
 	}
 }

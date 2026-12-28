@@ -15,7 +15,14 @@ import {
 	DefaultVideoLayout,
 	defaultLayoutIcons,
 } from "@vidstack/react/player/layouts/default";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type SyntheticEvent,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	type Caption,
 	MatroskaPlayback,
@@ -32,6 +39,11 @@ import {
 	type PlayerPreferences,
 	startCaption,
 } from "@/lib/playerPreferences";
+import {
+	type Chapter,
+	chapterTrack,
+	type PreviewImage,
+} from "@/lib/scrubPreviews";
 import {
 	type AudioTrackListLike,
 	type EmbeddedTextTrack,
@@ -103,6 +115,13 @@ export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
 	defaultAudioTrackIndex?: number | null;
 	/** Speed, volume and captions, kept from one source to the next. */
 	preferences: PlayerPreferences;
+	/** The file's chapters, marked on the seek bar and listed in a menu. */
+	chapters?: readonly Chapter[] | null;
+	/** The pictures to show while the viewer looks for a moment. None is fetched
+	 * before they reach for the seek bar. */
+	previews?: PreviewImage[] | null;
+	/** Told of the media element, for what its events do not cover. */
+	onVideo?: (video: HTMLVideoElement | null) => void;
 	className?: string;
 	/** Drawn over the picture, and so seen in fullscreen too. */
 	children?: ReactNode;
@@ -136,6 +155,9 @@ export function VideoPlayer({
 	textTracks = [],
 	defaultAudioTrackIndex,
 	preferences,
+	chapters,
+	previews,
+	onVideo,
 	className,
 	children,
 	...listener
@@ -317,9 +339,29 @@ export function VideoPlayer({
 		return () => list.removeEventListener("add", show);
 	}, [caption]);
 
+	// The library fetches the first sheet as soon as it has the pictures, so it
+	// gets them once the viewer reaches for the seek bar and not before: a film
+	// nobody seeks in costs nothing.
+	const [soughtSrc, setSoughtSrc] = useState<string | null>(null);
+	const reachForSeekBar = ({ target }: SyntheticEvent) => {
+		if (target instanceof Element && target.closest(".vds-time-slider")) {
+			setSoughtSrc(src);
+		}
+	};
+	const chapterCues = useMemo(
+		() => (chapters?.length ? chapterTrack(chapters) : null),
+		[chapters],
+	);
+
 	return (
 		<MediaPlayer
 			ref={player}
+			onPointerOver={reachForSeekBar}
+			onPointerDown={reachForSeekBar}
+			onFocus={reachForSeekBar}
+			onProviderChange={(provider) =>
+				onVideo?.(isVideoProvider(provider) ? provider.video : null)
+			}
 			title={title}
 			src={
 				given === undefined
@@ -374,13 +416,30 @@ export function VideoPlayer({
 						language={track.language}
 					/>
 				))}
+				{chapterCues && (
+					<Track
+						key={`${src}#chapters`}
+						kind="chapters"
+						label="Chapters"
+						type="json"
+						content={chapterCues}
+						default
+					/>
+				)}
 			</MediaProvider>
 			<div
 				ref={canvasHost}
 				data-testid="drawn-subtitles"
 				className="pointer-events-none absolute inset-0"
 			/>
-			<DefaultVideoLayout icons={defaultLayoutIcons} />
+			<DefaultVideoLayout
+				icons={defaultLayoutIcons}
+				thumbnails={soughtSrc === src ? (previews ?? null) : null}
+				// These hand the receiver the address the page plays from, which
+				// opens only with this browser's cookie. The page has a button of
+				// its own (`hooks/useCasting.ts`).
+				slots={{ airPlayButton: null, googleCastButton: null }}
+			/>
 			{children}
 		</MediaPlayer>
 	);
