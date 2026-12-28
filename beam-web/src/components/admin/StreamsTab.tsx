@@ -23,6 +23,11 @@ const QUERY_KEY = ["admin", "streams"];
 /** The list has no live updates, so it is read again this often. */
 const REFRESH_MS = 10_000;
 
+/** Whose stream it is. An account can be deleted while one runs. */
+function owner({ user_name }: AdminStream): string {
+	return user_name ?? "a deleted account";
+}
+
 /** What is being sent, never which title. */
 function describe({ kind, version }: AdminStream): string {
 	const parts = [kind === "download" ? "Download" : "Playback"];
@@ -59,10 +64,10 @@ export function StreamsTab() {
 			if (response.status === 404) return;
 			if (error || !response.ok) throw apiError(error, "Failed to stop it");
 		},
-		onSuccess: (_, { user_name }) =>
-			toast.success(`Stopped what ${user_name} was playing`),
-		onError: (err, { user_name }) =>
-			reportFailure(`Failed to stop ${user_name}`, err),
+		onSuccess: (_, stream) =>
+			toast.success(`Stopped what ${owner(stream)} was playing`),
+		onError: (err, stream) =>
+			reportFailure(`Failed to stop ${owner(stream)}`, err),
 		onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
 	});
 
@@ -109,7 +114,7 @@ export function StreamsTab() {
 						>
 							<div className="min-w-0">
 								<p className="font-medium text-foreground truncate">
-									{stream.user_name}
+									{owner(stream)}
 								</p>
 								<p className="text-sm text-muted-foreground">
 									{stream.device} · {stream.address}
@@ -124,7 +129,7 @@ export function StreamsTab() {
 							<Button
 								variant="outline"
 								size="sm"
-								aria-label={`Stop ${stream.user_name} on ${stream.device}`}
+								aria-label={`Stop ${owner(stream)} on ${stream.device}`}
 								disabled={stop.isPending}
 								onClick={() => stop.mutate(stream)}
 								className="border-border text-danger hover:bg-danger/10 hover:text-danger hover:border-danger/40"
