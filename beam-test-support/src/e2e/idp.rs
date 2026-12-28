@@ -216,7 +216,6 @@ impl Browser {
     async fn through_dex(&self, start: Url, account: Account) -> Url {
         let mut at = start;
         for _ in 0..MAX_HOPS {
-            at = self.on_issuer(at);
             if !self.is_dex(&at) || self.is_device_callback(&at) {
                 return at;
             }
@@ -269,22 +268,6 @@ impl Browser {
 
     fn is_device_callback(&self, url: &Url) -> bool {
         self.is_dex(url) && url.path() == self.device_callback_path()
-    }
-
-    /// `url`, with the issuer's path put back where Dex dropped it.
-    ///
-    /// Dex's device approval redirects to `/device/callback` without the
-    /// issuer's `/dex` prefix when the issuer is on a sub-path
-    /// (dexidp/dex#4571, documented in `dex/config.yaml`). A person at a
-    /// browser edits the address bar once; this is that edit, and it is a
-    /// no-op once Dex is fixed.
-    fn on_issuer(&self, url: Url) -> Url {
-        if url.origin() != self.issuer.origin() || url.path() != "/device/callback" {
-            return url;
-        }
-        let mut fixed = url;
-        fixed.set_path(&self.device_callback_path());
-        fixed
     }
 }
 

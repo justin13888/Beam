@@ -48,7 +48,7 @@ services:
   # Rebasing it on Alpine, or onto a base with a newer resolver, breaks dev
   # login; `mise run dev:verify-oidc` is what catches it.
   dex:
-    image: ghcr.io/dexidp/dex:v2.45.1
+    image: ghcr.io/dexidp/dex:v2.46.1
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     profiles: [dev-idp]
     volumes:

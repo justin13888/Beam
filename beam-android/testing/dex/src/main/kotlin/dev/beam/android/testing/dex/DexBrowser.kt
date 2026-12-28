@@ -123,27 +123,19 @@ public class DexBrowser(
 
     /**
      * [url] as the emulator can dial it: the issuer's origin swapped for the
-     * terminator's, and the issuer's path put back on a device callback Dex
-     * sent without it (dexidp/dex#4571, documented in `dex/config.yaml`).
+     * terminator's.
      */
-    private fun onReach(url: HttpUrl): HttpUrl {
-        val moved =
-            if (url.host == issuer.host && url.port == issuer.port) {
-                url
-                    .newBuilder()
-                    .scheme(reach.scheme)
-                    .host(reach.host)
-                    .port(reach.port)
-                    .build()
-            } else {
-                url
-            }
-        return if (isOnReach(moved) && moved.encodedPath == "/device/callback") {
-            moved.newBuilder().encodedPath("$issuerPath/device/callback").build()
+    private fun onReach(url: HttpUrl): HttpUrl =
+        if (url.host == issuer.host && url.port == issuer.port) {
+            url
+                .newBuilder()
+                .scheme(reach.scheme)
+                .host(reach.host)
+                .port(reach.port)
+                .build()
         } else {
-            moved
+            url
         }
-    }
 
     private fun isOnReach(url: HttpUrl): Boolean = url.host == reach.host && url.port == reach.port
 
