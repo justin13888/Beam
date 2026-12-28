@@ -196,7 +196,10 @@ test("chapters, a skip and scrub previews come with the file, and no sheet befor
 	await openTitle(MOVIE);
 	await press("k");
 	await expectPlaying();
+	// The seek is reported too, and is not to be taken for the skip's report.
+	const sought = nextReport();
 	await seekTo(12);
+	expect(await sought).toBeGreaterThanOrEqual(12);
 	const skip = page.getByRole("button", { name: "Skip intro" });
 	await expect(skip).toBeVisible();
 	expect(asked).toEqual([]);

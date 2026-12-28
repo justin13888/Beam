@@ -136,7 +136,9 @@ test("the title direct-plays from the original file", async () => {
 			response.request().method() === "GET",
 	);
 
-	await page.getByRole("button", { name: "Play" }).first().click();
+	// Exactly "Play": "Open in another player" matches loosely, and is there
+	// before the player's own controls are.
+	await page.getByRole("button", { name: "Play", exact: true }).first().click();
 
 	// Direct play (ADR-0004): the browser fetches the original file's bytes
 	// from the stream endpoint and decodes them itself.
