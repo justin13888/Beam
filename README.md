@@ -176,7 +176,7 @@ tears it back down, and `mise run dev:verify-oidc` smoke-tests the OIDC wiring.
 
 Beam is bring-your-own-IdP, so the bundled Dex is **opt-in**: it sits behind the `dev-idp` compose
 profile and `mise run dev:up` is what enables it. A plain `podman compose up -d` brings up
-everything *except* an identity provider, which is the shape a real deployment has — login stays
+everything *except* Traefik and an identity provider, which is the shape a real deployment has — login stays
 disabled with a clear error until you point `BEAM_OIDC_*` at your own provider. See
 [`docs/operations/deployment.md`](docs/operations/deployment.md).
 

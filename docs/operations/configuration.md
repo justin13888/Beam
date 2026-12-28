@@ -109,6 +109,18 @@ Read by the compose files, not by application code:
 | `HOST_VIDEO_DIR` | `server_videos` named volume | Host path mounted read-only at `BEAM_VIDEO_DIR`. |
 | `HOST_DATA_DIR` | `server_data` named volume | Host path mounted at `BEAM_DATA_DIR`. |
 
+[A release's `compose.yaml`](deployment.md#install-a-release) reads `POSTGRES_PASSWORD` and the two
+memory limits from this table, and these of its own in place of the rest:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BEAM_URL` | (required) | The one address people open Beam at. It becomes `BEAM_SERVER_URL` and `BEAM_WEB_URL`. |
+| `BEAM_MEDIA_DIR` | (required) | Host path of the media library, mounted read-only at `/videos`. |
+| `BEAM_STATE_DIR` | `data` named volume | Host path of the server's own data, writable by uid 1000. |
+| `BEAM_PORT` | `8080` | Host port of the web app and `/v1` together, published on `127.0.0.1` only. |
+
+The `beam-web` image itself reads `BEAM_SERVER_ADDRESS` (default `server:8000`), where it forwards `/v1`.
+
 ## Task-only variables
 
 Read by the `mise` tasks, not by the compose files or by application code:
