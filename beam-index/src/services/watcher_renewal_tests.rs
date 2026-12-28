@@ -78,7 +78,7 @@ fn silent_watcher() -> (NotifyFsWatcher, Arc<WatchStatus>, Arc<Mutex<Vec<PathBuf
     (watcher, status, factory.watched)
 }
 
-/// An unmount reaches `notify` 8 as nothing at all, so the poll compares
+/// A filesystem mounted over a root is no event to `notify`, so the poll compares
 /// what stands at each root with what was watched. A different directory
 /// now at the root is watched in its place; a root that is gone leaves
 /// the library unregistered and out of the status.

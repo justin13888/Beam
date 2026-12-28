@@ -135,7 +135,9 @@ pub fn first_directory_per_device(
 /// `lstat` per directory, none per file.
 #[cfg(unix)]
 fn walk_filesystems_beneath(root: &Path) -> io::Result<Vec<PathBuf>> {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::MetadataExt as _;
+    // walkdir's metadata is a type of its own, with a trait of its own.
+    use walkdir::os::unix::MetadataExt as _;
 
     let root_device = std::fs::metadata(root)?.dev();
     let directories = walkdir::WalkDir::new(root)

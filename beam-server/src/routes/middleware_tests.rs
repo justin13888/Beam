@@ -146,7 +146,12 @@ async fn a_malformed_header_is_rejected_rather_than_ignored() {
 async fn an_unreadable_origin_or_referer_is_refused_rather_than_treated_as_absent() {
     let client = client(None);
     for header in ["Origin", "Referer"] {
-        let status = post_with(&client, header, "http://évil.example").await;
+        let status = client
+            .post("/thing")
+            .header_bytes(header, "http://évil.example".as_bytes())
+            .send()
+            .await
+            .status();
         assert_eq!(status, StatusCode::BAD_REQUEST, "{header}");
     }
 }

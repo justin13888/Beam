@@ -17,10 +17,10 @@ ffmpeg-next = { workspace = true }
 # recorder (BEAM_ENABLE_METRICS=true).
 metrics = { workspace = true }
 mutants = { workspace = true }
-notify = "8"
+notify = "9"
 num = "0.4.3"
 num_cpus = "1.17.0"
-parking_lot = "0.12.5"
+parking_lot = "0.13.0"
 rayon = "1.12.0"
 reqwest = { workspace = true }
 sea-orm = { workspace = true }

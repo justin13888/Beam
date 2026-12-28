@@ -207,8 +207,8 @@ impl NativeWatcherFactory for WatchLimitNativeWatcherFactory {
 }
 
 /// A native backend whose watches succeed and never report anything --
-/// what `notify` 8 does when the filesystem under a watched root is
-/// unmounted. A root that does not exist fails, as it does for inotify.
+/// what `notify` does when another filesystem is mounted over a watched
+/// root. A root that does not exist fails, as it does for inotify.
 /// Records every root it watched.
 #[derive(Debug, Default, Clone)]
 pub struct SilentNativeWatcherFactory {

@@ -176,8 +176,9 @@ struct WatchedLibrary {
 ///
 /// A native watch follows the directory, not the path: once a filesystem is
 /// unmounted from the root, or the root is replaced, the watch is gone or
-/// watches something that is no longer the library -- and `notify` 8 reports
-/// an unmount (inotify's `IN_UNMOUNT` and `IN_IGNORED`) with no event at all.
+/// watches something that is no longer the library. `notify` reports an unmount
+/// as the removal of the root, but nothing at all when another filesystem is
+/// mounted over it: the directory underneath is still there, and still watched.
 /// Comparing this with the root's identity now is how the watcher finds out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RootIdentity {
@@ -450,7 +451,7 @@ impl NotifyFsWatcher {
                 Box::new(move |result: notify::Result<notify::Event>| {
                     handle_notify_result(result, &shared)
                 }),
-                config,
+                config.clone(),
             ) {
                 Ok(watcher) => Some(Mutex::new(watcher)),
                 Err(e) => {
