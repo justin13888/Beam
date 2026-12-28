@@ -509,6 +509,17 @@ seven is filed rather than fixed here.
 | Timing-unsafe comparisons | **Not exploitable; hardened.** Session tokens and device handles are looked up by their SHA-256, and a grant's tag is checked with `verify_slice`, so none is compared in memory. The one that was, the login `state` against its cookie, used `!=`; it is now `opaque_token::matches`, a constant-time comparison. | `opaque_token`: `a_secret_matches_only_itself`; `auth_tests`' state-mismatch cases |
 | Grant replay across users | **Not vulnerable beyond what ADR-0022 accepts.** A grant names one file and one user and is signed over both, so it cannot be moved to another file (404) or re-signed for another user (401); every use is held to the issuing user's current policy and their `disabled` flag; and a request that also carries a session is the session's. A leaked grant URL fetching its one file for up to four hours is the residual risk ADR-0022 records. | `stream_tests`: `a_tampered_grant_is_401`, `a_grant_for_one_file_is_not_found_for_another`, `a_grant_of_a_disabled_user_is_401_until_re_enabled`, `a_request_with_both_a_cookie_and_a_grant_is_the_sessions`; `access_tests`: `a_grant_is_held_to_its_users_access_on_every_request` |
 
+### Not yet tried for issue #692
+
+What issue #692 added is covered by automated tests only. To try during the release candidates:
+
+- on a real phone, tablet and TV, and with AirPlay and Cast: what each player shows when its stream is
+  cut off or stopped;
+- on real devices: the session names, and signing in again when a change needs it;
+- a sign-out at each provider that the
+  [provider table](https://beam.justinchung.net/operate/identity-and-access/#signing-out-at-your-provider)
+  lists as supporting it.
+
 ### Added for issue #692
 
 | Threat | What stands against it | Evidence |
