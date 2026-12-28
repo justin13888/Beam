@@ -119,6 +119,14 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
   is not watch history: it keeps daily counts of failures, rebuffers and source switches by codec
   and client kind, with no user, file or title
   ([ADR-0019](../architecture/decisions/ADR-0019-telemetry-posture.md)).
+- Syncing watch history with trackers (Trakt, AniList, SIMKL and the like), and importing it from
+  another media server. Tracking belongs to Beam's sister project,
+  [Stacks](https://github.com/justin13888/Stacks), and requests for either go there. Stacks cannot
+  sync with Beam yet ([Stacks#13](https://github.com/justin13888/Stacks/issues/13)).
+- A Jellyfin-compatible API. Jellyfin's clients put a long-lived access token in media URLs, which
+  NFR-102 forbids. Beam's own clients use the domain API, and a player Beam does not drive gets a
+  media grant for one file
+  ([ADR-0022](../architecture/decisions/ADR-0022-signed-media-grants.md)).
 
 ## Cross-references
 
