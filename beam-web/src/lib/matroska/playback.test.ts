@@ -112,6 +112,12 @@ const DTS: MatroskaTrack = {
 	problem: "A_DTS audio cannot be repackaged for a browser",
 	isDecodable: true,
 };
+const AC3: MatroskaTrack = {
+	number: 8,
+	kind: "audio",
+	codec: "ac-3",
+	isDecodable: true,
+};
 const isDrawn = ({ text, pictures }: MatroskaTrack) =>
 	text === "ass" || !!pictures;
 
@@ -131,6 +137,8 @@ class FakeFilm {
 	picture: Uint8Array<ArrayBuffer> | null = null;
 	/** Tracks whose sound no frame of decodes. */
 	undecodable: number[] = [];
+	/** What decoding a track's first frames waits for. */
+	trial: Promise<void> = Promise.resolve();
 	isClosed = false;
 	#at = 0;
 	#queue: MatroskaOutput[] = [];
@@ -141,6 +149,7 @@ class FakeFilm {
 			return { duration: this.lengthSecs, tracks: this.tracks };
 		},
 		select: async (video, audio, codec) => {
+			if (codec) await this.trial;
 			if (codec && this.undecodable.includes(audio ?? 0)) {
 				throw new DemuxError("malformed", "cannot be decoded");
 			}
@@ -547,12 +556,6 @@ describe("MatroskaPlayback", () => {
 	});
 
 	it("goes from a track the browser decodes to one it does not, and back", async () => {
-		const AC3: MatroskaTrack = {
-			number: 8,
-			kind: "audio",
-			codec: "ac-3",
-			isDecodable: true,
-		};
 		supported = (type) => !type.includes("ac-3");
 		film.tracks = [VIDEO, AC3, AAC];
 		await open(null);
@@ -596,6 +599,36 @@ describe("MatroskaPlayback", () => {
 		expect(film.selected).toEqual([VIDEO.number, AAC.number]);
 		expect(events.onError).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		{ to: "one the browser decodes", picked: AAC, codec: null },
+		{ to: "another it does not", picked: AC3, codec: "ac3" },
+	])(
+		"blames only the track tried when the viewer left it for $to",
+		async ({ picked, codec }) => {
+			supported = (type) => !type.includes("ac-3");
+			film.tracks = [VIDEO, DTS, picked];
+			film.undecodable = [DTS.number];
+			let finishTrial = () => {};
+			film.trial = new Promise((resolve) => {
+				finishTrial = resolve;
+			});
+			await open(0);
+			expect(film.selected).toEqual([]);
+
+			playback.selectAudio(1);
+			finishTrial();
+			await settle();
+			expect(film.selected).toEqual([VIDEO.number, picked.number]);
+			expect(film.softwareCodec).toBe(codec);
+			expect(buffers()[1].descriptions).toEqual([`track ${picked.number}`]);
+			expect(ranges()).toEqual([[[0, 30]], [[0, 30]]]);
+			expect(events.onRefusedTracks.mock.lastCall?.[0].audio).toEqual(
+				new Map([[0, "it could not be decoded"]]),
+			);
+			expect(events.onError).not.toHaveBeenCalled();
+		},
+	);
 
 	it("leaves DTS be in a browser that takes no FLAC either", async () => {
 		supported = (type) => !type.includes("flac");

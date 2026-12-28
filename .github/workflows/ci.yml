@@ -196,11 +196,10 @@ jobs:
             hooks:
               - *tooling
               - 'hk.pkl'
-            # Not in *tooling: only the vibe-check job reads these, and *tooling
+            # Not in *tooling: only the vibe-check job reads it, and *tooling
             # would start the Android and Apple jobs too.
             vibe_check:
               - 'vibe-check.toml'
-              - '.github/actions/build-vibe-check/**'
 
   commits:
     name: Conventional commits
@@ -278,10 +277,7 @@ jobs:
           cache: false
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
-      # Pinned to a commit on vibe-check's master, for `cache.save-dependencies`,
-      # which v0.2.0 does not have. Go back to a release once one carries it.
-      - uses: ./.github/actions/build-vibe-check
-      - uses: getkono/vibe-check@6b17ddb39f4ed7d27970c6dba6edee4f33e0bed3 # master
+      - uses: getkono/vibe-check@a83081ac680d53e407ebea9f0b6d20432becc075 # v0.3.0
 
   # vibe-check's `repo.command.ffmpeg-version` only compares the pinned
   # strings; it never compiles.
