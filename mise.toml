@@ -1235,6 +1235,7 @@ set -eu
 
 image=localhost/beam-e2e-server:latest
 export BEAM_E2E_SERVER_IMAGE="$image"
+export BEAM_E2E_FIXTURES_IMAGE=localhost/beam-e2e-fixtures:latest
 
 # One NAME=VALUE per line, each exported as a single word: no value is ever
 # evaluated by the shell, so nothing in it needs quoting.
@@ -1268,7 +1269,11 @@ case "$compose_cmd" in
 esac
 engine=${BEAM_CONTAINER:-$engine}
 cache_next=
+load=
 if [ -n "${BEAM_CONTAINER_CACHE_DIR:-}" ]; then
+    # A container-driver builder leaves an image in its cache unless told to
+    # hand it to docker.
+    load=--load
     # Export to a fresh directory and swap it in after the build. buildx's
     # local exporter never prunes blobs, so exporting into the directory the
     # cache was restored from would carry every earlier layer forward and grow
@@ -1289,6 +1294,7 @@ fi
 if commit=$(git rev-parse HEAD 2>/dev/null); then
     set -- "$@" --build-arg "BEAM_GIT_COMMIT=$commit"
 fi
+"$engine" build $load --tag "$BEAM_E2E_FIXTURES_IMAGE" - < beam-web/e2e/Containerfile.fixtures
 echo "ts:e2e: $engine $* --file beam-server/Containerfile --tag $image ."
 "$engine" "$@" --file beam-server/Containerfile --tag "$image" .
 if [ -n "$cache_next" ]; then
@@ -2230,13 +2236,13 @@ description = "Assert FFmpeg is pinned to the same version everywhere it is buil
 # build.rs clones `release/{major}.{minor}` to vendor FFmpeg, so the resolved
 # minor IS the FFmpeg the local `build` feature compiles against (ADR-0007).
 # A lockfile-only bump would therefore move the vendored FFmpeg off the version
-# the Containerfile and the composite action build, while every string this
-# task used to read stayed identical. So the lockfile is read too, and
+# the server image and CI build, while every string this task used to read
+# stayed identical. So the lockfile is read too, and
 # Cargo.lock is in ci.yml's `ffmpeg` path filter and in hk.pkl's glob for this
 # check so that a lockfile-only change actually runs it.
 run = '''
 set -eu
-want=$(sed -n 's/^ffmpeg-next = "\([0-9]*\.[0-9]*\)".*/\1/p' Cargo.toml)
+want=$(sed -n 's/^ffmpeg-next = .*version = "\([0-9]*\.[0-9]*\)".*/\1/p' Cargo.toml)
 if [ -z "$want" ]; then
     echo "could not read the ffmpeg-next version from Cargo.toml" >&2
     exit 1
@@ -2261,19 +2267,34 @@ else
     fi
 fi
 
-for file in .github/actions/setup-ffmpeg/action.yml beam-server/Containerfile scripts/build-audio-wasm.sh; do
-    found=$(grep -oE 'ffmpeg-[0-9]+\.[0-9]+' "$file" | sed 's/^ffmpeg-//' | sort -u)
-    if [ -z "$found" ]; then
-        echo "$file: no ffmpeg-<version> reference found" >&2
+# The checksum too: both scripts download the one archive.
+sums=
+for file in scripts/build-ffmpeg.sh scripts/build-audio-wasm.sh; do
+    found=$(sed -n 's/^source=ffmpeg-\([0-9]*\.[0-9]*\)\(\.[0-9]*\)\{0,1\}$/\1/p' "$file")
+    if [ "$found" != "$want" ]; then
+        echo "$file: builds FFmpeg ${found:-<none found>} but Cargo.toml pins ffmpeg-next $want" >&2
         status=1
-        continue
     fi
-    for version in $found; do
-        if [ "$version" != "$want" ]; then
-            echo "$file: builds FFmpeg $version but Cargo.toml pins ffmpeg-next $want" >&2
+    sum=$(sed -n 's/^source=\(ffmpeg-.*\)$/\1/p; s/^sha256=\([0-9a-f]\{64\}\)$/\1/p' "$file" | paste -sd ' ')
+    case "$sum" in
+        *' '*) ;;
+        *)
+            echo "$file: no release and SHA-256 found" >&2
             status=1
-        fi
-    done
+            ;;
+    esac
+    if [ -n "$sums" ] && [ "$sum" != "$sums" ]; then
+        echo "$file: names \"$sum\", but scripts/build-ffmpeg.sh names \"$sums\"" >&2
+        status=1
+    fi
+    sums=$sum
+done
+# What runs the script builds what it says and nothing beside it.
+for file in .github/actions/setup-ffmpeg/action.yml beam-server/Containerfile; do
+    if ! grep -q 'build-ffmpeg\.sh /opt/ffmpeg' "$file"; then
+        echo "$file: does not build FFmpeg with scripts/build-ffmpeg.sh" >&2
+        status=1
+    fi
 done
 
 if [ "$status" -eq 0 ]; then
@@ -2364,7 +2385,7 @@ description = "Build the ffmpeg-builder stage of beam-server/Containerfile (need
 # runtime (NFR-201) -- the same reason dev:verify-oidc sits outside it. It is
 # equally deliberately outside the hk.pkl pre-push hook: this compiles FFmpeg,
 # and no push should pay for that. ci.yml's ffmpeg-build job runs it on changes
-# to beam-server/Containerfile alone -- the only file the stage reads.
+# to beam-server/Containerfile and scripts/build-ffmpeg.sh, all the stage reads.
 #
 # docker first, podman second -- the reverse of scripts/compose.sh, and for a
 # reason. This gate exists to prove release-build.yml's `docker buildx build`
@@ -2519,6 +2540,13 @@ description = "Assert every migration the latest release shipped is unchanged an
 # is none. What an upgrade from a release does to a database is proven by
 # `rust:test:pg` (beam-migration/tests/pg_integration/stored_release.rs).
 run = "sh scripts/check-migrations-immutable.sh"
+
+[tasks."check:pins"]
+description = "Assert every GitHub action is pinned to a commit and every container image to a digest"
+# scripts/check-pins.mjs says which files it reads and what it exempts. The
+# directory argument points it at a copy, to try a case it must refuse.
+usage = 'arg "[dir]" help="Directory to check in place of the tracked files"'
+run = 'bun scripts/check-pins.mjs ${usage_dir:-}'
 
 [tasks."check:hook-git-env"]
 description = "Assert git hook steps run without the GIT_DIR/GIT_WORK_TREE a linked worktree's hook carries"
@@ -4943,6 +4971,7 @@ depends = [
     "check:mutants-skip-fakes",
     "check:file-size",
     "check:migrations-immutable",
+    "check:pins",
     "check:compose-invariants",
     "helm:lint",
     "helm:template",

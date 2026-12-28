@@ -48,25 +48,26 @@ jobs:
       # recompile FFmpeg. Never saved from here: that job owns the entry.
       BEAM_CONTAINER_CACHE_DIR: /tmp/ffmpeg-builder-cache
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-save-if: false
       - uses: ./.github/actions/install-rust-build-deps
       # Also puts the FFmpeg CLI, with libx264, on PATH: the tier renders its
       # fixture media with it.
       - uses: ./.github/actions/setup-ffmpeg
+        with:
+          cli: "true"
       # The default `docker` driver cannot read a local cache; this container
       # driver can. Same builder ci.yml's ffmpeg-build job uses.
-      - uses: docker/setup-buildx-action@v4
-
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Keyed exactly as ci.yml's ffmpeg-build job saves it. A miss is a
       # cold, slower build, never a failure.
       - name: Restore the ffmpeg-builder layers
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.BEAM_CONTAINER_CACHE_DIR }}
-          key: ffmpeg-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('beam-server/Containerfile') }}
+          key: ffmpeg-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('beam-server/Containerfile', 'scripts/build-ffmpeg.sh') }}
 
       - run: mise run k8s:smoke

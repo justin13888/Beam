@@ -22,12 +22,47 @@ updates:
           - "minor"
     open-pull-requests-limit: 10
 
+  # Every action is pinned to a commit and every image to a digest
+  # (`mise run check:pins`), so these three entries are what brings in a fix.
+  # A composite action is found only in a directory named here.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
     groups:
       actions-patch-minor:
+        update-types:
+          - "patch"
+          - "minor"
+    open-pull-requests-limit: 10
+
+  # Containerfiles, and the chart's values and manifests.
+  - package-ecosystem: "docker"
+    directories:
+      - "/beam-server"
+      - "/beam-web"
+      - "/beam-web/e2e"
+      - "/charts/beam"
+      - "/charts/beam/k8s-smoke"
+    schedule:
+      interval: "weekly"
+    groups:
+      images:
+        update-types:
+          - "patch"
+          - "minor"
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: "docker-compose"
+    directories:
+      - "/"
+      - "/beam-android/e2e"
+    schedule:
+      interval: "weekly"
+    groups:
+      compose-images:
         update-types:
           - "patch"
           - "minor"

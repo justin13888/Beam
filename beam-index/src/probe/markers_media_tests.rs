@@ -1,6 +1,6 @@
 //! [`fingerprint_file`] against real files, demuxed and decoded by the
-//! linked FFmpeg: WAV files written here, since a WAV is a header and the
-//! samples, so a test can say exactly where each episode's theme lies.
+//! linked FFmpeg: files of uncompressed sound written here, so a test can say
+//! exactly where each episode's theme lies.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -8,32 +8,33 @@ use std::sync::atomic::AtomicBool;
 use beam_domain::models::chapter::MarkerKind;
 
 use super::*;
+#[path = "../../tests/support/matroska.rs"]
+mod matroska;
 use crate::probe::fingerprint::detect_markers;
 use crate::probe::fingerprint::fingerprint_tests::programme;
+use matroska::{AUDIO, Block, Tracks};
 
-/// Write `left` and `right` as a 16-bit stereo WAV at `rate`.
-fn write_wav(path: &Path, rate: u32, left: &[f32], right: &[f32]) {
-    let frames = left.len().min(right.len());
-    let data_len = u32::try_from(frames * 4).expect("a small file");
-    let mut bytes = Vec::with_capacity(44 + frames * 4);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16_u32.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes()); // PCM
-    bytes.extend_from_slice(&2_u16.to_le_bytes()); // channels
-    bytes.extend_from_slice(&rate.to_le_bytes());
-    bytes.extend_from_slice(&(rate * 4).to_le_bytes()); // byte rate
-    bytes.extend_from_slice(&4_u16.to_le_bytes()); // block align
-    bytes.extend_from_slice(&16_u16.to_le_bytes()); // bits per sample
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data_len.to_le_bytes());
-    let pcm = |sample: f32| ((sample.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes();
-    for i in 0..frames {
-        bytes.extend_from_slice(&pcm(left[i]));
-        bytes.extend_from_slice(&pcm(right[i]));
-    }
-    std::fs::write(path, bytes).expect("write the WAV");
+/// Write `audio` as a stereo Matroska file of 16-bit PCM at `rate`, the same
+/// in both channels, a tenth of a second to a packet.
+fn write_pcm(path: &Path, rate: u32, audio: &[f32]) {
+    let pcm = |sample: &f32| ((sample.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes();
+    let blocks = (0..)
+        .zip(audio.chunks(rate as usize / 10))
+        .map(|(tenth, chunk)| Block {
+            track: AUDIO,
+            at_ms: tenth * 100,
+            data: chunk
+                .iter()
+                .flat_map(|sample| [pcm(sample), pcm(sample)].concat())
+                .collect(),
+        });
+    let tracks = Tracks {
+        video: None,
+        audio_rate: rate,
+        audio_channels: 2,
+    };
+    let duration_ms = audio.len() as u64 * 1_000 / u64::from(rate);
+    matroska::write(path, &tracks, duration_ms, blocks);
 }
 
 /// `seconds` of `signal` -- made at [`SAMPLE_RATE`] -- at `rate`, each
@@ -61,12 +62,12 @@ fn init() {
     ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Quiet);
 }
 
-/// Two episodes, as stereo WAVs at a rate that is not the fingerprint's,
+/// Two episodes, in stereo at a rate that is not the fingerprint's,
 /// sharing a twenty-second theme near their start and twenty seconds of
 /// credits near their end, each at its own place: each is given the intro
 /// and credits where its own copy lies.
 #[test]
-fn two_wav_episodes_are_given_the_intro_and_credits_they_share() {
+fn two_episodes_are_given_the_intro_and_credits_they_share() {
     init();
     let dir = tempfile::tempdir().unwrap();
     let theme = programme(500, 20.0);
@@ -75,15 +76,15 @@ fn two_wav_episodes_are_given_the_intro_and_credits_they_share() {
     let write = |name: &str, audio: &[f32]| {
         let audio = at_rate(audio, rate);
         let path = dir.path().join(name);
-        write_wav(&path, rate, &audio, &audio);
+        write_pcm(&path, rate, &audio);
         path
     };
     let a = write(
-        "a.wav",
+        "a.mkv",
         &episode(1, 150.0, (&theme, 5.0), (&credits, 120.0)),
     );
     let b = write(
-        "b.wav",
+        "b.mkv",
         &episode(2, 150.0, (&theme, 15.0), (&credits, 125.0)),
     );
     let cancel = AtomicBool::new(false);
@@ -94,7 +95,7 @@ fn two_wav_episodes_are_given_the_intro_and_credits_they_share() {
             &cancel,
         )
         .unwrap()
-        .expect("a WAV has audio")
+        .expect("an episode has audio")
     };
     let (a, b) = (print(&a), print(&b));
 
@@ -120,8 +121,8 @@ fn two_wav_episodes_are_given_the_intro_and_credits_they_share() {
 fn a_file_that_is_not_media_is_a_content_fault() {
     init();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("noise.wav");
-    std::fs::write(&path, b"this is not a WAV file at all").unwrap();
+    let path = dir.path().join("noise.mkv");
+    std::fs::write(&path, b"this is not a media file at all").unwrap();
 
     let error = fingerprint_file(
         LibraryFile::open(dir.path(), &path).unwrap(),
@@ -137,9 +138,9 @@ fn a_file_that_is_not_media_is_a_content_fault() {
 fn listening_cancelled_stops_before_the_first_packet() {
     init();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("a.wav");
+    let path = dir.path().join("a.mkv");
     let audio = programme(1, 10.0);
-    write_wav(&path, SAMPLE_RATE, &audio, &audio);
+    write_pcm(&path, SAMPLE_RATE, &audio);
 
     let error = fingerprint_file(
         LibraryFile::open(dir.path(), &path).unwrap(),

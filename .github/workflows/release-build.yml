@@ -59,10 +59,10 @@ jobs:
       image_tags: ${{ steps.plan.outputs.image_tags }}
       newest: ${{ steps.plan.outputs.newest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
 
@@ -99,7 +99,7 @@ jobs:
           echo "$plan"
           echo "$plan" >> "$GITHUB_OUTPUT"
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         if: ${{ !inputs.publish }}
         with:
           build-warnings: warn
@@ -115,7 +115,7 @@ jobs:
           git diff --stat
           git diff --binary > "$RUNNER_TEMP/release-version.patch"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.publish }}
         with:
           name: release-version
@@ -131,11 +131,11 @@ jobs:
     env:
       BEAM_CARGO_FEATURES: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - &fetch-version
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ !inputs.publish }}
         with:
           name: release-version
@@ -145,10 +145,10 @@ jobs:
         name: Apply the rehearsed version
         if: ${{ !inputs.publish }}
         run: git apply --allow-empty "$RUNNER_TEMP/release-version.patch"
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           # The toolchain floats on the latest stable, so a warning a new Rust
           # adds must not stop a release: ci.yml is where warnings are denied.
@@ -160,7 +160,7 @@ jobs:
 
       - run: mise run codegen:openapi
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openapi-spec
           path: beam-web/openapi.json
@@ -184,21 +184,20 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
 
       # beam-web/Containerfile expects the spec in the build context.
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openapi-spec
           path: beam-web
 
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.publish
         with:
           registry: ${{ env.REGISTRY }}
@@ -213,7 +212,7 @@ jobs:
 
       - name: Build by digest
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.image }}/Containerfile
@@ -240,7 +239,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/digests"
           touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
           path: ${{ runner.temp }}/digests/*
@@ -255,16 +254,16 @@ jobs:
       matrix:
         image: [beam-server, beam-web]
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digests-${{ matrix.image }}-*
           path: ${{ runner.temp }}/digests
           merge-multiple: true
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: inputs.publish
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.publish
         with:
           registry: ${{ env.REGISTRY }}
@@ -309,12 +308,12 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
 
@@ -364,21 +363,20 @@ jobs:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
       HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           build-warnings: warn
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
-
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # Gradle takes the keystore as a path, never inline, so the secret is
       # decoded into the runner's temporary directory, which the runner
       # discards with the job. The path is an output, handed to the steps that
@@ -437,7 +435,7 @@ jobs:
           cp beam-android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip \
             dist/beam-android-native-debug-symbols.zip
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-release
           path: dist/*
@@ -488,27 +486,27 @@ jobs:
     env:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
       # For the demuxer the bundle carries (`demux:wasm`).
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           build-warnings: warn
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/bun-install
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openapi-spec
           path: beam-web
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-release
 
@@ -545,7 +543,7 @@ jobs:
     outputs:
       deployed: ${{ steps.deploy.outcome == 'success' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
           # Starlight's lastUpdated reads git history; a shallow clone renders wrong
@@ -553,7 +551,7 @@ jobs:
           fetch-depth: 0
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
       - uses: ./.github/actions/bun-install
@@ -611,8 +609,8 @@ jobs:
     if: needs.docs-deploy.outputs.deployed == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
       - run: mise run docs:check-live

@@ -1,57 +1,24 @@
 # ----------------------------------------------------
-# Stage 1: Build FFmpeg 9.1 from source
+# Stage 1: Build FFmpeg from source
 #
-# Must stay in lockstep with the `ffmpeg-next` pin in the workspace
-# Cargo.toml and with .github/actions/setup-ffmpeg. `mise run
-# check:ffmpeg-version` enforces this.
+# scripts/build-ffmpeg.sh says which release, checks the download, and lists
+# the parts Beam uses. It must stay in lockstep with the `ffmpeg-next` pin in
+# the workspace Cargo.toml: `mise run check:ffmpeg-version` enforces this.
 # ----------------------------------------------------
-FROM docker.io/debian:trixie-slim AS ffmpeg-builder
+FROM docker.io/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS ffmpeg-builder
 
-# Install all build dependencies
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    build-essential pkg-config yasm nasm wget ca-certificates \
-    libx264-dev libx265-dev libvpx-dev \
-    libopus-dev libass-dev libfreetype-dev libfontconfig-dev \
-    libfribidi-dev libogg-dev libssl-dev \
+    gcc libc6-dev make nasm pkg-config curl ca-certificates xz-utils zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /tmp/ffmpeg
-
-RUN wget -q https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz && \
-    tar xf ffmpeg-9.1.tar.xz && \
-    cd ffmpeg-9.1 && \
-    ./configure \
-    --prefix=/opt/ffmpeg \
-    --disable-debug \
-    --disable-doc \
-    --disable-ffplay \
-    --enable-shared \
-    --disable-static \
-    --enable-gpl \
-    --enable-version3 \
-    --enable-fontconfig \
-    --enable-libass \
-    --enable-libfontconfig \
-    --enable-libfreetype \
-    --enable-libfribidi \
-    --enable-libopus \
-    --enable-libvpx \
-    --enable-libx264 \
-    --enable-libx265 \
-    --enable-openssl \
-    --enable-small \
-    --extra-cflags="-I/opt/ffmpeg/include" \
-    --extra-ldflags="-L/opt/ffmpeg/lib" \
-    --extra-libs=-lpthread \
-    --extra-libs=-lm && \
-    make -j$(nproc) && \
-    make install
+COPY scripts/build-ffmpeg.sh /usr/local/bin/
+RUN build-ffmpeg.sh /opt/ffmpeg
 
 # ----------------------------------------------------
 # Chef: Setup chef image
 # ----------------------------------------------------
-FROM docker.io/rust:1-slim-trixie AS chef
+FROM docker.io/rust:1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS chef
 # Every stage compiles with the image's own toolchain (the latest stable, as
 # rust-toolchain.toml's `stable` is). Without this, the `COPY . .` before the
 # final build brings in rust-toolchain.toml, whose `stable` is a different
@@ -59,7 +26,7 @@ FROM docker.io/rust:1-slim-trixie AS chef
 # a second compiler plus every Android/Apple target, and the build would not
 # reuse the dependencies `cargo chef cook` compiled.
 ENV RUSTUP_TOOLCHAIN=${RUST_VERSION}
-RUN cargo install cargo-chef --locked
+RUN cargo install cargo-chef --version 0.1.79 --locked
 WORKDIR /app
 
 # ----------------------------------------------------
@@ -70,27 +37,21 @@ COPY . .
 RUN cargo chef prepare --recipe-path recipe.json
 
 # ----------------------------------------------------
-# Builder: Build Rust application with FFmpeg 9
+# Builder: Build Rust application with FFmpeg
 # ----------------------------------------------------
 FROM chef AS builder
 
-# Install build dependencies including codec libraries needed for linking
+# clang is for bindgen, which reads FFmpeg's headers.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     curl \
-    clang libclang-dev pkg-config \
-    libx264-dev libx265-dev libvpx-dev \
-    libopus-dev libass-dev libfreetype-dev libfontconfig-dev \
-    libfribidi-dev libogg-dev libssl-dev \
+    clang libclang-dev pkg-config zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy FFmpeg 9 from ffmpeg-builder
 COPY --from=ffmpeg-builder /opt/ffmpeg /opt/ffmpeg
 
-# Set up environment for FFmpeg
 ENV PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig
-ENV LD_LIBRARY_PATH=/opt/ffmpeg/lib:/usr/lib/aarch64-linux-gnu:/usr/lib/x86_64-linux-gnu
-ENV PATH=/opt/ffmpeg/bin:$PATH
+ENV LD_LIBRARY_PATH=/opt/ffmpeg/lib
 
 # Copy the dependency recipe
 COPY --from=planner /app/recipe.json recipe.json
@@ -112,25 +73,26 @@ RUN cargo build --release --package beam-server --package beam-migration
 # ----------------------------------------------------
 # Runtime stage
 # ----------------------------------------------------
-FROM docker.io/debian:trixie-slim
+FROM docker.io/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
-# Install minimal runtime dependencies
+# curl is for the health check. FFmpeg needs only zlib, which the base has.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
-    libx264-* libx265-* libvpx* \
-    libopus0 libass9 libfreetype6 libfontconfig1 \
-    libfribidi0 libogg0 libssl3* \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy FFmpeg 9 from ffmpeg-builder
-COPY --from=ffmpeg-builder /opt/ffmpeg /opt/ffmpeg
+# The libraries and their licence, without the headers.
+COPY --from=ffmpeg-builder /opt/ffmpeg/lib/ /opt/ffmpeg/lib/
+COPY --from=ffmpeg-builder /opt/ffmpeg/share/doc/ffmpeg/ /usr/share/doc/ffmpeg/
 
-# Set up FFmpeg library path
+# Set up the FFmpeg library path. Beam encodes no video, so a video encoder in
+# the image is something nobody meant to ship.
 ENV LD_LIBRARY_PATH=/opt/ffmpeg/lib
-ENV PATH=/opt/ffmpeg/bin:$PATH
-RUN echo "/opt/ffmpeg/lib" > /etc/ld.so.conf.d/ffmpeg.conf && ldconfig
+RUN echo "/opt/ffmpeg/lib" > /etc/ld.so.conf.d/ffmpeg.conf && ldconfig && \
+    if ldconfig -p | grep -E 'lib(x26[45]|vpx|aom|SvtAv1|rav1e|kvazaar|openh264|xvid)'; then \
+        echo "an encoder library is in the image" >&2; exit 1; \
+    fi
 
 # Create video and data directories; /data must be writable by the runtime
 # user (uid 1000, created below) since beam-server keeps its state there.

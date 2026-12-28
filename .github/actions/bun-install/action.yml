@@ -9,7 +9,7 @@ runs:
   steps:
     - name: Restore Bun dependencies
       id: cache
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.bun/install/cache
@@ -29,7 +29,7 @@ runs:
     # A pull request's cache is invisible to every other one: ADR-0009.
     - name: Save Bun dependencies
       if: github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.bun/install/cache

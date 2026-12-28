@@ -1,22 +1,17 @@
 # Committed real-media probe fixtures
 
-Tiny (64x64, ~0.6s) real containers used by the probe test suite to exercise
+Small real containers used by the probe test suite to exercise
 [`VideoFileMetadata::from_path`](../../src/probe/metadata.rs) against actual
 demuxed streams. See GitHub issue #92.
 
 ## Why these are committed (and not synthesized at test time)
 
-The probe tests synthesize their own MP4/MKV fixtures at runtime using the
-**linked** FFmpeg (`ffmpeg-next`). That vendored LGPL build (ADR-0007), and the
-GPL system FFmpeg CI uses, only ship a limited set of *encoders* (mpeg4,
-mpeg2video, mjpeg, ffv1, native aac, flac, pcm). Neither build can *encode*
-H.264, HEVC, AV1, or VP9 — and **no** common build ships an AV1 encoder that CI
-can rely on — yet all of these have native *decoders*, which is all
-`from_path` needs (it opens decoder contexts; it never decodes frames).
-
-So the modern-codec containers are generated **once** here with a
-full-featured system FFmpeg and committed. They are a few KB each
-(28.5 KB total), well under the suite's size budget.
+CI runs these tests against the FFmpeg the server image ships
+(`scripts/build-ffmpeg.sh`), so that they prove what an installed Beam can read.
+That build has no muxer and one encoder, MJPEG, so it can write no media. The
+files are generated **once** with a full FFmpeg instead, and are well under the
+suite's size budget. Tests that need uncompressed media of an exact shape write
+their own, with `tests/support/matroska.rs`.
 
 ## Fixtures
 
@@ -38,13 +33,25 @@ bigger than the probe's 32 KiB I/O buffer. Probing it has FFmpeg seek the
 opened handle past that buffer and back (issue #238); the other fixtures are
 small enough to be read whole without a seek.
 
+`formats/sample.<extension>` is one file, 1.5 seconds long, for every extension
+the indexer takes (`VIDEO_EXTENSIONS`), each with codecs that extension usually
+holds; the test that reads them names the codecs, and fails for an extension
+with no sample. The rest hold what a test needs that no sample has:
+
+| File | What it holds |
+|------|---------------|
+| `mpeg2video_chapters.mkv` | Three seconds with three chapters |
+| `mpeg2video_from_10s.ts`  | Six seconds whose timestamps start at ten; frame `i` is a flat grey of luma `16 + i` |
+| `mpeg4_live.mkv`          | A Matroska file with no duration, written as a live one |
+
 Audio streams are included in `h264_aac.mp4` (AAC-in-MP4) and `vp9_opus.webm`
 (Opus-in-WebM) so audio probing is covered on real streams in both major
 container families.
 
 ## Regeneration
 
-Generated with a system FFmpeg built with libx264/libx265/libaom-av1/libvpx-vp9
+`generate.sh` writes `formats/` and the three files above, in a container; its
+header has the command. The others were generated with a system FFmpeg built with libx264/libx265/libaom-av1/libvpx-vp9
 (the repo was created with FFmpeg 8.1.1). All inputs are synthetic
 (`testsrc2` video, `sine` audio) so no third-party media is embedded.
 
