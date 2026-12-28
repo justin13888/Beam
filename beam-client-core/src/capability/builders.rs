@@ -285,6 +285,9 @@ impl MediaSourceBuilder {
                 stream_url: format!("/v1/files/{file_id}/stream"),
                 subtitle_tracks: Vec::new(),
                 default_subtitle_track_index: None,
+                chapters: Vec::new(),
+                markers: Vec::new(),
+                trickplay: None,
             })
             .collect();
         self
