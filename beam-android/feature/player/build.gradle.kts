@@ -16,6 +16,10 @@ dependencies {
     implementation(projects.core.media)
     // The video surface itself. Only the player screen renders one.
     implementation(libs.androidx.media3.ui)
+    // Its Cast button, and the dialogs that choose a television.
+    implementation(libs.androidx.media3.cast)
+    // Scrub previews: sheets fetched as artwork is, by the app's image loader.
+    implementation(libs.coil.compose)
     // The window's posture, for the tabletop layout on a half-open foldable.
     implementation(libs.androidx.compose.material3.adaptive)
 

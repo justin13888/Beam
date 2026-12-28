@@ -18,12 +18,15 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.beam.android.core.testing.Fixtures
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.shadows.ShadowDialog
+import uniffi.beam_client_core.MarkerKind
+import uniffi.beam_client_core.PlaybackMarker
 
 /** The player on a television, driven by the remote's keys alone (#65). */
 @OptIn(ExperimentalTestApi::class)
@@ -152,7 +155,9 @@ class PlayerRemoteTest : TelevisionPlayerTest() {
 
     @Test
     fun `the settings open in full, the remote reaches the last of them, and back closes them`() {
-        val settings = isRoot() and hasAnyDescendant(hasText("Subtitles"))
+        // By whichever end of the list is on screen: it scrolls.
+        val settings =
+            isRoot() and (hasAnyDescendant(hasText("Subtitles")) or hasAnyDescendant(hasText("Speed")))
         play()
         press(Key.DirectionUp)
         press(Key.DirectionRight)
@@ -168,6 +173,8 @@ class PlayerRemoteTest : TelevisionPlayerTest() {
 
         repeat(PLAYBACK_SPEEDS.size) { press(Key.DirectionDown, on = settings) }
         compose.onNodeWithText("${PLAYBACK_SPEEDS.last()}x").assertIsFocused().assertIsDisplayed()
+        press(Key.DirectionDown, on = settings)
+        compose.onNodeWithText("Open in another player").assertIsFocused().assertIsDisplayed()
 
         // The sheet is a window of its own, and back goes to it.
         compose.runOnUiThread {
@@ -203,6 +210,26 @@ class PlayerRemoteTest : TelevisionPlayerTest() {
         compose.waitForIdle()
 
         control("Close the player").assertIsFocused()
+    }
+
+    @Test
+    fun `over the bare picture the skip button takes the centre button, and the arrows still seek`() {
+        val intro = PlaybackMarker(kind = MarkerKind.INTRO, startMs = 0, endMs = 60_000)
+        play()
+        player.load(listOf(Fixtures.part("file-1").copy(markers = listOf(intro))), DURATION_MS)
+        hideControls()
+        control("Close the player").assertDoesNotExist()
+        compose.onNodeWithText("Skip intro").assertIsFocused()
+
+        press(Key.DirectionCenter)
+        assertEquals(listOf(60_000L), player.seeks)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+
+        player.reach(10_000)
+        compose.waitForIdle()
+        compose.onNodeWithText("Skip intro").assertIsFocused()
+        press(Key.DirectionRight)
+        assertEquals("an arrow is not the button's", 30_000L, player.seeks.last())
     }
 
     private companion object {

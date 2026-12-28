@@ -67,4 +67,30 @@ public data class UserPreferences(
     val preferredAudioLanguages: List<String> = emptyList(),
     /** Whether downloads may run without Wi-Fi. */
     val downloadOverCellular: Boolean = false,
+    /** What to do as each kind of skippable stretch plays. */
+    val skips: SkipPreferences = SkipPreferences(),
+)
+
+/** What the player does as a stretch most viewers skip begins. */
+public enum class SkipChoice {
+    /** Offer a button. */
+    Button,
+
+    /** Skip it without asking. */
+    Automatic,
+
+    /** Play it like the rest. */
+    Nothing,
+}
+
+/** A [SkipChoice] for each kind of stretch a file can mark. */
+public data class SkipPreferences(
+    /** The story so far. */
+    val recap: SkipChoice = SkipChoice.Button,
+    /** The opening titles. */
+    val intro: SkipChoice = SkipChoice.Button,
+    /** The closing credits. */
+    val credits: SkipChoice = SkipChoice.Button,
+    /** A look at the next episode. */
+    val preview: SkipChoice = SkipChoice.Button,
 )

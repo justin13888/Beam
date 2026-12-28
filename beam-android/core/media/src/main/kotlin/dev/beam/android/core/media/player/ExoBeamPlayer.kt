@@ -381,6 +381,7 @@ internal class ExoBeamPlayer(
                 positionMs = startOffsetMs,
                 partIndex = startIndex,
                 partCount = plan.parts.size,
+                parts = plan.parts,
             )
         followWithReports()
         startPositionTicker()

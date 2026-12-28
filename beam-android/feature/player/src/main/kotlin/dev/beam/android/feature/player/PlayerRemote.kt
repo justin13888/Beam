@@ -69,6 +69,9 @@ private fun pictureAction(
         else -> null
     }
 
+/** What presses the control the remote is on. */
+private val CentreKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
+
 /** Where in the player the remote can be put: the controls take these, and [playerRemote] chooses among them. */
 @Stable
 internal class PlayerFocus {
@@ -79,6 +82,7 @@ internal class PlayerFocus {
     val close = FocusRequester()
     val failureAction = FocusRequester()
     val playNext = FocusRequester()
+    val skip = FocusRequester()
 
     /** How many keys have been pressed, each of which keeps the controls up a while longer. */
     var presses by mutableIntStateOf(0)
@@ -106,8 +110,8 @@ internal fun PlayerScreenState.hasControls(): Boolean = areControlsVisible || is
  *
  * Over the bare picture the centre button brings the controls up on play or
  * pause, and left and right seek. The remote is put on what a viewer reaches
- * for first as each thing appears -- the offered episode, the way past a
- * failure -- and back goes to the bare picture before it leaves. Leaving the
+ * for first as each thing appears -- the offered episode, the skip button over
+ * a bare picture, the way past a failure -- and back goes to the bare picture before it leaves. Leaving the
  * app pauses: a television has no notification to pause it from.
  *
  * Goes on the layout holding the whole player.
@@ -122,13 +126,18 @@ internal fun Modifier.playerRemote(
     val hasControls = state.hasControls()
     val hasFailed = state.playback.error != null
 
-    LaunchedEffect(hasControls, hasFailed, state.isOfferingNext, state.isSettingsOpen) {
+    // Over the bare picture the skip button takes the centre button and
+    // nothing else: the arrows still seek, or bring the controls up.
+    val isSkipAlone = !hasControls && state.skip != null
+
+    LaunchedEffect(hasControls, hasFailed, state.isOfferingNext, state.isSettingsOpen, isSkipAlone) {
         // The settings sheet is a window of its own, with its own focus.
         if (state.isSettingsOpen) return@LaunchedEffect
         withFrameNanos { }
         when {
             state.isOfferingNext -> focus.playNext.requestFocus()
             hasFailed -> if (!focus.failureAction.requestFocus()) focus.close.requestFocus()
+            isSkipAlone -> focus.skip.requestFocus()
             !hasControls -> focus.picture.requestFocus()
             focus.isSeeking -> focus.scrubber.requestFocus()
             else -> focus.playPause.requestFocus()
@@ -153,6 +162,7 @@ internal fun Modifier.playerRemote(
                 if (!isPress) focus.openingKey = null
                 return@onPreviewKeyEvent true
             }
+            if (isSkipAlone && event.key in CentreKeys) return@onPreviewKeyEvent false
             val action = remoteAction(event.key, hasControls, isRightToLeft) ?: return@onPreviewKeyEvent false
             if (isPress) {
                 if (action == RemoteAction.ShowControls) focus.openingKey = event.key

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -26,10 +27,16 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
+import dev.beam.android.core.designsystem.BeamSpacing
+import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.joinMetadata
+import uniffi.beam_client_core.Chapter
+import uniffi.beam_client_core.currentChapter
 
 /**
  * The seek bar, with the position and the duration under it.
@@ -69,12 +76,24 @@ internal fun Scrubber(
             true
         }
     }
+    val chapters = playback.part?.chapters.orEmpty()
+    val chapter = currentChapter(chapters, shown)?.let { chapterTitle(chapters, it.toInt()) }
     val positionLabel = stringResource(R.string.player_position)
     val positionState =
         duration?.let {
-            stringResource(R.string.player_position_of, Format.timecode(shown / 1_000.0), Format.timecode(it / 1_000.0))
+            listOfNotNull(
+                stringResource(
+                    R.string.player_position_of,
+                    Format.timecode(shown / 1_000.0),
+                    Format.timecode(it / 1_000.0),
+                ),
+                chapter,
+            ).joinMetadata()
         }
     Column(modifier = modifier.fillMaxWidth()) {
+        if (scrubbing != null) {
+            ScrubPreview(fraction = fraction, positionMs = shown, trickplay = playback.part?.trickplay)
+        }
         Slider(
             value = fraction,
             onValueChange = { scrubbing = it },
@@ -89,6 +108,7 @@ internal fun Scrubber(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .chapterMarks(chapters, duration, BeamVideoColors.Backdrop)
                     .focusRequester(focus)
                     .then(if (LocalIsTelevision.current) Modifier.onPreviewKeyEvent(skipWithRemote) else Modifier)
                     .semantics {
@@ -107,6 +127,15 @@ internal fun Scrubber(
                 text = Format.timecode(shown / 1_000.0),
                 style = MaterialTheme.typography.labelSmall,
             )
+            if (chapter != null) {
+                Text(
+                    text = chapter,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = BeamSpacing.Small),
+                )
+            }
             Text(
                 text = duration?.let { Format.timecode(it / 1_000.0) } ?: "",
                 style = MaterialTheme.typography.labelSmall,
@@ -114,6 +143,13 @@ internal fun Scrubber(
         }
     }
 }
+
+/** What the chapter at [index] is called: its own title, or its number. */
+@Composable
+internal fun chapterTitle(
+    chapters: List<Chapter>,
+    index: Int,
+): String = chapters[index].title ?: stringResource(R.string.player_chapter_numbered, index + 1)
 
 private fun RemoteAction.skipMs(): Long? =
     when (this) {

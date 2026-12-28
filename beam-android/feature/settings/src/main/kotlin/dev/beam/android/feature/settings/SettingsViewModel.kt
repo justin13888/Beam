@@ -12,6 +12,7 @@ import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.download.DownloadRepository
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
+import dev.beam.android.core.model.SkipPreferences
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.model.UserPreferences
 import dev.beam.android.core.model.uiText
@@ -134,6 +135,9 @@ public class SettingsViewModel
 
         /** Turn auto-advance on or off. */
         public fun setAutoPlayNext(enabled: Boolean): Unit = edit { it.copy(autoPlayNext = enabled) }
+
+        /** Change what happens as each kind of skippable stretch plays. */
+        public fun setSkips(skips: SkipPreferences): Unit = edit { it.copy(skips = skips) }
 
         /** Allow or forbid software decoding. */
         public fun setAllowSoftwareDecode(enabled: Boolean): Unit = edit { it.copy(allowSoftwareDecode = enabled) }

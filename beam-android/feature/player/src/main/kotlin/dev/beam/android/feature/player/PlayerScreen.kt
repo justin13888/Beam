@@ -18,9 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -28,11 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
-import androidx.compose.ui.unit.dp
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.designsystem.LocalIsTelevision
@@ -61,6 +57,8 @@ internal fun PlayerControls(
     modifier: Modifier = Modifier,
     posture: PlayerPosture = PlayerPosture.Flat,
     focus: PlayerFocus = remember { PlayerFocus() },
+    onSkip: () -> Unit = {},
+    castButton: @Composable () -> Unit = {},
 ) {
     val isTelevision = LocalIsTelevision.current
     // A picture-in-picture window shows the picture and nothing else: it is
@@ -89,6 +87,8 @@ internal fun PlayerControls(
                 areControlsVisible =
                     state.areControlsVisible ||
                         posture is PlayerPosture.Tabletop ||
+                        // Nor is there a picture to cover while a television has it.
+                        state.playback.castingTo != null ||
                         // The way out of a failure, for a remote to be on.
                         (isTelevision && state.playback.error != null),
                 focus = focus,
@@ -101,6 +101,8 @@ internal fun PlayerControls(
                 onPlayNext = onPlayNext,
                 onDismissNext = onDismissNext,
                 onUndoDowngrade = onUndoDowngrade,
+                onSkip = onSkip,
+                castButton = castButton,
             )
         }
     }
@@ -120,6 +122,8 @@ private fun BoxScope.PlayerOverlay(
     onPlayNext: () -> Unit,
     onDismissNext: () -> Unit,
     onUndoDowngrade: () -> Unit,
+    onSkip: () -> Unit,
+    castButton: @Composable () -> Unit,
 ) {
     val playback = state.playback
     if (playback.isBuffering) {
@@ -164,30 +168,48 @@ private fun BoxScope.PlayerOverlay(
             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.player_close))
         }
 
-        IconButton(
-            onClick = onOpenSettings,
-            modifier =
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .safeDrawingPadding()
-                    .semantics { traversalIndex = PlayerTraversal.SETTINGS },
-        ) {
-            Icon(Icons.Rounded.Tune, contentDescription = stringResource(R.string.player_settings))
+        Row(modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding()) {
+            Box(
+                modifier =
+                    Modifier.semantics {
+                        isTraversalGroup = true
+                        traversalIndex = PlayerTraversal.CAST
+                    },
+            ) { castButton() }
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.semantics { traversalIndex = PlayerTraversal.SETTINGS },
+            ) {
+                Icon(Icons.Rounded.Tune, contentDescription = stringResource(R.string.player_settings))
+            }
         }
 
-        // Position and duration are the part's, so the viewer is told
-        // which part they are in rather than seeing the film "restart".
-        if (playback.partCount > 1) {
-            Text(
-                text = stringResource(R.string.player_part_of, playback.partIndex + 1, playback.partCount),
-                style = MaterialTheme.typography.labelLarge,
-                modifier =
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .safeDrawingPadding()
-                        .padding(top = BeamSpacing.Compact)
-                        .semantics { traversalIndex = PlayerTraversal.PART },
-            )
+        Column(
+            modifier =
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .safeDrawingPadding()
+                    .padding(top = BeamSpacing.Compact)
+                    .semantics {
+                        isTraversalGroup = true
+                        traversalIndex = PlayerTraversal.PART
+                    },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Position and duration are the part's, so the viewer is told
+            // which part they are in rather than seeing the film "restart".
+            if (playback.partCount > 1) {
+                Text(
+                    text = stringResource(R.string.player_part_of, playback.partIndex + 1, playback.partCount),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            playback.castingTo?.let { television ->
+                Text(
+                    text = stringResource(R.string.player_casting_to, television),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
 
         // A failure's message takes the centre the transport row would hold.
@@ -226,87 +248,11 @@ private fun BoxScope.PlayerOverlay(
         )
     }
 
-    // Shown whether or not the controls are: an automatic switch the viewer
-    // never sees would be pretending to be adaptive bitrate.
-    state.downgrade?.let { downgrade ->
-        Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = CARD_ALPHA),
-            // Named, not derived: a translucent surface is not one of the
-            // scheme's colours, so Surface would fall back to the white the
-            // overlay draws its controls in.
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            shape = MaterialTheme.shapes.large,
-            modifier =
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .safeDrawingPadding()
-                    // Below the top row, not over it: at the top edge a long
-                    // notice covered the close and settings buttons and the
-                    // part indicator between them.
-                    .padding(top = TopRowHeight)
-                    .padding(BeamSpacing.Medium)
-                    .semantics {
-                        isTraversalGroup = true
-                        traversalIndex = PlayerTraversal.DOWNGRADE
-                    },
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = BeamSpacing.Medium, vertical = BeamSpacing.Small),
-                horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = downgrade.message.asString(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                TextButton(onClick = onUndoDowngrade) { Text(stringResource(R.string.player_undo)) }
-            }
-        }
-    }
-
+    // Shown whether or not the controls are, each being gone again before long.
+    state.downgrade?.let { DowngradeNotice(downgrade = it, onUndo = onUndoDowngrade) }
     if (state.isOfferingNext) {
-        state.upNext?.let { next ->
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = CARD_ALPHA),
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = MaterialTheme.shapes.large,
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .safeDrawingPadding()
-                        .padding(BeamSpacing.Large)
-                        .semantics {
-                            isTraversalGroup = true
-                            traversalIndex = PlayerTraversal.UP_NEXT
-                        },
-            ) {
-                Column(
-                    modifier = Modifier.padding(BeamSpacing.Medium),
-                    verticalArrangement = Arrangement.spacedBy(BeamSpacing.Small),
-                ) {
-                    Text(stringResource(R.string.player_up_next), style = MaterialTheme.typography.labelMedium)
-                    Text(next.title, style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Small)) {
-                        TextButton(onClick = onDismissNext) { Text(stringResource(R.string.player_not_now)) }
-                        // Named for the episode it plays: "Play" alone is
-                        // also the transport button's label while paused.
-                        val playNext = stringResource(R.string.player_play_next, next.title)
-                        Button(
-                            onClick = onPlayNext,
-                            modifier =
-                                Modifier
-                                    .focusRequester(focus.playNext)
-                                    .semantics { contentDescription = playNext },
-                        ) { Text(stringResource(R.string.player_play)) }
-                    }
-                }
-            }
-        }
+        state.upNext?.let { UpNextCard(next = it, focus = focus, onPlay = onPlayNext, onDismiss = onDismissNext) }
+    } else {
+        state.skipLabel()?.let { SkipButton(label = it, focus = focus, onSkip = onSkip) }
     }
 }
-
-private const val CARD_ALPHA = 0.92f
-
-/** The top row's height: the close and settings buttons' 48dp touch targets. */
-private val TopRowHeight = 48.dp

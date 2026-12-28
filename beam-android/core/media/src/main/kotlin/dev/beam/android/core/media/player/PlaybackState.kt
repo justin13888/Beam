@@ -2,6 +2,7 @@ package dev.beam.android.core.media.player
 
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.model.UiText
+import uniffi.beam_client_core.PlaybackPart
 
 /** What the player is doing, as the UI needs to see it. */
 public data class PlaybackUiState(
@@ -42,7 +43,17 @@ public data class PlaybackUiState(
      * server records progress against.
      */
     val partCount: Int = 1,
+    /** Those parts, each with the chapters, skippable stretches and scrub previews its file has. */
+    val parts: List<PlaybackPart> = emptyList(),
+    /** The television playing it, by name; null while this device does. */
+    val castingTo: String? = null,
 ) {
+    /** The part playing. */
+    public val part: PlaybackPart? get() = parts.getOrNull(partIndex)
+
+    /** Whether another part of the same title follows this one. */
+    public val hasLaterPart: Boolean get() = partIndex < partCount - 1
+
     /**
      * Fraction watched, or null while the duration is unknown.
      *
