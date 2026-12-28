@@ -453,7 +453,7 @@ runs in CI.
 SwiftUI apps for iOS/iPadOS and macOS on top of `beam-client-core`, generated into an Xcode project
 by XcodeGen from a committed `project.yml` -- [ADR-0013](decisions/ADR-0013-apple-client-two-engines.md).
 One SwiftPM package, `BeamKit`, holds everything: `BeamCoreBindings` (the generated UniFFI Swift,
-alone in its own target so it can build in Swift 5 language mode), `BeamFFI`, `BeamModel`,
+alone in its own target), `BeamFFI`, `BeamModel`,
 `BeamCore`, `BeamDesignSystem`, `BeamUI`, `BeamPlayback`, `BeamTesting`, ten `Features/*` targets
 and `BeamAppShell`.
 
