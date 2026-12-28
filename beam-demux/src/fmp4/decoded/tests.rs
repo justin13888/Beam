@@ -1,8 +1,11 @@
 use super::super::bits::BitReader;
 use super::*;
-use crate::fmp4::{Output, Remuxer, TrackOutput};
+use crate::error::ExtractorError;
+use crate::fmp4::{DECODED_FRAMES, Output, Remuxer, TrackOutput};
 use crate::test_media::{H264_AC3_EAC3_FLAC, TrackSpec, block, matroska, remuxer};
 use proptest::prelude::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Read a frame back as a decoder does, from the format's description alone.
 fn read_frame(frame: &[u8]) -> Vec<Vec<i32>> {
@@ -110,7 +113,9 @@ fn heard(channels: u16, sound: Pcm) -> Vec<f32> {
         then: vec![Some(sound)],
         is_first: true,
     };
-    let mut decoded = DecodedSound::new(&track, &[], Box::new(decoder)).expect("decodes");
+    let mut decoder: Box<dyn AudioDecoder> = Box::new(decoder);
+    let shape = FrameShape::of(decoder.as_mut(), &[]).expect("decodes");
+    let mut decoded = DecodedSound::new(&track, shape, decoder);
     let channels = read_frame(&decoded.transcode(&[]));
     let first = |channel: &Vec<i32>| (channel[0] as f32 / 32.768).round() / 1000.0;
     channels.iter().map(first).collect()
@@ -209,6 +214,67 @@ fn dts_comes_out_as_flac_with_its_holes_filled() {
         sound.windows(2).all(|pair| pair[1] - pair[0] < 0.03),
         "{sound:?}"
     );
+}
+
+/// Decodes every frame but those that end in a zero, and counts them all.
+#[derive(Debug)]
+struct Choosy(Arc<AtomicUsize>);
+
+impl AudioDecoder for Choosy {
+    fn decode(&mut self, frame: &[u8]) -> Option<Pcm> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        (frame.last() != Some(&0)).then(|| pcm(0x3, &[0.25, -0.25]))
+    }
+    fn reset(&mut self) {}
+}
+
+/// A film of `count` frames of DTS, the first `damaged` of which do not decode.
+fn damaged_film(damaged: u64, count: u64) -> Remuxer {
+    let mut dts = TrackSpec::aac(2);
+    dts.codec_id = "A_DTS";
+    dts.private = Vec::new();
+    let mut blocks = vec![block(1, 0, true, b"picture")];
+    blocks.extend((0..count).map(|at| {
+        let frame = [0x7F, 0xFE, 0x80, 0x01, u8::from(at >= damaged)];
+        block(2, at * 10, true, &frame)
+    }));
+    remuxer(&matroska(Some(4000), &[TrackSpec::h264(1), dts], &blocks))
+}
+
+#[test]
+fn a_damaged_first_frame_does_not_cost_a_film_its_sound() {
+    let mut remuxer = damaged_film(3, 20);
+    let tried = Arc::new(AtomicUsize::new(0));
+    let select = |remuxer: &mut Remuxer| {
+        let decoder = Box::new(Choosy(Arc::clone(&tried)));
+        remuxer.select_decoded(1, 2, decoder).expect("selects");
+        tried.swap(0, Ordering::Relaxed)
+    };
+    assert!(select(&mut remuxer) > 1);
+    assert_eq!(select(&mut remuxer), 1, "the one that decodes is kept");
+    // Nothing is lost by having looked ahead.
+    remuxer.seek(0.0).expect("seeks");
+    let outputs = drain(&mut remuxer);
+    let starts_with = |number: u64| {
+        outputs.iter().find_map(|output| match output {
+            Output::Segment {
+                track, keyframes, ..
+            } if *track == number => keyframes.first().copied(),
+            _ => None,
+        })
+    };
+    assert_eq!(starts_with(1), Some(0.0));
+    assert_eq!(starts_with(2), Some(0.0));
+}
+
+#[test]
+fn a_track_that_never_decodes_is_given_up_after_a_few_seconds() {
+    let tried = Arc::new(AtomicUsize::new(0));
+    let decoder = Box::new(Choosy(Arc::clone(&tried)));
+    let count = 2 * DECODED_FRAMES as u64;
+    let selected = damaged_film(count, count).select_decoded(1, 2, decoder);
+    assert!(matches!(selected, Err(ExtractorError::Unsupported { .. })));
+    assert_eq!(tried.load(Ordering::Relaxed), 1 + DECODED_FRAMES);
 }
 
 #[test]

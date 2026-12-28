@@ -123,29 +123,47 @@ pub(super) struct DecodedSound {
     pub(super) frame_samples: usize,
 }
 
+/// What a decoder makes of a frame, which a source buffer is told once.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FrameShape {
+    rate: u32,
+    samples: usize,
+}
+
+impl FrameShape {
+    /// What `decoder` makes of `frame`, or `None` where that is damaged.
+    pub(super) fn of(decoder: &mut dyn AudioDecoder, frame: &[u8]) -> Option<Self> {
+        let decoded = decoder.decode(frame);
+        decoder.reset();
+        let Pcm {
+            rate,
+            layout,
+            samples,
+        } = decoded?;
+        let samples = samples.len() / speakers(layout)?.len();
+        // What FLAC has a number for, which is anything these codecs do.
+        let is_writable = (1..=0xFFFF).contains(&samples) && (1..1 << 20).contains(&rate);
+        is_writable.then_some(Self { rate, samples })
+    }
+}
+
 impl DecodedSound {
-    /// Begin with `track`, whose first frame says what comes out.
+    /// Begin with `track`, whose frames are of this `shape`.
     pub(super) fn new(
         track: &ExtractorTrack,
-        first_frame: &[u8],
-        mut decoder: Box<dyn AudioDecoder>,
-    ) -> Option<Self> {
-        let first = decoder.decode(first_frame)?;
-        decoder.reset();
-        let frame_samples = first.samples.len() / speakers(first.layout)?.len();
-        // What FLAC has a number for, which is anything these codecs do.
-        let is_writable =
-            (1..=0xFFFF).contains(&frame_samples) && (1..1 << 20).contains(&first.rate);
-        is_writable.then_some(Self {
+        shape: FrameShape,
+        decoder: Box<dyn AudioDecoder>,
+    ) -> Self {
+        Self {
             decoder,
             channels: if track.channels > 2 {
                 Channels::Surround
             } else {
                 Channels::Stereo
             },
-            rate: first.rate,
-            frame_samples,
-        })
+            rate: shape.rate,
+            frame_samples: shape.samples,
+        }
     }
 
     pub(super) fn format(&self) -> MediaFormat {

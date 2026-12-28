@@ -26,7 +26,7 @@ use crate::byte_source::ByteSource;
 use crate::error::ExtractorError;
 use crate::layout::Font;
 use crate::mkv::{EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind};
-use decoded::DecodedSound;
+use decoded::{DecodedSound, FrameShape};
 use silence::Silence;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -57,6 +57,9 @@ const MAX_SILENCE_TICKS: u64 = 600 * TIMESCALE as u64;
 /// codecs are described by.
 const PROBE_FRAMES: usize = 2_000;
 const PROBE_BYTES: usize = 16 * 1024 * 1024;
+
+/// How many frames of a track are tried for one that decodes: a few seconds.
+const DECODED_FRAMES: usize = 200;
 
 /// How long a caption stays when the file does not say.
 const DEFAULT_CAPTION_SECONDS: f64 = 5.0;
@@ -132,7 +135,8 @@ pub struct Remuxer {
     duration_seconds: Option<f64>,
     /// What fills a hole in each audio track.
     silences: HashMap<u64, Silence>,
-    /// The first frame of each track that can be decoded, which says how.
+    /// The first frame of each track that can be decoded, which says how, or a
+    /// later one where that is damaged.
     first_frames: HashMap<u64, Vec<u8>>,
     lanes: Vec<Lane>,
     sequence: u32,
@@ -399,26 +403,57 @@ impl Remuxer {
     }
 
     /// [`Remuxer::select`], with the sound of `audio` decoded by `decoder`.
+    ///
+    /// Where that fails, nothing near the start of the track decodes.
     pub fn select_decoded(
         &mut self,
         video: u64,
         audio: u64,
-        decoder: Box<dyn AudioDecoder>,
+        mut decoder: Box<dyn AudioDecoder>,
     ) -> Result<(), ExtractorError> {
         self.select(&[video]);
+        let shape = self.decoded_shape(audio, decoder.as_mut())?;
         let track = self.tracks.iter().find(|it| it.track.number == audio);
-        let sound = track
-            .zip(self.first_frames.get(&audio))
-            .and_then(|(it, frame)| DecodedSound::new(&it.track, frame, decoder))
+        let (it, shape) = track
+            .zip(shape)
             .ok_or_else(|| ExtractorError::Unsupported {
                 detail: format!("track {audio} cannot be decoded"),
             })?;
+        let sound = DecodedSound::new(&it.track, shape, decoder);
         self.lanes.push(Lane::decoding(audio, sound));
         let subtitles = self.tracks.iter().filter(|it| it.output.is_subtitle());
         let subtitles = subtitles.map(|it| it.track.number);
         self.extractor
             .select_tracks(subtitles.chain([video, audio]).collect());
         Ok(())
+    }
+
+    /// What `decoder` makes of a track's frames, from the first that is not
+    /// damaged. That one is kept, so that selecting the track again, as every
+    /// seek does, does not look for it again.
+    fn decoded_shape(
+        &mut self,
+        number: u64,
+        decoder: &mut dyn AudioDecoder,
+    ) -> Result<Option<FrameShape>, ExtractorError> {
+        let Some(first) = self.first_frames.get(&number) else {
+            return Ok(None);
+        };
+        if let Some(shape) = FrameShape::of(decoder, first) {
+            return Ok(Some(shape));
+        }
+        self.extractor.select_tracks(vec![number]);
+        self.extractor.seek(0.0)?;
+        for _ in 0..DECODED_FRAMES {
+            let Some(sample) = self.extractor.next_sample()? else {
+                break;
+            };
+            if let Some(shape) = FrameShape::of(decoder, &sample.data) {
+                self.first_frames.insert(number, sample.data);
+                return Ok(Some(shape));
+            }
+        }
+        Ok(None)
     }
 
     /// The private bytes of a track: for subtitles, their styles or palette.
