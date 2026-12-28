@@ -89,6 +89,9 @@ jobs:
               - 'beam-web/openapi.json'
               # The demuxer the SPA loads is built from this crate (ADR-0025).
               - 'beam-demux/**'
+              # The audio decoders beside it (ADR-0027).
+              - 'scripts/build-audio-wasm.sh'
+              - 'scripts/audio-wasm.c'
               - 'beam-auth/src/**/*.rs'
               - 'beam-server/src/**/*.rs'
             docs:
@@ -137,6 +140,7 @@ jobs:
               - 'Cargo.lock'
               - 'beam-server/Containerfile'
               - '.github/actions/setup-ffmpeg/action.yml'
+              - 'scripts/build-audio-wasm.sh'
             # Separate from `ffmpeg` above, and deliberately without *tooling:
             # this one gates ffmpeg-build, whose first act is resolving
             # `debian:trixie-slim` from Docker Hub, unauthenticated, from a

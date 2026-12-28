@@ -1161,13 +1161,29 @@ exec bun x --no-install vitest related --run --passWithNoTests $related
 description = "Build the Matroska demuxer beam-web loads as WebAssembly"
 run = "scripts/build-demux-wasm.sh"
 
+# The AC-3 and DTS decoders beam-web runs where the browser has none (ADR-0027),
+# fetched only by a page that plays such a track. Gitignored and imported by URL
+# like the module above, and built once per checkout: the script stops at once
+# while neither it nor its C source has changed. The compiler is pinned for this
+# task alone rather than in [tools], as k6 is; beam-web/Containerfile has the same
+# release as an image.
+[tasks."audio:wasm"]
+description = "Build the audio decoders beam-web loads as WebAssembly"
+tools = { "github:WebAssembly/wasi-sdk" = "wasi-sdk-35" }
+run = '''
+set -eu
+WASI_SDK_PATH=$(mise where github:WebAssembly/wasi-sdk@wasi-sdk-35)
+export WASI_SDK_PATH
+exec scripts/build-audio-wasm.sh
+'''
+
 # beam-demux has to keep building for wasm, which `cargo test` cannot see: a
 # dependency that wants a clock, a socket or a file compiles for every target the
 # workspace is tested on. The module's own calls exist only there too, so clippy
 # and the tests of them run against that target and the built file.
 [tasks."check:demux-wasm"]
 description = "Check that beam-demux builds for WebAssembly, and that beam-web can drive it"
-depends = ["deps:js", "demux:wasm"]
+depends = ["deps:js", "demux:wasm", "audio:wasm"]
 dir = "beam-web"
 env = { BEAM_DEMUX_WASM = "1" }
 run = [
@@ -1212,7 +1228,7 @@ description = "Run the beam-web Playwright suite against the composed stack (nee
 # BEAM_CONTAINER_CACHE_EXPORT=0 reads that cache without writing it back.
 # BEAM_CONTAINER overrides the engine, which otherwise follows the compose provider scripts/compose.sh
 # picks, so the image is built where compose will look for it.
-depends = ["deps:js", "demux:wasm"]
+depends = ["deps:js", "demux:wasm", "audio:wasm"]
 run = '''
 set -eu
 . scripts/compose.sh
@@ -1310,12 +1326,12 @@ run = "bun run test:coverage"
 
 [tasks."ts:build"]
 description = "Build every JS/TS workspace"
-depends = ["deps:js", "codegen:openapi:web", "demux:wasm"]
+depends = ["deps:js", "codegen:openapi:web", "demux:wasm", "audio:wasm"]
 run = "bun run build"
 
 [tasks."ts:build:web"]
 description = "Build only the beam-web SPA (release asset)"
-depends = ["deps:js", "codegen:openapi:web", "demux:wasm"]
+depends = ["deps:js", "codegen:openapi:web", "demux:wasm", "audio:wasm"]
 run = "bun run --filter beam-web build"
 
 [tasks."docs:og"]
@@ -2241,7 +2257,7 @@ else
     fi
 fi
 
-for file in .github/actions/setup-ffmpeg/action.yml beam-server/Containerfile; do
+for file in .github/actions/setup-ffmpeg/action.yml beam-server/Containerfile scripts/build-audio-wasm.sh; do
     found=$(grep -oE 'ffmpeg-[0-9]+\.[0-9]+' "$file" | sed 's/^ffmpeg-//' | sort -u)
     if [ -z "$found" ]; then
         echo "$file: no ffmpeg-<version> reference found" >&2
