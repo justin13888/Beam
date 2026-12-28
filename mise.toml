@@ -1208,8 +1208,9 @@ description = "Run the beam-web Playwright suite against the composed stack (nee
 #
 # BEAM_CONTAINER_CACHE_DIR turns on a buildx local layer cache for the server
 # image, as it does for `check:ffmpeg-build`; it needs docker with a
-# container-driver builder, which is what CI provides. BEAM_CONTAINER overrides
-# the engine, which otherwise follows the compose provider scripts/compose.sh
+# container-driver builder, which is what CI provides.
+# BEAM_CONTAINER_CACHE_EXPORT=0 reads that cache without writing it back.
+# BEAM_CONTAINER overrides the engine, which otherwise follows the compose provider scripts/compose.sh
 # picks, so the image is built where compose will look for it.
 depends = ["deps:js", "demux:wasm"]
 run = '''
@@ -1250,19 +1251,20 @@ case "$compose_cmd" in
     *) engine=docker ;;
 esac
 engine=${BEAM_CONTAINER:-$engine}
+cache_next=
 if [ -n "${BEAM_CONTAINER_CACHE_DIR:-}" ]; then
     # Export to a fresh directory and swap it in after the build. buildx's
     # local exporter never prunes blobs, so exporting into the directory the
     # cache was restored from would carry every earlier layer forward and grow
     # the saved cache on each Cargo.lock or Containerfile change.
-    cache_next="$BEAM_CONTAINER_CACHE_DIR.next"
     mkdir -p "$BEAM_CONTAINER_CACHE_DIR"
-    rm -rf "$cache_next"
-    set -- buildx build --load \
-        --cache-from "type=local,src=$BEAM_CONTAINER_CACHE_DIR" \
-        --cache-to "type=local,dest=$cache_next,mode=max"
+    set -- buildx build --load --cache-from "type=local,src=$BEAM_CONTAINER_CACHE_DIR"
+    if [ "${BEAM_CONTAINER_CACHE_EXPORT:-1}" = 1 ]; then
+        cache_next="$BEAM_CONTAINER_CACHE_DIR.next"
+        rm -rf "$cache_next"
+        set -- "$@" --cache-to "type=local,dest=$cache_next,mode=max"
+    fi
 else
-    cache_next=
     set -- build
 fi
 # The commit beam_build_info reports. Outside a git checkout the Containerfile's
@@ -1841,7 +1843,7 @@ xcrun xcodebuild -create-xcframework $args -output "$xcframework"
 
 [tasks."core:apple:slices"]
 description = "Build every Apple slice of beam-client-core in release and print each one's size (macOS only)"
-# `apple:*` and CI's Apple jobs build the slices one Apple silicon host needs,
+# `apple:*` and CI's Apple job build the slices one Apple silicon host needs,
 # so the iPhone device slice and the Intel ones are built only here and by a
 # release. `.github/workflows/apple-slices.yml` runs this on demand (#620).
 #
@@ -4599,8 +4601,8 @@ fi
 # Every `apple:*` task that takes an iOS destination pins the OS as well as the
 # device (#269). A name alone means `OS:latest`, so it stops resolving on a host
 # whose newest runtime has no iPhone 17 Pro, and drifts when a runner image
-# gains a runtime. 26.5, not the 26.0.1 that Xcode 26.0 ships, because it is
-# the runtime CI's passing snapshot runs used. On a host without it, install it
+# gains a runtime. 26.5 is the runtime the snapshot references pass on, and the
+# one the Xcode that ci.yml pins ships. On a host without it, install it
 # with `xcodebuild -downloadPlatform iOS -buildVersion 26.5`, or name another
 # simulator in BEAM_IOS_DESTINATION.
 xcrun xcodebuild test \
@@ -4640,7 +4642,7 @@ esac
 selected=$(xcrun xcodebuild -version | sed -n 's/^Xcode \([0-9][0-9]*\).*/\1/p')
 if [ "$selected" != "$pinned" ]; then
     echo "apple:snapshot: the snapshot references are rendered with Xcode $pinned, as CI pins it, but the selected Xcode is ${selected:-unknown}." >&2
-    echo "Every reference would differ whatever the change. Select Xcode $pinned with xcode-select or DEVELOPER_DIR, or leave this check to CI's apple-snapshot job." >&2
+    echo "Every reference would differ whatever the change. Select Xcode $pinned with xcode-select or DEVELOPER_DIR, or leave this check to CI's apple job." >&2
     exit 1
 fi
 '''

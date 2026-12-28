@@ -7,8 +7,9 @@ description: >
 runs:
   using: composite
   steps:
-    - name: Cache Bun dependencies
-      uses: actions/cache@v6
+    - name: Restore Bun dependencies
+      id: cache
+      uses: actions/cache/restore@v6
       with:
         path: |
           ~/.bun/install/cache
@@ -24,3 +25,15 @@ runs:
       # The same task every JS mise task depends on, so CI installs exactly as
       # a contributor's first `mise run ts:*` does.
       run: mise run deps:js
+
+    # A pull request's cache is invisible to every other one: ADR-0009.
+    - name: Save Bun dependencies
+      if: github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ~/.bun/install/cache
+          node_modules
+          beam-web/node_modules
+          beam-docs/node_modules
+        key: ${{ steps.cache.outputs.cache-primary-key }}

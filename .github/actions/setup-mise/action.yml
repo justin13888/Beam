@@ -1,0 +1,27 @@
+name: Set up mise
+description: >
+  Installs mise and every tool in mise.toml, from a cache keyed on the tool
+  versions alone.
+
+runs:
+  using: composite
+  steps:
+    # jdx/mise-action keys its cache on the whole of mise.toml, which also holds
+    # every task, so any task edit used to reinstall every tool in every job.
+    # Only the [tools] table decides what is installed. Comments are dropped.
+    #
+    # release-build.yml calls jdx/mise-action itself: a release repair takes the
+    # composite actions from the tag, and an older tag does not have this one.
+    - name: Key the cache on the tool versions
+      id: tools
+      shell: bash
+      run: |
+        tools=$(awk '/^\[/ { on = ($0 == "[tools]") } on && !/^[[:space:]]*(#|$)/' mise.toml)
+        [ -n "$tools" ] || { echo "::error::mise.toml has no [tools] table"; exit 1; }
+        echo "hash=$(printf '%s\n' "$tools" | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+    - uses: jdx/mise-action@v4
+      with:
+        cache_key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.hash }}
+        # A pull request's cache is invisible to every other one: ADR-0009.
+        cache_save: ${{ github.ref == 'refs/heads/master' }}
