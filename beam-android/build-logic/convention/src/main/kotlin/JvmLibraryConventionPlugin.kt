@@ -27,7 +27,7 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
 
             extensions.configure<KotlinJvmProjectExtension> {
                 jvmToolchain {
-                    languageVersion.set(JavaLanguageVersion.of(21))
+                    languageVersion.set(JavaLanguageVersion.of(25))
                 }
                 // Public API must be explicit about visibility and return types:
                 // this module is a vocabulary other modules depend on, and an

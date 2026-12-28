@@ -551,7 +551,7 @@ published, and its default leaves the pod in `ImagePullBackOff`: build and push
 `beam-server/Containerfile` and set `image.repository` and `image.tag` to that image.
 
 The chart is gated by `mise run helm:lint`, `helm:template` (kubeconform against Kubernetes 1.29 and
-1.37), and `check:chart-invariants`, which asserts over the rendered manifests for every scenario in
+1.38), and `check:chart-invariants`, which asserts over the rendered manifests for every scenario in
 `charts/beam/ci/` that the server has at most one `Recreate` replica (and that `replicaCount: 2`
 is refused, pointing at ADR-0018), every pod running the server image meets the restricted Pod
 Security Standard outside the library volumes a scenario chose, the PodDisruptionBudget and
