@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { configure } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import { server } from "./server";
 
@@ -135,11 +135,31 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
 	}
 }
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+// MSW sees a request when it reaches the socket, some time after the `fetch`
+// call that makes it. A page sends its last reports as it unmounts, so without
+// this wait they would arrive during the next test and be recorded as its own.
+const unanswered = new Set<Promise<Response>>();
+const originalFetch = globalThis.fetch;
+beforeAll(() => {
+	server.listen({ onUnhandledFrame: "error" });
+	const interceptedFetch = globalThis.fetch;
+	globalThis.fetch = (...args) => {
+		const answer = interceptedFetch(...args);
+		unanswered.add(answer);
+		const settle = () => unanswered.delete(answer);
+		answer.then(settle, settle);
+		return answer;
+	};
+});
 // The player keeps unsent positions and preferences in localStorage, which one
 // test must not hand to the next.
 beforeEach(() => localStorage.clear());
-afterEach(() => {
+afterEach(async () => {
+	cleanup();
+	await Promise.allSettled(unanswered);
 	server.resetHandlers();
 });
-afterAll(() => server.close());
+afterAll(() => {
+	server.close();
+	globalThis.fetch = originalFetch;
+});
