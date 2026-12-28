@@ -56,6 +56,19 @@ Two more things are worth knowing:
   them from its own cache, so viewers' devices never connect to those CDNs. No Beam cookie or
   credential is ever sent to them. See [Metadata and artwork](/operate/metadata/).
 
+### Can Beam sync with Trakt, AniList or another tracker?
+
+No, and it is not planned. Tracking what you watch is the job of Beam's sister project,
+[Stacks](https://github.com/justin13888/Stacks), so please
+[ask for syncing or history imports there](https://github.com/justin13888/Stacks/issues). Stacks
+cannot sync with Beam yet: [Stacks#13](https://github.com/justin13888/Stacks/issues/13) lists what
+is missing.
+
+### Can I use Jellyfin apps such as Infuse with Beam?
+
+No, and it is not planned. Those apps put a long-lived access token in the address of every video,
+where proxies and players can log it. Beam never does that with your session.
+
 ## Playback
 
 ### Why won't this file play?
