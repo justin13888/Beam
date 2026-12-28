@@ -164,6 +164,9 @@ jobs:
     permissions: &publish-permissions
       contents: write
       packages: write
+      # Signing is keyless: GitHub vouches for this workflow (ADR-0009).
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-build.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
