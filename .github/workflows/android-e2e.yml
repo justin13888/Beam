@@ -47,8 +47,10 @@ jobs:
       BEAM_COMPOSE: docker compose
     steps:
       - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
+      - uses: ./.github/actions/setup-mise
       - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache-save-if: false
       - uses: ./.github/actions/install-rust-build-deps
       # Also puts the FFmpeg CLI, with libx264, on PATH: the task renders its
       # fixture media with it.

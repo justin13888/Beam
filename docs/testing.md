@@ -846,8 +846,8 @@ behaves the way our fakes assume."
 | Web (`beam-web`) | `@vitest/coverage-v8` | lines 79%, functions 72%, branches 70%, statements 76% | `coverage.thresholds` in `beam-web/vitest.config.ts`, through the `ts:coverage` task the `ts-test` job runs (see "Web test stack") |
 | Android (`beam-android`) | JUnit + Robolectric | no percentage gate; the suite must pass | the `android:test` task in `mise.toml`, run by the `android-test` job |
 | Android screenshots | Roborazzi | every reference must match | the `android:screenshot` task, run by the `android-screenshot` job |
-| Apple (`beam-apple`) | swift-testing | no percentage gate; the suite must pass on macOS and the iOS simulator | the `apple:test` task in `mise.toml`, run by the `apple-test` job |
-| Apple snapshots | swift-snapshot-testing | every reference must match, on one pinned simulator and Xcode | the `apple:snapshot` task, run by the `apple-snapshot` job |
+| Apple (`beam-apple`) | swift-testing | no percentage gate; the suite must pass on macOS and the iOS simulator | the `apple:test` task in `mise.toml`, run by the `apple` job |
+| Apple snapshots | swift-snapshot-testing | every reference must match, on one pinned simulator and Xcode | the `apple:snapshot` task, run by the `apple` job |
 
 **Regions, not branches.** `cargo-llvm-cov`'s `--branch` requires
 `-Z coverage-options=branch` and therefore a nightly toolchain, and

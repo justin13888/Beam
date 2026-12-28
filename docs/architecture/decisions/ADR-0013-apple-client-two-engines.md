@@ -83,7 +83,7 @@ window.
 artifact is a hundred lines of YAML rather than a `.pbxproj` nobody can read in a diff and everyone
 conflicts on — the same reasoning that has `beam-android` generate its bindings and `jniLibs`.
 
-**CI runs on macOS runners, with Xcode pinned.** Four jobs behind a path filter that also watches
+**CI runs on macOS runners, with Xcode pinned.** One job behind a path filter that also watches
 `beam-client-core`, since the Swift bindings and the XCFramework are generated from it.
 
 **tvOS is not in this release, and could not be.** Two independent blockers, recorded here as

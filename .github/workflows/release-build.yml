@@ -63,6 +63,8 @@ jobs:
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - uses: jdx/mise-action@v4
+        with:
+          cache_save: false
 
       # Repairing a superseded release must not move `latest`, the X.Y tag, the
       # docs site or Play's internal track back to it, so what the repository
@@ -101,6 +103,7 @@ jobs:
         if: ${{ !inputs.publish }}
         with:
           build-warnings: warn
+          cache-save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Apply the rehearsed version
         if: ${{ !inputs.publish }}
@@ -143,11 +146,14 @@ jobs:
         if: ${{ !inputs.publish }}
         run: git apply --allow-empty "$RUNNER_TEMP/release-version.patch"
       - uses: jdx/mise-action@v4
+        with:
+          cache_save: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           # The toolchain floats on the latest stable, so a warning a new Rust
           # adds must not stop a release: ci.yml is where warnings are denied.
           build-warnings: warn
+          cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
       - uses: ./.github/actions/bun-install
@@ -217,7 +223,9 @@ jobs:
           build-args: ${{ matrix.image == 'beam-server' && format('BEAM_GIT_COMMIT={0}', steps.commit.outputs.sha) || '' }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }},push-by-digest=${{ inputs.publish }},name-canonical=true,push=${{ inputs.publish }}
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
-          cache-to: type=gha,mode=max,ignore-error=true,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+          # Never from a rehearsal: 4.5 GB that only its own pull request could
+          # read, evicting the caches every other run reads (ADR-0009).
+          cache-to: ${{ inputs.publish && format('type=gha,mode=max,ignore-error=true,scope={0}-{1}', matrix.image, matrix.platform.arch) || '' }}
 
       # The file is named for the digest's hex alone: an artifact may hold no
       # file with a `:` in its name.
@@ -307,6 +315,8 @@ jobs:
       - *fetch-version
       - *apply-version
       - uses: jdx/mise-action@v4
+        with:
+          cache_save: false
 
       - name: Package the chart
         run: |
@@ -360,9 +370,12 @@ jobs:
       - *fetch-version
       - *apply-version
       - uses: jdx/mise-action@v4
+        with:
+          cache_save: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           build-warnings: warn
+          cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/setup-android
       - uses: gradle/actions/setup-gradle@v6
 
@@ -481,10 +494,13 @@ jobs:
       - *fetch-version
       - *apply-version
       - uses: jdx/mise-action@v4
+        with:
+          cache_save: false
       # For the demuxer the bundle carries (`demux:wasm`).
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           build-warnings: warn
+          cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/bun-install
 
       - uses: actions/download-artifact@v8
@@ -538,6 +554,8 @@ jobs:
       - *fetch-version
       - *apply-version
       - uses: jdx/mise-action@v4
+        with:
+          cache_save: false
       - uses: ./.github/actions/bun-install
 
       - run: mise run docs:build
@@ -595,4 +613,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v4
+        with:
+          cache_save: false
       - run: mise run docs:check-live
