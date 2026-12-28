@@ -35,6 +35,7 @@ mod wasm;
 pub use byte_source::ByteSource;
 pub use codec::{AudioCodec, VideoCodec};
 pub use error::{ByteSourceError, ExtractorError};
+pub use layout::Font;
 pub use mkv::{
     CONTAINERS, EncodedSample, ExtractorTrack, MatroskaExtractor, SubtitleFormat, TrackKind,
 };

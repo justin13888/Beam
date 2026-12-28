@@ -2,10 +2,19 @@
  * The demuxer's worker: reading a file waits on the network and repackaging it
  * takes time, and neither may hold up the page.
  */
+import audioModuleUrl from "./beam_audio.wasm?url";
 import moduleUrl from "./beam_demux.wasm?url";
-import { DemuxError, Demuxer } from "./demuxer";
-import type { MatroskaFile, WorkerRequest, WorkerResponse } from "./protocol";
+import { DemuxError, Demuxer, type MatroskaOutput } from "./demuxer";
+import { inflate } from "./inflate";
+import { loadModule } from "./loadModule";
+import type {
+	MatroskaCalls,
+	MatroskaFile,
+	WorkerRequest,
+	WorkerResponse,
+} from "./protocol";
 import { RangeReader, requestRangesOf } from "./rangeReader";
+import { SoftwareAudio, type SoftwareCodec } from "./softwareAudio";
 
 const scope = self as unknown as {
 	onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -15,13 +24,7 @@ const scope = self as unknown as {
 let demuxer: Demuxer | null = null;
 
 async function open(file: MatroskaFile) {
-	const response = await fetch(moduleUrl).catch((error) => {
-		throw new DemuxError("source", `the demuxer did not load: ${error}`);
-	});
-	if (!response.ok) {
-		throw new DemuxError("source", `the demuxer answered ${response.status}`);
-	}
-	const module = await WebAssembly.compile(await response.arrayBuffer());
+	const module = await loadModule(moduleUrl);
 	const reader = new RangeReader(
 		file.sizeBytes,
 		requestRangesOf(file.url),
@@ -33,9 +36,32 @@ async function open(file: MatroskaFile) {
 	return demuxer.open(file.sizeBytes, file.durationSecs);
 }
 
+let audioModule: WebAssembly.Module | null = null;
+
+/** The decoder for a track, downloaded the first time one is needed. */
+async function decoderFor(codec: SoftwareCodec): Promise<SoftwareAudio> {
+	audioModule ??= await loadModule(audioModuleUrl);
+	return new SoftwareAudio(audioModule, codec);
+}
+
+/** What is next, with a subtitle as it was before the file compressed it. One
+ * that does not come out of that shows nothing. */
+async function next(demuxer: Demuxer): Promise<MatroskaOutput> {
+	const output = demuxer.next();
+	if (output.type !== "caption" || !output.isDeflated) return output;
+	const bytes = (await inflate(output.bytes)) ?? new Uint8Array();
+	return { ...output, bytes, isDeflated: false };
+}
+
 async function answer({ call, args }: WorkerRequest): Promise<unknown> {
 	if (call === "open") return open(args[0] as MatroskaFile);
 	if (!demuxer) throw new DemuxError("source", "no file is open");
+	if (call === "next") return next(demuxer);
+	if (call === "select") {
+		const [video, audio, codec] = args as Parameters<MatroskaCalls["select"]>;
+		const decoder = codec && (await decoderFor(codec));
+		return demuxer.select(video, audio, decoder);
+	}
 	const method = demuxer[call] as (...args: unknown[]) => unknown;
 	return method.apply(demuxer, args);
 }

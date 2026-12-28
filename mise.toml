@@ -10,17 +10,17 @@
 min_version = "2026.5.0"
 
 [tools]
-bun = "1.4.0"
+bun = "1.5.0"
 # bun installs the JS packages and runs the scripts, but the tools those scripts
 # start (astro, vite, vitest, wrangler) have a `node` shebang, so the Node they
 # run on is whatever is first on PATH. Astro 7.4 refuses anything below 22.23.4,
 # which a host's or a runner image's own Node may be. The major is the one
 # `@types/node` describes.
 node = "26.15.1"
-hk = "1.57.0"
-"github:convco/convco" = "0.7.1"
-"aqua:EmbarkStudios/cargo-deny" = "0.20.2"
-"github:taiki-e/cargo-llvm-cov" = "0.9.0"
+hk = "2.19.0"
+"github:convco/convco" = "0.7.2"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+"github:taiki-e/cargo-llvm-cov" = "0.9.4"
 # Mutation testing (ADR-0011). Advisory only -- see the `rust:mutants*` tasks and
 # docs/testing.md; `ci-ok` in .github/workflows/ci.yml must never depend on them.
 #
@@ -43,7 +43,7 @@ hk = "1.57.0"
 # .cargo/mutants.toml sets `test_tool = "nextest"`, so nextest is a hard runtime
 # requirement of `cargo mutants` here, not an optional speedup. nextest tags its
 # releases as `cargo-nextest-<semver>`, which is the version string mise wants.
-"github:nextest-rs/nextest" = "cargo-nextest-0.9.143"
+"github:nextest-rs/nextest" = "cargo-nextest-0.9.154"
 # The advisory `rust:fuzz` task (#522). cargo-fuzz publishes a prebuilt Linux
 # binary (x86_64 musl) and a macOS x86_64 one; `os` keeps the arm64 macOS
 # runners from failing setup on a missing asset, as with cargo-mutants above.
@@ -63,8 +63,8 @@ hk = "1.57.0"
 # to the host because AGP is strict about it; Gradle itself is not pinned here
 # because the checked-in wrapper already pins it, and a second pin would be the
 # duplication ADR-0009 exists to prevent.
-java = "temurin-21"
-ktlint = "1.8.0"
+java = "temurin-25"
+ktlint = "2.0.0"
 "cargo:cargo-ndk" = "4.1.2"
 # Apple client toolchain (#66, ADR-0013). XcodeGen generates Beam.xcodeproj from
 # the committed beam-apple/project.yml, so the reviewable artifact is a YAML file
@@ -81,16 +81,16 @@ ktlint = "1.8.0"
 # filter, `mise install` fails on Linux with "unsupported env: linux/amd64" --
 # which is every Linux CI job and every Linux contributor, not just the Apple
 # ones.
-"aqua:yonaskolb/XcodeGen" = { version = "2.46.0", os = ["macos"] }
+"aqua:yonaskolb/XcodeGen" = { version = "2.49.1", os = ["macos"] }
 # The Helm chart's gates (`helm:lint`, `helm:template`,
 # `check:chart-invariants`). Both publish static binaries for linux and macOS
 # on amd64 and arm64, so neither needs an `os` filter.
-"aqua:helm/helm" = "4.3.0"
+"aqua:helm/helm" = "4.3.3"
 "aqua:yannh/kubeconform" = "0.8.0"
 # promtool, for `check:chart-rules`: the chart's PrometheusRule is checked by
 # the same parser Prometheus loads it with. The release archive ships it
 # beside the prometheus binary.
-"aqua:prometheus/prometheus" = "3.16.0"
+"aqua:prometheus/prometheus" = "3.17.0"
 
 [env]
 # Wrap the git hooks in `mise x` so contributors who have not activated mise in
@@ -147,7 +147,7 @@ SCCACHE_BASEDIRS = "{{ config_root }}{% if config_root | canonicalize != config_
 ANDROID_SDK_ROOT = "{{ xdg_data_home }}/beam/android-sdk"
 ANDROID_HOME = "{{ env.ANDROID_SDK_ROOT }}"
 # cargo-ndk resolves the toolchain from here.
-ANDROID_NDK_HOME = "{{ env.ANDROID_SDK_ROOT }}/ndk/29.0.14206865"
+ANDROID_NDK_HOME = "{{ env.ANDROID_SDK_ROOT }}/ndk/30.0.16248370"
 # One compile-job budget shared by every checkout on the host: a GNU make
 # jobserver that cargo, its build scripts and any nested cargo (cargo-ndk,
 # cargo-llvm-cov, cargo-mutants) draw tokens from. Without it each worktree's
@@ -852,7 +852,7 @@ depends = ["deps:ffmpeg-build"]
 # k3d and kubectl are pinned for this task alone rather than in [tools], as
 # k6 is for perf:server, so jobs that never make a cluster do not download
 # them.
-tools = { "aqua:k3d-io/k3d" = "5.9.0", "aqua:kubernetes/kubectl" = "1.37.2" }
+tools = { "aqua:k3d-io/k3d" = "5.9.0", "aqua:kubernetes/kubectl" = "1.38.0" }
 run = "scripts/k8s-smoke.sh"
 
 [tasks."rust:coverage:report"]
@@ -1161,13 +1161,29 @@ exec bun x --no-install vitest related --run --passWithNoTests $related
 description = "Build the Matroska demuxer beam-web loads as WebAssembly"
 run = "scripts/build-demux-wasm.sh"
 
+# The AC-3 and DTS decoders beam-web runs where the browser has none (ADR-0027),
+# fetched only by a page that plays such a track. Gitignored and imported by URL
+# like the module above, and built once per checkout: the script stops at once
+# while neither it nor its C source has changed. The compiler is pinned for this
+# task alone rather than in [tools], as k6 is; beam-web/Containerfile has the same
+# release as an image.
+[tasks."audio:wasm"]
+description = "Build the audio decoders beam-web loads as WebAssembly"
+tools = { "github:WebAssembly/wasi-sdk" = "wasi-sdk-35" }
+run = '''
+set -eu
+WASI_SDK_PATH=$(mise where github:WebAssembly/wasi-sdk@wasi-sdk-35)
+export WASI_SDK_PATH
+exec scripts/build-audio-wasm.sh
+'''
+
 # beam-demux has to keep building for wasm, which `cargo test` cannot see: a
 # dependency that wants a clock, a socket or a file compiles for every target the
 # workspace is tested on. The module's own calls exist only there too, so clippy
 # and the tests of them run against that target and the built file.
 [tasks."check:demux-wasm"]
 description = "Check that beam-demux builds for WebAssembly, and that beam-web can drive it"
-depends = ["deps:js", "demux:wasm"]
+depends = ["deps:js", "demux:wasm", "audio:wasm"]
 dir = "beam-web"
 env = { BEAM_DEMUX_WASM = "1" }
 run = [
@@ -1212,7 +1228,7 @@ description = "Run the beam-web Playwright suite against the composed stack (nee
 # BEAM_CONTAINER_CACHE_EXPORT=0 reads that cache without writing it back.
 # BEAM_CONTAINER overrides the engine, which otherwise follows the compose provider scripts/compose.sh
 # picks, so the image is built where compose will look for it.
-depends = ["deps:js", "demux:wasm"]
+depends = ["deps:js", "demux:wasm", "audio:wasm"]
 run = '''
 set -eu
 . scripts/compose.sh
@@ -1294,7 +1310,7 @@ teardown() {
 e2e down -v --remove-orphans > /dev/null 2>&1 || true
 trap teardown EXIT INT TERM
 
-e2e run --rm e2e-fixtures
+tar -c -C beam-web/e2e/subtitles . | e2e run --rm -T e2e-fixtures
 # Dex first, and healthy, before the server, for the reason dev:up gives:
 # the first sign-in then never meets a server still retrying discovery.
 e2e up -d --wait postgres dex
@@ -1310,12 +1326,12 @@ run = "bun run test:coverage"
 
 [tasks."ts:build"]
 description = "Build every JS/TS workspace"
-depends = ["deps:js", "codegen:openapi:web", "demux:wasm"]
+depends = ["deps:js", "codegen:openapi:web", "demux:wasm", "audio:wasm"]
 run = "bun run build"
 
 [tasks."ts:build:web"]
 description = "Build only the beam-web SPA (release asset)"
-depends = ["deps:js", "codegen:openapi:web", "demux:wasm"]
+depends = ["deps:js", "codegen:openapi:web", "demux:wasm", "audio:wasm"]
 run = "bun run --filter beam-web build"
 
 [tasks."docs:og"]
@@ -1516,16 +1532,16 @@ set -eu
 # Linux aarch64 archive, so that host gets a clear error rather than a 404.
 case "$(uname -s)-$(uname -m)" in
     Linux-x86_64)
-        cmdline_tools_zip="commandlinetools-linux-16111833_latest.zip"
-        cmdline_tools_sha1="e025545c62a8e64c7559119566a569fb1dec5f60"
+        cmdline_tools_zip="commandlinetools-linux-17093898_latest.zip"
+        cmdline_tools_sha1="004febf4fc1c08a429c3a8bb9811ce5b48c69652"
         ;;
     Darwin-arm64)
-        cmdline_tools_zip="commandlinetools-mac_arm64-16111833_latest.zip"
-        cmdline_tools_sha1="ad03dc49bfacfd52c110b14104ea548b8a07e830"
+        cmdline_tools_zip="commandlinetools-mac_arm64-17093898_latest.zip"
+        cmdline_tools_sha1="5b48dd166df0f8c1fd468a2420f1b763df069a9c"
         ;;
     Darwin-x86_64)
-        cmdline_tools_zip="commandlinetools-mac_x86_64-16111833_latest.zip"
-        cmdline_tools_sha1="112cf9618794a997ff273537d55bee02c22abffe"
+        cmdline_tools_zip="commandlinetools-mac_x86_64-17093898_latest.zip"
+        cmdline_tools_sha1="cb496b3939f2e07eb999cf766d5201641c485d2f"
         ;;
     *)
         echo "android:sdk: no Android command-line tools for $(uname -s)-$(uname -m)." >&2
@@ -1533,9 +1549,13 @@ case "$(uname -s)-$(uname -m)" in
         exit 1
         ;;
 esac
+cmdline_tools_revision="24.0"
 android="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/android"
 
-if [ ! -x "$android" ]; then
+# The archive's own record of its revision, so moving the pin above also moves
+# an SDK an earlier pin provisioned.
+if [ ! -x "$android" ] ||
+    ! grep -qxF "Pkg.Revision=$cmdline_tools_revision" "$ANDROID_SDK_ROOT/cmdline-tools/latest/source.properties"; then
     echo "Bootstrapping the Android command-line tools into $ANDROID_SDK_ROOT"
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
@@ -1565,14 +1585,14 @@ fi
 # minor version -- android-37.2 rather than android-37 -- which is why the
 # Gradle config sets compileSdkMinor alongside compileSdk.
 #
-# The NDK is pinned to 29.0.14206865 because every 30.x release is still a
-# release candidate, and a release build should not cross-compile with one.
+# The NDK is pinned to a stable release, r30 here: a release build should not
+# cross-compile with a release candidate.
 #
 # These are only what a build needs. The emulator and its system image are
 # ~10 GB and only useful where there is a screen and nested virtualisation, so
 # `android:avd` -- the one task that uses them -- installs them itself. Every
 # Gradle task depends on this one, which is why it has to stay the ~2 GB set.
-packages="platform-tools platforms/android-37.2 build-tools/37.0.0 ndk/29.0.14206865"
+packages="platform-tools platforms/android-37.2 build-tools/37.0.0 ndk/30.0.16248370"
 
 # Every Android task depends on this one, including each `ci` step, so an
 # already provisioned SDK must cost nothing: no CLI start-up, no network. Every
@@ -1911,7 +1931,7 @@ case "$(uname -m)" in
     arm64|aarch64) system_image_abi="arm64-v8a" ;;
     *) system_image_abi="x86_64" ;;
 esac
-system_image="system-images/android-37.1/google_apis_ps16k/$system_image_abi"
+system_image="system-images/android-37.2/google_apis_ps16k/$system_image_abi"
 "$android" --no-metrics --sdk "$ANDROID_SDK_ROOT" sdk install \
     emulator "$system_image"
 
@@ -2241,7 +2261,7 @@ else
     fi
 fi
 
-for file in .github/actions/setup-ffmpeg/action.yml beam-server/Containerfile; do
+for file in .github/actions/setup-ffmpeg/action.yml beam-server/Containerfile scripts/build-audio-wasm.sh; do
     found=$(grep -oE 'ffmpeg-[0-9]+\.[0-9]+' "$file" | sed 's/^ffmpeg-//' | sort -u)
     if [ -z "$found" ]; then
         echo "$file: no ffmpeg-<version> reference found" >&2
@@ -2843,7 +2863,7 @@ mkdir -p "$cache"
 # raw: mise renders this script through Tera, which would read kubeconform's
 # Go-template placeholders as its own.
 crds='{% raw %}https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json{% endraw %}'
-for kube in 1.29.0 1.37.0; do
+for kube in 1.29.0 1.38.0; do
   for values in charts/beam/ci/*-values.yaml; do
     echo "== $values against Kubernetes $kube"
     helm template beam charts/beam -f "$values" --kube-version "$kube" > "$out/manifests.yaml"
@@ -4417,7 +4437,7 @@ depends = ["android:stack:server", "android:sdk"]
 # an emulator's frame times are the host's as much as the app's. Re-measure
 # the baseline before holding a different host to it. The API 37 caveat of
 # `android:baselineprofile` applies.
-tools = { jq = "1.8.1" }
+tools = { jq = "1.8.2" }
 run = '''
 set -eu
 results_dir=beam-android/benchmark/build/outputs/connected_android_test_additional_output

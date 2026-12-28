@@ -46,11 +46,11 @@ mutants = { workspace = true }
 # `ClientConfig`. See `src/tls.rs`.
 #
 # `aws_lc_rs` rather than `ring`, which has no post-quantum key exchange (#614).
-# `prefer-post-quantum` puts `X25519MLKEM768` first in what a handshake offers;
-# `X25519` is offered beside it, for a server that has no hybrid. AWS-LC is C and
+# Since 0.23.49 it puts `X25519MLKEM768` first in what a handshake offers, with
+# P-384 beside it for a server that has no hybrid. AWS-LC is C and
 # assembly built from source per target. Its build script needs no cmake for the
 # targets this crate ships: a C compiler is enough, and the NDK and Xcode bring one.
-rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 webpki-roots = "1.0.9"
@@ -63,7 +63,7 @@ tracing = { workspace = true }
 # handling into an Android `.so` that already runs on the platform's runtime. `sync` is the async mutex that
 # serializes the download store's read-modify-write of a server's list (`download/store.rs`).
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "sync", "time"] }
-uniffi = { version = "0.32", features = ["tokio"] }
+uniffi = { version = "0.33", features = ["tokio"] }
 url = "2.5.8"
 
 # Named by the generated client rather than by this crate directly: spargen

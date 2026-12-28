@@ -58,9 +58,11 @@ export default defineConfig({
 				"src/routeTree.gen.ts",
 				"src/main.tsx",
 				"src/test/**",
-				// Runs only in a real worker, around the module above;
-				// e2e/matroska.e2e.ts covers it.
+				// These run only in a real worker, around WebAssembly;
+				// e2e/matroska.e2e.ts covers them.
 				"src/lib/matroska/worker.ts",
+				"src/lib/matroska/subtitleWorker.ts",
+				"src/lib/matroska/assRenderer.ts",
 			],
 			// Calibrated against a measured baseline of ~82.6% lines / ~73.9%
 			// branches / ~75.4% functions / ~79.1% statements, taken once the

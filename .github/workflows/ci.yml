@@ -89,6 +89,9 @@ jobs:
               - 'beam-web/openapi.json'
               # The demuxer the SPA loads is built from this crate (ADR-0025).
               - 'beam-demux/**'
+              # The audio decoders beside it (ADR-0027).
+              - 'scripts/build-audio-wasm.sh'
+              - 'scripts/audio-wasm.c'
               - 'beam-auth/src/**/*.rs'
               - 'beam-server/src/**/*.rs'
             docs:
@@ -137,6 +140,7 @@ jobs:
               - 'Cargo.lock'
               - 'beam-server/Containerfile'
               - '.github/actions/setup-ffmpeg/action.yml'
+              - 'scripts/build-audio-wasm.sh'
             # Separate from `ffmpeg` above, and deliberately without *tooling:
             # this one gates ffmpeg-build, whose first act is resolving
             # `debian:trixie-slim` from Docker Hub, unauthenticated, from a
@@ -189,10 +193,11 @@ jobs:
             hooks:
               - *tooling
               - 'hk.pkl'
-            # Not in *tooling: only the vibe-check job reads it, and *tooling
+            # Not in *tooling: only the vibe-check job reads these, and *tooling
             # would start the Android and Apple jobs too.
             vibe_check:
               - 'vibe-check.toml'
+              - '.github/actions/build-vibe-check/**'
 
   commits:
     name: Conventional commits
@@ -270,7 +275,10 @@ jobs:
           cache: false
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
-      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
+      # Pinned to a commit on vibe-check's master, for `cache.save-dependencies`,
+      # which v0.2.0 does not have. Go back to a release once one carries it.
+      - uses: ./.github/actions/build-vibe-check
+      - uses: getkono/vibe-check@6b17ddb39f4ed7d27970c6dba6edee4f33e0bed3 # master
 
   # vibe-check's `repo.command.ffmpeg-version` only compares the pinned
   # strings; it never compiles.
@@ -404,7 +412,7 @@ jobs:
       BEAM_TEST_DATABASE_URL: postgres://beam:password@localhost:5432/beam
     services:
       postgres:
-        image: postgres:18.6
+        image: postgres:19.0
         env:
           POSTGRES_USER: beam
           POSTGRES_PASSWORD: password
@@ -778,7 +786,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: "26.5"
@@ -794,7 +802,7 @@ jobs:
       # a reviewer knows only that something moved, not what.
       - name: Upload snapshot diffs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: apple-snapshot-diffs
           path: |

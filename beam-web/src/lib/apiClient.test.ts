@@ -1,10 +1,12 @@
 import { waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BASE_URL } from "@/test/handlers";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
 import { apiClient } from "./apiClient";
+
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * These assertions are about the requests the client actually puts on the
@@ -43,21 +45,15 @@ describe("apiClient", () => {
 		// `credentials: "include"` is a client-level default. A call site that
 		// forgets it must still be authenticated, or it fails with a confusing
 		// 401 instead of an obvious mistake.
-		let credentials: RequestCredentials | undefined;
-		server.use(
-			http.get(`${BASE_URL}/v1/me`, ({ request }) => {
-				credentials = request.credentials;
-				return HttpResponse.json({
-					id: "user-1",
-					display_name: "Test User",
-					is_admin: false,
-				});
-			}),
-		);
+		//
+		// Read from the request handed to `fetch`: credentials are an
+		// instruction to the browser, so nothing on the wire carries them.
+		const sent = vi.spyOn(globalThis, "fetch");
 
 		await apiClient.GET("/v1/me");
 
-		expect(credentials).toBe("include");
+		const [request] = sent.mock.lastCall ?? [];
+		expect(request).toHaveProperty("credentials", "include");
 	});
 
 	it("surfaces an error response as `error`, with the server's body", async () => {

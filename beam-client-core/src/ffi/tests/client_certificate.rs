@@ -7,7 +7,7 @@ mod terminator;
 use super::*;
 use crate::trust::ClientCertificateProblem;
 use rustls::crypto::SupportedKxGroup;
-use rustls::crypto::aws_lc_rs::kx_group::{X25519, X25519MLKEM768};
+use rustls::crypto::aws_lc_rs::kx_group::{SECP384R1, X25519, X25519MLKEM768};
 use rustls::version::{TLS12, TLS13};
 use rustls::{HandshakeKind, ProtocolVersion};
 use terminator::{Answer, Authority, Device, Fault, Leaf, Policy, Terminator};
@@ -130,14 +130,19 @@ async fn every_kind_of_key_proves_the_device_over_both_versions() {
 }
 
 /// A server with nothing but the hybrid key exchange is reachable, and so is
-/// one that has only the classical one. Neither has to ask for a key share it
-/// was not sent, which is what a full handshake with no retry request shows:
-/// the hybrid is preferred, not merely listed.
+/// one that has only a classical one. The hybrid and P-384 are met on a key
+/// share sent up front, which is what a full handshake with no retry request
+/// shows: they are preferred, not merely listed. X25519 has to be asked for,
+/// which costs a round trip and nothing else.
 #[tokio::test]
 async fn a_server_with_one_key_exchange_is_met_on_it() {
     let setup = Setup::new();
     let leaf = setup.authority.client(&rcgen::PKCS_ECDSA_P256_SHA256, None);
-    for only in [X25519MLKEM768, X25519] {
+    for (only, handshake) in [
+        (X25519MLKEM768, HandshakeKind::Full),
+        (SECP384R1, HandshakeKind::Full),
+        (X25519, HandshakeKind::FullWithHelloRetryRequest),
+    ] {
         let name = SupportedKxGroup::name(only);
         let terminator = Terminator::start_exchanging(
             vec![only],
@@ -159,7 +164,7 @@ async fn a_server_with_one_key_exchange_is_met_on_it() {
         let arrivals = terminator.arrivals();
         assert_eq!(arrivals.len(), 1);
         assert_eq!(arrivals[0].group, name);
-        assert_eq!(arrivals[0].handshake, HandshakeKind::Full, "{name:?}");
+        assert_eq!(arrivals[0].handshake, handshake, "{name:?}");
         assert_eq!(arrivals[0].client, Some(leaf.der.to_vec()));
     }
 }

@@ -19,6 +19,25 @@ const CUE_POINT: u32 = 0xBB;
 const CUE_TIME: u32 = 0xB3;
 const CUE_TRACK_POSITIONS: u32 = 0xB7;
 const CUE_TRACK: u32 = 0xF7;
+const ATTACHMENTS: u32 = 0x1941_A469;
+const ATTACHED_FILE: u32 = 0x61A7;
+const FILE_DATA: u32 = 0x465C;
+
+/// What fonts a file may bring. Subtitles for a language with thousands of
+/// characters need tens of megabytes; a file that has more than this is not
+/// going to be drawn right, and must not take all the memory there is.
+const MOST_FONTS: usize = 64;
+const LARGEST_FONT: u64 = 32 * 1024 * 1024;
+const MOST_FONT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A font attached to the file, by where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Font {
+    /// Where it starts.
+    pub offset: u64,
+    /// How many bytes it has.
+    pub length: u32,
+}
 
 /// One entry of a file's index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +55,8 @@ pub(crate) struct Layout {
     pub(crate) is_cut_short: bool,
     /// The index, in order of time.
     cues: Vec<Cue>,
+    /// Where the attached files are.
+    attachments: Option<u64>,
 }
 
 impl Layout {
@@ -62,6 +83,17 @@ impl Layout {
             .copied()
     }
 
+    /// The fonts attached to the file, as far as they can be read and are not
+    /// too much. Known by how they start: what a file calls them is anyone's
+    /// guess.
+    pub(crate) fn fonts(&self, reader: &mut ByteSourceReader) -> Vec<Font> {
+        let mut fonts = Vec::new();
+        if let Some(position) = self.attachments {
+            let _ = find_fonts(reader, position, &mut fonts);
+        }
+        fonts
+    }
+
     fn fill(&mut self, reader: &mut ByteSourceReader) -> Result<()> {
         // The EBML header, whose children do not matter here.
         let header = Element::read(reader)?;
@@ -74,13 +106,16 @@ impl Layout {
 
         let mut cues_at = None;
         loop {
+            let at = reader.position();
             let element = Element::read(reader)?;
             match element.id {
                 SEEK_HEAD => {
-                    if let Some(position) = position_of_cues(reader, element)? {
-                        cues_at = Some(segment.start.saturating_add(position));
-                    }
+                    let place = |position| segment.start.saturating_add(position);
+                    let (cues, attachments) = positions(reader, element)?;
+                    cues_at = cues.map(place).or(cues_at);
+                    self.attachments = attachments.map(place).or(self.attachments);
                 }
+                ATTACHMENTS => self.attachments = Some(at),
                 CUES => return self.read_cues(reader, element),
                 // The index is on one side of the clusters or the other, and
                 // reading past them to look would be reading the whole file.
@@ -136,9 +171,51 @@ impl Layout {
     }
 }
 
-/// Where a `SeekHead` says the index is, from the start of the Segment's data.
-fn position_of_cues(reader: &mut ByteSourceReader, seek_head: Element) -> Result<Option<u64>> {
-    let mut found = None;
+/// Find the fonts among the files attached at `position`.
+fn find_fonts(reader: &mut ByteSourceReader, position: u64, fonts: &mut Vec<Font>) -> Result<()> {
+    reader.seek(SeekFrom::Start(position))?;
+    let attachments = Element::read(reader)?;
+    if attachments.id != ATTACHMENTS {
+        return Ok(());
+    }
+    let mut total = 0;
+    while let Some(file) = attachments.next_child(reader)? {
+        while file.id == ATTACHED_FILE
+            && let Some(field) = file.next_child(reader)?
+        {
+            let length = field.end.map_or(0, |end| end - field.start);
+            if field.id == FILE_DATA
+                && fonts.len() < MOST_FONTS
+                && length <= LARGEST_FONT.min(MOST_FONT_BYTES - total)
+                && is_font(reader)?
+            {
+                total += length;
+                fonts.push(Font {
+                    offset: field.start,
+                    length: length as u32,
+                });
+            }
+            field.skip(reader)?;
+        }
+        file.skip(reader)?;
+    }
+    Ok(())
+}
+
+/// Whether what starts here is a TrueType or OpenType font, or several.
+fn is_font(reader: &mut ByteSourceReader) -> Result<bool> {
+    let mut start = [0; 4];
+    reader.read_exact(&mut start)?;
+    Ok(matches!(&start, [0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf"))
+}
+
+/// Where a `SeekHead` says the index and the attached files are, from the start
+/// of the Segment's data.
+fn positions(
+    reader: &mut ByteSourceReader,
+    seek_head: Element,
+) -> Result<(Option<u64>, Option<u64>)> {
+    let (mut cues, mut attachments) = (None, None);
     while let Some(entry) = seek_head.next_child(reader)? {
         let (mut id, mut position) = (None, None);
         if entry.id == SEEK {
@@ -152,11 +229,13 @@ fn position_of_cues(reader: &mut ByteSourceReader, seek_head: Element) -> Result
             }
         }
         if id == Some(u64::from(CUES)) {
-            found = position;
+            cues = position;
+        } else if id == Some(u64::from(ATTACHMENTS)) {
+            attachments = position;
         }
         entry.skip(reader)?;
     }
-    Ok(found)
+    Ok((cues, attachments))
 }
 
 /// An element's header.

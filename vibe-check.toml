@@ -18,6 +18,11 @@ pass = [
     "PKG_CONFIG_PATH",
 ]
 
+# A pull request's entry is 1.6 GB or more and only it can restore it, which
+# pushes master's caches out of GitHub's 10 GB limit (ADR-0009).
+[cache]
+save-dependencies = "default-branch"
+
 [rust]
 fmt = true
 clippy = true

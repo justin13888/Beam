@@ -1,7 +1,7 @@
 {
   "name": "beam-docs",
   "type": "module",
-  "version": "0.2.0-rc.1",
+  "version": "0.2.0-rc.2",
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",

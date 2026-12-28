@@ -8,7 +8,7 @@ kotlin {
     // Matches the toolchain the modules themselves compile against; a mismatch
     // here produces a confusing "compiled with a newer Kotlin" at apply time
     // rather than at build time.
-    jvmToolchain(21)
+    jvmToolchain(25)
 }
 
 dependencies {

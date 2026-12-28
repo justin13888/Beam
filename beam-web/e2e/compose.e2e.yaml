@@ -39,9 +39,14 @@ services:
     # direct-plays (ADR-0004), small enough to generate in a second or two.
     # The titles, lengths and pictures are what the specs beside this name:
     # core-loop.e2e.ts searches for the first, and playback.e2e.ts plays a
-    # movie in two versions and two episodes with a subtitle file each.
+    # movie in two versions and two episodes with a subtitle file each. What
+    # cannot be generated, `subtitles/`, comes as a tar archive on stdin: a bind
+    # mount is what the paragraph above avoids.
     command:
       - |
+        mkdir /tmp/subtitles
+        tar -x -C /tmp/subtitles
+
         render() { # file, size, seconds
           mkdir -p "$$(dirname "$$1")"
           ffmpeg -nostdin -hide_banner -loglevel error -y \
@@ -80,7 +85,7 @@ services:
           -f lavfi -i "$$(tone 1760 20)" -f lavfi -i "$$(tone 440 60)" \
           -i /tmp/lines.srt -map 0:v -map 1:a -map 2:a -map 3:a -map 4:s \
           -c:v libx264 -preset veryfast -bf 3 -g 48 -pix_fmt yuv420p \
-          -c:a aac -c:a:2 dca -ac:a:2 2 -b:a:2 768k -strict -2 -c:s srt \
+          -c:a aac -c:a:2 truehd -ac:a:2 2 -strict -2 -c:s srt \
           -metadata:s:a:0 language=eng -metadata:s:a:1 language=jpn \
           -metadata:s:a:2 language=fra -metadata:s:s:0 language=eng \
           "$$(folder 'Matroska Film (2023)')"
@@ -109,6 +114,36 @@ services:
         }
         cut 'Broken Film (2020)' -reserve_index_space 65536
         cut 'Headless Film (2018)'
+        # Only sound a browser cannot decode, each track changing pitch at half a
+        # minute, which is how far the sound is out of step can be told.
+        turn() { echo "aevalsrc='sin(2*PI*t*if(lt(t,30),$$1,$$2))':s=48000:d=60"; }
+        ff -f lavfi -i "$$(picture 320x180 60)" -f lavfi -i "$$(turn 440 1760)" \
+          -f lavfi -i "$$(turn 880 440)" -map 0:v -map 1:a -map 2:a \
+          -c:v libx264 -preset veryfast -g 48 -pix_fmt yuv420p \
+          -c:a:0 dca -ac:a:0 2 -b:a:0 768k -strict -2 \
+          -c:a:1 ac3 -ac:a:1 6 -b:a:1 448k \
+          -metadata:s:a:0 language=eng -metadata:s:a:1 language=jpn \
+          "$$(folder 'Decoded Film (2017)')"
+        # Subtitles to be drawn, in each format, over nothing.
+        black() { echo "color=black:size=640x360:rate=24:duration=60"; }
+        plain="-c:v libx264 -preset veryfast -g 48 -pix_fmt yuv420p -c:a aac"
+        cd /tmp/subtitles
+        ff -f lavfi -i "$$(black)" -f lavfi -i "$$(tone 440 60)" \
+          -i styled.ass -i pictures.sup -map 0:v -map 1:a -map 2:s -map 3:s \
+          -map 3:s $$plain -c:s copy -c:s:2 dvdsub \
+          -metadata:s:s:0 title=Styled -metadata:s:s:1 title=Pictures \
+          -metadata:s:s:2 title=Disc \
+          -attach blocks.ttf -metadata:s:t:0 mimetype=font/ttf \
+          "$$(folder 'Drawn Film (2016)')"
+        # The same, made to do harm: text beyond all reason, pictures that are
+        # damaged, and a font larger than any.
+        { head -c 4 blocks.ttf; head -c 40000000 /dev/zero; } > huge.ttf
+        ff -f lavfi -i "$$(black)" -f lavfi -i "$$(tone 440 60)" \
+          -i hostile.ass -i damaged.sup -map 0:v -map 1:a -map 2:s -map 3:s \
+          $$plain -c:s copy \
+          -metadata:s:s:0 title=Hostile -metadata:s:s:1 title=Damaged \
+          -attach huge.ttf -metadata:s:t:0 mimetype=font/ttf \
+          "$$(folder 'Hostile Film (2015)')"
         chmod -R a+rX /fixtures
 
 volumes:

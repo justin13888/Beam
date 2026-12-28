@@ -134,6 +134,37 @@ the upgrade is the only way back.
 Re-indexing is cheap, and your media is untouched. Treat the catalogue as reproducible and the
 database dump as the thing that protects the parts that are not.
 
+### When the PostgreSQL version changes
+
+PostgreSQL cannot open the data of another major version. Beam's Compose stack moved from PostgreSQL
+18 to 19, so on an existing installation the new `postgres` container refuses to start, and leaves
+your data alone. Move it with a dump, taken **before** you update the compose files:
+
+```bash
+# 1. With the old version still running: stop Beam, dump, and check the dump is readable.
+podman compose stop server
+podman compose exec -T postgres pg_dump -U beam -Fc beam > beam-pg18.dump
+podman compose exec -T postgres pg_restore --list < beam-pg18.dump
+
+# 2. Update the compose files, then replace the database volume.
+#    `podman volume ls` shows its name. This deletes the old data: keep the dump safe.
+podman compose down
+podman volume rm beam_postgres
+podman compose up -d postgres
+
+# 3. Once `podman compose ps` shows postgres healthy, load the dump and start Beam.
+podman compose exec -T postgres pg_restore -U beam -d beam --no-owner --exit-on-error \
+  --single-transaction < beam-pg18.dump
+podman compose up -d
+```
+
+If you have already updated, put `docker.io/postgres:18.6` back as the `postgres` image in
+`compose.dependencies.yaml`, run `podman compose up -d postgres`, and start from step 1 once
+`podman compose ps` shows it healthy.
+
+On Kubernetes the chart runs no database, so nothing has to move, and Beam still works with
+PostgreSQL 18. The chart's scheduled backup now runs `pg_dump` 19: use `pg_restore` 19 for its dumps.
+
 ## Rolling back
 
 If an upgrade **fails** in its migrations, nothing was changed: they apply all together or not at all,

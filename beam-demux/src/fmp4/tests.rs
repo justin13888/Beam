@@ -2,7 +2,7 @@ use super::*;
 use crate::byte_source::InMemoryByteSource;
 use crate::test_media::{
     Block, H264_AAC, H264_BFRAMES, H264_BFRAMES_PACKETS, H264_GOP3, H264_SRT, TrackSpec, VP9_OPUS,
-    block, compression, indexed_matroska, matroska, remuxer,
+    attachments, block, compression, indexed_matroska, matroska, remuxer, subtitles, with_element,
 };
 use proptest::prelude::*;
 
@@ -224,9 +224,10 @@ fn text_subtitles_come_out_beside_the_tracks_selected() {
         captions,
         [Output::Caption {
             track: text,
-            text: b"Hello".to_vec(),
+            is_deflated: false,
+            data: b"Hello".to_vec(),
             start: 0.0,
-            end: 0.5,
+            end: Some(0.5),
         }]
     );
 }
@@ -499,4 +500,100 @@ proptest! {
         let _ = remuxer.seek(seek);
         let _ = remuxer.next_output();
     }
+}
+
+/// A film with these subtitle tracks, each of whose blocks is its number.
+fn subtitled(entries: &[(u8, &str, Vec<u8>)]) -> Remuxer {
+    let mut blocks = frames(1, 500, 0..4);
+    for (number, ..) in entries {
+        blocks.push(block(*number, 750, true, &[*number]));
+    }
+    let mut file = matroska(Some(2000), &[TrackSpec::h264(1)], &interleave(blocks));
+    for (number, codec_id, extra) in entries {
+        file = with_element(&file, &subtitles(*number, codec_id, b"styles", extra));
+    }
+    remuxer(&file)
+}
+
+#[test]
+fn picture_subtitles_and_deflated_ones_are_handed_over_as_stored() {
+    const ZLIB: u64 = 0;
+    let mut remuxer = subtitled(&[
+        (2, "S_HDMV/PGS", compression(ZLIB, &[])),
+        (3, "S_VOBSUB", Vec::new()),
+        (4, "S_TEXT/ASS", compression(ZLIB, &[])),
+        (5, "S_DVBSUB", Vec::new()),
+    ]);
+    let outputs: Vec<_> = remuxer
+        .tracks()
+        .iter()
+        .map(|it| it.output.clone())
+        .collect();
+    assert_eq!(outputs[1], TrackOutput::Pictures(SubtitleFormat::Pgs));
+    assert_eq!(outputs[2], TrackOutput::Pictures(SubtitleFormat::VobSub));
+    assert_eq!(outputs[3], TrackOutput::Text(SubtitleFormat::Ass));
+    assert!(matches!(outputs[4], TrackOutput::Unplayable(_)));
+    assert_eq!(remuxer.codec_private(4), Some(b"styles".as_slice()));
+    assert_eq!(remuxer.codec_private(9), None);
+
+    remuxer.select(&[1]);
+    remuxer.seek(0.0).expect("seeks");
+    let captions: Vec<_> = drain(&mut remuxer)
+        .into_iter()
+        .filter(|output| matches!(output, Output::Caption { .. }))
+        .collect();
+    let caption = |track: u64, end, is_deflated| Output::Caption {
+        track,
+        data: vec![track as u8],
+        is_deflated,
+        start: 0.75,
+        end,
+    };
+    // Only text is given an end the file does not state.
+    assert_eq!(
+        captions,
+        [
+            caption(2, None, true),
+            caption(3, None, false),
+            caption(4, Some(5.75), true),
+        ]
+    );
+}
+
+#[test]
+fn attached_fonts_are_found_by_what_they_are() {
+    let film = matroska(None, &[TrackSpec::h264(1)], &frames(1, 500, 0..2));
+    let true_type = [&[0, 1, 0, 0][..], b"glyphs"].concat();
+    let files: [&[u8]; 5] = [b"\x89PNG picture", &true_type, b"", b"OTTO", b"ttcf more"];
+    let file = with_element(&film, &attachments(&files));
+    let fonts = remuxer(&file).fonts().expect("reads");
+    let found: Vec<_> = fonts
+        .iter()
+        .map(|font| &file[font.offset as usize..][..font.length as usize])
+        .collect();
+    assert_eq!(found, [&true_type[..], b"OTTO", b"ttcf more"]);
+
+    assert_eq!(remuxer(&film).fonts(), Ok(Vec::new()));
+}
+
+#[test]
+fn no_more_fonts_are_taken_than_a_film_needs() {
+    let film = matroska(None, &[TrackSpec::h264(1)], &frames(1, 500, 0..2));
+    let many = with_element(&film, &attachments(&[b"OTTO".as_slice(); 70]));
+    assert_eq!(remuxer(&many).fonts().expect("reads").len(), 64);
+
+    let mut large = b"OTTO".to_vec();
+    large.resize(30 << 20, 0);
+    let huge = [&large[..], &[0; 3 << 20]].concat();
+    let file = with_element(
+        &film,
+        &attachments(&[&huge, &large, &large, &large, b"OTTO"]),
+    );
+    let lengths: Vec<_> = remuxer(&file)
+        .fonts()
+        .expect("reads")
+        .iter()
+        .map(|font| font.length)
+        .collect();
+    assert_eq!(lengths, [30 << 20, 30 << 20, 4]);
 }

@@ -149,14 +149,15 @@ describe("/media/$id (player element)", () => {
 			serveMovie({
 				container_format: "matroska,webm",
 				audio_tracks: [
-					{ ...track, index: 1, codec: "dts", language: "eng" },
+					{ ...track, index: 1, codec: "truehd", language: "eng" },
 					{ ...track, index: 2, codec: "aac", language: "eng" },
 					{ ...track, index: 3, codec: "aac", language: "jpn" },
+					{ ...track, index: 4, codec: "dts", language: "fra" },
 				],
 				default_audio_track_index: 0,
 				subtitle_tracks: ["eng", "ger"].map((language, index) => ({
 					origin: "embedded" as const,
-					index: index + 4,
+					index: index + 5,
 					sidecar_id: null,
 					codec: "subrip",
 					language,
@@ -180,11 +181,21 @@ describe("/media/$id (player element)", () => {
 			const audio = await screen.findByRole("combobox", { name: "Audio" });
 
 			expect(
-				screen.getByRole("option", { name: /English \(DTS stereo\) — / }),
+				screen.getByRole("option", { name: /English \(TRUEHD stereo\) — / }),
 			).toBeDisabled();
 			expect(audio).toHaveDisplayValue("English (AAC stereo)");
 			await userEvent.selectOptions(audio, "Japanese (AAC stereo)");
 			expect(audio).toHaveDisplayValue("Japanese (AAC stereo)");
+		});
+
+		it("says when it decodes the sound itself, and only then", async () => {
+			renderRoute("/media/movie-1");
+			const audio = await screen.findByRole("combobox", { name: "Audio" });
+			expect(screen.queryByText(/can use more battery/)).toBeNull();
+			await userEvent.selectOptions(audio, "French (DTS stereo)");
+			expect(screen.getByText(/can use more battery/)).toHaveTextContent(
+				"DTS sound",
+			);
 		});
 
 		it("hands the file to the demuxer once the element asks for it", async () => {
@@ -237,7 +248,7 @@ describe("/media/$id (player element)", () => {
 					duration: 60,
 					tracks: [
 						{ number: 1, kind: "video", codec: "avc1.64001F" },
-						{ number: 2, kind: "audio", problem: "A_DTS is not supported" },
+						{ number: 2, kind: "audio", problem: "A_TRUEHD is not supported" },
 						{ number: 3, kind: "audio", codec: "mp4a.40.2" },
 						{
 							number: 4,
@@ -246,10 +257,16 @@ describe("/media/$id (player element)", () => {
 						},
 						{
 							number: 5,
+							kind: "audio",
+							problem: "A_DTS is not supported",
+							isDecodable: true,
+						},
+						{
+							number: 6,
 							kind: "subtitle",
 							problem: "its frames are stored compressed",
 						},
-						{ number: 6, kind: "subtitle", text: "subrip" },
+						{ number: 7, kind: "subtitle", text: "subrip" },
 					],
 				},
 			});

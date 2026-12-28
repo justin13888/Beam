@@ -55,9 +55,9 @@ pub struct CameoWiringConfig {
 ///
 /// The TMDB client is built here rather than by the facade's `with_tmdb`, and
 /// registered with the facade for every capability it has, so the credits
-/// lookups -- which cameo 0.2.0 offers on `TmdbClient` only, not on the
-/// facade (justin13888/cameo#58) -- share one connection pool and one
-/// rate-limit budget with every other TMDB request.
+/// lookups -- which are made on the `TmdbClient`, not through the facade --
+/// share one connection pool and one rate-limit budget with every other TMDB
+/// request.
 ///
 /// `clock` times each request for the provider metrics.
 pub fn build_client(
@@ -86,7 +86,7 @@ pub fn build_client(
             .register_discovery_provider(shared.clone())
             .register_recommendation_provider(shared.clone())
             .register_season_provider(shared.clone())
-            .register_watch_provider(shared);
+            .register_watch_availability_provider(shared);
         tmdb = Some(client);
         any = true;
     }
@@ -131,22 +131,21 @@ impl CameoEnrichmentProvider {
     /// never fails the enrichment it belongs to: the title's own metadata is
     /// still worth applying.
     ///
-    /// AniList titles get none: cameo 0.2.0 exposes no AniList characters or
-    /// staff (justin13888/cameo#58).
+    /// AniList titles get none: Beam reads credits from TMDB only.
     async fn credits(
         &self,
         id: &ExternalMediaRef,
         kind: CreditsOf,
     ) -> Option<Vec<CreditEnrichment>> {
         let tmdb = self.tmdb.as_ref().filter(|_| id.provider() == "tmdb")?;
-        let Ok(native) = id.native().parse::<i32>() else {
+        let Ok(native) = id.native().parse::<u64>() else {
             warn!(id = %id, "not a numeric TMDB id; its credits are not fetched");
             return None;
         };
         let fetched = observed("tmdb", &*self.clock, async {
             match kind {
                 CreditsOf::Movie => tmdb.movie_credits(native).await,
-                CreditsOf::Show => tmdb.tv_series_credits(native).await,
+                CreditsOf::Show => tmdb.tv_show_credits(native).await,
             }
             .map_err(|err| map_provider_error(cameo::ProviderError::from(err)))
         })
@@ -198,11 +197,13 @@ fn map_credits(credits: &cameo::providers::tmdb::TmdbCredits) -> Vec<CreditEnric
         .iter()
         .filter(|member| member.id != 0 && !member.name.trim().is_empty())
         .collect();
-    cast.sort_by_key(|member| member.order);
-    let cast = cast
-        .into_iter()
-        .take(MAX_CAST)
-        .map(|member| CreditEnrichment {
+    // One TMDB gives no place comes after those it does.
+    cast.sort_by_key(|member| member.order.unwrap_or(u32::MAX));
+    let mut next_place = 0;
+    let cast = cast.into_iter().take(MAX_CAST).map(|member| {
+        let billing_order = member.order.unwrap_or(next_place);
+        next_place = billing_order.saturating_add(1);
+        CreditEnrichment {
             person_ref: person(member.id),
             name: member.name.clone(),
             profile_url: member.profile_url.clone(),
@@ -213,9 +214,10 @@ fn map_credits(credits: &cameo::providers::tmdb::TmdbCredits) -> Vec<CreditEnric
                     .map(str::trim)
                     .filter(|character| !character.is_empty())
                     .map(str::to_string),
-                billing_order: member.order,
+                billing_order,
             },
-        });
+        }
+    });
     let crew = credits
         .crew
         .iter()
@@ -345,9 +347,8 @@ impl EnrichmentProvider for CameoEnrichmentProvider {
     }
 
     async fn invalidate(&self, _id: &ExternalMediaRef) {
-        // cameo v0.2.0's cache backend only exposes `purge_expired` (no
-        // per-key delete), so an explicit refresh relies on the cache TTL
-        // expiring rather than a targeted invalidation.
+        // Nothing to forget: Beam builds cameo without its `cache` feature
+        // (ADR-0006), so every lookup already asks the provider.
     }
 }
 
@@ -400,6 +401,11 @@ fn year_of(date: Option<&cameo::PartialDate>) -> Option<u32> {
     date.and_then(|d| u32::try_from(d.year()).ok())
 }
 
+/// A provider's date as Beam stores it, when it names a real calendar day.
+fn naive_date(date: &cameo::PartialDate) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::from_ymd_opt(date.year(), date.month()?.into(), date.day()?.into())
+}
+
 fn map_movie_hit(m: &cameo::UnifiedMovie) -> MovieSearchHit {
     MovieSearchHit {
         external_ref: external_ref_for(&m.provider_id),
@@ -436,15 +442,15 @@ fn map_movie_enrichment(details: &cameo::UnifiedMovieDetails) -> MovieEnrichment
         original_title: movie.original_title.clone(),
         description: movie.overview.clone(),
         year: year_of(movie.release_date.as_ref()),
-        release_date: movie.release_date.as_ref().and_then(|d| d.to_naive_date()),
+        release_date: movie.release_date.as_ref().and_then(naive_date),
         runtime_mins: details.runtime,
         poster_url: movie.poster_url.clone(),
         backdrop_url: movie.backdrop_url.clone(),
         rating: movie.vote_average.map(|v| v as f32),
-        // cameo 0.2.0 exposes no certification: its unified details carry
-        // none, and TMDB's `release_dates` endpoint is not reachable through
-        // it (justin13888/cameo#59). Until a release does, no title is
-        // certified, and a user under a rating ceiling sees no movie.
+        // Not read yet: cameo's unified details carry `certifications`, one
+        // per country, and Beam has no rule for choosing among them. Until it
+        // does, no title is certified, and a user under a rating ceiling sees
+        // no movie.
         content_rating: None,
         genres: movie.genres.iter().map(|g| g.name().to_string()).collect(),
         // Read by a lookup of their own: `CameoEnrichmentProvider::credits`.
@@ -482,8 +488,9 @@ fn map_show_enrichment(details: &cameo::UnifiedTvShowDetails) -> ShowEnrichment 
     ShowEnrichment {
         tmdb_id: is_tmdb.then_some(native_id).flatten(),
         anilist_id: is_anilist.then_some(native_id).flatten(),
-        // Neither TMDB nor AniList reports one through cameo; TheTVDB's own
-        // adapter does (`providers::tvdb`).
+        // cameo's show details carry none, and Beam does not use its separate
+        // external-id lookup; TheTVDB's own adapter does set it
+        // (`providers::tvdb`).
         tvdb_id: None,
         // cameo's UnifiedTvShowDetails doesn't surface an external IMDB id at
         // this level (TMDB's TV endpoints don't map one to the unified model).
@@ -495,7 +502,7 @@ fn map_show_enrichment(details: &cameo::UnifiedTvShowDetails) -> ShowEnrichment 
         poster_url: show.poster_url.clone(),
         backdrop_url: show.backdrop_url.clone(),
         rating: show.vote_average.map(|v| v as f32),
-        // TMDB's `content_ratings`, as for a movie's: justin13888/cameo#59.
+        // Not read yet, as for a movie's.
         content_rating: None,
         genres: show.genres.iter().map(|g| g.name().to_string()).collect(),
         // Read by a lookup of their own: `CameoEnrichmentProvider::credits`.
@@ -507,7 +514,7 @@ fn map_season_enrichment(details: &cameo::UnifiedSeasonDetails) -> SeasonEnrichm
     SeasonEnrichment {
         season_number: details.season_number,
         poster_url: details.poster_url.clone(),
-        air_date: details.air_date.as_ref().and_then(|d| d.to_naive_date()),
+        air_date: details.air_date.as_ref().and_then(naive_date),
         episodes: details
             .episodes
             .iter()
@@ -518,7 +525,7 @@ fn map_season_enrichment(details: &cameo::UnifiedSeasonDetails) -> SeasonEnrichm
                 absolute_number: None,
                 title: ep.name.clone(),
                 description: ep.overview.clone(),
-                air_date: ep.air_date.as_ref().and_then(|d| d.to_naive_date()),
+                air_date: ep.air_date.as_ref().and_then(naive_date),
                 runtime_mins: ep.runtime,
                 thumbnail_url: ep.still_url.clone(),
             })
@@ -749,6 +756,47 @@ mod tests {
             .collect();
         let expected: Vec<u32> = (0..MAX_CAST as u32).collect();
         assert_eq!(orders, expected, "the lowest billing orders, in order");
+    }
+
+    /// Were an unplaced member given place 0, it would head the cast.
+    #[test]
+    fn cast_without_a_place_follows_the_billed_cast() {
+        let mapped = map_credits(&tmdb_credits(
+            serde_json::json!([
+                {"id": 1, "name": "Unplaced", "order": null},
+                {"id": 2, "name": "Also Unplaced", "order": null},
+                {"id": 3, "name": "Third", "order": 4},
+                {"id": 4, "name": "Lead", "order": 0}
+            ]),
+            serde_json::json!([]),
+        ));
+        let billing: Vec<(&str, u32)> = mapped
+            .iter()
+            .map(|c| match &c.role {
+                CreditRole::Cast { billing_order, .. } => (c.name.as_str(), *billing_order),
+                CreditRole::Crew { .. } => panic!("no crew was listed"),
+            })
+            .collect();
+        assert_eq!(
+            billing,
+            [
+                ("Lead", 0),
+                ("Third", 4),
+                ("Unplaced", 5),
+                ("Also Unplaced", 6)
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_whole_real_date_is_a_day() {
+        let day = |date: Option<PartialDate>| naive_date(&date.expect("cameo accepts it"));
+        assert_eq!(
+            day(PartialDate::ymd(1999, 3, 31)),
+            chrono::NaiveDate::from_ymd_opt(1999, 3, 31)
+        );
+        assert_eq!(day(PartialDate::year_month(1999, 3)), None);
+        assert_eq!(day(PartialDate::ymd(1999, 2, 30)), None);
     }
 
     #[tokio::test]

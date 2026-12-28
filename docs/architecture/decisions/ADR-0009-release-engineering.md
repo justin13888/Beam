@@ -172,9 +172,9 @@ run read caches from its own ref and from `master` only, and evicts the least re
 no other could read, and every branch built cold. So a job that adds a cache saves it only when
 `github.ref` is `refs/heads/master`, and `ci.yml` never cancels a `master` run. Jobs that
 build much the same things share one entry with one writer, because `master`'s own caches have to
-fit the 10 GB as well. The exceptions are
-`vibe-check`, whose action saves only when `master` has no entry for the same inputs, and small or
-rarely rebuilt ones such as FFmpeg's. The cost is that a pull request changing what a cache is keyed
+fit the 10 GB as well. `vibe-check`'s action follows the rule through
+`cache.save-dependencies` in `vibe-check.toml`. The exceptions are small or rarely rebuilt entries,
+such as FFmpeg's and the `vibe-check` binary. The cost is that a pull request changing what a cache is keyed
 on rebuilds it on every push until it merges.
 
 **One prerequisite must be configured by a repository admin**, or the release train does not run:

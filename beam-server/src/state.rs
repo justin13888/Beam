@@ -780,9 +780,9 @@ pub(crate) async fn connect_oidc(
 /// matching the fail-fast precedent of `validate_values` and the
 /// cookie-Secure verdict.
 ///
-/// TheTVDB (issue #267) is its own client beside cameo's, which has none
-/// (justin13888/cameo#60): with `BEAM_TVDB_API_KEY` set the two are asked
-/// together, cameo's providers first.
+/// TheTVDB (issue #267) is Beam's own client beside cameo's, whose TheTVDB
+/// provider is not adopted yet (#723): with `BEAM_TVDB_API_KEY` set the two
+/// are asked together, cameo's providers first.
 pub(crate) fn build_enrichment_provider(
     config: &ServerConfig,
     clock: Arc<dyn Clock>,

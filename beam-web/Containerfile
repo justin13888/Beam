@@ -17,6 +17,21 @@ COPY . .
 RUN scripts/build-demux-wasm.sh
 
 # ----------------------------------------------------
+# Audio: Build the AC-3 and DTS decoders as WebAssembly (ADR-0027)
+#
+# The same compiler release `mise run audio:wasm` pins. FFmpeg is LGPL, so its
+# licence is taken along with the module.
+# ----------------------------------------------------
+FROM ghcr.io/webassembly/wasi-sdk:wasi-sdk-35 AS audio
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY scripts/build-audio-wasm.sh scripts/audio-wasm.c ./scripts/
+RUN mkdir -p beam-web/src/lib/matroska \
+    && WASI_SDK_PATH=/opt/wasi-sdk scripts/build-audio-wasm.sh
+
+# ----------------------------------------------------
 # Build: Build the application using Bun
 #
 # beam-web/openapi.json must exist in the build context. It is committed, and
@@ -24,7 +39,7 @@ RUN scripts/build-demux-wasm.sh
 # inside the image would mean compiling FFmpeg and the entire Rust workspace
 # just to emit a JSON file.
 # ----------------------------------------------------
-FROM docker.io/oven/bun:1.4.0-debian AS builder
+FROM docker.io/oven/bun:1.5.0-debian AS builder
 
 # Accept build arguments for environment variables
 ARG C_APP_TITLE=Beam
@@ -53,6 +68,7 @@ RUN test -f openapi.json || { \
 
 # After the source, so that it replaces a module the host built earlier.
 COPY --from=demuxer /app/beam-web/src/lib/matroska/beam_demux.wasm ./src/lib/matroska/
+COPY --from=audio /app/beam-web/src/lib/matroska/ ./src/lib/matroska/
 
 # Generate TypeScript types from the OpenAPI spec (src/api.gen.ts is gitignored)
 RUN bun run codegen:openapi
@@ -83,7 +99,7 @@ RUN bun -e ' \
 # ----------------------------------------------------
 # Serve statically-built web app with HTTP (caching handled externally)
 # ----------------------------------------------------
-FROM docker.io/caddy:2.11.4-alpine
+FROM docker.io/caddy:2.11.9-alpine
 
 # Copy built assets from builder stage (bun run build outputs to /app/beam-web/dist)
 COPY --from=builder /app/beam-web/dist /srv
@@ -110,7 +126,8 @@ COPY <<EOF /etc/caddy/Caddyfile
         # Defense in depth against XSS. @API_ORIGIN@ is replaced at build
         # time with the origin of C_STREAM_SERVER_URL, or nothing (see below).
         # - script-src 'self': the Vite build emits no inline script.
-        #   'wasm-unsafe-eval' lets the Matroska demuxer compile (ADR-0025). It
+        #   'wasm-unsafe-eval' lets the Matroska demuxer (ADR-0025), and the audio
+        #   decoders and the subtitle renderer (ADR-0027), compile. It
         #   admits WebAssembly alone: eval and inline script stay refused.
         # - style-src 'unsafe-inline': React, Radix and the player set
         #   inline style attributes.

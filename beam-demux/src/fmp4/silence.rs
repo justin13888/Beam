@@ -6,7 +6,8 @@
 //! E-AC-3 do not, and repeat the track's own first frame, which in a film is
 //! nearly always silent.
 
-use super::bits::{BitReader, pack_bits};
+use super::bits::{BitReader, crc16, pack_bits};
+use super::decoded::DecodedSound;
 use super::timing::TIMESCALE;
 use crate::codec::AudioCodec;
 use crate::mkv::ExtractorTrack;
@@ -56,6 +57,15 @@ impl Silence {
             rate,
         };
         (rate > 0 && silence.ticks(1) >= SHORTEST_FRAME_TICKS).then_some(silence)
+    }
+
+    /// Silence between the frames of sound decoded here.
+    pub(super) fn between(sound: &DecodedSound) -> Self {
+        Self {
+            frame: sound.silence(),
+            samples: sound.frame_samples as u64,
+            rate: u64::from(sound.rate),
+        }
     }
 
     /// More frames than a hole of `ticks` can take.
@@ -228,20 +238,6 @@ fn flac(first_frame: &[u8], private: &[u8], rate: u64) -> Option<(Vec<u8>, u64, 
     let checksum = crc16(&frame);
     frame.extend(checksum.to_be_bytes());
     Some((frame, samples, rate))
-}
-
-/// The checksum a FLAC frame ends in: polynomial 0x8005, from zero.
-fn crc16(bytes: &[u8]) -> u16 {
-    bytes.iter().fold(0, |crc, &byte| {
-        (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| {
-            let shifted = crc << 1;
-            if crc & 0x8000 == 0 {
-                shifted
-            } else {
-                shifted ^ 0x8005
-            }
-        })
-    })
 }
 
 /// How many samples an E-AC-3 frame holds: its count of blocks, of 256 each.
