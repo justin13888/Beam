@@ -36,8 +36,14 @@ function licences(): Plugin {
 			const jassub = JSON.parse(read("./node_modules/jassub/package.json"));
 			const sources = {
 				"ffmpeg.txt": read("./src/lib/matroska/beam_audio.LICENSE"),
-				"jassub.txt": `${jassub.name} ${jassub.version}, ${jassub.license}\n\n${read("./node_modules/jassub/LICENSE")}`,
+				// Collected by hand: its package has only its own.
+				"jassub.txt": read("./src/lib/matroska/jassub.LICENSE"),
 			};
+			if (!sources["jassub.txt"].startsWith(`jassub ${jassub.version}\n`)) {
+				this.error(
+					`jassub.LICENSE is not for jassub ${jassub.version}: check its libraries' licences against that release`,
+				);
+			}
 			for (const [name, source] of Object.entries(sources)) {
 				this.emitFile({ type: "asset", fileName: `licenses/${name}`, source });
 			}
