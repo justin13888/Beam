@@ -177,8 +177,24 @@ describe("someone already signed in", () => {
 });
 
 describe("a server that does not say who is signed in", () => {
-	it("is reported as out of reach, not as nobody signed in", async () => {
-		server.use(http.get(`${BASE_URL}/v1/me`, () => problem(503, "down")));
+	/** What a proxy says for a server it cannot reach: a page of its own, not
+	 * Beam's JSON. */
+	const proxyError = (status: number, statusText: string) =>
+		HttpResponse.html(`<h1>${status} ${statusText}</h1>`, {
+			status,
+			statusText,
+		});
+
+	it.each([
+		["refuses the connection", () => HttpResponse.error()],
+		["is answered for with a 502", () => proxyError(502, "Bad Gateway")],
+		[
+			"is answered for with a 503",
+			() => proxyError(503, "Service Unavailable"),
+		],
+		["says 503 itself", () => problem(503, "down")],
+	])("is out of reach, not nobody signed in, when it %s", async (_, answer) => {
+		server.use(http.get(`${BASE_URL}/v1/me`, answer));
 		const { getLocation } = renderRoute("/history");
 
 		expect(
@@ -188,8 +204,16 @@ describe("a server that does not say who is signed in", () => {
 		).toBeInTheDocument();
 		expect(getLocation()).toBe("/history");
 
+		// Asking again while it is still down changes nothing.
+		const requests = recordRequests();
+		const tryAgain = screen.getByRole("button", { name: "Try again" });
+		await userEvent.click(tryAgain);
+		await waitFor(() => expect(tryAgain).toBeEnabled());
+		expect(requests.all().map((r) => r.path)).toEqual(["/v1/me"]);
+		expect(getLocation()).toBe("/history");
+
 		server.resetHandlers();
-		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await userEvent.click(tryAgain);
 		expect(
 			await screen.findByRole("heading", { name: "Watch History" }),
 		).toBeInTheDocument();
