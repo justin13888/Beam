@@ -2,7 +2,7 @@
 //! shared by nothing outside it. Beam runs as exactly one replica (ADR-0018),
 //! so there is no other process to agree with.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -69,12 +69,22 @@ impl LiveState {
     }
 }
 
-/// Whether `address` is on this machine or a private network.
+/// Whether `address` is on this machine or a private network. Shared address
+/// space (100.64.0.0/10, RFC 6598) counts: Tailscale and some Kubernetes pod
+/// networks use it, and it is not reachable from the internet.
 fn is_nearby(address: IpAddr) -> bool {
     match address.to_canonical() {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V4(v4) => {
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_shared(v4)
+        }
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
+}
+
+/// `Ipv4Addr::is_shared`, which is not stable yet.
+fn is_shared(address: Ipv4Addr) -> bool {
+    let [first, second, _, _] = address.octets();
+    first == 100 && (64..128).contains(&second)
 }
 
 /// When something was last seen, for as long as that counts.
@@ -128,7 +138,13 @@ mod tests {
 
     #[test]
     fn a_nearby_proxy_whose_word_is_not_taken_is_untrusted() {
-        for nearby in ["127.0.0.1", "172.18.0.2", "::ffff:10.0.0.1", "fd00::1"] {
+        for nearby in [
+            "127.0.0.1",
+            "172.18.0.2",
+            "::ffff:10.0.0.1",
+            "fd00::1",
+            "100.64.0.1",
+        ] {
             assert_eq!(
                 after(nearby, nearby, true, false),
                 (true, false),
@@ -140,6 +156,20 @@ mod tests {
         assert_eq!(trusted, (false, false));
         let stranger = after("203.0.113.9", "203.0.113.9", true, false);
         assert_eq!(stranger, (false, false));
+    }
+
+    #[test]
+    fn shared_address_space_is_nearby_and_what_surrounds_it_is_not() {
+        for (address, is_public) in [
+            ("100.63.255.255", true),
+            ("100.64.0.0", false),
+            ("100.127.255.255", false),
+            ("100.128.0.0", true),
+            ("101.64.0.0", true),
+        ] {
+            let seen = after(address, address, false, true);
+            assert_eq!(seen, (false, is_public), "{address}");
+        }
     }
 
     #[test]
