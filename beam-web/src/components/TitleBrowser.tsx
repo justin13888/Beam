@@ -16,6 +16,7 @@ import { TitleCard } from "@/components/TitleCard";
 import { useUrlText } from "@/hooks/useUrlText";
 import { apiClient } from "@/lib/apiClient";
 import { apiError } from "@/lib/problem";
+import { languageName } from "@/lib/startTracks";
 
 type MediaTypeFilter = components["schemas"]["TitleKind"];
 type SortOrder = components["schemas"]["SortOrder"];
@@ -54,6 +55,9 @@ export interface TitleSearch {
 	yearTo?: number;
 	/** Minimum rating on a 0-10 scale (the API takes 0-100). */
 	minRating?: number;
+	/** Language tags, as `GET /v1/languages` lists them. */
+	audioLanguage?: string;
+	subtitleLanguage?: string;
 	/** Unset is the default: best match for a search, else by title. */
 	sortBy?: SortBy;
 	/** Unset is the direction the sort is most use in. */
@@ -87,6 +91,13 @@ function parseYearInput(value: string): number | undefined {
 	return coerceInt(value.trim(), 1, 9999);
 }
 
+/** A language tag as the filters send it: two or three letters. */
+function parseLanguage(value: unknown): string | undefined {
+	return typeof value === "string" && /^[a-z]{2,3}$/i.test(value)
+		? value.toLowerCase()
+		: undefined;
+}
+
 /** The route's `validateSearch`: anything unusable is dropped, not refused. */
 export function parseTitleSearch(search: Record<string, unknown>): TitleSearch {
 	return {
@@ -102,6 +113,8 @@ export function parseTitleSearch(search: Record<string, unknown>): TitleSearch {
 		yearFrom: coerceInt(search.yearFrom, 1, 9999),
 		yearTo: coerceInt(search.yearTo, 1, 9999),
 		minRating: coerceInt(search.minRating, 1, 10),
+		audioLanguage: parseLanguage(search.audioLanguage),
+		subtitleLanguage: parseLanguage(search.subtitleLanguage),
 		sortBy: parseSortBy(search.sortBy),
 		sortOrder:
 			search.sortOrder === "asc" || search.sortOrder === "desc"
@@ -119,6 +132,45 @@ export type TitleNavigate = (opts: {
 
 const selectClass =
 	"rounded-md border border-border bg-muted px-2 py-1.5 text-xs text-foreground";
+
+/** One language filter, with nothing to choose from hidden like the genres. */
+function LanguageSelect({
+	label,
+	anyLabel,
+	languages,
+	value,
+	onChange,
+}: {
+	label: string;
+	anyLabel: string;
+	languages: string[];
+	value: string | undefined;
+	onChange: (language: string | undefined) => void;
+}) {
+	// The chosen language stays an option even where no title carries it any
+	// more: a filter in force has to be visible to be undone.
+	const tags =
+		value && !languages.includes(value) ? [...languages, value] : languages;
+	if (tags.length === 0) return null;
+	const options = tags
+		.map((tag) => ({ tag, name: languageName(tag) ?? tag }))
+		.sort((a, b) => a.name.localeCompare(b.name));
+	return (
+		<select
+			aria-label={label}
+			value={value ?? ""}
+			onChange={(e) => onChange(e.target.value || undefined)}
+			className={selectClass}
+		>
+			<option value="">{anyLabel}</option>
+			{options.map(({ tag, name }) => (
+				<option key={tag} value={tag}>
+					{name}
+				</option>
+			))}
+		</select>
+	);
+}
 
 /**
  * A searchable, filterable grid of titles over `GET /v1/media`: every title the
@@ -145,6 +197,8 @@ export function TitleBrowser({
 		yearFrom,
 		yearTo,
 		minRating,
+		audioLanguage,
+		subtitleLanguage,
 		sortBy,
 		sortOrder,
 	} = search;
@@ -189,6 +243,20 @@ export function TitleBrowser({
 	});
 	const genreOptions = genresQuery.data?.items ?? [];
 
+	// The languages of what this browser lists: a library offers its own only.
+	const languagesQuery = useQuery({
+		queryKey: ["languages", libraryId],
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/v1/languages", {
+				params: { query: { library_id: libraryId } },
+				credentials: "include",
+			});
+			if (error) throw apiError(error, "Failed to load languages");
+			return data;
+		},
+		staleTime: 5 * 60 * 1000,
+	});
+
 	// The server sorts by title unless told otherwise, a search included, so
 	// ranking by how well a title matches has to be asked for.
 	const defaultSort = q ? "relevance" : "title";
@@ -213,6 +281,8 @@ export function TitleBrowser({
 			yearFrom,
 			yearTo,
 			minRating,
+			audioLanguage,
+			subtitleLanguage,
 			effectiveSortBy,
 			effectiveSortOrder,
 		],
@@ -232,6 +302,8 @@ export function TitleBrowser({
 						year_to: yearTo,
 						// The server takes the rating on the 0-10 scale the picker shows.
 						min_rating: minRating,
+						audio_language: audioLanguage,
+						subtitle_language: subtitleLanguage,
 					},
 				},
 				credentials: "include",
@@ -259,6 +331,8 @@ export function TitleBrowser({
 		yearFrom !== undefined ||
 		yearTo !== undefined ||
 		minRating !== undefined ||
+		audioLanguage !== undefined ||
+		subtitleLanguage !== undefined ||
 		sortBy !== undefined ||
 		sortOrder !== undefined;
 
@@ -335,6 +409,20 @@ export function TitleBrowser({
 						))}
 					</select>
 				)}
+				<LanguageSelect
+					label="Audio language"
+					anyLabel="Any audio"
+					languages={languagesQuery.data?.audio_languages ?? []}
+					value={audioLanguage}
+					onChange={(language) => change({ audioLanguage: language })}
+				/>
+				<LanguageSelect
+					label="Subtitle language"
+					anyLabel="Any subtitles"
+					languages={languagesQuery.data?.subtitle_languages ?? []}
+					value={subtitleLanguage}
+					onChange={(language) => change({ subtitleLanguage: language })}
+				/>
 				<input
 					type="number"
 					aria-label="Year from"

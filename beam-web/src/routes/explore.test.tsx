@@ -234,6 +234,62 @@ describe("/explore", () => {
 		expect(screen.queryByLabelText("Genre")).not.toBeInTheDocument();
 	});
 
+	it("filters by a language chosen by name, audio and subtitles apart", async () => {
+		const requests = recordRequests();
+		serveExplore();
+		server.use(
+			http.get(`${BASE_URL}/v1/languages`, () =>
+				HttpResponse.json<components["schemas"]["MediaLanguages"]>({
+					audio_languages: ["de", "ja"],
+					subtitle_languages: ["en"],
+				}),
+			),
+		);
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/explore");
+
+		await user.selectOptions(
+			await screen.findByLabelText("Audio language"),
+			"Japanese",
+		);
+		await user.selectOptions(
+			screen.getByLabelText("Subtitle language"),
+			"English",
+		);
+
+		await waitFor(() =>
+			expect(getLocation()).toBe(
+				"/explore?audioLanguage=ja&subtitleLanguage=en",
+			),
+		);
+		await waitFor(() =>
+			expect(
+				mediaQueries(requests).map((query) => [
+					query.get("audio_language"),
+					query.get("subtitle_language"),
+				]),
+			).toEqual([
+				[null, null],
+				["ja", null],
+				["ja", "en"],
+			]),
+		);
+		expect(requests.matching("GET", "/v1/languages")[0].query.toString()).toBe(
+			"",
+		);
+
+		await user.click(screen.getByRole("button", { name: /Clear filters/ }));
+		await waitFor(() => expect(getLocation()).toBe("/explore"));
+	});
+
+	it("shows a language a link asks for though no title has it any more", async () => {
+		serveExplore();
+		renderRoute("/explore?audioLanguage=JA&subtitleLanguage=not-one");
+
+		expect(await screen.findByLabelText("Audio language")).toHaveValue("ja");
+		expect(screen.queryByLabelText("Subtitle language")).toBeNull();
+	});
+
 	it("clears every filter but keeps the search text, in the URL", async () => {
 		serveExplore({ genres: ["Action"] });
 		const user = userEvent.setup();
