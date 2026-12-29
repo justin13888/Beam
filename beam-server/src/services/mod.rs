@@ -24,3 +24,4 @@ pub mod stream_registry;
 pub mod subtitle;
 pub mod telemetry;
 pub mod trickplay;
+pub mod watch_together;

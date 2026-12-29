@@ -1016,6 +1016,114 @@ pub enum ArtworkError {
     Internal(#[source] ServerFault),
 }
 
+// ── Watch together (ADR-0028) ────────────────────────────────────────────────
+//
+// A room the caller may not see, one they are not in and one that never existed
+// share a `404` and its `detail`, so that an invitation says nothing about its
+// title to somebody who may not see it.
+
+/// `POST /v1/watch-rooms`.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum WatchRoomCreateError {
+    /// Nothing playable has this id, or the caller may not see it.
+    #[error("{0}")]
+    #[problem(status = 404, title = "Media not found")]
+    MediaNotFound(String),
+
+    #[error("{0}")]
+    #[problem(status = 409, title = "Too many watch rooms")]
+    TooManyWatchRooms(String),
+
+    #[error("the request body breaks {} rule(s)", errors.len())]
+    #[problem(status = 422, title = "Validation failed")]
+    ValidationFailed {
+        #[problem(extension)]
+        errors: Vec<crate::models::FieldError>,
+    },
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
+/// `POST /v1/watch-rooms/{id}/participants`.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum WatchRoomJoinError {
+    #[error("{0}")]
+    #[problem(status = 404, title = "Watch room not found")]
+    WatchRoomNotFound(String),
+
+    #[error("{0}")]
+    #[problem(status = 409, title = "Watch room full")]
+    WatchRoomFull(String),
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
+/// `PUT` and `DELETE /v1/watch-rooms/{id}/participants/{participant_id}`, and
+/// its `/events`.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum WatchRoomError {
+    #[error("{0}")]
+    #[problem(status = 404, title = "Watch room not found")]
+    WatchRoomNotFound(String),
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
+/// `PUT /v1/watch-rooms/{id}/settings`.
+///
+/// Not being the host is a `409` and not a `403`: it is how the room stands
+/// now, and Kynos leaves the `403` of an operation taking `SessionAuth` open,
+/// so a client could not tell it from a cross-origin refusal by the document.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum WatchRoomSettingsError {
+    #[error("{0}")]
+    #[problem(status = 409, title = "Watch room host required")]
+    WatchHostRequired(String),
+
+    #[error("{0}")]
+    #[problem(status = 404, title = "Watch room not found")]
+    WatchRoomNotFound(String),
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
+/// `PUT /v1/watch-rooms/{id}/playback`.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum WatchPlaybackError {
+    /// The host kept playing, pausing and seeking to themselves.
+    #[error("{0}")]
+    #[problem(status = 409, title = "Watch room host required")]
+    WatchHostRequired(String),
+
+    #[error("{0}")]
+    #[problem(status = 404, title = "Watch room not found")]
+    WatchRoomNotFound(String),
+
+    #[error("the request body breaks {} rule(s)", errors.len())]
+    #[problem(status = 422, title = "Validation failed")]
+    ValidationFailed {
+        #[problem(extension)]
+        errors: Vec<crate::models::FieldError>,
+    },
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
 // Widening conversions. Each is total and each maps like to like; there is no
 // arm here that sends a not-found to a 500 to satisfy the compiler.
 //
@@ -1056,4 +1164,9 @@ widen_internal! {
     PersonLookupError,
     ArtworkError,
     DeliveryError,
+    WatchRoomCreateError,
+    WatchRoomJoinError,
+    WatchRoomError,
+    WatchRoomSettingsError,
+    WatchPlaybackError,
 }

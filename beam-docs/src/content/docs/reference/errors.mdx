@@ -68,6 +68,35 @@ library's movies.
 **What to do.** Check the id. The ids a movie's `collection` and the collection listing
 (`GET /v1/collections`) name are the ones this route accepts.
 
+### watch-room-not-found
+
+**404.** No watch-together room has this id on `/v1/watch-rooms/{id}` and what is under it, or you may
+not see the title it plays, or you are not in it. Beam does not say which. A room ends when nobody is
+in it, and when the server restarts.
+
+**What to do.** Join again with `POST /v1/watch-rooms/{id}/participants`. If that answers the same, ask
+whoever invited you, or make a room of your own.
+
+### watch-room-full
+
+**409.** The room already holds 20 people.
+
+**What to do.** Wait for somebody to leave.
+
+### too-many-watch-rooms
+
+**409.** Four rooms you made are still open.
+
+**What to do.** Leave one. A room ends when the last person leaves it, or 30 seconds after they are
+gone.
+
+### watch-host-required
+
+**409.** Only the room's host may do this: change its settings, or, where the host has kept control to
+themselves, play, pause and seek.
+
+**What to do.** Ask the host. Everyone else's player follows theirs.
+
 ### sources-not-available-for-show
 
 **400.** Sources were requested for a *show* id. A show has no files of its own.

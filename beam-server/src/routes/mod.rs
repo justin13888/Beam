@@ -29,6 +29,7 @@ pub mod subtitle;
 pub mod tags;
 pub mod trickplay;
 pub mod upload_limits;
+pub mod watch_together;
 
 // No `pub use <module>::*`. Two modules declare a `FilePath` -- `playback` for
 // progress reporting and `stream` for delivery -- and glob re-exporting both
@@ -243,6 +244,15 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             playback::dismiss_continue_watching,
             playback::get_history,
             playback::report_playback_telemetry,
+        ])
+        .mount(kynos::routes![
+            watch_together::create_watch_room,
+            watch_together::join_watch_room,
+            watch_together::update_watch_participant,
+            watch_together::leave_watch_room,
+            watch_together::stream_watch_room,
+            watch_together::set_watch_playback,
+            watch_together::set_watch_room_settings,
         ])
         .mount(kynos::routes![
             stream::stream_file,
