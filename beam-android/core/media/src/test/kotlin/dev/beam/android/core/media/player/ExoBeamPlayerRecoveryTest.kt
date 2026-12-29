@@ -208,23 +208,48 @@ class ExoBeamPlayerRecoveryTest {
 
             player.readOpening("episode-2", NEXT_ID)
 
-            val url = urlOf(NEXT_ID)
-            assertNotNull(rooms.openings.getCachedSpans(url).firstOrNull())
-            assertEquals(opening.toLong(), rooms.openings.getCachedBytes(url, 0L, whole.toLong()))
+            val key =
+                Openings.keyOf(
+                    playback.plans
+                        .getValue(NEXT_ID)
+                        .parts
+                        .single(),
+                )
+            assertNotNull(rooms.openings.getCachedSpans(key).firstOrNull())
+            assertEquals(opening.toLong(), rooms.openings.getCachedBytes(key, 0L, whole.toLong()))
             assertEquals(
                 whole.toLong(),
                 androidx.media3.datasource.cache.ContentMetadata
-                    .getContentLength(rooms.openings.getContentMetadata(url)),
+                    .getContentLength(rooms.openings.getContentMetadata(key)),
             )
             // Asked for again, it is here.
             player.readOpening("episode-2", NEXT_ID)
             assertEquals(1, askedFrom.size)
         }
 
+    @Test
+    fun `a file replaced since its opening was read plays from its own beginning`() =
+        runTest {
+            playback.plans[NEXT_ID] = planOf(NEXT_ID, sizeBytes = 1uL)
+            player.readOpening("episode-2", NEXT_ID)
+            askedFrom.clear()
+
+            playback.plans[NEXT_ID] = planOf(NEXT_ID, sizeBytes = 2uL)
+            player.play(REQUEST.copy(fileId = NEXT_ID))
+            scope.runCurrent()
+            playUntil(Player.STATE_READY)
+
+            assertEquals(0, askedFrom.first())
+            player.stop()
+        }
+
     /** A failed read is no failure here until the player itself says so. */
     private fun playUntil(state: Int) = advance(exoPlayer).ignoringNonFatalErrors().untilState(state)
 
-    private fun planOf(fileId: String) = Fixtures.plan(listOf(Fixtures.part(fileId).copy(url = urlOf(fileId))))
+    private fun planOf(
+        fileId: String,
+        sizeBytes: ULong = FILM.size.toULong(),
+    ) = Fixtures.plan(listOf(Fixtures.part(fileId, sizeBytes = sizeBytes).copy(url = urlOf(fileId))))
 
     private fun urlOf(fileId: String) = server.url("/v1/files/$fileId/stream").toString()
 

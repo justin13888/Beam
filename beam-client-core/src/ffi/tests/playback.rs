@@ -385,6 +385,7 @@ async fn a_plan_queues_every_part_and_starts_in_the_one_named() {
         "https://beam.test/v1/files/c2c2c2c2-0000-4000-8000-000000000002/stream"
     );
     assert_eq!(plan.parts[0].duration_secs, Some(3000.0));
+    assert!(plan.parts[0].size_bytes.is_some_and(|size| size > 0));
     assert!(plan.parts[0].sidecar_subtitles.is_empty());
     assert_eq!(
         plan.parts[1].sidecar_subtitles[0].language.as_deref(),
@@ -451,6 +452,10 @@ async fn a_plan_whose_source_cannot_be_listed_is_the_file_alone() {
         "https://beam.test/v1/files/f1000000-0000-4000-8000-000000000001/stream"
     );
     assert_eq!(plan.start_part_index, 0);
+    assert_eq!(
+        plan.parts[0].size_bytes, None,
+        "nothing said how large it is"
+    );
     assert_eq!(
         plan.parts[0].start_tracks, None,
         "with no source list the server named no tracks, so the player keeps its own choice"

@@ -99,6 +99,7 @@ mod tests {
                 file_id: format!("part-{index}"),
                 url: format!("https://beam.example/{index}"),
                 duration_secs: *duration_secs,
+                size_bytes: None,
                 sidecar_subtitles: Vec::new(),
                 start_tracks: None,
                 chapters: Vec::new(),

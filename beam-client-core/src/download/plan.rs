@@ -56,6 +56,7 @@ impl DownloadPlan {
                 file_id: part.file_id.clone(),
                 url: part.download_url.clone(),
                 duration_secs: part.duration_secs,
+                size_bytes: None,
                 sidecar_subtitles: self
                     .subtitles
                     .iter()

@@ -243,6 +243,11 @@ pub struct PlaybackPart {
     pub url: String,
     /// Its duration, where probing determined one.
     pub duration_secs: Option<f64>,
+    /// Its size on disk, by which bytes kept of it are told from those of a
+    /// file that has since replaced it. Absent for a part planned without the
+    /// server's source list.
+    #[uniffi(default)]
+    pub size_bytes: Option<u64>,
     /// The subtitle files beside it (issue #189), each with a URL to fetch it
     /// from. A file's own subtitle streams are not listed: the player's
     /// extractor finds those in the file.
@@ -289,6 +294,7 @@ pub fn plan_parts(
                 file_id: file_id.to_owned(),
                 url: single_url,
                 duration_secs: None,
+                size_bytes: None,
                 sidecar_subtitles: Vec::new(),
                 start_tracks: None,
                 chapters: Vec::new(),
@@ -304,6 +310,7 @@ pub fn plan_parts(
                 file_id: source.file_id.clone(),
                 url: source.stream_url.clone(),
                 duration_secs: source.duration_secs,
+                size_bytes: Some(source.size_bytes),
                 sidecar_subtitles: sidecars(&source.subtitle_tracks),
                 start_tracks: Some(start_tracks(
                     source,
@@ -324,6 +331,7 @@ pub fn plan_parts(
             file_id: part.file_id.clone(),
             url: part.stream_url.clone(),
             duration_secs: part.duration_secs,
+            size_bytes: Some(part.size_bytes),
             sidecar_subtitles: sidecars(&part.subtitle_tracks),
             start_tracks: Some(start_tracks(
                 source,
@@ -1903,6 +1911,7 @@ mod tests {
             webvtt_url: None,
         };
         let mut source = MediaSourceBuilder::new("whole").build();
+        source.size_bytes = 123;
         source.subtitle_tracks = vec![
             track(SubtitleOrigin::Embedded, None),
             track(SubtitleOrigin::Sidecar, Some("https://beam.test/s.srt")),
@@ -1914,6 +1923,7 @@ mod tests {
         assert_eq!(start, 0);
         assert_eq!(parts.len(), 1, "a whole file is a plan of one part");
         assert_eq!(parts[0].url, "/v1/files/whole/stream");
+        assert_eq!(parts[0].size_bytes, Some(123));
         let urls: Vec<Option<&str>> = parts[0]
             .sidecar_subtitles
             .iter()

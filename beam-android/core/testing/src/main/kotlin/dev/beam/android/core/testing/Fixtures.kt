@@ -325,11 +325,13 @@ public object Fixtures {
         durationSecs: Double? = 3_000.0,
         sidecars: List<SubtitleTrackView> = emptyList(),
         startTracks: StartTracks? = null,
+        sizeBytes: ULong? = null,
     ): PlaybackPart =
         PlaybackPart(
             fileId = fileId,
             url = "https://beam.test/v1/files/$fileId/stream",
             durationSecs = durationSecs,
+            sizeBytes = sizeBytes,
             sidecarSubtitles = sidecars,
             startTracks = startTracks,
         )

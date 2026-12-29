@@ -317,7 +317,7 @@ internal class ExoBeamPlayer(
                 return
             }
         val part = plan.parts.getOrNull(plan.startPartIndex.toInt()) ?: return
-        if (completedDownloads.completed(part.fileId) == null) openings.read(part.url, dataSources(plan))
+        if (completedDownloads.completed(part.fileId) == null) openings.read(part, dataSources(plan))
     }
 
     override suspend fun isOnDevice(fileId: String): Boolean = completedDownloads.completed(fileId) != null
@@ -469,7 +469,7 @@ internal class ExoBeamPlayer(
         if (plan.parts.isEmpty()) return false
         hasNoPlan = false
 
-        val upstream = openings.over(dataSources(plan))
+        val upstream = openings.over(dataSources(plan), plan.parts)
         val factory =
             androidx.media3.exoplayer.source
                 .DefaultMediaSourceFactory(DataSource.Factory { WatchedDataSource(upstream.createDataSource(), reads) })
