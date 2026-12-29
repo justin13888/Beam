@@ -404,7 +404,7 @@ end the session on your profile page.
 | **identity provider** (with `BEAM_ISSUER`) | People away from home cannot sign in. Make it reachable the same way as Beam. |
 | **your address** (signed in) | Beam sees a proxy in place of the viewer. Check `BEAM_TRUSTED_PROXIES`, and, in a tunnel, the `proxyProtocolVersion` line. |
 | **byte ranges** (signed in) | A proxy drops the `Range` header, so seeking does not work. |
-| **buffering** (administrator, about a minute) | A proxy collects films before it passes them on. |
+| **buffering** (administrator, a film of 256 MB or more, about a minute) | A proxy collects films before it passes them on. |
 
 ## How this was tested
 

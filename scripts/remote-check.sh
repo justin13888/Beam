@@ -333,14 +333,16 @@ esac
 # Much of a file is asked for and little of it read. With nothing in between that
 # collects it, Beam is still sending when the time is up. A proxy that buffers
 # has taken it all by then, and Beam no longer lists the stream, which it does
-# for thirty seconds after the end.
-part=67108864
+# for thirty seconds after the end. The part is that large because the machines on
+# the way hold some of it whatever the proxy does: 10 MB for each connection as
+# Linux comes, several times that where it was tuned, and a tunnel has five.
+part=268435456
 [ "$size" -ge "$part" ] || part=$size
 seconds=$((part / speed + 40))
 if [ -z "$stream" ]; then
     skip "buffering: only an administrator's session can tell, with nothing played on it for thirty seconds"
-elif [ "$part" -lt 33554432 ]; then
-    skip "buffering: no file of 32 MB or more to try it on"
+elif [ "$part" -lt 268435456 ]; then
+    skip "buffering: no file of 256 MB or more to try it on"
 elif [ "$seconds" -gt 150 ]; then
     skip "buffering: this connection is too slow to tell"
 else

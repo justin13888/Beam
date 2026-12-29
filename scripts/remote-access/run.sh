@@ -72,12 +72,12 @@ cp "$here/compose.yaml" "$work/compose.test.yaml"
 cp "$here/dex.yaml" "$work/dex.yaml"
 cp scripts/remote-check.sh "$work/viewer/"
 
-# A film with 70 MB of nothing after it, which a player skips: large enough for
+# A film with 270 MB of nothing after it, which a player skips: large enough for
 # the check to tell whether something buffers.
 film="$work/media/Hidden Title (2024)/Hidden Title (2024).mp4"
 cp beam-index/tests/fixtures/h264_aac_moov_at_end.mp4 "$film"
-printf '\004\060\000\000free' >> "$film" # a box of 0x04300000 bytes
-head -c $((0x04300000 - 8)) /dev/zero >> "$film"
+printf '\020\100\000\000free' >> "$film" # a box of 0x10400000 bytes
+head -c $((0x10400000 - 8)) /dev/zero >> "$film"
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=Test authority" \
     -keyout "$work/caddy/root.key" -out "$work/caddy/root.crt" 2> /dev/null
@@ -308,33 +308,37 @@ sign_in
 fails "your address: Beam sees 127.0.0.1"
 
 viewer_on beam-remote-outside 203.0.113.50 203.0.113.10
-# broken WHAT PATTERN REPLACEMENT: the public recipe with one line changed.
+# broken LINES: the public recipe with these in place of the one that proxies to Beam.
 broken() {
     caddyfile "Caddyfile for a public address"
-    sed -i.bak "s|$1|$2|" "$work/caddy/Caddyfile"
-    if cmp -s "$work/caddy/Caddyfile" "$work/caddy/Caddyfile.bak"; then
+    LINES_NOW=$1 awk '
+        $0 == "    reverse_proxy 127.0.0.1:8080" { print ENVIRON["LINES_NOW"]; found = 1; next }
+        { print }
+        END { exit !found }
+    ' "$work/caddy/Caddyfile" > "$work/broken" || {
         echo "remote-recipes: nothing was broken" >&2
         exit 1
-    fi
+    }
+    # Written over, not moved: Caddy may have the file itself mounted.
+    cat "$work/broken" > "$work/caddy/Caddyfile"
     serve
     sign_in
 }
-to_beam='    reverse_proxy 127\.0\.0\.1:8080'
 
 step "broken: the server's own port is forwarded"
-broken "$to_beam" '    reverse_proxy /metrics server:8000
+broken '    reverse_proxy /metrics server:8000
     reverse_proxy 127.0.0.1:8080'
 fails "/metrics"
 
 step "broken: a proxy that drops the Range header"
-broken "$to_beam" '    reverse_proxy 127.0.0.1:8080 {
+broken '    reverse_proxy 127.0.0.1:8080 {
         header_up -Range
     }'
 fails "byte ranges"
 
 step "broken: a proxy that buffers"
-broken "$to_beam" '    reverse_proxy 127.0.0.1:8080 {
-        response_buffers 100MiB
+broken '    reverse_proxy 127.0.0.1:8080 {
+        response_buffers 400MiB
     }'
 fails "buffering"
 
