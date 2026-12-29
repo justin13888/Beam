@@ -139,8 +139,18 @@ public final class AppModel {
     ///
     /// - Parameter isSourcePicked: whether the viewer chose this file over the
     ///   core's pick, so that nothing switches away from it.
-    public func play(_ request: PlaybackRequest, isSourcePicked: Bool = false) {
-        player = PlayerPresentation(request: request, isSourcePicked: isSourcePicked)
+    /// - Parameter isStatsOpen: whether the stats were open over the episode
+    ///   before this one, and so stay open.
+    public func play(
+        _ request: PlaybackRequest,
+        isSourcePicked: Bool = false,
+        isStatsOpen: Bool = false
+    ) {
+        player = PlayerPresentation(
+            request: request,
+            isSourcePicked: isSourcePicked,
+            isStatsOpen: isStatsOpen
+        )
     }
 
     /// Note that a player has reported where it ended, so what a page says

@@ -19,6 +19,8 @@ struct PlaybackReading {
     var measured: PlaybackStats
     /// The version playing, where the catalogue knows it.
     var source: MediaSourceView?
+    /// The file playing: the source's own, or one of its parts.
+    var fileId: String?
     /// Whether the part playing is the one `source` describes.
     var isFirstPart: Bool
     /// The audio track playing, as the catalogue describes it.
@@ -52,7 +54,7 @@ struct StatRow: Equatable, Identifiable {
         add("Container", reading.source?.container)
         add("Video", video(in: reading))
         add("Audio", audio(in: reading))
-        add("Average bit rate", BeamFormat.bitrate(bitsPerSecond: reading.source?.bitRate))
+        add("Average bit rate", BeamFormat.bitrate(bitsPerSecond: averageBitRate(in: reading)))
         if let dropped = measured.droppedFrames, let total = measured.totalFrames {
             add("Dropped frames", "\(dropped) of \(total)")
         }
@@ -105,6 +107,17 @@ struct StatRow: Equatable, Identifiable {
         if let codec = reading.measured.audioCodec ?? reading.audio?.codec { parts.append(codec) }
         if let channels = reading.audio?.channels { parts.append("\(channels) ch") }
         return parts.joined(separator: " · ")
+    }
+
+    /// The whole of the playing file over its length, rather than what its
+    /// video track declares.
+    private static func averageBitRate(in reading: PlaybackReading) -> UInt64? {
+        guard let source = reading.source else { return nil }
+        let part = source.parts.first { $0.fileId == reading.fileId }
+        let bytes = part?.sizeBytes ?? source.sizeBytes
+        let length = part.map(\.durationSecs) ?? source.durationSecs
+        guard let length, length > 0 else { return nil }
+        return UInt64(Double(bytes) * 8 / length)
     }
 
     private static func seconds(_ value: Double) -> String {

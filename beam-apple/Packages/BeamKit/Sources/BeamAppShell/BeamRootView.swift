@@ -233,12 +233,13 @@ public struct BeamRootView: View {
                 request: presentation.request,
                 services: model.playerServices,
                 isSourcePinned: presentation.isSourcePicked,
+                isStatsOpen: presentation.isStatsOpen,
                 autoplayNextEpisode: model.services.currentPreferences.autoplayNextEpisode,
                 skips: model.services.currentPreferences.skips
             ),
             onClose: { model.player = nil },
             onFinished: { model.finishedPlaying() },
-            onPlayNext: { episode in
+            onPlayNext: { episode, isStatsOpen in
                 guard let fileId = episode.fileId else { return }
                 model.play(
                     PlaybackRequest(
@@ -247,7 +248,8 @@ public struct BeamRootView: View {
                         episodeId: episode.id,
                         title: presentation.request.title,
                         subtitle: "Episode \(episode.episodeNumber) - \(episode.title)"
-                    )
+                    ),
+                    isStatsOpen: isStatsOpen
                 )
             }
         )

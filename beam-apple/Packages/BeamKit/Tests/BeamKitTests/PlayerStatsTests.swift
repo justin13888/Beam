@@ -20,9 +20,12 @@ struct PlayerStatsTests {
         var now: UInt64 = 0
     }
 
-    private func playing(container: String = "mkv") async -> PlayerModel {
+    private func playing(
+        container: String = "mkv",
+        sources: [MediaSourceView]? = nil
+    ) async -> PlayerModel {
         playback.setSources(
-            [Fixtures.source(fileId: "file-1", container: container)],
+            sources ?? [Fixtures.source(fileId: "file-1", container: container)],
             for: "movie-1"
         )
         let model = PlayerModel(
@@ -69,7 +72,8 @@ struct PlayerStatsTests {
         #expect(stats["Container"] == "mkv")
         #expect(stats["Video"] == "V_MPEG4/ISO/AVC · 1920x804")
         #expect(stats["Audio"] == "aac · 6 ch")
-        #expect(stats["Average bit rate"] == "8.0 Mbps")
+        // The size over the length, not the 8 Mbps its video track declares.
+        #expect(stats["Average bit rate"] == "5.1 Mbps")
         #expect(stats["Dropped frames"] == "3 of 2400")
         #expect(stats["Buffer"] == "28.4 s")
         #expect(stats["Connection"] == "45.2 Mbps")
@@ -97,6 +101,56 @@ struct PlayerStatsTests {
         }
 
         #expect(values(model)["Stalls"] == "2 (3.4 s)")
+    }
+
+    @Test("a renewed grant opens the same file, whose stalls still count")
+    func stallsOutliveAGrant() async {
+        let model = await playing(container: "mp4")
+        engine.simulate { $0.status = .buffering(.stall) }
+        time.now += 1500
+        engine.simulate { $0.status = .playing }
+
+        #expect(await model.renewGrant())
+
+        #expect(engine.loaded.count == 2)
+        #expect(values(model)["Stalls"] == "1 (1.5 s)")
+    }
+
+    @Test("a later part has its own stalls and bit rate, and not the first one's picture")
+    func laterPart() async {
+        let files = [("part-1", 9_000_000_000), ("part-2", 3_000_000_000)] as [(String, UInt64)]
+        var source = Fixtures.source(fileId: "part-1")
+        source.parts = files.map { fileId, sizeBytes in
+            SourcePartView(
+                fileId: fileId,
+                partNumber: nil,
+                sizeBytes: sizeBytes,
+                durationSecs: 3000,
+                streamUrl: "https://beam.invalid/v1/files/\(fileId)/stream",
+                subtitleTracks: [],
+                chapters: [],
+                markers: [],
+                trickplay: nil
+            )
+        }
+        playback.setPlan(
+            Fixtures.plan(parts: files.map { Fixtures.part(fileId: $0.0) }),
+            for: "file-1"
+        )
+        let model = await playing(sources: [source])
+        engine.simulate { $0.status = .buffering(.stall) }
+        time.now += 1500
+        engine.simulate { $0.status = .playing }
+        #expect(values(model)["Video"] == "h264 · 1920x1080")
+        #expect(values(model)["Average bit rate"] == "24.0 Mbps")
+        #expect(values(model)["Stalls"] == "1 (1.5 s)")
+
+        model.seek(to: 4000)
+        await model.pendingWork?.value
+
+        #expect(values(model)["Video"] == nil)
+        #expect(values(model)["Average bit rate"] == "8.0 Mbps")
+        #expect(values(model)["Stalls"] == "0")
     }
 
     @Test("nothing is said of this device's buffer while a receiver plays")

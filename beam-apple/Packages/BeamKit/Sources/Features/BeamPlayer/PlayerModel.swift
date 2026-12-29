@@ -120,7 +120,7 @@ public final class PlayerModel {
     /// Whether the controls are on screen.
     public var areControlsVisible = true
     /// Whether the stats are over the picture: not until asked for.
-    public var isStatsOpen = false
+    public var isStatsOpen: Bool
 
     /// The plan being played, and the part of it that is.
     private var plan: PlaybackPlan?
@@ -151,7 +151,8 @@ public final class PlayerModel {
     @ObservationIgnored private var hasLeftPart = false
     @ObservationIgnored private var stallBegan: UInt64?
     @ObservationIgnored private var stallWatch: Task<Void, Never>?
-    /// The stalls in the file playing, for the stats.
+    /// The stalls in the file playing, for the stats, and which file that is.
+    @ObservationIgnored private var stallsFileId: String?
     @ObservationIgnored private var stallCount = 0
     @ObservationIgnored private var stalledMilliseconds: UInt64 = 0
     /// The file a smaller one was last asked for, so one verdict asks once.
@@ -178,10 +179,13 @@ public final class PlayerModel {
     ///
     /// - Parameter isSourcePinned: whether the viewer picked the file
     ///   themselves, which no automatic switch may override.
+    /// - Parameter isStatsOpen: whether the stats were open over the episode
+    ///   before this one.
     public init(
         request: PlaybackRequest,
         services: PlayerServices,
         isSourcePinned: Bool = false,
+        isStatsOpen: Bool = false,
         nowPlaying: NowPlayingCenter = NowPlayingCenter(),
         autoplayNextEpisode: Bool = true,
         skips: SkipPreferences = SkipPreferences()
@@ -189,6 +193,7 @@ public final class PlayerModel {
         self.request = request
         self.services = services
         self.isSourcePinned = isSourcePinned
+        self.isStatsOpen = isStatsOpen
         self.reporter = BeamPlayback.ProgressReporter(playback: services.playback)
         self.recorder = TelemetryRecorder(telemetry: services.telemetry)
         self.nowPlaying = nowPlaying
@@ -861,8 +866,12 @@ public final class PlayerModel {
         endStall()
         // Another file, which the last one's stalls say nothing about.
         services.stalls.reset()
-        stallCount = 0
-        stalledMilliseconds = 0
+        // Opened again with a new grant, it is still the same one.
+        if stallsFileId != part.fileId {
+            stallsFileId = part.fileId
+            stallCount = 0
+            stalledMilliseconds = 0
+        }
         // A seek can leave a version that opened nothing for another part of
         // the last one.
         if hasLeftPart { returnToPart() }
@@ -1138,6 +1147,7 @@ public final class PlayerModel {
                 snapshot: engineState,
                 measured: engine?.stats() ?? PlaybackStats(),
                 source: source,
+                fileId: currentFileId,
                 isFirstPart: isFirstPart,
                 audio: audio,
                 stallCount: stallCount,
