@@ -343,6 +343,7 @@ unconditional. Run it deliberately:
 
 ```
 docker compose -f compose.dependencies.yaml up -d
+export POSTGRES_PASSWORD=$(grep ^POSTGRES_PASSWORD .env | cut -d= -f2-)
 BEAM_TEST_DATABASE_URL=postgres://beam:$POSTGRES_PASSWORD@localhost:5432/beam mise run rust:test:pg
 ```
 
@@ -405,8 +406,8 @@ Content-Security-Policy violation fails the test it happens in.
 The fixtures are generated per run, not committed: short H.264/AAC MP4s -- one title for the core
 loop, a movie in two versions, and two episodes with a subtitle file each -- and the Matroska films,
 written into the
-library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
-own image, since that image already carries the FFmpeg CLI. The server still mounts the library
+library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml`. It runs an image of its
+own, `beam-web/e2e/Containerfile.fixtures`, since the server's has no `ffmpeg` program. The server still mounts the library
 read-only (FR-202).
 
 `mise run ts:e2e` is the entry point. It builds the server image, runs the stack as its own compose

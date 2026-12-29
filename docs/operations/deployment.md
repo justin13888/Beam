@@ -82,11 +82,12 @@ create a client with the redirect URI above, put the users who administer Beam i
 
 The release workflow signs each image, the Helm chart and every file attached to a release, starting
 with the release after `v0.2.0-rc.2`. The signature says which workflow of which repository made
-them, and there is no key to fetch. With the [GitHub CLI](https://cli.github.com), signed in:
+them, and from which branch, and there is no key to fetch. With the [GitHub CLI](https://cli.github.com), signed in:
 
 ```sh
 gh attestation verify oci://ghcr.io/justin13888/beam-server:vX.Y.Z --repo justin13888/Beam \
-  --signer-workflow justin13888/Beam/.github/workflows/release-build.yml
+  --signer-workflow justin13888/Beam/.github/workflows/release-build.yml \
+  --source-ref refs/heads/master
 ```
 
 It exits 0, and fails for anything else. The same command takes
@@ -113,7 +114,8 @@ docker compose up -d
 
 `beam` is the role and database unless you set `POSTGRES_USER` and `POSTGRES_DB`. For a database
 Compose does not run, change the role there, then the URL that `BEAM_DATABASE_URL` or the chart's
-Secret holds. `mise run dev:up` does all of this for a development stack.
+Secret holds. For a development stack, `mise run dev:up` does all of this, and drops the old
+example's password and `BEAM_DATABASE_URL` from a `.env` that was copied from it.
 
 ## Compose topology
 

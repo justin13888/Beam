@@ -711,7 +711,8 @@ depends = ["deps:ffmpeg-build"]
 # hook: it is the one tier that needs infrastructure, and NFR-201 says the
 # default run must not. Bring the database up first:
 #   docker compose -f compose.dependencies.yaml up -d
-# and point BEAM_TEST_DATABASE_URL at it. Unset, the tier fails loudly rather
+# and point BEAM_TEST_DATABASE_URL at it, with the POSTGRES_PASSWORD of `.env`,
+# which a shell does not read by itself (docs/testing.md has the lines). Unset, the tier fails loudly rather
 # than skipping -- a tier that silently passes when it did not run is worse
 # than one that does not run.
 # `--package beam-index` means BEAM_CARGO_FEATURES' workspace-qualified names
@@ -4966,6 +4967,14 @@ set -eu
 . scripts/compose.sh
 # The database password lives in `.env`, made here on the first run. A database
 # made with another one, `password` before there was no default, is given it.
+# The example published `password` before that, and a `.env` copied from it would
+# keep both lines, which the server refuses.
+published='^(POSTGRES_PASSWORD=password|BEAM_DATABASE_URL=postgres://beam:password@postgres:5432/beam)$'
+if grep -Eqs "$published" .env; then
+    kept=$(grep -Ev "$published" .env || true)
+    printf '%s\n' "$kept" > .env
+    echo "dev:up: removed the published database password from .env"
+fi
 if [ -z "${POSTGRES_PASSWORD:-}" ] && ! grep -qs '^POSTGRES_PASSWORD=.' .env; then
     (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$(random_password)" >> .env)
     echo "dev:up: wrote a new POSTGRES_PASSWORD to .env"
