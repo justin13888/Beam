@@ -19,6 +19,10 @@ pub trait Clock: Send + Sync + std::fmt::Debug {
     /// instant is meaningless.
     fn now_unix(&self) -> i64;
 
+    /// Milliseconds on a clock that is never set back, for timing something
+    /// within one process. Its beginning means nothing.
+    fn monotonic_ms(&self) -> u64;
+
     /// Wait `seconds` before resolving.
     ///
     /// Cancelled by dropping the future: nothing is left running once the
@@ -39,6 +43,12 @@ impl Clock for SystemClock {
             .unwrap_or(0)
     }
 
+    fn monotonic_ms(&self) -> u64 {
+        static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let began = BEGAN.get_or_init(std::time::Instant::now);
+        u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
     /// A tokio timer. Every foreign async call runs inside the tokio context
     /// uniffi's `async_runtime = "tokio"` provides, which is what drives it.
     async fn sleep_secs(&self, seconds: u64) {
@@ -54,7 +64,7 @@ pub use test_clock::TestClock;
 mod test_clock {
     use super::Clock;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
     /// A clock a test moves by hand.
     ///
@@ -63,6 +73,7 @@ mod test_clock {
     #[derive(Debug)]
     pub struct TestClock {
         now: AtomicI64,
+        monotonic_ms: AtomicU64,
         sleeps: Mutex<Vec<u64>>,
     }
 
@@ -72,6 +83,7 @@ mod test_clock {
         pub fn new(now_unix: i64) -> Self {
             Self {
                 now: AtomicI64::new(now_unix),
+                monotonic_ms: AtomicU64::new(0),
                 sleeps: Mutex::new(Vec::new()),
             }
         }
@@ -79,6 +91,14 @@ mod test_clock {
         /// Move time forward.
         pub fn advance_secs(&self, seconds: i64) {
             self.now.fetch_add(seconds, Ordering::SeqCst);
+            let ms = u64::try_from(seconds).unwrap_or(0) * 1_000;
+            self.advance_ms(ms);
+        }
+
+        /// Move the monotonic clock alone forward, by less than the wall
+        /// clock can tell.
+        pub fn advance_ms(&self, ms: u64) {
+            self.monotonic_ms.fetch_add(ms, Ordering::SeqCst);
         }
 
         /// Every sleep asked for so far, in seconds, oldest first.
@@ -98,6 +118,10 @@ mod test_clock {
     impl Clock for TestClock {
         fn now_unix(&self) -> i64 {
             self.now.load(Ordering::SeqCst)
+        }
+
+        fn monotonic_ms(&self) -> u64 {
+            self.monotonic_ms.load(Ordering::SeqCst)
         }
 
         async fn sleep_secs(&self, seconds: u64) {

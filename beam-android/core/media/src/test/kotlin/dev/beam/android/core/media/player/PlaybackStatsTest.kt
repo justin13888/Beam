@@ -9,6 +9,7 @@ import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import dev.beam.android.core.testing.Fixtures
@@ -115,6 +116,9 @@ class PlaybackStatsTest {
         scope = scope,
         sessions = NoPlaybackSession,
         rebuffers = NeverSustained,
+        network = FakeNetwork(),
+        loadControl = FilmLoadControl(),
+        openings = Openings(downloads.openings),
     )
 
     /** What ExoPlayer announces of a film that runs dry and picks up again. */

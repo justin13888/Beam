@@ -46,7 +46,8 @@ it would become. The worker and the module are downloaded when such a file is op
   JavaScript and version-matched command-line tool cost more than an interface this small.
 - **D641-3 -- reads are synchronous requests in a dedicated worker.** The parser asks for bytes and
   needs them before it goes on. A worker may wait on `XMLHttpRequest`; the page is not held up. A
-  request cannot be called off, so each is sized to take about half a second. Rejected:
+  request cannot be called off, so each is sized to take about half a second. *Since
+  [#695](https://github.com/justin13888/beam/issues/695) these are the fallback; see D695-1.* Rejected:
   `SharedArrayBuffer`, which needs cross-origin isolation headers; an asynchronous parser, a rewrite
   of the one the native clients rely on.
 - **D641-4 -- the MP4 is written here** (`beam-demux/src/fmp4`), for H.264, HEVC, VP9, AV1, AAC,
@@ -80,6 +81,19 @@ it would become. The worker and the module are downloaded when such a file is op
   leaves the browser waiting. AC-3, E-AC-3 and AAC with a channel map of its own have no simple silent
   frame and repeat the track's first, which is audible where the track does not begin silent. A picture
   is held by making its last frame last.
+- **D695-1 -- while the demuxer reads straight on, what it will want is asked for ahead of it.** One
+  request at a time left the link idle for a round trip after each. Now a `fetch` asks for what the
+  connection delivers in about half a second, the demuxer is given its bytes as they arrive, and the
+  next is made when half of it is still to come, so two are under way at most and 8 MiB is the most
+  held. The parser is unchanged: between its steps the worker waits for about as many bytes as a step
+  has been reading, and whatever is missing is still read synchronously, which is also what reports a
+  failure. A seek calls the requests off. Measured on the
+  [long-distance bench](../../testing.md#the-matroska-reader): stalls went from two in each play to
+  none on a line to another continent and on a mobile one, over HTTP/2 and HTTP/1.1. Rejected, each by
+  the same bench: three requests at once, which share the connection, so that the bytes wanted first
+  came last, and over HTTP/2 stalls did not fall (on a busier host, so less certain); and requests of
+  4 MiB, which stalled as little but made a seek up to twice as slow, because what a proxy has already
+  sent still arrives after the request is called off.
 
 ## Consequences
 

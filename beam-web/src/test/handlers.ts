@@ -90,7 +90,14 @@ export const handlers = [
 		HttpResponse.json<Schemas["LibraryFileConnection"]>(factory.connection([])),
 	),
 
+	// Refused, so that a test plays what the versions alone say.
+	http.get(`${BASE_URL}/v1/link-probe`, () => problem(429, "Too many probes")),
+
 	// ── playback ─────────────────────────────────────────────────────────
+	http.head(
+		`${BASE_URL}/v1/files/:file_id/stream`,
+		() => new HttpResponse(null, { status: 200 }),
+	),
 	http.get(`${BASE_URL}/v1/continue-watching`, () =>
 		HttpResponse.json<Schemas["ContinueWatchingConnection"]>(
 			factory.connection([]),

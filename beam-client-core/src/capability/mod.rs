@@ -16,11 +16,15 @@
 //!
 //! [ADR-0004]: ../../../docs/architecture/decisions/ADR-0004-never-transcode.md
 
+pub mod buffering;
 pub mod codec;
 pub mod extras;
+pub mod link_speed;
+pub mod preload;
 pub mod reason;
 pub mod rebuffer;
 pub mod receiver;
+pub mod recovery;
 pub mod select;
 pub mod start_tracks;
 

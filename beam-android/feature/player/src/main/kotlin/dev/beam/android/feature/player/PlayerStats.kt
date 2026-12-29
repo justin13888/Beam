@@ -1,13 +1,11 @@
 package dev.beam.android.feature.player
 
-import android.content.ClipData
 import android.content.res.Resources
-import android.os.Build
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -22,13 +20,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -37,12 +31,10 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.BeamVideoColors
-import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.joinMetadata
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import uniffi.beam_client_core.MediaSourceView
 import java.util.Locale
 
@@ -69,7 +61,7 @@ internal fun statRows(
 ): List<StatRow> {
     val playback = state.playback
     val fileId = playback.part?.fileId ?: playback.request?.fileId
-    val source = state.sources.firstOrNull { fileId != null && it.holds(fileId) }
+    val source = state.playingSource()
     val delivery = if (playback.castingTo == null) R.string.player_stats_here else R.string.player_stats_elsewhere
     // The catalogue describes the tracks of a source's first part alone.
     val described = source?.takeIf { (it.parts.firstOrNull()?.fileId ?: it.fileId) == fileId }
@@ -148,12 +140,10 @@ internal fun BoxScope.StatsPanel(
     readStats: () -> PlaybackStats?,
     areControlsVisible: Boolean,
     onClose: () -> Unit,
+    onCopyReport: () -> Unit,
 ) {
     val resources = LocalResources.current
-    val context = LocalContext.current
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    val isTelevision = LocalIsTelevision.current
+    val copy = rememberCopier(R.string.player_stats, R.string.player_stats_copied)
     val currentRead by rememberUpdatedState(readStats)
     val stats by produceState(initialValue = readStats()) {
         while (true) {
@@ -184,21 +174,15 @@ internal fun BoxScope.StatsPanel(
             if (areControlsVisible) {
                 // The theme's own is too dark to read on black in a light theme.
                 val colors = ButtonDefaults.textButtonColors(contentColor = BeamVideoColors.OnVideo)
-                Row {
+                FlowRow {
                     TextButton(
                         colors = colors,
-                        onClick = {
-                            scope.launch {
-                                val title = resources.getString(R.string.player_stats)
-                                val clip = ClipData.newPlainText(title, statsReport(rows, resources))
-                                clipboard.setClipEntry(ClipEntry(clip))
-                                // From Android 13 a phone says so itself.
-                                if (isTelevision || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                    Toast.makeText(context, R.string.player_stats_copied, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
+                        onClick = { copy { statsReport(rows, resources) } },
                     ) { Text(stringResource(R.string.player_stats_copy)) }
+                    TextButton(
+                        colors = colors,
+                        onClick = onCopyReport,
+                    ) { Text(stringResource(R.string.player_copy_report)) }
                     TextButton(onClick = onClose, colors = colors) { Text(stringResource(R.string.player_stats_close)) }
                 }
             }

@@ -31,7 +31,10 @@ export interface MatroskaCalls {
 	codecPrivate(track: number): Uint8Array<ArrayBuffer>;
 	initSegment(track: number): Uint8Array<ArrayBuffer>;
 	seek(seconds: number): number;
-	next(): MatroskaOutput;
+	/** Null where `interrupt` came first. */
+	next(): MatroskaOutput | null;
+	/** Answer a `next` under way at once: the viewer went elsewhere. */
+	interrupt(): void;
 }
 
 type CallName = keyof MatroskaCalls;
@@ -128,6 +131,7 @@ export function remoteDemuxer(start: () => WorkerLike): RemoteDemuxer {
 		initSegment: call("initSegment"),
 		seek: call("seek"),
 		next: call("next"),
+		interrupt: call("interrupt"),
 		get transfer() {
 			return transfer;
 		},

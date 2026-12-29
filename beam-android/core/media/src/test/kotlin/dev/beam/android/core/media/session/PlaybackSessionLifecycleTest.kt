@@ -16,10 +16,13 @@ import dev.beam.android.core.media.download.CompletedDownload
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.player.DownloadCacheRule
 import dev.beam.android.core.media.player.ExoBeamPlayer
+import dev.beam.android.core.media.player.FilmLoadControl
 import dev.beam.android.core.media.player.NeverSustained
 import dev.beam.android.core.media.player.OfflinePlaybackTest
+import dev.beam.android.core.media.player.Openings
 import dev.beam.android.core.media.player.ProgressReporter
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -97,6 +100,9 @@ class PlaybackSessionLifecycleTest {
             scope = scope,
             sessions = ServicePlaybackSessionConnector(host),
             rebuffers = NeverSustained,
+            network = FakeNetwork(),
+            loadControl = FilmLoadControl(),
+            openings = Openings(downloads.openings),
         )
 
     @Test

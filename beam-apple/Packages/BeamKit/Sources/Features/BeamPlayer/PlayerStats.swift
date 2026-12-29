@@ -5,12 +5,6 @@ import BeamUI
 import Foundation
 import SwiftUI
 
-#if os(iOS)
-import UIKit
-#else
-import AppKit
-#endif
-
 /// Everything the stats are made from.
 struct PlaybackReading {
     var engine: PlaybackEngineKind
@@ -50,11 +44,13 @@ struct StatRow: Equatable, Identifiable {
         let measured = reading.measured
         let snapshot = reading.snapshot
 
+        let averageBitRate = reading.source?.averageBitRate(ofFile: reading.fileId)
+
         add("Delivery", delivery(of: reading))
         add("Container", reading.source?.container)
         add("Video", video(in: reading))
         add("Audio", audio(in: reading))
-        add("Average bit rate", BeamFormat.bitrate(bitsPerSecond: averageBitRate(in: reading)))
+        add("Average bit rate", BeamFormat.bitrate(bitsPerSecond: averageBitRate))
         if let dropped = measured.droppedFrames, let total = measured.totalFrames {
             add("Dropped frames", "\(dropped) of \(total)")
         }
@@ -109,19 +105,20 @@ struct StatRow: Equatable, Identifiable {
         return parts.joined(separator: " · ")
     }
 
-    /// The whole of the playing file over its length, rather than what its
-    /// video track declares.
-    private static func averageBitRate(in reading: PlaybackReading) -> UInt64? {
-        guard let source = reading.source else { return nil }
-        let part = source.parts.first { $0.fileId == reading.fileId }
-        let bytes = part?.sizeBytes ?? source.sizeBytes
-        let length = part.map(\.durationSecs) ?? source.durationSecs
-        guard let length, length > 0 else { return nil }
-        return UInt64(Double(bytes) * 8 / length)
-    }
-
     private static func seconds(_ value: Double) -> String {
         String(format: "%.1f s", value)
+    }
+}
+
+extension MediaSourceView {
+    /// The whole of `fileId`, this or one of its parts, over its length, rather
+    /// than what its video track declares.
+    func averageBitRate(ofFile fileId: String?) -> UInt64? {
+        let part = parts.first { $0.fileId == fileId }
+        let bytes = part?.sizeBytes ?? sizeBytes
+        let length = part.map(\.durationSecs) ?? durationSecs
+        guard let length, length > 0 else { return nil }
+        return UInt64(Double(bytes) * 8 / length)
     }
 }
 
@@ -131,13 +128,14 @@ struct StatsPanel: View {
     let model: PlayerModel
     @State private var rows: [StatRow] = []
     @State private var hasCopied = false
+    @State private var hasCopiedReport = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: BeamTheme.Spacing.tight) {
             HStack(spacing: BeamTheme.Spacing.compact) {
                 Text("Stats for nerds").font(.caption.bold())
                 Button(hasCopied ? "Copied" : "Copy") {
-                    Self.copy(StatRow.report(model.statRows()))
+                    Clipboard.copy(StatRow.report(model.statRows()))
                     hasCopied = true
                 }
                 .accessibilityLabel(hasCopied ? "Stats copied" : "Copy stats")
@@ -150,6 +148,11 @@ struct StatsPanel: View {
                 lines
                 ScrollView { lines }
             }
+            Button(hasCopiedReport ? "Report copied" : "Copy report") {
+                Clipboard.copy(model.playbackReport())
+                hasCopiedReport = true
+            }
+            .font(.caption)
         }
         .padding(BeamTheme.Spacing.small)
         .foregroundStyle(.white)
@@ -181,14 +184,5 @@ struct StatsPanel: View {
             }
         }
         .font(.caption)
-    }
-
-    private static func copy(_ text: String) {
-        #if os(iOS)
-        UIPasteboard.general.string = text
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
     }
 }

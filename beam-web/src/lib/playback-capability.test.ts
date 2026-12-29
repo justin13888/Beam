@@ -489,6 +489,63 @@ describe("chooseSource", () => {
 	});
 });
 
+describe("chooseSource with the link's speed", () => {
+	/** An hour at `mbps`, which needs a quarter more. */
+	const rated = (id: string, height: number, mbps: number) =>
+		src(id, {
+			height,
+			duration_secs: 3_600,
+			size_bytes: (mbps * 1_000_000 * 3_600) / 8,
+		});
+	const sources = [rated("uhd", 2160, 40), rated("hd", 1080, 8)];
+	sources.push(rated("sd", 480, 2));
+	const smooth = { smooth: true, powerEfficient: true };
+
+	it.each([
+		["everything when it is not known", null, null, "uhd"],
+		["the best it just carries", 50, null, "uhd"],
+		["the best it carries", 49.9, null, "hd"],
+		["the lightest when it carries none", 1, null, "sd"],
+		["the file asked for, when it carries that", 49.9, "sd", "sd"],
+		["another than asked for, when it does not", 49.9, "uhd", "hd"],
+	])("chooses from %s", (_, mbps, requested, expected) => {
+		const linkBps = mbps && mbps * 1_000_000;
+		const { chosen } = chooseSource(
+			sources,
+			chrome.canPlay,
+			requested,
+			new Map(),
+			linkBps,
+		);
+		expect(chosen?.file_id).toBe(expected);
+	});
+
+	it("puts what it carries before what decodes well", () => {
+		const choose = (id: string) =>
+			chooseSource(
+				sources,
+				chrome.canPlay,
+				null,
+				new Map([[id, smooth]]),
+				10_000_000,
+			).chosen?.file_id;
+		expect(choose("uhd")).toBe("hd");
+		expect(choose("sd")).toBe("sd");
+	});
+
+	it("takes a version whose needs are unknown to fit", () => {
+		const unknown = src("unknown", { duration_secs: null });
+		const { chosen } = chooseSource(
+			[rated("uhd", 2160, 40), unknown],
+			chrome.canPlay,
+			null,
+			new Map(),
+			10_000_000,
+		);
+		expect(chosen?.file_id).toBe("unknown");
+	});
+});
+
 describe("browserTypeSupport", () => {
 	const type = 'video/mp4; codecs="avc1.640033"';
 

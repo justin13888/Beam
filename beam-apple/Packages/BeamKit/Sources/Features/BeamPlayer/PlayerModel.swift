@@ -4,6 +4,7 @@ import BeamModel
 import BeamPlayback
 import Foundation
 import SwiftUI
+import os
 
 /// What a player needs from the app around it.
 public struct PlayerServices {
@@ -13,6 +14,8 @@ public struct PlayerServices {
     public var catalog: any CatalogRepository
     /// What the player saw, for the operator.
     public var telemetry: any TelemetryRepository
+    /// The network the film comes over.
+    public var network: any NetworkAvailability
     /// Makes the engine a container needs.
     ///
     /// Handed in rather than constructed here, which is what makes the model
@@ -27,14 +30,23 @@ public struct PlayerServices {
     public var loadSheet: @Sendable (URL, PlaybackPlan) async throws -> Data
     /// Judges when stalls amount to a connection too slow for the file.
     public var stalls: any RebufferMonitorProtocol
+    /// Judges what to do about reads that fail.
+    public var recovery: any RecoveryMonitorProtocol
+    /// Where the opening of the next episode is read to, if anywhere.
+    public var nextFile: (any NextFilePreparing)?
+    /// The memory the app may use, in bytes.
+    public var memoryBytes: @MainActor () -> UInt64
     /// Milliseconds on a clock that only moves forwards.
     public var now: @MainActor () -> UInt64
+    /// Waits before a read is tried again.
+    public var sleep: @Sendable (Duration) async throws -> Void
 
     /// Memberwise, with the app's own where a test needs another.
     public init(
         playback: any PlaybackRepository,
         catalog: any CatalogRepository,
         telemetry: any TelemetryRepository,
+        network: any NetworkAvailability,
         makeEngine: @escaping @MainActor (PlaybackEngineKind) -> any PlaybackEngine,
         downloadedFile: @escaping @MainActor (_ fileId: String) -> URL? = { _ in nil },
         loadSubtitles: @escaping @Sendable (URL, PlaybackPlan) async throws -> [SubtitleCue] = {
@@ -44,19 +56,39 @@ public struct PlayerServices {
             try await ServerFile.data(at: $0, for: $1)
         },
         stalls: any RebufferMonitorProtocol = RebufferMonitor(),
+        recovery: any RecoveryMonitorProtocol = RecoveryMonitor(),
+        nextFile: (any NextFilePreparing)? = nil,
+        memoryBytes: @escaping @MainActor () -> UInt64 = { PlayerServices.availableMemory() },
         now: @escaping @MainActor () -> UInt64 = {
             UInt64(ProcessInfo.processInfo.systemUptime * 1000)
+        },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = {
+            try await Task.sleep(for: $0)
         }
     ) {
         self.playback = playback
         self.catalog = catalog
         self.telemetry = telemetry
+        self.network = network
         self.makeEngine = makeEngine
         self.downloadedFile = downloadedFile
         self.loadSubtitles = loadSubtitles
         self.loadSheet = loadSheet
         self.stalls = stalls
+        self.recovery = recovery
+        self.nextFile = nextFile
+        self.memoryBytes = memoryBytes
         self.now = now
+        self.sleep = sleep
+    }
+
+    /// What the system lets this app have: all there is, on a Mac.
+    public static func availableMemory() -> UInt64 {
+        #if os(iOS)
+        UInt64(os_proc_available_memory())
+        #else
+        ProcessInfo.processInfo.physicalMemory
+        #endif
     }
 }
 
@@ -121,6 +153,14 @@ public final class PlayerModel {
     public var areControlsVisible = true
     /// Whether the stats are over the picture: not until asked for.
     public var isStatsOpen: Bool
+    /// Whether the viewer sent the offer of the next episode away.
+    private var isUpNextDismissed = false
+    /// The version the next episode will be played in, once chosen.
+    private var nextVersion: MediaSourceView?
+    /// Whether the core had the viewer told that a read is being tried again.
+    private var isRetryVisible = false
+    /// Whether the server did not answer when a stall had it asked.
+    private var isServerUnreachable = false
 
     /// The plan being played, and the part of it that is.
     private var plan: PlaybackPlan?
@@ -140,6 +180,7 @@ public final class PlayerModel {
     @ObservationIgnored private let recorder: TelemetryRecorder
     @ObservationIgnored private let nowPlaying: NowPlayingCenter
     @ObservationIgnored private let autoplayNextEpisode: Bool
+    @ObservationIgnored private let quality: QualityPreference
 
     /// Counts the files opened, so an answer that arrives after a later one
     /// can be told apart.
@@ -151,6 +192,25 @@ public final class PlayerModel {
     @ObservationIgnored private var hasLeftPart = false
     @ObservationIgnored private var stallBegan: UInt64?
     @ObservationIgnored private var stallWatch: Task<Void, Never>?
+    /// How much film there was as the stall went on, and whether it is known
+    /// to wait on a server or a network that is not there.
+    @ObservationIgnored private var stallBufferedMs: UInt64 = 0
+    @ObservationIgnored private var isStallOutage = false
+    /// Whether the stall under way has had the server asked after.
+    @ObservationIgnored private var hasAskedServer = false
+    @ObservationIgnored private var serverAnswer: Task<Bool, Never>?
+    @ObservationIgnored private var isJudgingStalls = false
+    @ObservationIgnored private var log = PlaybackLog(beganMs: 0)
+    /// The network as last heard of, and the speed measured over it.
+    @ObservationIgnored private var network: NetworkState?
+    @ObservationIgnored private var linkBps: UInt64?
+    @ObservationIgnored private var networkWatch: Task<Void, Never>?
+    /// The wait before a failed read is tried again.
+    @ObservationIgnored private var retryWait: Task<Void, Never>?
+    /// The next episode being got ready, and which attempt at that it is.
+    @ObservationIgnored private var nextChoosing: Task<Void, Never>?
+    @ObservationIgnored private var nextOpening: Task<Void, Never>?
+    @ObservationIgnored private var nextAttempt = 0
     /// The stalls in the file playing, for the stats, and which file that is.
     @ObservationIgnored private var stallsFileId: String?
     @ObservationIgnored private var stallCount = 0
@@ -188,7 +248,8 @@ public final class PlayerModel {
         isStatsOpen: Bool = false,
         nowPlaying: NowPlayingCenter = NowPlayingCenter(),
         autoplayNextEpisode: Bool = true,
-        skips: SkipPreferences = SkipPreferences()
+        skips: SkipPreferences = SkipPreferences(),
+        quality: QualityPreference = .best
     ) {
         self.request = request
         self.services = services
@@ -199,17 +260,24 @@ public final class PlayerModel {
         self.nowPlaying = nowPlaying
         self.autoplayNextEpisode = autoplayNextEpisode
         self.skips = SkipFollower(skips)
+        self.quality = quality
     }
 
     deinit {
         stallWatch?.cancel()
         grantRenewal?.cancel()
+        networkWatch?.cancel()
+        retryWait?.cancel()
+        nextChoosing?.cancel()
+        nextOpening?.cancel()
     }
 
     // MARK: - Session
 
     /// Open the source and start playing.
     public func start() async {
+        log = PlaybackLog(beganMs: services.now())
+        followNetwork()
         nowPlaying.activate(
             commands: NowPlayingCenter.Commands(
                 play: { [weak self] in self?.play() },
@@ -238,6 +306,11 @@ public final class PlayerModel {
         isSourcePinned = true
         endStall()
         grantRenewal?.cancel()
+        networkWatch?.cancel()
+        retryWait?.cancel()
+        // What was got ready is left where it is: the next episode may be why
+        // this one stops.
+        nextAttempt += 1
         reporter.stop()
         nowPlaying.deactivate()
         engine?.onSnapshotChange = nil
@@ -329,6 +402,7 @@ public final class PlayerModel {
         // which has a place to report and an end to act on again.
         if hasLeftPart, enginePart != .none {
             returnToPart()
+            if case .failed = engineState.reading { engine.retry() }
             if case .loading = enginePart {
                 // Opening it starts it, as it would have if never left.
                 engineState.status = .loading
@@ -361,7 +435,7 @@ public final class PlayerModel {
     @discardableResult
     public func skipAhead() async -> EpisodeSummary? {
         guard let offer = skipOffer else { return nil }
-        let next = skipPlaysNext ? upNext : nil
+        let next = skipPlaysNext ? nextEpisode : nil
         let end = Self.seconds(offer.endMs)
         skippingTo = offer.endMs
         // A few seconds of black after the credits are not worth staying for.
@@ -625,22 +699,36 @@ public final class PlayerModel {
     }
 
     /// Sustained stalling: ask the core for a file this connection can keep up
-    /// with.
+    /// with, unless it turns out that the server is not there to send any.
     private func downgrade() {
-        guard !isSourcePinned, let titleId, let from = currentSource?.fileId ?? currentFileId,
-            from != downgradeAskedFrom
+        guard !isSourcePinned, !isJudgingStalls, causeOfStall == .slowLink, let titleId,
+            let from = currentSource?.fileId ?? currentFileId, from != downgradeAskedFrom
         else {
             return
         }
-        downgradeAskedFrom = from
+        isJudgingStalls = true
         let asked = opened
+        let stall = stallBegan
         pendingWork = Task { [weak self, playback = services.playback] in
+            let isReachable = await self?.isServerReachable()
+            self?.isJudgingStalls = false
+            guard let self, let isReachable, !self.isSourcePinned, asked == self.opened else {
+                return
+            }
+            guard isReachable else {
+                if stall != nil, stall == self.stallBegan {
+                    // Excused when it ends.
+                    self.isStallOutage = true
+                } else {
+                    self.services.stalls.excuseStall()
+                }
+                return
+            }
+            self.downgradeAskedFrom = from
             let answer = try? await playback.downgradeSource(titleId: titleId, currentFileId: from)
             // The viewer may have picked a version, or left, while the core was
             // asked.
-            guard let self, let selection = answer ?? nil, !self.isSourcePinned,
-                asked == self.opened
-            else {
+            guard let selection = answer ?? nil, !self.isSourcePinned, asked == self.opened else {
                 return
             }
             self.notice = Notice(
@@ -666,7 +754,9 @@ public final class PlayerModel {
     /// interrupts the film, later is after the viewer has already reached for
     /// the back button.
     public var shouldOfferUpNext: Bool {
-        guard upNext != nil, !hasNextPart, let duration = snapshot.duration, duration > 0 else {
+        guard upNext != nil, !isUpNextDismissed, !hasNextPart, let duration = snapshot.duration,
+            duration > 0
+        else {
             return false
         }
         return snapshot.position >= duration - 30 || snapshot.status == .ended
@@ -680,6 +770,112 @@ public final class PlayerModel {
             return
         }
         upNext = try? await services.catalog.upNext(showId: mediaId, currentEpisodeId: episodeId)
+        prepareNext()
+    }
+
+    /// Send the offer of the next episode away.
+    public func dismissUpNext() {
+        isUpNextDismissed = true
+        prepareNext()
+    }
+
+    /// The next episode, in the version chosen for it where one has been.
+    public var nextEpisode: EpisodeSummary? {
+        var episode = upNext
+        if let nextVersion { episode?.fileId = nextVersion.fileId }
+        return episode
+    }
+
+    /// Have the next episode as ready as the core says it should be by now.
+    ///
+    /// Nothing is reported for it: it has not been played.
+    private func prepareNext() {
+        guard let upNext, upNext.fileId != nil else { return }
+        let position = UInt64(Self.milliseconds(snapshot.position))
+        let step = preloadStep(
+            facts: PreloadFacts(
+                positionMs: position,
+                durationMs: UInt64(Self.milliseconds(snapshot.duration ?? 0)),
+                bufferedToMs: position + bufferedMs,
+                autoplaysNext: !isUpNextDismissed && !hasNextPart,
+                isMetered: isMetered,
+                isStruggling: stallBegan != nil || engineState.reading != .going
+            )
+        )
+        switch step {
+        case .nothing:
+            dropNext()
+        case .chooseVersion:
+            chooseNext(upNext)
+        case .readOpening:
+            chooseNext(upNext)
+            openNext(upNext)
+        }
+    }
+
+    private func dropNext() {
+        guard nextChoosing != nil else { return }
+        nextAttempt += 1
+        nextChoosing?.cancel()
+        nextChoosing = nil
+        nextOpening?.cancel()
+        nextOpening = nil
+        nextVersion = nil
+        services.nextFile?.drop()
+    }
+
+    private func chooseNext(_ episode: EpisodeSummary) {
+        guard nextChoosing == nil else { return }
+        let attempt = nextAttempt
+        nextChoosing = Task { [weak self, playback = services.playback, network, quality] in
+            var speed: UInt64?
+            if let network {
+                // Never measured now: that would take from what is playing.
+                speed = await playback.linkSpeedWhilePlaying(network: network.id)
+            }
+            let selection = try? await playback.selectSource(
+                mediaId: episode.id,
+                policy: quality.policy,
+                linkBps: speed
+            )
+            guard let self, attempt == self.nextAttempt else { return }
+            self.nextVersion = selection?.source
+        }
+    }
+
+    /// Read the opening of the version chosen, the way its player will open it.
+    private func openNext(_ episode: EpisodeSummary) {
+        guard nextOpening == nil, let nextFile = services.nextFile else { return }
+        let attempt = nextAttempt
+        nextOpening = Task { [weak self, playback = services.playback, nextChoosing] in
+            await nextChoosing?.value
+            guard let version = self?.nextVersion, attempt == self?.nextAttempt,
+                let plan = try? await playback.playbackPlan(
+                    titleId: episode.id,
+                    fileId: version.fileId
+                ),
+                plan.parts.indices.contains(Int(plan.startPartIndex))
+            else {
+                return
+            }
+            let part = plan.parts[Int(plan.startPartIndex)]
+            guard var item = self?.item(for: part, of: plan, at: 0, in: version.container),
+                !item.url.isFileURL
+            else {
+                return
+            }
+            var grant: MediaGrant?
+            if EngineSelector.engine(for: item) == .avPlayer {
+                grant = try? await playback.mediaGrant(fileId: part.fileId)
+                if let granted = grant.flatMap({ Self.item(item, openedWith: $0) }) {
+                    item = granted
+                } else {
+                    grant = nil
+                }
+            }
+            guard attempt == self?.nextAttempt else { return }
+            nextFile.prepare(item, fileId: part.fileId, grant: grant)
+        }
     }
 
     // MARK: - Parts
@@ -742,6 +938,7 @@ public final class PlayerModel {
         opened += 1
         let current = opened
         endStall()
+        retryWait?.cancel()
         reporter.stop()
         // Stopping the last one, which reports where it got to, is not the
         // viewer pausing.
@@ -866,6 +1063,10 @@ public final class PlayerModel {
         endStall()
         // Another file, which the last one's stalls say nothing about.
         services.stalls.reset()
+        services.recovery.recovered()
+        retryWait?.cancel()
+        isRetryVisible = false
+        log.stopped = nil
         // Opened again with a new grant, it is still the same one.
         if stallsFileId != part.fileId {
             stallsFileId = part.fileId
@@ -878,10 +1079,12 @@ public final class PlayerModel {
         enginePart = .none
         partIndex = index
         engineState.status = .loading
+        engineState.reading = .going
         engineState.hasRenderedFirstFrame = false
         recorder.partChanged(fileId: part.fileId)
 
-        guard var item = item(for: part, of: plan, at: offset) else {
+        let container = source(holding: part.fileId)?.container
+        guard var item = item(for: part, of: plan, at: offset, in: container) else {
             fail(PlaybackFailure(message: "The server gave an address that cannot be played."))
             return
         }
@@ -893,6 +1096,8 @@ public final class PlayerModel {
         enginePart = .loading(current)
         var grant = renewed
         if kind == .avPlayer, !item.url.isFileURL {
+            // What was read of it ahead of time was read with this one.
+            if grant == nil { grant = services.nextFile?.grant(for: part.fileId) }
             if grant == nil {
                 // The last file is over, whatever its engine still says of it.
                 self.engine?.onSnapshotChange = nil
@@ -913,6 +1118,7 @@ public final class PlayerModel {
         // Another version was asked for while the grant was: that one is
         // listened to once it opens.
         if hasLeftPart { engine.onSnapshotChange = nil }
+        setBufferGoal()
         do {
             try await engine.load(item)
             // Still the part to play, even if another version has been asked
@@ -931,13 +1137,13 @@ public final class PlayerModel {
     private func item(
         for part: PlaybackPart,
         of plan: PlaybackPlan,
-        at offset: Double
+        at offset: Double,
+        in container: String?
     ) -> PlaybackItem? {
         if let file = services.downloadedFile(part.fileId) {
             return PlaybackItem(
                 url: file,
-                container: EngineSelector.container(ofFileAt: file)
-                    ?? source(holding: part.fileId)?.container,
+                container: EngineSelector.container(ofFileAt: file) ?? container,
                 startPositionSeconds: offset,
                 request: request
             )
@@ -948,7 +1154,7 @@ public final class PlayerModel {
             headers: plan.headers,
             trustedFingerprints: plan.trustedFingerprints,
             pinnedHost: plan.pinnedHost,
-            container: source(holding: part.fileId)?.container,
+            container: container,
             startPositionSeconds: offset,
             request: request
         )
@@ -999,6 +1205,7 @@ public final class PlayerModel {
     private func apply(_ state: PlaybackSnapshot) {
         let before = engineState.status
         let wasExternal = engineState.isExternal
+        let readingBefore = engineState.reading
         engineState = state
 
         switch state.status {
@@ -1033,7 +1240,10 @@ public final class PlayerModel {
             break
         }
 
-        if state.hasRenderedFirstFrame { recorder.firstFrame(audioTrackIndex: audioTrackIndex) }
+        if state.hasRenderedFirstFrame {
+            recorder.firstFrame(audioTrackIndex: audioTrackIndex)
+            if log.firstPictureMs == nil { log.firstPictureMs = services.now() - log.beganMs }
+        }
         reapplyPicks()
         // The end of a part with another to come is not the end.
         if state.status == .ended, hasNextPart { engineState.status = .loading }
@@ -1042,6 +1252,9 @@ public final class PlayerModel {
 
         if state.status == .buffering(.stall) { beginStall() } else { endStall() }
         if state.isExternal, !wasExternal { suitReceiver() }
+        prepareNext()
+        // Last, since giving up has the engine report again from in here.
+        if state.reading != readingBefore { readingChanged(to: state.reading) }
     }
 
     private func fail(_ failure: PlaybackFailure) {
@@ -1094,12 +1307,130 @@ public final class PlayerModel {
         }
     }
 
+    // MARK: - Reads that fail
+
+    /// What to say over the picture while the film waits on the connection.
+    public var waitMessage: String? {
+        if case .failed = snapshot.status { return nil }
+        if isServerUnreachable { return "The server cannot be reached. Trying again..." }
+        // The core has a failed read kept quiet while there is film left, and
+        // it can run out before the next attempt.
+        guard snapshot.reading != .going, isRetryVisible || snapshot.status.isWaiting else {
+            return nil
+        }
+        return "Reconnecting..."
+    }
+
+    private var bufferedMs: UInt64 { UInt64(Self.milliseconds(engineState.bufferedAhead)) }
+
+    private func readingChanged(to reading: ReadState) {
+        switch reading {
+        case .going:
+            services.recovery.recovered()
+            retryWait?.cancel()
+            isRetryVisible = false
+            isServerUnreachable = false
+        case .retrying:
+            break
+        case .failed(let failure):
+            if stallBegan != nil { isStallOutage = true }
+            let step = services.recovery.readFailed(
+                nowMs: services.now(),
+                bufferedMs: bufferedMs,
+                failure: failure
+            )
+            switch step {
+            case .retry(let afterMs, let isVisible):
+                log.retries += 1
+                isRetryVisible = isVisible
+                retryWait?.cancel()
+                retryWait = Task { [weak self, sleep = services.sleep] in
+                    try? await sleep(.milliseconds(Int64(afterMs)))
+                    guard !Task.isCancelled else { return }
+                    self?.engine?.retry()
+                }
+            case .stop(let cause):
+                log.stopped = cause
+                engine?.giveUp(PlaybackFailure(stoppedBy: cause))
+            }
+        }
+    }
+
+    /// Read on at once, without waiting for the next attempt.
+    private func readAgain() {
+        retryWait?.cancel()
+        engine?.retry()
+    }
+
+    // MARK: - The network
+
+    private var isMetered: Bool { network?.isMetered ?? false }
+
+    private func followNetwork() {
+        networkWatch?.cancel()
+        networkWatch = Task { [weak self, updates = services.network.updates()] in
+            for await network in updates { self?.networkChanged(to: network) }
+        }
+    }
+
+    private func networkChanged(to new: NetworkState) {
+        let before = network
+        network = new
+        if before?.isMetered != new.isMetered { setBufferGoal() }
+        prepareNext()
+        guard new.isAvailable else {
+            if stallBegan != nil { isStallOutage = true }
+            return
+        }
+        if before?.id != new.id {
+            Task { [weak self, playback = services.playback] in
+                let speed = await playback.linkSpeedWhilePlaying(network: new.id)
+                if self?.network?.id == new.id { self?.linkBps = speed }
+            }
+        }
+        // A connection made over the last network is as dead as one that broke.
+        guard let before, !before.isAvailable || before.id != new.id else { return }
+        if services.recovery.networkReturned() || stallBegan != nil { readAgain() }
+    }
+
+    private func setBufferGoal() {
+        engine?.bufferGoal = bufferGoal(
+            averageBps: currentSource?.averageBitRate(ofFile: currentFileId),
+            memoryBytes: services.memoryBytes(),
+            isMetered: isMetered
+        )
+    }
+
+    /// Ask whether the server answers at all, once however many want to know.
+    private func isServerReachable() async -> Bool {
+        let asking =
+            serverAnswer
+            ?? Task { [playback = services.playback] in await playback.isServerReachable() }
+        serverAnswer = asking
+        let isReachable = await asking.value
+        serverAnswer = nil
+        return isReachable
+    }
+
     // MARK: - Stalls
+
+    /// How long a stall lasts, in milliseconds, before the server is asked
+    /// whether it is there: the core's `ASK_SERVER_AFTER_MS`.
+    private static let askServerAfterMs: UInt64 = 5_000
+
+    /// What the stall under way, or the last one, waited for, as far as is
+    /// known.
+    private var causeOfStall: StallCause {
+        stallCause(bufferedMs: stallBufferedMs, isReachable: isStallOutage ? false : nil)
+    }
 
     private func beginStall() {
         guard stallBegan == nil else { return }
         let now = services.now()
         stallBegan = now
+        stallBufferedMs = bufferedMs
+        isStallOutage = network?.isAvailable == false || engineState.reading != .going
+        hasAskedServer = false
         if services.stalls.stallStarted(nowMs: now) { downgrade() }
         stallWatch = Task { [weak self] in
             // One long stall counts too, and nothing happens while it lasts.
@@ -1111,8 +1442,27 @@ public final class PlayerModel {
 
     /// Ask whether a stall under way has gone on too long.
     func checkStall() {
-        guard stallBegan != nil else { return }
-        if services.stalls.poll(nowMs: services.now()) { downgrade() }
+        guard let began = stallBegan else { return }
+        let now = services.now()
+        stallBufferedMs = bufferedMs
+        if services.stalls.poll(nowMs: now) { downgrade() }
+
+        // Reads that fail speak for themselves. While the server is not there
+        // it is asked again, to tell when it is.
+        guard now >= began + Self.askServerAfterMs, engineState.reading == .going,
+            serverAnswer == nil, !hasAskedServer || isServerUnreachable
+        else {
+            return
+        }
+        hasAskedServer = true
+        Task { [weak self] in
+            let isReachable = await self?.isServerReachable()
+            guard let self, let isReachable, began == self.stallBegan else { return }
+            let hasReturned = isReachable && self.isServerUnreachable
+            self.isServerUnreachable = !isReachable
+            if !isReachable { self.isStallOutage = true }
+            if hasReturned { self.readAgain() }
+        }
     }
 
     private func endStall() {
@@ -1120,12 +1470,27 @@ public final class PlayerModel {
         stallBegan = nil
         stallWatch?.cancel()
         stallWatch = nil
+        isServerUnreachable = false
         let now = services.now()
         let length = now - min(began, now)
         stallCount += 1
         stalledMilliseconds += length
         recorder.stalled(milliseconds: length)
-        if services.stalls.stallEnded(nowMs: now) { downgrade() }
+        let cause = causeOfStall
+        log.stalls.append(
+            ReportedStall(
+                atMs: began - min(log.beganMs, began),
+                durationMs: length,
+                cause: cause
+            )
+        )
+        let isSustained = services.stalls.stallEnded(nowMs: now)
+        if cause != .slowLink {
+            // Another file would not have spared the viewer this one.
+            services.stalls.excuseStall()
+        } else if isSustained {
+            downgrade()
+        }
     }
 
     // MARK: - Stats
@@ -1152,6 +1517,29 @@ public final class PlayerModel {
                 audio: audio,
                 stallCount: stallCount,
                 stalledSeconds: Double(stalledMilliseconds) / 1000
+            )
+        )
+    }
+
+    /// How playback went, as text to hand to whoever runs the server.
+    func playbackReport() -> String {
+        let source = currentSource
+        let measured = engine?.stats() ?? PlaybackStats()
+        return describePlaybackReport(
+            report: PlaybackReport(
+                client: PlaybackLog.client,
+                container: source?.container,
+                videoCodec: source?.videoCodec ?? measured.videoCodec,
+                audioCodec: source?.audioTracks.first?.codec ?? measured.audioCodec,
+                height: source?.height ?? measured.height.map { UInt32(clamping: $0) },
+                requiredBps: source?.requiredBps,
+                linkBps: linkBps,
+                isMetered: isMetered,
+                firstPictureMs: log.firstPictureMs,
+                positionMs: UInt64(Self.milliseconds(engineState.position)),
+                stalls: log.stalls,
+                retries: log.retries,
+                stopped: log.stopped
             )
         )
     }

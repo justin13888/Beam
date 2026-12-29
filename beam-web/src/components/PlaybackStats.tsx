@@ -5,6 +5,7 @@ import type { MatroskaPlayback } from "@/lib/matroska/playback";
 import {
 	type PlaybackStatsInput,
 	playbackStats,
+	type StatRow,
 	type StatsElement,
 	statsReport,
 } from "@/lib/playbackStats";
@@ -13,6 +14,16 @@ const REFRESH_MS = 1000;
 
 const BUTTON =
 	"rounded p-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
+
+/** Put the stats on the clipboard, to be pasted into a report. */
+export async function copyStats(rows: readonly StatRow[]) {
+	try {
+		await navigator.clipboard.writeText(statsReport(rows));
+		toast.success("Stats copied. They don't name the title or your server.");
+	} catch {
+		toast.error("This browser did not allow copying.");
+	}
+}
 
 /** What playback is doing, over the picture, read anew every second for as
  * long as it is open. */
@@ -46,15 +57,6 @@ export function PlaybackStats({
 			window.devicePixelRatio,
 		);
 
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText(statsReport(read()));
-			toast.success("Stats copied. They don't name the title or your server.");
-		} catch {
-			toast.error("This browser did not allow copying.");
-		}
-	}
-
 	return (
 		<section
 			aria-labelledby={heading}
@@ -69,7 +71,7 @@ export function PlaybackStats({
 					type="button"
 					aria-label="Copy stats"
 					className={BUTTON}
-					onClick={copy}
+					onClick={() => copyStats(read())}
 				>
 					<Copy size={14} />
 				</button>

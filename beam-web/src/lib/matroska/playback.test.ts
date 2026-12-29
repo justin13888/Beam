@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	onTestFinished,
+	vi,
+} from "vitest";
 import { DemuxError, type MatroskaOutput, type MatroskaTrack } from "./demuxer";
 import type { SubtitleRequest, SubtitleResponse } from "./drawnSubtitles";
 import { MatroskaPlayback, type MatroskaPlaybackEvents } from "./playback";
@@ -140,6 +148,7 @@ class FakeFilm {
 	/** What decoding a track's first frames waits for. */
 	trial: Promise<void> = Promise.resolve();
 	isClosed = false;
+	interruptions = 0;
 	#at = 0;
 	#queue: MatroskaOutput[] = [];
 
@@ -170,6 +179,9 @@ class FakeFilm {
 			this.#mayFail();
 			if (this.#queue.length === 0) this.#read();
 			return this.#queue.shift() ?? { type: "end" };
+		},
+		interrupt: async () => {
+			this.interruptions += 1;
 		},
 		close: () => {
 			this.isClosed = true;
@@ -268,6 +280,7 @@ class FakeSubtitleWorker implements WorkerLike {
 }
 
 let subtitles: FakeSubtitleWorker | null = null;
+let sizeBytes = 1000;
 let film: FakeFilm;
 let media: FakeMedia;
 let playback: MatroskaPlayback;
@@ -276,18 +289,21 @@ const events = {
 	onCaption: vi.fn<MatroskaPlaybackEvents["onCaption"]>(),
 	onAudioTrack: vi.fn<MatroskaPlaybackEvents["onAudioTrack"]>(),
 	onDrawnSubtitle: vi.fn<MatroskaPlaybackEvents["onDrawnSubtitle"]>(),
+	onReadFailed: vi.fn<MatroskaPlaybackEvents["onReadFailed"]>(),
+	onReadsGoOn: vi.fn(),
 	onError: vi.fn<MatroskaPlaybackEvents["onError"]>(),
 };
 
 /** Let everything under way come to rest, timed waits left alone. */
 const settle = () => vi.advanceTimersByTimeAsync(400);
 
-async function open(audioIndex: number | null = 0) {
+async function open(audioIndex: number | null = 0, isMetered = false) {
 	playback = new MatroskaPlayback(
-		{ url: "http://localhost:8000/f", sizeBytes: 1000, durationSecs: null },
+		{ url: "http://localhost:8000/f", sizeBytes, durationSecs: 600 },
 		audioIndex,
 		() => media as unknown as HTMLVideoElement,
 		events,
+		isMetered,
 		film.demuxer,
 		() => {
 			subtitles = new FakeSubtitleWorker();
@@ -325,18 +341,18 @@ afterEach(() => {
 });
 
 describe("MatroskaPlayback", () => {
-	it("reads half a minute ahead, and on as the viewer watches", async () => {
+	it("reads a minute ahead, and on as the viewer watches", async () => {
 		await open();
 		expect(FakeMediaSource.latest.duration).toBe(600);
 		expect(buffers().map(({ type }) => type)).toEqual([
 			'video/mp4; codecs="avc1.64001F"',
 			'audio/mp4; codecs="mp4a.40.2"',
 		]);
-		expect(ranges()).toEqual([[[0, 30]], [[0, 30]]]);
+		expect(ranges()).toEqual([[[0, 60]], [[0, 60]]]);
 
 		media.playTo(10);
 		await settle();
-		expect(ranges()).toEqual([[[0, 40]], [[0, 40]]]);
+		expect(ranges()).toEqual([[[0, 70]], [[0, 70]]]);
 	});
 
 	it("holds a bounded stretch of a long film, cut at a keyframe", async () => {
@@ -347,18 +363,18 @@ describe("MatroskaPlayback", () => {
 		}
 		const [[video]] = ranges();
 		// The keyframe at or before half a minute behind.
-		expect(video).toEqual([270, 331]);
+		expect(video).toEqual([270, 361]);
 	});
 
 	it("starts again from the keyframe before a seek outside what it holds", async () => {
 		await open();
 		media.currentTime = 401;
 		await settle();
-		expect(ranges()).toEqual([[[400, 431]], [[400, 431]]]);
+		expect(ranges()).toEqual([[[400, 461]], [[400, 461]]]);
 
 		media.currentTime = 7;
 		await settle();
-		expect(ranges()).toEqual([[[6, 37]], [[6, 37]]]);
+		expect(ranges()).toEqual([[[6, 67]], [[6, 67]]]);
 	});
 
 	it("leaves the buffer alone for a seek inside it", async () => {
@@ -366,14 +382,14 @@ describe("MatroskaPlayback", () => {
 		media.currentTime = 20;
 		await settle();
 		expect(film.seeks).toEqual([0]);
-		expect(ranges()[0]).toEqual([[0, 50]]);
+		expect(ranges()[0]).toEqual([[0, 80]]);
 	});
 
 	it("goes to the last of several seeks", async () => {
 		await open();
 		for (const time of [100, 200, 300]) media.currentTime = time;
 		await settle();
-		expect(ranges()[0]).toEqual([[300, 330]]);
+		expect(ranges()[0]).toEqual([[300, 360]]);
 		expect(film.seeks.at(-1)).toBe(300);
 	});
 
@@ -388,7 +404,7 @@ describe("MatroskaPlayback", () => {
 		expect(film.selected).toEqual([VIDEO.number, OPUS.number]);
 		expect(audio.type).toBe('audio/mp4; codecs="opus"');
 		expect(audio.descriptions).toEqual(["track 2", "track 3"]);
-		expect(ranges()).toEqual([[[12, 42]], [[12, 42]]]);
+		expect(ranges()).toEqual([[[12, 72]], [[12, 72]]]);
 		expect(media.currentTime).toBe(12);
 	});
 
@@ -437,8 +453,9 @@ describe("MatroskaPlayback", () => {
 		film.demuxer = () => remoteDemuxer(deadWorker);
 		await open();
 		expect(events.onError).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect(launched).toBe(6);
+		await vi.advanceTimersByTimeAsync(70_000);
+		// At 1, 3, 7 and 15 seconds, and every eight after, for a minute.
+		expect(launched).toBe(11);
 		expect(events.onError.mock.calls).toEqual([[2]]);
 	});
 
@@ -464,14 +481,14 @@ describe("MatroskaPlayback", () => {
 		film.lengthSecs = 600;
 		media.currentTime = 100;
 		await settle();
-		expect(ranges()[0]).toEqual([[100, 130]]);
+		expect(ranges()[0]).toEqual([[100, 160]]);
 	});
 
 	it("goes to the first picture of a film that starts without one", async () => {
 		film.firstPicture = 3.5;
 		await open();
 		expect(media.currentTime).toBe(3.5);
-		expect(ranges()[0]).toEqual([[3.5, 34]]);
+		expect(ranges()[0]).toEqual([[3.5, 64]]);
 	});
 
 	it("makes do with a buffer the browser calls full", async () => {
@@ -496,8 +513,8 @@ describe("MatroskaPlayback", () => {
 		media.playTo(10);
 		await vi.advanceTimersByTimeAsync(10_000);
 
-		expect(ranges()).toEqual([[[0, 40]], [[0, 40]]]);
-		expect(film.seeks.at(-1)).toBe(30);
+		expect(ranges()).toEqual([[[0, 70]], [[0, 70]]]);
+		expect(film.seeks.at(-1)).toBe(60);
 		expect(events.onError).not.toHaveBeenCalled();
 	});
 
@@ -505,14 +522,47 @@ describe("MatroskaPlayback", () => {
 		await open();
 		film.failures = Array(50).fill(new DemuxError("source", "gone"));
 		media.playTo(10);
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect(film.failures).toHaveLength(50 - 6);
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(events.onReadFailed).toHaveBeenLastCalledWith(false);
 		expect(events.onError).not.toHaveBeenCalled();
 
-		media.playTo(29.8);
-		await settle();
-		media.playTo(29.9);
+		media.playTo(59.8);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(events.onReadFailed).toHaveBeenLastCalledWith(true);
+		expect(events.onError).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(20_000);
 		expect(events.onError.mock.calls).toEqual([[2]]);
+	});
+
+	it("tries at once when told that the network is back", async () => {
+		await open();
+		expect(playback.readAgain()).toBe(false);
+		const lost = new DemuxError("source", "gone");
+		film.failures = Array(4).fill(lost);
+		media.playTo(10);
+		await vi.advanceTimersByTimeAsync(8_000);
+		expect(film.failures).toEqual([]);
+		expect(ranges()[0]).toEqual([[0, 60]]);
+
+		expect(events.onReadsGoOn).not.toHaveBeenCalled();
+		expect(playback.readAgain()).toBe(true);
+		await settle();
+		expect(ranges()[0]).toEqual([[0, 70]]);
+		expect(events.onReadsGoOn).toHaveBeenCalledTimes(1);
+	});
+
+	it("holds less of a film on a metered connection, and of one too big to hold", async () => {
+		await open(0, true);
+		expect(ranges()[0]).toEqual([[0, 20]]);
+		playback.destroy();
+
+		// 80 Mbit/s: a minute of it is six times what a browser lets a page hold.
+		sizeBytes = 6_000_000_000;
+		onTestFinished(() => {
+			sizeBytes = 1000;
+		});
+		await open();
+		expect(ranges()[0]).toEqual([[0, 7]]);
 	});
 
 	it("does not ask again for a file the server refuses", async () => {
@@ -533,7 +583,7 @@ describe("MatroskaPlayback", () => {
 		film.damagedAt = Number.POSITIVE_INFINITY;
 		media.currentTime = 100;
 		await settle();
-		expect(ranges()[0]).toEqual([[100, 130]]);
+		expect(ranges()[0]).toEqual([[100, 160]]);
 	});
 
 	it("starts over where playback stands on nothing", async () => {
@@ -543,7 +593,7 @@ describe("MatroskaPlayback", () => {
 		media.readyState = 2;
 		media.playTo(5);
 		await settle();
-		expect(ranges()[0]).toEqual([[4, 35]]);
+		expect(ranges()[0]).toEqual([[4, 65]]);
 	});
 
 	it("has DTS decoded where that is all there is, and says no more of it", async () => {
@@ -578,7 +628,7 @@ describe("MatroskaPlayback", () => {
 		film.undecodable = [DTS.number];
 		await open(null);
 		expect(film.selected).toEqual([VIDEO.number]);
-		expect(ranges()).toEqual([[[0, 30]]]);
+		expect(ranges()).toEqual([[[0, 60]]]);
 		expect(events.onAudioTrack).toHaveBeenLastCalledWith(null);
 		expect(events.onRefusedTracks.mock.lastCall?.[0].audio).toEqual(
 			new Map([[0, "it could not be decoded"]]),
@@ -593,7 +643,7 @@ describe("MatroskaPlayback", () => {
 		expect(film.selected).toEqual([VIDEO.number, AAC.number]);
 		expect(buffers()[1].type).toBe('audio/mp4; codecs="mp4a.40.2"');
 		expect(buffers()[1].descriptions).toEqual(["track 2"]);
-		expect(ranges()).toEqual([[[0, 30]], [[0, 30]]]);
+		expect(ranges()).toEqual([[[0, 60]], [[0, 60]]]);
 		expect(events.onAudioTrack).toHaveBeenLastCalledWith(1);
 		playback.selectAudio(0);
 		await settle();
@@ -623,7 +673,7 @@ describe("MatroskaPlayback", () => {
 			expect(film.selected).toEqual([VIDEO.number, picked.number]);
 			expect(film.softwareCodec).toBe(codec);
 			expect(buffers()[1].descriptions).toEqual([`track ${picked.number}`]);
-			expect(ranges()).toEqual([[[0, 30]], [[0, 30]]]);
+			expect(ranges()).toEqual([[[0, 60]], [[0, 60]]]);
 			expect(events.onRefusedTracks.mock.lastCall?.[0].audio).toEqual(
 				new Map([[0, "it could not be decoded"]]),
 			);
@@ -692,10 +742,10 @@ describe("MatroskaPlayback", () => {
 			});
 			const starts = () => worker.of("add").map(({ packet }) => packet.start);
 			// The last second's come with the next one's.
-			expect(starts()).toEqual(Array.from({ length: 29 }, (_, i) => i));
+			expect(starts()).toEqual(Array.from({ length: 59 }, (_, i) => i));
 			media.playTo(2);
 			await settle();
-			expect(starts()).toEqual(Array.from({ length: 31 }, (_, i) => i));
+			expect(starts()).toEqual(Array.from({ length: 61 }, (_, i) => i));
 			expect(events.onDrawnSubtitle).not.toHaveBeenCalled();
 			worker.answer({ type: "ready" });
 			expect(events.onDrawnSubtitle).toHaveBeenLastCalledWith(1);
@@ -804,7 +854,7 @@ describe("MatroskaPlayback", () => {
 			expect(events.onError).not.toHaveBeenCalled();
 			media.playTo(20);
 			await settle();
-			expect(ranges()[0]).toEqual([[0, 50]]);
+			expect(ranges()[0]).toEqual([[0, 80]]);
 			// It is not tried again.
 			await draw(null);
 			expect(await draw(1)).toBe(worker);
@@ -828,8 +878,8 @@ describe("MatroskaPlayback", () => {
 		playback.destroy();
 		expect(film.isClosed).toBe(true);
 		expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:film");
-		media.playTo(29);
+		media.playTo(59);
 		await settle();
-		expect(ranges()[0]).toEqual([[0, 30]]);
+		expect(ranges()[0]).toEqual([[0, 60]]);
 	});
 });

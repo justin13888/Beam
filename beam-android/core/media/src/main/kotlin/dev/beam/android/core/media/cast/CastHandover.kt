@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import dev.beam.android.core.ffi.repository.PlaybackRepository
+import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.ui.resolve
 import uniffi.beam_client_core.MediaGrant
@@ -108,3 +109,12 @@ private fun PlaybackPlan.startOf(request: PlaybackRequest) =
     PartPosition(index = startPartIndex, offsetMs = (request.startPositionSecs * MILLIS_PER_SECOND).toLong())
 
 internal const val MILLIS_PER_SECOND: Double = 1_000.0
+
+/** The title as it stands while [receiver] is being given it. */
+internal fun PlaybackRequest.expectedOn(receiver: CastReceiver): PlaybackUiState =
+    PlaybackUiState(
+        request = this,
+        isBuffering = true,
+        positionMs = (startPositionSecs * MILLIS_PER_SECOND).toLong(),
+        castingTo = receiver.name,
+    )

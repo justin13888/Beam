@@ -2,6 +2,7 @@ package dev.beam.android.core.ffi
 
 import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.uiText
+import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.RejectionCause
 import uniffi.beam_client_core.SelectionReason
 
@@ -33,6 +34,14 @@ public fun SelectionReason.asUiText(): UiText =
 
         is SelectionReason.LowestAboveScreen -> {
             uiText(R.string.selection_lowest_above_screen)
+        }
+
+        is SelectionReason.FitsLink -> {
+            uiText(R.string.selection_fits_link)
+        }
+
+        is SelectionReason.NoneFitsLink -> {
+            uiText(R.string.selection_none_fits_link)
         }
 
         is SelectionReason.Downgraded -> {
@@ -93,4 +102,17 @@ public fun RejectionCause.asUiText(): UiText =
         is RejectionCause.NotBestMatch -> {
             uiText(R.string.rejection_not_best_match)
         }
+
+        is RejectionCause.ExceedsLink -> {
+            uiText(R.string.rejection_exceeds_link, requiredBps.wholeMegabits())
+        }
     }
+
+/** What a version needs of a connection: "Needs 10 Mbit/s". */
+public fun MediaSourceView.requiredSpeed(): UiText? =
+    requiredBps?.let { uiText(R.string.source_needs_speed, it.wholeMegabits()) }
+
+/** Rounded up, so that a version never reads as asking less than it does. */
+private fun ULong.wholeMegabits(): Long = ((this + BITS_PER_MEGABIT - 1uL) / BITS_PER_MEGABIT).toLong()
+
+private const val BITS_PER_MEGABIT = 1_000_000uL

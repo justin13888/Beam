@@ -1,11 +1,10 @@
 package dev.beam.android.sync
 
 import dev.beam.android.core.ffi.demo.DemoMode
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeServerRepository
 import dev.beam.android.core.testing.Fixtures
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -23,13 +22,6 @@ import kotlin.time.Duration.Companion.seconds
  * side's own.
  */
 class ProgressFlusherTest {
-    private class Network(
-        initial: Boolean,
-    ) : NetworkAvailability {
-        val state = MutableStateFlow(initial)
-        override val isAvailable: Flow<Boolean> = state
-    }
-
     @Test
     fun queued_progress_is_drained_at_start_on_reconnect_and_on_a_new_sign_in() =
         runTest {
@@ -42,19 +34,19 @@ class ProgressFlusherTest {
                     restored = true,
                 )
             val playback = FakePlaybackRepository().apply { pending = 2u }
-            val network = Network(initial = true)
+            val network = FakeNetwork()
             backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
             assertEquals("the start drains what an earlier run queued", 1, playback.drainCalls)
             assertEquals(0u, playback.pending)
 
-            network.state.value = false
+            network.network.value = null
             playback.pending = 1u
             testScheduler.runCurrent()
             assertEquals("going offline is no moment to send", 1, playback.drainCalls)
 
-            network.state.value = true
+            network.network.value = FakeNetwork.WIFI
             testScheduler.runCurrent()
             assertEquals("coming back online drains what was queued offline", 2, playback.drainCalls)
             assertEquals(0u, playback.pending)
@@ -77,7 +69,7 @@ class ProgressFlusherTest {
         runTest {
             val servers = FakeServerRepository(listOf(Fixtures.server(id = "home", isActive = true)))
             val playback = FakePlaybackRepository().apply { pending = 2u }
-            backgroundScope.launch { ProgressFlusher(servers, playback, Network(initial = true), DemoMode()).run() }
+            backgroundScope.launch { ProgressFlusher(servers, playback, FakeNetwork(), DemoMode()).run() }
 
             testScheduler.runCurrent()
 
@@ -94,7 +86,7 @@ class ProgressFlusherTest {
                     serverDown = true
                     retryInSecs = 90uL
                 }
-            val network = Network(initial = true)
+            val network = FakeNetwork()
             backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
@@ -126,7 +118,7 @@ class ProgressFlusherTest {
                     failWith = BeamException.Storage("the queue is locked")
                     failedDrainRetrySecs = 5uL
                 }
-            val network = Network(initial = true)
+            val network = FakeNetwork()
             backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
@@ -160,15 +152,15 @@ class ProgressFlusherTest {
                     failWith = BeamException.Storage("the queue is locked")
                     failedDrainRetrySecs = 60uL
                 }
-            val network = Network(initial = true)
+            val network = FakeNetwork()
             backgroundScope.launch { ProgressFlusher(servers, playback, network, DemoMode()).run() }
 
             testScheduler.runCurrent()
             assertEquals(1, playback.drainCalls)
 
-            network.state.value = false
+            network.network.value = null
             testScheduler.runCurrent()
-            network.state.value = true
+            network.network.value = FakeNetwork.WIFI
             testScheduler.runCurrent()
             assertEquals("a reconnect drains at once rather than at the next retry", 2, playback.drainCalls)
             assertEquals("a new trigger starts the count over", listOf(1u, 1u), playback.failedDrainAttempts)
@@ -195,7 +187,7 @@ class ProgressFlusherTest {
                     serverDown = true
                     retryInSecs = 90uL
                 }
-            val network = Network(initial = true)
+            val network = FakeNetwork()
             val demo = DemoMode()
             backgroundScope.launch { ProgressFlusher(servers, playback, network, demo).run() }
             testScheduler.runCurrent()
@@ -203,9 +195,9 @@ class ProgressFlusherTest {
 
             demo.enter()
             playback.serverDown = false
-            network.state.value = false
+            network.network.value = null
             testScheduler.advanceTimeBy(1.hours)
-            network.state.value = true
+            network.network.value = FakeNetwork.WIFI
             testScheduler.advanceTimeBy(1.hours)
             assertEquals("neither the retry nor the network coming back sends anything", 1, playback.drainCalls)
             assertEquals("and nothing queued is lost", 2u, playback.pending)

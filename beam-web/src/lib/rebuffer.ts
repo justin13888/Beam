@@ -69,6 +69,13 @@ export class RebufferDetector {
 		return this.#sustained;
 	}
 
+	/** The latest stall was an outage or a slow decoder: forget it, and the
+	 * verdict it may have caused. */
+	excuseStall(): void {
+		this.#stalls.pop();
+		this.#sustained = false;
+	}
+
 	/** Forget everything, because a different file is now playing. */
 	reset(): void {
 		this.#stalls = [];

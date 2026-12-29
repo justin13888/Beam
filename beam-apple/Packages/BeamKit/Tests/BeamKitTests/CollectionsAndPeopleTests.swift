@@ -160,7 +160,8 @@ struct CollectionsAndPeopleTests {
             mediaId: "movie-1",
             catalog: catalog,
             playback: FakePlaybackRepository(),
-            quality: .best
+            quality: .best,
+            network: FakeNetwork()
         )
 
         await model.load()

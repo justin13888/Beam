@@ -125,6 +125,9 @@ player mirrors them (`beam-web/src/lib/rebuffer.ts`, and `selectDowngrade` in
   stalls while the viewer is playing: the buffering that starts a file, follows a seek, or follows a
   switch is the player filling an empty buffer on purpose and is not counted. The verdict holds
   until a different file starts.
+  A stall that was not the link's fault does not count: `stall_cause` blames the device when six
+  seconds of film were waiting to be shown, and an outage when the server did not answer. A smaller
+  file helps with neither.
 - **To what.** `select_downgrade` (`capability/select.rs`) takes every source lighter than the one
   playing -- by video bit rate where both declare one, by size otherwise -- and ranks them with
   `QualityPolicy::MatchScreen` through `select_source`, so the fallback goes through
@@ -141,6 +144,63 @@ player mirrors them (`beam-web/src/lib/rebuffer.ts`, and `selectDowngrade` in
   ([#291](https://github.com/justin13888/beam/issues/291)), so until then it is downgraded like a
   default, and its Undo pins it. On the web the picker is the player's own, so a pick always pins;
   a file named only by a link does not.
+
+### Choosing by link speed
+
+The switch above comes after the viewer has waited. Where a title has more than one version that plays,
+a client also times the link before the first film, so that it need not
+([#695](https://github.com/justin13888/beam/issues/695)). The rules are `beam-client-core`'s
+(`capability/link_speed.rs`, `select_source`), mirrored in `beam-web/src/lib/linkSpeed.ts`:
+
+- **Timing it.** `GET /v1/link-probe` sends random bytes, which nothing on the way can compress. A
+  client asks for 256 KiB, then 1 MiB, then 2.5 MiB, until one answer has taken 0.4 seconds to arrive,
+  and stops after two and a half seconds in any case. So a slow link is asked for little: bytes a proxy
+  has already sent cannot be called back, and the film waits behind them. The first half of the time is
+  left out, in which a connection is still getting up to speed. The answer is kept in memory,
+  for that server and that network. A first play goes by it for ten minutes and then times the link
+  again; the next episode, during which nothing is timed, goes by it for twelve hours.
+- **Using it.** A version needs its average rate and a quarter more. The best one that the link carries
+  is started, and where it carries none, the lightest. A version whose needs are not known is taken to
+  fit. A version the viewer picked is never replaced.
+- **Saying so.** The picker shows what each version needs and what was measured, and says when none
+  fits. Every version stays there to be picked.
+- **Not at the viewer's cost.** Nothing is measured on a metered connection until the viewer presses the
+  button that says what it uses, and nothing is measured during a film. A browser that does not say
+  whether its connection is metered (Firefox and Safari) is measured like any other.
+- **What it misses.** A link that slows down during an evening of episodes is not timed again: the next
+  one starts by the old speed, and the switch above is what corrects it.
+
+### When the connection drops
+
+A read that fails is tried again after one, two, four and then every eight seconds
+(`capability/recovery.rs`, mirrored in `beam-web/src/lib/playbackRecovery.ts`). While there is film left
+to play the viewer is not told. After that the player says it is reconnecting, and after a minute it
+stops, says whether the server was silent or answering with errors, and offers to try again. The
+position is kept throughout. A network that comes back is tried at once. `401`, `403` and `404` are
+answers, and are never asked for again. A wait of five seconds that no failed read explains is put to the
+server, since one that is gone often says nothing at all.
+
+*Copy report* on the failure notice copies what a bug report needs: codecs, sizes, speeds, stalls and
+their causes, and the reason it stopped. It holds no title, address or credential.
+
+### How far ahead a player reads
+
+`capability/buffering.rs` (web: `lib/buffering.ts`) sets one goal: sixty seconds, or twenty on a metered
+connection, and never more than a quarter of the memory the app may use, between 16 and 128 MiB. The
+bound in bytes is what holds for a film of a high rate. Media3, the Apple players and the browser's
+Matroska path follow it; for a file the browser opens itself, the browser decides. The figures are in
+[testing](../testing.md#player-buffers).
+
+### The next episode
+
+Two minutes from the end the player asks for the next episode's sources and chooses one, and once this
+episode is wholly read, it reads the first 4 MiB of that one (`capability/preload.rs`, web: `lib/preload.ts`). It does nothing on a metered
+connection, with autoplay off, or while this episode is struggling, and drops what it began when the
+viewer goes back or dismisses the offer. Preparing an episode reports no progress and starts nothing.
+Android keeps those bytes on disk under the file's URL and size, so that a file replaced at the same
+path, which keeps its URL, does not start with the old one's.
+
+### What the server counts
 
 "Observed network conditions" in (c) are now something a server can count. With playback telemetry
 enabled (FR-511, [ADR-0019](decisions/ADR-0019-telemetry-posture.md)), clients report mid-stream
@@ -170,10 +230,11 @@ page, and nothing changes at the server, which answers byte ranges of the origin
 1. `judgeSource` (`beam-web/src/lib/playback-capability.ts`) finds that the browser refuses the file
    but accepts its video, and one of its audio tracks, as MP4 through Media Source Extensions.
 2. A worker (`beam-web/src/lib/matroska/worker.ts`) reads the file over range requests, from 128 KiB
-   to 4 MiB each, and runs `beam-demux`, the demuxer the native clients use, as WebAssembly. The
+   to 4 MiB each, and while it reads straight on asks for the next before the last has ended, up to
+   8 MiB ahead of the demuxer. A seek calls those off. It runs `beam-demux`, the demuxer the native clients use, as WebAssembly. The
    worker and the module are downloaded only now.
 3. `MatroskaPlayback` (`playback.ts`) appends the segments to one buffer per track. It keeps thirty
-   seconds behind the viewer and thirty ahead, and less when the browser says its buffer is full. A
+   seconds behind the viewer and [sixty ahead](#how-far-ahead-a-player-reads), and less when the browser says its buffer is full. A
    seek outside that starts again at the keyframe before it.
 
 The player is the same one, so progress, resuming, downgrades and failure notices work as for any
@@ -195,9 +256,8 @@ file. The viewer also gets what a browser does not offer by itself:
   them by codec alone, so this is known once the file is open: the subtitles leave the captions menu
   and are named under the player, and the audio is disabled in its menu, each with the reason.
 
-A read that fails is tried again five times over sixteen seconds, and a `4xx` is not. So is a worker
-whose script does not load, each time as a new worker. The viewer is
-told once what was already read has played, so a damaged file plays up to the damage. A truncated one
+A read that fails is [tried again](#when-the-connection-drops). So is a worker whose script does not
+load, each time as a new worker. The viewer is told once what was already read has played, so a damaged file plays up to the damage. A truncated one
 whose index was at its end, where most writers put it, is refused at once.
 
 Which codecs are decoded, why the others are not, and the limits on subtitles are in

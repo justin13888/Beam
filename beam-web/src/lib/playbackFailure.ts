@@ -113,12 +113,16 @@ export function classifyPlaybackFailure(
 }
 
 /** Ask the server about a stream the player could not play. */
-export async function probeStream(url: string): Promise<StreamProbe> {
+export async function probeStream(
+	url: string,
+	signal?: AbortSignal,
+): Promise<StreamProbe> {
 	try {
 		const { status } = await fetch(url, {
 			method: "HEAD",
 			credentials: "include",
 			cache: "no-store",
+			signal,
 		});
 		if (status !== 401) return { status, sessionHonoured: true };
 		const me = await apiClient.GET("/v1/me", { credentials: "include" });

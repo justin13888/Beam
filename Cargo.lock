@@ -769,6 +769,7 @@ dependencies = [
  "mockall",
  "mutants",
  "proptest",
+ "rand 0.10.5",
  "rustix",
  "sea-orm",
  "semver",

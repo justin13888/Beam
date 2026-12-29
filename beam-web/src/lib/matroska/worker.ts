@@ -13,7 +13,11 @@ import type {
 	WorkerRequest,
 	WorkerResponse,
 } from "./protocol";
-import { RangeReader, requestRangesOf } from "./rangeReader";
+import {
+	RangeReader,
+	requestRangesAheadOf,
+	requestRangesOf,
+} from "./rangeReader";
 import { SoftwareAudio, type SoftwareCodec } from "./softwareAudio";
 
 const scope = self as unknown as {
@@ -30,6 +34,7 @@ async function open(file: MatroskaFile) {
 		file.sizeBytes,
 		requestRangesOf(file.url),
 		() => performance.now(),
+		requestRangesAheadOf(file.url),
 	);
 	reader = ranges;
 	demuxer = new Demuxer(module, (offset, length) =>
@@ -48,8 +53,12 @@ async function decoderFor(codec: SoftwareCodec): Promise<SoftwareAudio> {
 
 /** What is next, with a subtitle as it was before the file compressed it. One
  * that does not come out of that shows nothing. */
-async function next(demuxer: Demuxer): Promise<MatroskaOutput> {
-	const output = demuxer.next();
+async function next(
+	demuxer: Demuxer,
+	reader: RangeReader,
+): Promise<MatroskaOutput | null> {
+	const output = await reader.step(() => demuxer.next());
+	if (output === null) return null;
 	if (output.type !== "caption" || !output.isDeflated) return output;
 	const bytes = (await inflate(output.bytes)) ?? new Uint8Array();
 	return { ...output, bytes, isDeflated: false };
@@ -57,8 +66,9 @@ async function next(demuxer: Demuxer): Promise<MatroskaOutput> {
 
 async function answer({ call, args }: WorkerRequest): Promise<unknown> {
 	if (call === "open") return open(args[0] as MatroskaFile);
-	if (!demuxer) throw new DemuxError("source", "no file is open");
-	if (call === "next") return next(demuxer);
+	if (call === "interrupt") return reader?.interrupt();
+	if (!demuxer || !reader) throw new DemuxError("source", "no file is open");
+	if (call === "next") return next(demuxer, reader);
 	if (call === "select") {
 		const [video, audio, codec] = args as Parameters<MatroskaCalls["select"]>;
 		const decoder = codec && (await decoderFor(codec));

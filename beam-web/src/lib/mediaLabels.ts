@@ -4,6 +4,7 @@
  * client's `Format`.
  */
 import type { components } from "@/api.gen";
+import { requiredBps } from "@/lib/linkSpeed";
 import { type ContainerKind, containerOf } from "@/lib/playback-capability";
 import { resolutionLabel } from "@/lib/resolution";
 
@@ -88,6 +89,12 @@ export function formatFileSize(bytes: number): string {
 /** `24.0 Mbps`. */
 export function formatBitRate(bitsPerSecond: number): string {
 	return `${(bitsPerSecond / 1_000_000).toFixed(1)} Mbps`;
+}
+
+/** `Needs 10.0 Mbps`: the connection a version plays over without waiting. */
+export function neededSpeed(source: MediaSource): string | null {
+	const needed = requiredBps(source);
+	return needed ? `Needs ${formatBitRate(needed)}` : null;
 }
 
 const CONTAINER_NAMES: Record<ContainerKind, string> = {

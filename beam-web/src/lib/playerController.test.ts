@@ -18,6 +18,8 @@ function listener() {
 		onPosition: vi.fn<Required<PlaybackListener>["onPosition"]>(),
 		onEnded: vi.fn<Required<PlaybackListener>["onEnded"]>(),
 		onStarted: vi.fn<Required<PlaybackListener>["onStarted"]>(),
+		onWaitStarted: vi.fn<Required<PlaybackListener>["onWaitStarted"]>(),
+		onWaitEnded: vi.fn<Required<PlaybackListener>["onWaitEnded"]>(),
 		onStall: vi.fn<Required<PlaybackListener>["onStall"]>(),
 		onSustainedStall: vi.fn<Required<PlaybackListener>["onSustainedStall"]>(),
 		onPlayingChange: vi.fn<Required<PlaybackListener>["onPlayingChange"]>(),
@@ -72,6 +74,8 @@ function playing(overrides: Partial<PlaybackStart> = {}) {
 	controller.playing();
 	advance(1);
 	heard.onPosition.mockClear();
+	heard.onWaitStarted.mockClear();
+	heard.onWaitEnded.mockClear();
 }
 
 describe("where a source starts", () => {
@@ -262,7 +266,7 @@ describe("what a stall is", () => {
 		controller.waiting();
 		elapse(1_500);
 		controller.playing();
-		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_500);
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_500, true);
 	});
 
 	it("is not over because the stalled time is reported again", () => {
@@ -272,14 +276,14 @@ describe("what a stall is", () => {
 		controller.timeUpdate();
 		elapse(1_484);
 		controller.playing();
-		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_500);
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_500, true);
 	});
 
 	it("is over once time moves on, though nothing says playing", () => {
 		playing();
 		controller.waiting();
 		advance(1);
-		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_000);
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(1_000, true);
 	});
 
 	it("does not count the buffering of a start", () => {
@@ -311,7 +315,7 @@ describe("what a stall is", () => {
 		controller.waiting();
 		elapse(700);
 		controller.playing();
-		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(700);
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(700, true);
 	});
 
 	it("does not count waiting while paused, and stops counting at a pause", () => {
@@ -327,7 +331,7 @@ describe("what a stall is", () => {
 		elapse(400);
 		controller.pause();
 		elapse(20_000);
-		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(400);
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(400, false);
 		expect(heard.onSustainedStall).not.toHaveBeenCalled();
 	});
 
@@ -349,6 +353,95 @@ describe("what a stall is", () => {
 		expect(heard.onSustainedStall).not.toHaveBeenCalled();
 		elapse(2_000);
 		expect(heard.onSustainedStall).toHaveBeenCalledTimes(1);
+	});
+
+	it("tells of the wait after a seek apart from a stall", () => {
+		playing();
+		controller.waiting();
+		expect(heard.onWaitStarted.mock.calls).toEqual([[true]]);
+		controller.playing();
+		// The end of a stall is told as that.
+		expect(heard.onWaitEnded).not.toHaveBeenCalled();
+		advance(1);
+
+		player.currentTime = 500;
+		controller.seeking();
+		controller.waiting();
+		controller.seeked();
+		expect(heard.onWaitStarted.mock.calls).toEqual([[true], [false]]);
+		expect(heard.onWaitEnded).not.toHaveBeenCalled();
+		controller.playing();
+		expect(heard.onWaitEnded).toHaveBeenCalledTimes(1);
+		expect(heard.onStall).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits for the first picture from when it is asked for", () => {
+		controller.load(start());
+		expect(heard.onWaitStarted).not.toHaveBeenCalled();
+		controller.play();
+		controller.waiting();
+		expect(heard.onWaitStarted.mock.calls).toEqual([[false]]);
+		controller.playing();
+		expect(heard.onWaitEnded).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits for a seek's picture only while it is to play", () => {
+		playing();
+		controller.seeking();
+		controller.pause();
+		expect(heard.onWaitEnded).toHaveBeenLastCalledWith(false);
+		seek(300);
+		expect(heard.onWaitStarted).toHaveBeenCalledTimes(1);
+
+		controller.play();
+		expect(heard.onWaitStarted.mock.calls).toEqual([[false], [false]]);
+		controller.playing();
+		expect(heard.onWaitEnded).toHaveBeenLastCalledWith(true);
+		expect(heard.onWaitEnded).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not count a stall its listener excuses", () => {
+		playing();
+		heard.onStall.mockReturnValue(false);
+		for (let i = 0; i < 4; i++) {
+			controller.waiting();
+			elapse(500);
+			controller.playing();
+			advance(1);
+		}
+		expect(heard.onSustainedStall).not.toHaveBeenCalled();
+	});
+
+	it("excuses a stall once, though its verdict and its end both do", () => {
+		playing();
+		const stall = () => {
+			controller.waiting();
+			elapse(500);
+			controller.playing();
+			advance(1);
+		};
+		stall();
+		stall();
+		heard.onSustainedStall.mockImplementationOnce((excuse) => excuse());
+		heard.onStall.mockReturnValueOnce(false);
+		stall();
+		expect(heard.onSustainedStall).toHaveBeenCalledTimes(1);
+		// The two before it still count.
+		stall();
+		expect(heard.onSustainedStall).toHaveBeenCalledTimes(2);
+	});
+
+	it("tells again of stalls after the first telling was excused", () => {
+		heard.onSustainedStall.mockImplementationOnce((excuse) => excuse());
+		playing();
+		controller.waiting();
+		elapse(16_000);
+		expect(heard.onSustainedStall).toHaveBeenCalledTimes(1);
+		controller.playing();
+		advance(1);
+		controller.waiting();
+		elapse(16_000);
+		expect(heard.onSustainedStall).toHaveBeenCalledTimes(2);
 	});
 
 	it("forgets the last source's stalls", () => {

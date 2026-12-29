@@ -10,6 +10,7 @@
 use super::extras::{
     Chapter, PlaybackMarker, Trickplay, chapters_from, markers_from, trickplay_from,
 };
+use super::link_speed::required_bps;
 use super::reason::{RejectionCause, SelectionReason};
 use super::start_tracks::{StartTracks, start_tracks};
 use super::{AudioCodec, DeviceProfile, VideoCodec};
@@ -74,6 +75,11 @@ pub struct MediaSourceView {
     /// the default audio track; absent to start without subtitles.
     #[uniffi(default)]
     pub default_subtitle_track_index: Option<u32>,
+    /// The speed a link needs to play this without waiting, in bits per
+    /// second ([`super::link_speed::required_bps`]). `None` where the server
+    /// told neither its length nor its bit rate.
+    #[uniffi(default)]
+    pub required_bps: Option<u64>,
 }
 
 impl MediaSourceView {
@@ -125,16 +131,18 @@ impl MediaSourceView {
                 })
             })
             .collect::<Result<Vec<_>, BeamError>>()?;
+        let duration_secs = source.duration_secs.into_option();
+        let bit_rate = video.as_ref().and_then(|v| v.bit_rate.into_option());
         Ok(Self {
             file_id: source.file_id.to_string(),
             size_bytes: source.size_bytes,
-            duration_secs: source.duration_secs.into_option(),
+            duration_secs,
             container: source.container_format.into_option(),
             mime_type: source.mime_type.into_option(),
             video_codec: video.as_ref().map(|v| v.codec.clone()),
             width: video.as_ref().map(|v| v.width),
             height: video.as_ref().map(|v| v.height),
-            bit_rate: video.as_ref().and_then(|v| v.bit_rate.into_option()),
+            bit_rate,
             hdr_format: video.and_then(|v| v.hdr_format.into_option()),
             audio_tracks: source
                 .audio_tracks
@@ -162,6 +170,7 @@ impl MediaSourceView {
             subtitle_tracks: subtitle_views(source.subtitle_tracks, record)?,
             default_audio_track_index: source.default_audio_track_index.into_option(),
             default_subtitle_track_index: source.default_subtitle_track_index.into_option(),
+            required_bps: required_bps(source.size_bytes, duration_secs, bit_rate),
         })
     }
 }
@@ -234,6 +243,11 @@ pub struct PlaybackPart {
     pub url: String,
     /// Its duration, where probing determined one.
     pub duration_secs: Option<f64>,
+    /// Its size on disk, by which bytes kept of it are told from those of a
+    /// file that has since replaced it. Absent for a part planned without the
+    /// server's source list.
+    #[uniffi(default)]
+    pub size_bytes: Option<u64>,
     /// The subtitle files beside it (issue #189), each with a URL to fetch it
     /// from. A file's own subtitle streams are not listed: the player's
     /// extractor finds those in the file.
@@ -280,6 +294,7 @@ pub fn plan_parts(
                 file_id: file_id.to_owned(),
                 url: single_url,
                 duration_secs: None,
+                size_bytes: None,
                 sidecar_subtitles: Vec::new(),
                 start_tracks: None,
                 chapters: Vec::new(),
@@ -295,6 +310,7 @@ pub fn plan_parts(
                 file_id: source.file_id.clone(),
                 url: source.stream_url.clone(),
                 duration_secs: source.duration_secs,
+                size_bytes: Some(source.size_bytes),
                 sidecar_subtitles: sidecars(&source.subtitle_tracks),
                 start_tracks: Some(start_tracks(
                     source,
@@ -315,6 +331,7 @@ pub fn plan_parts(
             file_id: part.file_id.clone(),
             url: part.stream_url.clone(),
             duration_secs: part.duration_secs,
+            size_bytes: Some(part.size_bytes),
             sidecar_subtitles: sidecars(&part.subtitle_tracks),
             start_tracks: Some(start_tracks(
                 source,
@@ -570,6 +587,10 @@ pub struct SourceSelection {
     pub reason: SelectionReason,
     /// Every source not chosen, each with its reason.
     pub rejected: Vec<RejectedSource>,
+    /// The speed the choice was made for, in bits per second, where one was
+    /// known. For the picker to show beside what each source needs.
+    #[uniffi(default)]
+    pub link_bps: Option<u64>,
 }
 
 /// Judge one source against a device, in isolation.
@@ -684,6 +705,12 @@ pub fn playability(
 /// say "your library has this title, but not in a form this device can play"
 /// rather than an unqualified error.
 ///
+/// `link_bps` is the speed of the link the source would be fetched over, where
+/// it was measured. It narrows the ranked policies to the sources it can carry;
+/// where it carries none of them, the one that asks the least of it wins, since
+/// playing with waits beats not playing. A source whose needs are unknown is
+/// taken to fit. It never narrows a [`QualityPolicy::Specific`] pick.
+///
 /// # Errors
 ///
 /// Returns every [`RejectedSource`] when nothing satisfies the device and
@@ -692,6 +719,7 @@ pub fn select_source(
     sources: &[MediaSourceView],
     profile: &DeviceProfile,
     policy: &QualityPolicy,
+    link_bps: Option<u64>,
 ) -> Result<SourceSelection, Vec<RejectedSource>> {
     let mut playable: Vec<(&MediaSourceView, Playability)> = Vec::new();
     let mut rejected: Vec<RejectedSource> = Vec::new();
@@ -732,68 +760,47 @@ pub fn select_source(
 
     // Hardware before software, so a source that merely *can* play never
     // beats one that plays well.
-    let hardware_only: Vec<_> = playable
+    let (hardware, software): (Vec<_>, Vec<_>) = playable
         .iter()
-        .filter(|(_, verdict)| matches!(verdict, Playability::Hardware))
         .cloned()
-        .collect();
-    let pool = if hardware_only.is_empty() {
-        playable.clone()
+        .partition(|(_, verdict)| matches!(verdict, Playability::Hardware));
+    let pool = if hardware.is_empty() {
+        &software
     } else {
-        hardware_only
+        &hardware
     };
+    let unhurried = rank(pool, profile, policy);
 
-    let (chosen, verdict, reason) = match policy {
-        QualityPolicy::Specific { .. } => unreachable!("handled above"),
-        QualityPolicy::Highest => {
-            let best = pool
-                .iter()
-                .max_by(|a, b| {
-                    quality_key(a.0)
-                        .partial_cmp(&quality_key(b.0))
-                        .expect("total")
+    let (chosen, verdict, reason) = match link_bps {
+        None => unhurried,
+        Some(link_bps) => {
+            // Among those the link carries, hardware still comes first; but a
+            // file decoded in software beats one that keeps stopping.
+            let carried = [&hardware, &software]
+                .into_iter()
+                .map(|pool| {
+                    pool.iter()
+                        .filter(|(source, _)| fits(source, link_bps))
+                        .cloned()
+                        .collect::<Vec<_>>()
                 })
-                .expect("pool is non-empty");
-            (best.0, best.1.clone(), SelectionReason::Highest)
-        }
-        QualityPolicy::Smallest => {
-            let best = pool
-                .iter()
-                .min_by_key(|(source, _)| source.size_bytes)
-                .expect("pool is non-empty");
-            (best.0, best.1.clone(), SelectionReason::Smallest)
-        }
-        QualityPolicy::MatchScreen => {
-            let cap = profile.display_height;
-            // Prefer the largest source that fits the panel; if every source
-            // is bigger than the panel, take the smallest of them rather than
-            // failing -- the alternative is refusing to play a title the
-            // device can decode perfectly well.
-            let within: Vec<_> = pool
-                .iter()
-                .filter(|(source, _)| source.height.unwrap_or(0) <= cap)
-                .cloned()
-                .collect();
-            if within.is_empty() {
-                let best = pool
-                    .iter()
-                    .min_by(|a, b| {
-                        quality_key(a.0)
-                            .partial_cmp(&quality_key(b.0))
-                            .expect("total")
-                    })
-                    .expect("pool is non-empty");
-                (best.0, best.1.clone(), SelectionReason::LowestAboveScreen)
-            } else {
-                let best = within
-                    .iter()
-                    .max_by(|a, b| {
-                        quality_key(a.0)
-                            .partial_cmp(&quality_key(b.0))
-                            .expect("total")
-                    })
-                    .expect("non-empty");
-                (best.0, best.1.clone(), SelectionReason::BestForScreen)
+                .find(|pool| !pool.is_empty());
+            match carried {
+                Some(pool) => {
+                    let ranked = rank(&pool, profile, policy);
+                    if ranked.0.file_id == unhurried.0.file_id {
+                        unhurried
+                    } else {
+                        (ranked.0, ranked.1, SelectionReason::FitsLink)
+                    }
+                }
+                None => {
+                    let (source, verdict) = pool
+                        .iter()
+                        .min_by_key(|(source, _)| source.required_bps)
+                        .expect("pool is non-empty");
+                    (*source, verdict.clone(), SelectionReason::NoneFitsLink)
+                }
             }
         }
     };
@@ -802,14 +809,73 @@ pub fn select_source(
     // list it as an available alternative rather than dropping it.
     for (source, _) in &playable {
         if source.file_id != chosen.file_id {
-            rejected.push(RejectedSource::new(
-                source.file_id.clone(),
-                RejectionCause::NotBestMatch,
-            ));
+            let cause = match (source.required_bps, link_bps) {
+                (Some(required_bps), Some(link_bps)) if required_bps > link_bps => {
+                    RejectionCause::ExceedsLink { required_bps }
+                }
+                _ => RejectionCause::NotBestMatch,
+            };
+            rejected.push(RejectedSource::new(source.file_id.clone(), cause));
         }
     }
 
-    Ok(finish(chosen, verdict, profile, reason, rejected))
+    Ok(SourceSelection {
+        link_bps,
+        ..finish(chosen, verdict, profile, reason, rejected)
+    })
+}
+
+/// Whether a link of `link_bps` carries `source`.
+fn fits(source: &MediaSourceView, link_bps: u64) -> bool {
+    source
+        .required_bps
+        .is_none_or(|required| required <= link_bps)
+}
+
+/// The source `policy` ranks first in `pool`, which is not empty, and why.
+fn rank<'a>(
+    pool: &[(&'a MediaSourceView, Playability)],
+    profile: &DeviceProfile,
+    policy: &QualityPolicy,
+) -> (&'a MediaSourceView, Playability, SelectionReason) {
+    let best_of = |pool: &[(&'a MediaSourceView, Playability)]| {
+        pool.iter()
+            .max_by_key(|(source, _)| quality_key(source))
+            .expect("pool is non-empty")
+            .clone()
+    };
+    let ((source, verdict), reason) = match policy {
+        QualityPolicy::Specific { .. } => unreachable!("handled by the caller"),
+        QualityPolicy::Highest => (best_of(pool), SelectionReason::Highest),
+        QualityPolicy::Smallest => {
+            let smallest = pool
+                .iter()
+                .min_by_key(|(source, _)| source.size_bytes)
+                .expect("pool is non-empty");
+            (smallest.clone(), SelectionReason::Smallest)
+        }
+        QualityPolicy::MatchScreen => {
+            // Prefer the largest source that fits the panel; if every source
+            // is bigger than the panel, take the smallest of them rather than
+            // failing -- the alternative is refusing to play a title the
+            // device can decode perfectly well.
+            let within: Vec<_> = pool
+                .iter()
+                .filter(|(source, _)| source.height.unwrap_or(0) <= profile.display_height)
+                .cloned()
+                .collect();
+            if within.is_empty() {
+                let least = pool
+                    .iter()
+                    .min_by_key(|(source, _)| quality_key(source))
+                    .expect("pool is non-empty");
+                (least.clone(), SelectionReason::LowestAboveScreen)
+            } else {
+                (best_of(&within), SelectionReason::BestForScreen)
+            }
+        }
+    };
+    (source, verdict, reason)
 }
 
 /// Choose a smaller file to fall back to after sustained rebuffering.
@@ -848,7 +914,7 @@ pub fn select_downgrade(
         .cloned()
         .collect();
 
-    let mut selection = select_source(&cheaper, profile, &QualityPolicy::MatchScreen).ok()?;
+    let mut selection = select_source(&cheaper, profile, &QualityPolicy::MatchScreen, None).ok()?;
     selection.reason = SelectionReason::Downgraded {
         height: selection.source.height.filter(|height| *height > 0),
     };
@@ -869,8 +935,6 @@ fn demands_less_than(candidate: &MediaSourceView, current: &MediaSourceView) -> 
 
 /// Ordering key for "quality": pixels, then bit rate, then size.
 ///
-/// Returned as a tuple of floats so the comparison is total over the `f64`
-/// bit rate without needing a custom `Ord`.
 fn quality_key(source: &MediaSourceView) -> (u64, u64, u64) {
     let pixels = u64::from(source.width.unwrap_or(0)) * u64::from(source.height.unwrap_or(0));
     (pixels, source.bit_rate.unwrap_or(0), source.size_bytes)
@@ -889,6 +953,7 @@ fn finish(
         audio_track_index: choose_audio_track(source, profile),
         reason,
         rejected,
+        link_bps: None,
     }
 }
 
@@ -969,7 +1034,8 @@ mod tests {
         let sources = [uhd_hevc(), hd_h264(), sd_h264()];
         let profile = DeviceProfileBuilder::phone_h264_hevc().build();
 
-        let chosen = select_source(&sources, &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&sources, &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(chosen.source.file_id, "uhd");
         assert_eq!(chosen.playability, Playability::Hardware);
     }
@@ -982,7 +1048,8 @@ mod tests {
         let sources = [uhd_hevc(), hd_h264(), sd_h264()];
         let profile = DeviceProfileBuilder::budget_h264_only().build();
 
-        let chosen = select_source(&sources, &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&sources, &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(chosen.source.file_id, "hd");
 
         let uhd = chosen
@@ -1010,7 +1077,7 @@ mod tests {
     #[test]
     fn a_rejection_carries_the_figures_its_sentence_names() {
         let reject = |source: MediaSourceView, profile: &DeviceProfile| {
-            select_source(&[source], profile, &QualityPolicy::Highest)
+            select_source(&[source], profile, &QualityPolicy::Highest, None)
                 .expect_err("the only source cannot play")
                 .remove(0)
         };
@@ -1115,7 +1182,7 @@ mod tests {
             .display(1920, 1080)
             .build();
         let reason = |sources: &[MediaSourceView], profile: &DeviceProfile, policy| {
-            select_source(sources, profile, &policy)
+            select_source(sources, profile, &policy, None)
                 .expect("a source")
                 .reason
         };
@@ -1156,7 +1223,8 @@ mod tests {
         let sources = [uhd_hevc(), hd_h264(), sd_h264()];
         let profile = DeviceProfileBuilder::phone_h264_hevc().build();
 
-        let chosen = select_source(&sources, &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&sources, &profile, &QualityPolicy::Highest, None).expect("a source");
         let reported: Vec<_> = chosen
             .rejected
             .iter()
@@ -1174,7 +1242,7 @@ mod tests {
             .build();
 
         let chosen =
-            select_source(&sources, &profile, &QualityPolicy::MatchScreen).expect("a source");
+            select_source(&sources, &profile, &QualityPolicy::MatchScreen, None).expect("a source");
         assert_eq!(chosen.source.file_id, "hd");
     }
 
@@ -1188,7 +1256,7 @@ mod tests {
             .build();
 
         let chosen =
-            select_source(&sources, &profile, &QualityPolicy::MatchScreen).expect("a source");
+            select_source(&sources, &profile, &QualityPolicy::MatchScreen, None).expect("a source");
         assert_eq!(chosen.source.file_id, "uhd");
     }
 
@@ -1197,7 +1265,8 @@ mod tests {
         let sources = [uhd_hevc(), hd_h264(), sd_h264()];
         let profile = DeviceProfileBuilder::phone_h264_hevc().build();
 
-        let chosen = select_source(&sources, &profile, &QualityPolicy::Smallest).expect("a source");
+        let chosen =
+            select_source(&sources, &profile, &QualityPolicy::Smallest, None).expect("a source");
         assert_eq!(chosen.source.file_id, "sd");
     }
 
@@ -1212,6 +1281,7 @@ mod tests {
             &QualityPolicy::Specific {
                 file_id: "sd".to_owned(),
             },
+            None,
         )
         .expect("a source");
         assert_eq!(chosen.source.file_id, "sd");
@@ -1230,6 +1300,7 @@ mod tests {
             &QualityPolicy::Specific {
                 file_id: "uhd".to_owned(),
             },
+            None,
         )
         .expect_err("must not fall back");
         let picked: Vec<_> = rejections.iter().filter(|r| r.file_id == "uhd").collect();
@@ -1255,6 +1326,7 @@ mod tests {
             &QualityPolicy::Specific {
                 file_id: "gone".to_owned(),
             },
+            None,
         )
         .expect_err("nothing to play");
 
@@ -1276,7 +1348,8 @@ mod tests {
             .allow_software()
             .build();
 
-        let chosen = select_source(&sources, &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&sources, &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(
             chosen.source.file_id, "hd",
             "a stuttering 4K software decode is not a better default than smooth 1080p"
@@ -1292,7 +1365,8 @@ mod tests {
             .allow_software()
             .build();
 
-        let chosen = select_source(&sources, &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&sources, &profile, &QualityPolicy::Highest, None).expect("a source");
         assert!(matches!(chosen.playability, Playability::Software { .. }));
     }
 
@@ -1304,7 +1378,7 @@ mod tests {
             .hardware_audio("audio/mp4a-latm")
             .build();
 
-        let rejections = select_source(&sources, &profile, &QualityPolicy::Highest)
+        let rejections = select_source(&sources, &profile, &QualityPolicy::Highest, None)
             .expect_err("software decode is disabled");
         assert_eq!(
             rejections[0].reason,
@@ -1319,7 +1393,7 @@ mod tests {
             .containers(&["mp4", "mkv"])
             .build();
 
-        let rejections = select_source(&[source], &profile, &QualityPolicy::Highest)
+        let rejections = select_source(&[source], &profile, &QualityPolicy::Highest, None)
             .expect_err("cannot demux avi");
         assert_eq!(rejections[0].reason, RejectionReason::ContainerUnsupported);
     }
@@ -1335,7 +1409,7 @@ mod tests {
                 .containers(&[listed])
                 .build();
 
-            let selection = select_source(&[source], &profile, &QualityPolicy::Highest)
+            let selection = select_source(&[source], &profile, &QualityPolicy::Highest, None)
                 .unwrap_or_else(|rejections| {
                     panic!("{probed} on a profile listing {listed}: {rejections:?}")
                 });
@@ -1359,7 +1433,7 @@ mod tests {
             .containers(&["mkv", "mpegts"])
             .build();
 
-        let chosen = select_source(&[blu_ray, remux], &profile, &QualityPolicy::Highest)
+        let chosen = select_source(&[blu_ray, remux], &profile, &QualityPolicy::Highest, None)
             .expect("the remux plays");
         assert_eq!(chosen.source.file_id, "mkv");
         let rejected = chosen
@@ -1391,10 +1465,11 @@ mod tests {
             std::slice::from_ref(&dvd),
             &can_demux,
             &QualityPolicy::Highest,
+            None,
         )
         .expect("a demuxable DVD plays");
         assert_eq!(chosen.source.file_id, "dvd");
-        let rejections = select_source(&[dvd], &cannot_demux, &QualityPolicy::Highest)
+        let rejections = select_source(&[dvd], &cannot_demux, &QualityPolicy::Highest, None)
             .expect_err("an undemuxable DVD does not");
         assert_eq!(rejections[0].reason, RejectionReason::ContainerUnsupported);
     }
@@ -1422,8 +1497,8 @@ mod tests {
             .hardware_audio("audio/mp4a-latm")
             .build();
 
-        let rejections =
-            select_source(&sources, &profile, &QualityPolicy::Highest).expect_err("too large");
+        let rejections = select_source(&sources, &profile, &QualityPolicy::Highest, None)
+            .expect_err("too large");
         assert_eq!(
             rejections[0].reason,
             RejectionReason::ResolutionExceedsDecoder
@@ -1439,7 +1514,7 @@ mod tests {
             .build();
         let profile = DeviceProfileBuilder::budget_h264_only().build();
 
-        let rejections = select_source(&[source], &profile, &QualityPolicy::Highest)
+        let rejections = select_source(&[source], &profile, &QualityPolicy::Highest, None)
             .expect_err("no decodable audio");
         assert_eq!(rejections[0].reason, RejectionReason::AudioCodecUnsupported);
     }
@@ -1454,8 +1529,8 @@ mod tests {
             .build();
         let profile = DeviceProfileBuilder::budget_h264_only().build();
 
-        let chosen =
-            select_source(&[source], &profile, &QualityPolicy::Highest).expect("aac is decodable");
+        let chosen = select_source(&[source], &profile, &QualityPolicy::Highest, None)
+            .expect("aac is decodable");
         assert_eq!(
             chosen.audio_track_index,
             Some(1),
@@ -1475,7 +1550,8 @@ mod tests {
             .preferred_languages(&["eng"])
             .build();
 
-        let chosen = select_source(&[source], &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&[source], &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(chosen.audio_track_index, Some(1));
     }
 
@@ -1491,7 +1567,8 @@ mod tests {
             .preferred_languages(&["eng", "jpn"])
             .build();
 
-        let chosen = select_source(&[source], &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&[source], &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(chosen.audio_track_index, Some(0));
     }
 
@@ -1508,7 +1585,8 @@ mod tests {
             .build();
         let profile = DeviceProfileBuilder::budget_h264_only().build();
 
-        let chosen = select_source(&[source], &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&[source], &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(chosen.audio_track_index, Some(0));
     }
 
@@ -1528,8 +1606,8 @@ mod tests {
             .build();
         let profile = DeviceProfileBuilder::phone_h264_hevc().build();
 
-        let chosen =
-            select_source(&[scope, qhd], &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen = select_source(&[scope, qhd], &profile, &QualityPolicy::Highest, None)
+            .expect("a source");
         assert_eq!(chosen.source.file_id, "qhd");
     }
 
@@ -1543,7 +1621,8 @@ mod tests {
             .build();
         let profile = DeviceProfileBuilder::budget_h264_only().build();
 
-        let chosen = select_source(&[source], &profile, &QualityPolicy::Highest).expect("a source");
+        let chosen =
+            select_source(&[source], &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(chosen.audio_track_index, Some(1));
     }
 
@@ -1560,6 +1639,7 @@ mod tests {
             std::slice::from_ref(&hdr),
             &sdr_only,
             &QualityPolicy::Highest,
+            None,
         )
         .expect_err("8-bit decoder cannot carry HDR10");
         assert_eq!(rejections[0].reason, RejectionReason::HdrUnsupported);
@@ -1572,7 +1652,8 @@ mod tests {
             select_source(
                 std::slice::from_ref(&hdr),
                 &tone_mapping,
-                &QualityPolicy::Highest
+                &QualityPolicy::Highest,
+                None
             )
             .is_ok()
         );
@@ -1589,7 +1670,8 @@ mod tests {
                 select_source(
                     std::slice::from_ref(&hdr),
                     &profile,
-                    &QualityPolicy::Highest
+                    &QualityPolicy::Highest,
+                    None
                 )
                 .is_ok(),
                 "hdr10 {hdr10}, 10-bit {ten_bit}"
@@ -1604,7 +1686,7 @@ mod tests {
             .build();
         let profile = DeviceProfileBuilder::phone_h264_hevc().build();
 
-        let rejections = select_source(&[source], &profile, &QualityPolicy::Highest)
+        let rejections = select_source(&[source], &profile, &QualityPolicy::Highest, None)
             .expect_err("no video stream");
         assert_eq!(rejections[0].reason, RejectionReason::NoVideoStream);
     }
@@ -1612,8 +1694,8 @@ mod tests {
     #[test]
     fn no_sources_at_all_is_an_empty_rejection_list_not_a_panic() {
         let profile = DeviceProfileBuilder::phone_h264_hevc().build();
-        let rejections =
-            select_source(&[], &profile, &QualityPolicy::Highest).expect_err("nothing to play");
+        let rejections = select_source(&[], &profile, &QualityPolicy::Highest, None)
+            .expect_err("nothing to play");
         assert!(rejections.is_empty());
     }
 
@@ -1804,8 +1886,9 @@ mod tests {
         let forward = [uhd_hevc(), hd_h264(), sd_h264()];
         let reversed = [sd_h264(), hd_h264(), uhd_hevc()];
 
-        let a = select_source(&forward, &profile, &QualityPolicy::Highest).expect("a source");
-        let b = select_source(&reversed, &profile, &QualityPolicy::Highest).expect("a source");
+        let a = select_source(&forward, &profile, &QualityPolicy::Highest, None).expect("a source");
+        let b =
+            select_source(&reversed, &profile, &QualityPolicy::Highest, None).expect("a source");
         assert_eq!(a.source.file_id, b.source.file_id);
     }
 
@@ -1828,6 +1911,7 @@ mod tests {
             webvtt_url: None,
         };
         let mut source = MediaSourceBuilder::new("whole").build();
+        source.size_bytes = 123;
         source.subtitle_tracks = vec![
             track(SubtitleOrigin::Embedded, None),
             track(SubtitleOrigin::Sidecar, Some("https://beam.test/s.srt")),
@@ -1839,12 +1923,130 @@ mod tests {
         assert_eq!(start, 0);
         assert_eq!(parts.len(), 1, "a whole file is a plan of one part");
         assert_eq!(parts[0].url, "/v1/files/whole/stream");
+        assert_eq!(parts[0].size_bytes, Some(123));
         let urls: Vec<Option<&str>> = parts[0]
             .sidecar_subtitles
             .iter()
             .map(|t| t.url.as_deref())
             .collect();
         assert_eq!(urls, vec![Some("https://beam.test/s.srt")]);
+    }
+
+    /// Three versions, whose needs are 62.5, 10 and 1.875 Mbit/s by the bit
+    /// rate alone: with no length to go by, that is the measure.
+    fn by_need() -> [MediaSourceView; 3] {
+        [uhd_hevc(), hd_h264(), sd_h264()].map(|mut source| {
+            source.required_bps = source.bit_rate.map(|bps| bps * 5 / 4);
+            source
+        })
+    }
+
+    #[test]
+    fn a_measured_link_narrows_the_choice_to_what_it_carries() {
+        use SelectionReason::{BestForScreen, FitsLink, Highest, NoneFitsLink, Smallest};
+        let profile = DeviceProfileBuilder::phone_h264_hevc()
+            .display(1920, 1080)
+            .build();
+        for (policy, link_bps, expected, reason) in [
+            (QualityPolicy::Highest, None, "uhd", Highest),
+            (QualityPolicy::Highest, Some(75_000_000), "uhd", Highest),
+            (QualityPolicy::Highest, Some(74_999_999), "hd", FitsLink),
+            (QualityPolicy::Highest, Some(10_000_000), "hd", FitsLink),
+            (QualityPolicy::Highest, Some(9_999_999), "sd", FitsLink),
+            (QualityPolicy::Highest, Some(1_000_000), "sd", NoneFitsLink),
+            // The link changed nothing, so it is not the reason.
+            (
+                QualityPolicy::MatchScreen,
+                Some(20_000_000),
+                "hd",
+                BestForScreen,
+            ),
+            (QualityPolicy::MatchScreen, Some(2_000_000), "sd", FitsLink),
+            (QualityPolicy::Smallest, Some(20_000_000), "sd", Smallest),
+        ] {
+            let chosen = select_source(&by_need(), &profile, &policy, link_bps).expect("a source");
+            assert_eq!(
+                (
+                    chosen.source.file_id.as_str(),
+                    chosen.reason,
+                    chosen.link_bps
+                ),
+                (expected, reason, link_bps),
+                "{policy:?} at {link_bps:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_the_viewer_picked_is_played_whatever_the_link() {
+        let profile = DeviceProfileBuilder::phone_h264_hevc().build();
+        let picked = QualityPolicy::Specific {
+            file_id: "uhd".to_owned(),
+        };
+        let chosen =
+            select_source(&by_need(), &profile, &picked, Some(1_000_000)).expect("a source");
+        assert_eq!(chosen.source.file_id, "uhd");
+        assert_eq!(chosen.reason, SelectionReason::Chosen);
+    }
+
+    #[test]
+    fn a_version_too_big_for_the_link_says_what_it_needs() {
+        let profile = DeviceProfileBuilder::phone_h264_hevc().build();
+        let chosen = select_source(
+            &by_need(),
+            &profile,
+            &QualityPolicy::Highest,
+            Some(10_000_000),
+        )
+        .expect("a source");
+        let cause = |id: &str| {
+            let of = |r: &&RejectedSource| r.file_id == id;
+            chosen.rejected.iter().find(of).map(|r| r.cause.clone())
+        };
+        assert_eq!(
+            cause("uhd"),
+            Some(RejectionCause::ExceedsLink {
+                required_bps: 75_000_000
+            })
+        );
+        assert_eq!(cause("sd"), Some(RejectionCause::NotBestMatch));
+    }
+
+    /// A stutter now and then beats a stop every few seconds.
+    #[test]
+    fn a_software_decode_that_fits_beats_a_hardware_one_that_does_not() {
+        let mut heavy = hd_h264();
+        heavy.required_bps = Some(10_000_000);
+        let mut light = MediaSourceBuilder::new("light")
+            .video("hevc", 1280, 720)
+            .build();
+        light.required_bps = Some(2_000_000);
+        let profile = DeviceProfileBuilder::budget_h264_only()
+            .software_video("video/hevc", 3840, 2160)
+            .allow_software()
+            .build();
+        let choose = |link_bps| {
+            let sources = [heavy.clone(), light.clone()];
+            select_source(&sources, &profile, &QualityPolicy::Highest, Some(link_bps))
+                .expect("a source")
+                .source
+                .file_id
+        };
+        assert_eq!(choose(10_000_000), "hd");
+        assert_eq!(choose(5_000_000), "light");
+        assert_eq!(choose(1_000_000), "hd", "with neither, hardware again");
+    }
+
+    /// Not knowing what a version needs is no reason to hide it.
+    #[test]
+    fn a_version_whose_needs_are_unknown_is_taken_to_fit() {
+        let mut unknown = uhd_hevc();
+        unknown.required_bps = None;
+        let profile = DeviceProfileBuilder::phone_h264_hevc().build();
+        let sources = [unknown, sd_h264()];
+        let chosen = select_source(&sources, &profile, &QualityPolicy::Highest, Some(1_000))
+            .expect("a source");
+        assert_eq!(chosen.source.file_id, "uhd");
     }
 }
 
@@ -1906,8 +2108,8 @@ mod proptests {
             reversed.reverse();
             let profile = DeviceProfileBuilder::phone_h264_hevc().build();
 
-            let forward = select_source(&sources, &profile, &policy);
-            let backward = select_source(&reversed, &profile, &policy);
+            let forward = select_source(&sources, &profile, &policy, None);
+            let backward = select_source(&reversed, &profile, &policy, None);
 
             match (forward, backward) {
                 (Ok(a), Ok(b)) => {

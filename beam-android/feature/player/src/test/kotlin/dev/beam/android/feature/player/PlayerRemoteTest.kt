@@ -19,6 +19,7 @@ import androidx.compose.ui.test.swipeDown
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.beam.android.core.testing.Fixtures
+import dev.beam.android.core.testing.offlineFailure
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -207,14 +208,28 @@ class PlayerRemoteTest : TelevisionPlayerTest() {
     }
 
     @Test
-    fun `a failure takes the remote to the way out`() {
+    fun `a failure takes the remote to trying again`() {
         play()
         hideControls()
 
         player.fail()
         compose.waitForIdle()
+        compose.onNode(hasText("Try again")).assertIsFocused()
+
+        press(Key.DirectionCenter)
+        assertEquals(1, player.retries)
+    }
+
+    @Test
+    fun `a failure nothing here can mend takes the remote to the way out`() {
+        play()
+        hideControls()
+
+        player.fail(offlineFailure().copy(retryable = false))
+        compose.waitForIdle()
 
         control("Close the player").assertIsFocused()
+        compose.onNode(hasText("Try again")).assertDoesNotExist()
     }
 
     @Test

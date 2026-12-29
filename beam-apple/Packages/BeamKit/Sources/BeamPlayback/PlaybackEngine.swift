@@ -51,6 +51,17 @@ public enum BufferingReason: Equatable, Sendable {
     case stall
 }
 
+/// How the reading of a file goes.
+public enum ReadState: Equatable, Sendable {
+    /// The file is being read, or all of it that is wanted has been.
+    case going
+    /// A read failed. The engine plays what it has, and does not read on until
+    /// it is told to by ``PlaybackEngine/retry()``.
+    case failed(ReadFailure)
+    /// It was told to, and nothing has arrived yet.
+    case retrying
+}
+
 /// One selectable audio or subtitle track.
 public struct PlaybackTrack: Identifiable, Equatable, Sendable {
     /// Stable within one loaded item.
@@ -99,6 +110,8 @@ public struct PlaybackSnapshot: Equatable, Sendable {
     public var duration: Double?
     /// How much is buffered ahead, in seconds.
     public var bufferedAhead: Double = 0
+    /// How the reading of the item goes.
+    public var reading: ReadState = .going
     /// Selectable audio tracks.
     public var audioTracks: [PlaybackTrack] = []
     /// Selectable subtitle tracks.
@@ -232,6 +245,9 @@ public protocol PlaybackEngine: AnyObject {
     /// buffering policy to get wrong for no gain.
     var onSnapshotChange: (@MainActor (PlaybackSnapshot) -> Void)? { get set }
 
+    /// How far ahead of the viewer to read; `nil` leaves it to the engine.
+    var bufferGoal: BufferGoal? { get set }
+
     /// What this engine measures of the file it plays, as of now.
     func stats() -> PlaybackStats
 
@@ -257,6 +273,13 @@ public protocol PlaybackEngine: AnyObject {
 
     /// Choose a subtitle track, or `nil` to turn them off.
     func selectSubtitleTrack(id: String?)
+
+    /// Read on from where a read failed, or from where the film is held up,
+    /// keeping the position and what the engine can of what it has.
+    func retry()
+
+    /// Stop for good, for `failure`: reading again will not help.
+    func giveUp(_ failure: PlaybackFailure)
 
     /// Tear down decoders and release the source.
     func stop()

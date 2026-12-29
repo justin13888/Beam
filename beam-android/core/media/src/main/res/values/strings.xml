@@ -3,6 +3,10 @@
     <!-- Why playback stopped. See PlaybackFailures.kt. -->
     <string name="media_playback_cannot_decode">This device cannot decode this file.</string>
     <string name="media_playback_connection_lost">Lost the connection to the server.</string>
+    <!-- After a minute of trying again with nothing left to play. -->
+    <string name="media_playback_unreachable">The server cannot be reached. Check your connection, then try again.</string>
+    <string name="media_playback_server_failing">The server is having problems and could not send this file.</string>
+    <string name="media_playback_missing">The server does not have this file any more.</string>
     <string name="media_playback_access_lost">This file is no longer available to you.</string>
     <string name="media_playback_stopped_by_admin">An administrator stopped this stream.</string>
     <string name="media_playback_server_refused">The server refused to send this file.</string>

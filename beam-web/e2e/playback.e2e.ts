@@ -347,3 +347,62 @@ test("a file that is gone says so, and another version plays instead", async () 
 	expect((await videoState()).file).not.toBe(gone);
 	await page.unroute(streams);
 });
+
+test("a connection that drops is ridden out from the same moment", async () => {
+	// From the beginning, wherever the steps before left it. The page they leave
+	// reports its position as it goes, perhaps after this forgets it.
+	await openTitle(MOVIE);
+	const id = new URL(page.url()).pathname.split("/").at(-1);
+	await expect(async () => {
+		const forgotten = await page.request.delete(
+			`${SERVER}/v1/media/${id}/progress`,
+			{ headers: { origin: "http://localhost:8080" } },
+		);
+		expect(forgotten.ok()).toBe(true);
+		await openTitle(MOVIE);
+		await expect(page.locator("video")).toHaveJSProperty("readyState", 4);
+		expect((await videoState()).time).toBe(0);
+	}).toPass({ timeout: 30_000 });
+
+	const PIECE = 1024 * 1024;
+	const streams = /\/v1\/files\/[^/]+\/stream/;
+	let isDown = false;
+	let isBack = false;
+	// The film comes a piece at a time, until the connection goes with most of it
+	// still to come. Nothing answers from then on, the player's own question
+	// whether the server is there included.
+	await page.route(streams, async (route) => {
+		const range = /bytes=(\d+)-/.exec(route.request().headers().range ?? "");
+		const start = Number(range?.[1] ?? 0);
+		if (start >= 3 * PIECE && !isBack) isDown = true;
+		if (isDown) return route.abort("connectionfailed");
+		if (!range) return route.continue();
+		const headers = {
+			...route.request().headers(),
+			range: `bytes=${start}-${start + PIECE - 1}`,
+		};
+		return route.fulfill({ response: await route.fetch({ headers }) });
+	});
+	await page.reload();
+	await press("k");
+	await expectPlaying();
+	const { file } = await videoState();
+	await page.locator("video").evaluate((el: HTMLVideoElement) => {
+		el.playbackRate = 4;
+	});
+
+	await expect(page.getByText("Reconnecting…")).toBeVisible({
+		timeout: 40_000,
+	});
+	const { time } = await videoState();
+	expect(time).toBeGreaterThan(5);
+	isBack = true;
+	isDown = false;
+	await expect(page.getByText("Reconnecting…")).toBeHidden({ timeout: 20_000 });
+	await expectPlaying(time - 1);
+	expect((await videoState()).file).toBe(file);
+	await page.locator("video").evaluate((el: HTMLVideoElement) => {
+		el.playbackRate = 1;
+	});
+	await page.unroute(streams);
+});

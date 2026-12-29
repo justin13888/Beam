@@ -167,7 +167,8 @@ public enum Fixtures {
         width: UInt32? = 1920,
         height: UInt32? = 1080,
         sizeBytes: UInt64 = 4_000_000_000,
-        audioLanguages: [String] = ["eng"]
+        audioLanguages: [String] = ["eng"],
+        requiredBps: UInt64? = nil
     ) -> MediaSourceView {
         MediaSourceView(
             fileId: fileId,
@@ -189,7 +190,8 @@ public enum Fixtures {
                 )
             },
             streamUrl: "https://beam.invalid/v1/files/\(fileId)/stream",
-            downloadUrl: "https://beam.invalid/v1/files/\(fileId)/download"
+            downloadUrl: "https://beam.invalid/v1/files/\(fileId)/download",
+            requiredBps: requiredBps
         )
     }
 

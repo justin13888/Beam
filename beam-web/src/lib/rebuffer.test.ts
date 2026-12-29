@@ -83,6 +83,16 @@ describe("RebufferDetector", () => {
 		expect(detector.poll(20_000 + STALLED_MS_TO_TRIP)).toBe(false);
 	});
 
+	it("forgets a stall that was excused, and the verdict it caused", () => {
+		stall(0, 1_000);
+		stall(10_000, 1_000);
+		expect(detector.stallStarted(20_000)).toBe(true);
+		detector.excuseStall();
+		expect(detector.stallEnded(25_000)).toBe(false);
+		expect(detector.poll(25_000)).toBe(false);
+		expect(detector.stallStarted(30_000)).toBe(true);
+	});
+
 	it("stays tripped until reset", () => {
 		detector.stallStarted(0);
 		expect(detector.poll(STALLED_MS_TO_TRIP)).toBe(true);

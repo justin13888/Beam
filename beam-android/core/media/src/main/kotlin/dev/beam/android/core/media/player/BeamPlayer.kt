@@ -21,11 +21,30 @@ public interface BeamPlayer {
     /** What this device measures of the file it plays, as of now; null while it plays none. */
     public fun stats(): PlaybackStats?
 
+    /** How playback of this title has gone on this device. */
+    public fun history(): PlaybackHistory
+
     /** Load a title and begin, resuming from [PlaybackRequest.startPositionSecs]. */
     public suspend fun play(request: PlaybackRequest)
 
     /** Resume after a pause. */
     public fun resume()
+
+    /** Try again after a failure, from where playback stopped. */
+    public suspend fun retry()
+
+    /**
+     * Read the beginning of a file that is likely to be played next, so that
+     * [play] finds it here. Reports nothing: it was not played. Cancelling the
+     * call stops the reading.
+     */
+    public suspend fun readOpening(
+        titleId: String,
+        fileId: String,
+    )
+
+    /** Whether a file is downloaded in full, and so plays without a connection. */
+    public suspend fun isOnDevice(fileId: String): Boolean
 
     /** Pause, and report the position immediately. */
     public fun pause()

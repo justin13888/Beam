@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import dev.beam.android.core.media.session.PlayerProvider
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.FakeCatalogRepository
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.Fixtures
@@ -23,6 +24,7 @@ internal fun viewModel(
         },
     preferences: FakePreferencesRepository = FakePreferencesRepository(),
     playback: FakePlaybackRepository = FakePlaybackRepository(),
+    network: FakeNetwork = FakeNetwork(),
     // Throws rather than returning a stub: the view model must not build a
     // decoder simply to exist, and only the video surface should ever ask
     // for one. If this fires, that has regressed. A test that composes the
@@ -38,6 +40,7 @@ internal fun viewModel(
     playback = playback,
     catalog = catalog,
     preferences = preferences,
+    network = network,
     savedStateHandle =
         SavedStateHandle(
             mapOf(

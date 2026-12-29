@@ -8,9 +8,12 @@ import androidx.media3.test.utils.TestExoPlayerBuilder
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.player.DownloadCacheRule
 import dev.beam.android.core.media.player.ExoBeamPlayer
+import dev.beam.android.core.media.player.FilmLoadControl
 import dev.beam.android.core.media.player.NeverSustained
 import dev.beam.android.core.media.player.NoPlaybackSession
+import dev.beam.android.core.media.player.Openings
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import kotlinx.coroutines.CoroutineScope
@@ -70,6 +73,9 @@ abstract class CastingTestCase internal constructor() {
                     scope = scope,
                     sessions = NoPlaybackSession,
                     rebuffers = NeverSustained,
+                    network = FakeNetwork(),
+                    loadControl = FilmLoadControl(),
+                    openings = Openings(downloads.openings),
                 ),
             receivers =
                 object : CastReceivers {

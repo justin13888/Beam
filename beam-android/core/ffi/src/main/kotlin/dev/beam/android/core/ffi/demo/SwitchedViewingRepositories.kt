@@ -97,7 +97,17 @@ internal class SwitchedPlaybackRepository
         override suspend fun selectSource(
             mediaId: String,
             policy: QualityPolicy,
-        ): SourceSelection = shown.selectSource(mediaId, policy)
+            linkBps: ULong?,
+        ): SourceSelection = shown.selectSource(mediaId, policy, linkBps)
+
+        override suspend fun linkSpeed(
+            network: String,
+            mayMeasure: Boolean,
+        ): ULong? = shown.linkSpeed(network, mayMeasure)
+
+        override suspend fun linkSpeedWhilePlaying(network: String): ULong? = shown.linkSpeedWhilePlaying(network)
+
+        override suspend fun isServerReachable(): Boolean = shown.isServerReachable()
 
         override suspend fun downgradeSource(
             titleId: String,

@@ -37,10 +37,20 @@ export interface PlaybackListener {
 	/** Playback began: told once for each start, whether of a new source, of
 	 * the same one put somewhere else, or again after it ended. */
 	onStarted?(): void;
-	/** A mid-play stall ended. */
-	onStall?(durationMs: number): void;
-	/** Stalls have been judged sustained. Told once per source. */
-	onSustainedStall?(): void;
+	/** The viewer wants to see the film and there is no picture yet: mid-play, which
+	 * is a stall, or because it has just been started or put somewhere else. */
+	onWaitStarted?(isStall: boolean): void;
+	/** A wait that was not a stall is over: `goesOn` where there is a picture,
+	 * and not where the viewer only stopped waiting for one. */
+	onWaitEnded?(goesOn: boolean): void;
+	/** A mid-play stall is over, with `goesOn` as for any other wait. Answers
+	 * whether it counts against the version: false for one a smaller version
+	 * would have had too. */
+	// biome-ignore lint/suspicious/noConfusingVoidType: a listener that does not care says nothing.
+	onStall?(durationMs: number, goesOn: boolean): boolean | void;
+	/** Stalls have been judged sustained. Told once per source, unless `excuse`
+	 * is called: the latest of them was not the version's fault. */
+	onSustainedStall?(excuse: () => void): void;
 	/** Whether the viewer wants it playing: stalled still counts. */
 	onPlayingChange?(isPlaying: boolean): void;
 }
@@ -67,6 +77,14 @@ const END_MARGIN_SECS = 0.5;
  * more, just after a stall begins. */
 const RESUMED_AFTER_SECS = 0.25;
 
+/** Waiting for data mid-play. */
+interface Stall {
+	readonly sinceMs: number;
+	readonly atSecs: number;
+	/** Whether the detector has already been told to forget it. */
+	isExcused: boolean;
+}
+
 export class PlayerController {
 	readonly #detector = new RebufferDetector();
 	#src: string | null = null;
@@ -89,8 +107,9 @@ export class PlayerController {
 	#hasToldStarted = false;
 	#wantsPlay = false;
 	#isFilling = true;
-	#stalledSinceMs: number | null = null;
-	#stalledAtSecs = 0;
+	/** Playback was started or put somewhere else, and has yet to go on. */
+	#isAwaitingPicture = false;
+	#stall: Stall | null = null;
 	#hasToldSustained = false;
 	#poll: ReturnType<typeof setInterval> | null = null;
 
@@ -109,6 +128,7 @@ export class PlayerController {
 			this.#isPositioning = false;
 			this.#isSeeking = false;
 			this.#landedAt = null;
+			this.#isAwaitingPicture = false;
 			this.#dropStall();
 			this.#detector.reset();
 			this.#hasToldSustained = false;
@@ -138,19 +158,24 @@ export class PlayerController {
 
 	play(): void {
 		this.#setWantsPlay(true);
+		// A seek whose picture had not come when the viewer paused, or one made
+		// while paused, is waited for again.
+		if (!this.#hasStarted || this.#isFilling) this.#awaitPicture();
 	}
 
 	playing(): void {
 		this.#setWantsPlay(true);
 		this.#isFilling = false;
-		this.#endStall();
+		this.#endStall(true);
+		this.#endFirstWait(true);
 		this.#hasStarted = true;
 		this.#tellStarted();
 	}
 
 	pause(): void {
 		// A paused viewer is not waiting on the network.
-		this.#endStall();
+		this.#endStall(false);
+		this.#endFirstWait(false);
 		this.#setWantsPlay(false);
 		const player = this.player();
 		const isAtEnd =
@@ -161,10 +186,12 @@ export class PlayerController {
 	}
 
 	seeking(): void {
-		this.#endStall();
+		this.#endStall(false);
 		this.#isFilling = true;
 		this.#isSeeking = true;
-		if (!this.#isPositioning) this.#hasSought = true;
+		if (this.#isPositioning) return;
+		this.#hasSought = true;
+		if (this.#wantsPlay) this.#awaitPicture();
 	}
 
 	seeked(): void {
@@ -187,9 +214,12 @@ export class PlayerController {
 			// Time moving on from where a seek landed is playback, whether or not
 			// `playing` said so: a seek inside the buffer produces no such event.
 			this.#isFilling = false;
+			this.#endFirstWait(true);
 			this.#tellStarted();
-			const moved = (this.player()?.currentTime ?? 0) - this.#stalledAtSecs;
-			if (moved >= RESUMED_AFTER_SECS) this.#endStall();
+			const now = this.player()?.currentTime ?? 0;
+			if (this.#stall && now - this.#stall.atSecs >= RESUMED_AFTER_SECS) {
+				this.#endStall(true);
+			}
 		}
 		this.#offerPosition(false);
 	}
@@ -199,22 +229,24 @@ export class PlayerController {
 			this.#isFilling ||
 			!this.#hasStarted ||
 			!this.#wantsPlay ||
-			this.#stalledSinceMs !== null
+			this.#stall !== null
 		) {
 			return;
 		}
 		const now = this.nowMs();
-		this.#stalledSinceMs = now;
-		this.#stalledAtSecs = this.player()?.currentTime ?? 0;
-		this.#judge(this.#detector.stallStarted(now));
+		const atSecs = this.player()?.currentTime ?? 0;
+		const stall = { sinceMs: now, atSecs, isExcused: false };
+		this.#stall = stall;
+		this.listener().onWaitStarted?.(true);
+		this.#judge(this.#detector.stallStarted(now), stall);
 		this.#poll = setInterval(
-			() => this.#judge(this.#detector.poll(this.nowMs())),
+			() => this.#judge(this.#detector.poll(this.nowMs()), stall),
 			STALL_POLL_MS,
 		);
 	}
 
 	ended(): void {
-		this.#endStall();
+		this.#endStall(true);
 		this.#setWantsPlay(false);
 		this.#hasToldStarted = false;
 		this.listener().onEnded?.(this.player()?.duration ?? 0);
@@ -279,23 +311,48 @@ export class PlayerController {
 		this.listener().onPlayingChange?.(wantsPlay);
 	}
 
-	#judge(isSustained: boolean): void {
+	#judge(isSustained: boolean, stall: Stall): void {
 		if (!isSustained || this.#hasToldSustained) return;
 		this.#hasToldSustained = true;
-		this.listener().onSustainedStall?.();
+		const src = this.#src;
+		this.listener().onSustainedStall?.(() => {
+			if (src === this.#src) this.#excuse(stall);
+		});
 	}
 
-	#endStall(): void {
-		const since = this.#stalledSinceMs;
-		if (since === null) return;
+	#endStall(goesOn: boolean): void {
+		const stall = this.#stall;
+		if (stall === null) return;
 		this.#dropStall();
 		const now = this.nowMs();
-		this.listener().onStall?.(now - since);
-		this.#judge(this.#detector.stallEnded(now));
+		const counts = this.listener().onStall?.(now - stall.sinceMs, goesOn);
+		if (counts === false) this.#excuse(stall);
+		this.#judge(this.#detector.stallEnded(now), stall);
+	}
+
+	#awaitPicture(): void {
+		if (this.#isAwaitingPicture) return;
+		this.#isAwaitingPicture = true;
+		this.listener().onWaitStarted?.(false);
+	}
+
+	#endFirstWait(goesOn: boolean): void {
+		if (!this.#isAwaitingPicture) return;
+		this.#isAwaitingPicture = false;
+		this.listener().onWaitEnded?.(goesOn);
+	}
+
+	/** Once for each stall: the detector forgets the latest it knows of, which
+	 * the second time would be an earlier one that counts. */
+	#excuse(stall: Stall): void {
+		if (stall.isExcused) return;
+		stall.isExcused = true;
+		this.#detector.excuseStall();
+		this.#hasToldSustained = false;
 	}
 
 	#dropStall(): void {
-		this.#stalledSinceMs = null;
+		this.#stall = null;
 		if (this.#poll !== null) clearInterval(this.#poll);
 		this.#poll = null;
 	}

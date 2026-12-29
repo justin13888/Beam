@@ -13,7 +13,7 @@ import os
 struct ProgressFlusherTests {
     private let servers = FakeServerRepository()
     private let playback = FakePlaybackRepository()
-    private let network = SwitchedNetwork()
+    private let network = FakeNetwork()
     private let waits = ManualWaits()
 
     /// Run a flusher around `body`.
@@ -65,13 +65,13 @@ struct ProgressFlusherTests {
     func reconnectingIsATrigger() async throws {
         _ = try await signIn(at: "https://home.invalid")
         try await flushing {
-            network.set(true)
+            network.change { $0.id = "office" }
             await eventually { playback.drainCount() == 1 }
             await settle()
             #expect(playback.drainCount() == 1)
 
-            network.set(false)
-            network.set(true)
+            network.change { $0.isAvailable = false }
+            network.change { $0.isAvailable = true }
             await eventually { playback.drainCount() == 2 }
         }
     }
@@ -103,18 +103,10 @@ struct ProgressFlusherTests {
             await eventually { waits.asked() == steps }
 
             // A reconnect drains at once, and starts the count over.
-            network.set(false)
-            network.set(true)
+            network.change { $0.isAvailable = false }
+            network.change { $0.isAvailable = true }
             await eventually { waits.asked() == steps + [steps[0]] }
             #expect(playback.drainCount() == 3)
         }
     }
-}
-
-/// A network the test connects and disconnects.
-private final class SwitchedNetwork: NetworkAvailability, Sendable {
-    private let stream = AsyncStream.makeStream(of: Bool.self)
-
-    func set(_ isAvailable: Bool) { stream.continuation.yield(isAvailable) }
-    func updates() -> AsyncStream<Bool> { stream.stream }
 }

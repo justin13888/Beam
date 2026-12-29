@@ -12,6 +12,7 @@ import androidx.media3.test.utils.TestExoPlayerBuilder
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import kotlinx.coroutines.CompletableDeferred
@@ -60,6 +61,9 @@ class ExoBeamPlayerConnectionTest {
             scope = scope,
             sessions = NoPlaybackSession,
             rebuffers = NeverSustained,
+            network = FakeNetwork(),
+            loadControl = FilmLoadControl(),
+            openings = Openings(downloads.openings),
         )
 
     @Test

@@ -1,11 +1,16 @@
 package dev.beam.android.feature.player
 
+import dev.beam.android.core.ffi.BeamFailure
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.PlaybackFailure
+import dev.beam.android.core.media.player.PlaybackHistory
+import dev.beam.android.core.media.player.PlaybackInterruption
 import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.offlineFailure
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.beam_client_core.PlaybackPart
@@ -27,6 +32,45 @@ internal class FakeBeamPlayer : BeamPlayer {
     var measured: PlaybackStats? = null
 
     override fun stats(): PlaybackStats? = measured
+
+    /** What [history] answers. */
+    var history = PlaybackHistory()
+
+    override fun history(): PlaybackHistory = history
+
+    /** How often [retry] was called. */
+    var retries = 0
+        private set
+
+    override suspend fun retry() {
+        retries++
+        mutableState.value = mutableState.value.copy(error = null, isPlaying = true)
+    }
+
+    /** Every `(title, file)` whose opening was asked for, and those whose reading was cut off. */
+    val openingsRead: MutableList<Pair<String, String>> = mutableListOf()
+    val openingsDropped: MutableList<String> = mutableListOf()
+
+    /** When set, reading an opening goes on until this completes. */
+    var openingHold: CompletableDeferred<Unit>? = null
+
+    override suspend fun readOpening(
+        titleId: String,
+        fileId: String,
+    ) {
+        openingsRead += titleId to fileId
+        try {
+            openingHold?.await()
+        } catch (dropped: CancellationException) {
+            openingsDropped += fileId
+            throw dropped
+        }
+    }
+
+    /** The files downloaded in full. */
+    val onDevice: MutableSet<String> = mutableSetOf()
+
+    override suspend fun isOnDevice(fileId: String): Boolean = fileId in onDevice
 
     /** Every request passed to [play], in order. */
     val played: MutableList<PlaybackRequest> = mutableListOf()
@@ -121,6 +165,25 @@ internal class FakeBeamPlayer : BeamPlayer {
             )
     }
 
+    /** Play on to [positionMs] of [durationMs], with the film buffered as far as [bufferedToMs]. */
+    fun playTo(
+        positionMs: Long,
+        durationMs: Long,
+        bufferedToMs: Long,
+    ) {
+        mutableState.value =
+            mutableState.value.copy(
+                positionMs = positionMs,
+                durationMs = durationMs,
+                bufferedPositionMs = bufferedToMs,
+            )
+    }
+
+    /** The connection fails, and the player tries it again. */
+    fun interrupt(interruption: PlaybackInterruption) {
+        mutableState.value = mutableState.value.copy(interruption = interruption, isStruggling = true)
+    }
+
     /** Play on to [positionMs]. */
     fun reach(positionMs: Long) {
         mutableState.value = mutableState.value.copy(positionMs = positionMs)
@@ -137,8 +200,7 @@ internal class FakeBeamPlayer : BeamPlayer {
     }
 
     /** Stop the current item with a failure no other version would fix. */
-    fun fail() {
-        val failure = offlineFailure()
+    fun fail(failure: BeamFailure = offlineFailure()) {
         mutableState.value =
             mutableState.value.copy(
                 isPlaying = false,

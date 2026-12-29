@@ -8,7 +8,14 @@
  */
 import type { components } from "@/api.gen";
 import type { Transfer } from "@/lib/matroska/rangeReader";
-import { containerName, formatBitRate, joinDetails } from "@/lib/mediaLabels";
+import {
+	containerName,
+	formatBitRate,
+	joinDetails,
+	neededSpeed,
+} from "@/lib/mediaLabels";
+import type { PlaybackFailureKind } from "@/lib/playbackFailure";
+import type { StallCause } from "@/lib/playbackRecovery";
 import { formatDuration } from "@/lib/utils";
 
 type Schemas = components["schemas"];
@@ -48,13 +55,39 @@ export interface PlaybackStatsInput {
 	/** Beam decodes the sound itself (ADR-0027). */
 	isAudioDecodedHere: boolean;
 	stalls: Stalls;
+	/** The speed the link was last measured at, before playback. */
+	linkBps?: number | null;
+	/** From asking for the film to its playing. */
+	startMs?: number | null;
+	/** Failed reads tried again. */
+	retries?: number;
+	/** Why playback stopped, where it did. */
+	stopped?: PlaybackFailureKind | null;
 }
 
 /** How often playback stopped for want of data, and for how long together. */
 export interface Stalls {
 	count: number;
 	totalMs: number;
+	/** How many waited for each thing. */
+	causes: Partial<Record<StallCause, number>>;
 }
+
+const CAUSE_NAMES: Record<StallCause, string> = {
+	slow_link: "slow connection",
+	outage: "server unreachable",
+	decoder: "slow device",
+};
+
+const STOP_NAMES: Record<PlaybackFailureKind, string> = {
+	network: "server unreachable",
+	session: "session ended",
+	missing: "file missing",
+	stopped: "stopped by an administrator",
+	unsupported: "not playable here",
+	server: "server errors",
+	unknown: "unknown",
+};
 
 export interface StatRow {
 	label: string;
@@ -71,6 +104,10 @@ export function playbackStats(
 		audioIndex,
 		isAudioDecodedHere,
 		stalls,
+		linkBps,
+		startMs,
+		retries,
+		stopped,
 	}: PlaybackStatsInput,
 	element: StatsElement | null,
 	transfer: Transfer | null,
@@ -112,14 +149,22 @@ export function playbackStats(
 		["Average bit rate", bitRate ? formatBitRate(bitRate) : null],
 		["Picture", local && picture(local, pixelRatio)],
 		["Dropped frames", local && droppedFrames(local)],
-		["Buffer", local && `${bufferAhead(local).toFixed(1)} s`],
+		[
+			"Buffer",
+			local && `${(bufferedTo(local) - local.currentTime).toFixed(1)} s`,
+		],
+		["Speed needed", neededSpeed(source)?.replace(/^Needs /, "")],
+		["Speed measured", linkBps ? formatBitRate(linkBps) : null],
 		["Connection", transfer && formatBitRate(transfer.bitsPerSecond)],
 		[
 			"Stalls",
 			stalls.count === 0
 				? "0"
-				: `${stalls.count} (${(stalls.totalMs / 1000).toFixed(1)} s)`,
+				: `${stalls.count} (${(stalls.totalMs / 1000).toFixed(1)} s): ${describeCauses(stalls)}`,
 		],
+		["Started in", startMs ? `${(startMs / 1000).toFixed(1)} s` : null],
+		["Retries", retries ? String(retries) : null],
+		["Stopped", stopped && STOP_NAMES[stopped]],
 		["Speed", element && `${element.playbackRate}x`],
 		["Position", element && formatDuration(element.currentTime)],
 	];
@@ -131,6 +176,14 @@ export function statsReport(rows: readonly StatRow[]): string {
 	return ["Beam playback stats (web)"]
 		.concat(rows.map(({ label, value }) => `${label}: ${value}`))
 		.join("\n");
+}
+
+function describeCauses({ causes }: Stalls): string {
+	const names = Object.keys(CAUSE_NAMES) as StallCause[];
+	return names
+		.filter((cause) => causes[cause])
+		.map((cause) => `${CAUSE_NAMES[cause]} ${causes[cause]}`)
+		.join(", ");
 }
 
 function round(value: number, digits: number): number {
@@ -152,12 +205,15 @@ function droppedFrames(element: StatsElement): string | null {
 	return `${quality.droppedVideoFrames} of ${quality.totalVideoFrames}`;
 }
 
-/** Seconds buffered from where playback is. */
-function bufferAhead({ buffered, currentTime }: StatsElement): number {
+/** Where in the film what is buffered from where playback is ends. */
+export function bufferedTo({
+	buffered,
+	currentTime,
+}: Pick<StatsElement, "buffered" | "currentTime">): number {
 	for (let i = 0; i < buffered.length; i++) {
 		if (buffered.start(i) <= currentTime && currentTime <= buffered.end(i)) {
-			return buffered.end(i) - currentTime;
+			return buffered.end(i);
 		}
 	}
-	return 0;
+	return currentTime;
 }

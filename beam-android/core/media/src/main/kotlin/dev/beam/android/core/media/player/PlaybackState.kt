@@ -19,6 +19,13 @@ public data class PlaybackUiState(
      * different file starts.
      */
     val isRebufferingSustained: Boolean = false,
+    /** What the viewer is waiting for, once it is worth saying; null otherwise. */
+    val interruption: PlaybackInterruption? = null,
+    /**
+     * Whether the film is short of data or its reads are failing, whether or
+     * not the viewer can tell yet. Nothing else should be fetched meanwhile.
+     */
+    val isStruggling: Boolean = false,
     /** Whether the current item has finished. */
     val hasEnded: Boolean = false,
     /** Current position in milliseconds. */
@@ -75,6 +82,15 @@ public data class PlaybackUiState(
         /** Media3's sentinel for "not yet known". */
         public const val UNKNOWN_DURATION: Long = -1L
     }
+}
+
+/** Why nothing plays just now, though playback has not given up. */
+public enum class PlaybackInterruption {
+    /** The connection failed, and is being tried again. */
+    Reconnecting,
+
+    /** The server was asked, and does not answer. */
+    ServerUnreachable,
 }
 
 /** One selectable audio or subtitle track. */

@@ -13,6 +13,7 @@ mod device_login;
 mod download;
 mod drain;
 mod forward_compat;
+mod link_speed;
 mod playback;
 mod preferences;
 mod progress;

@@ -28,6 +28,11 @@ import os
 public final class SampleBufferEngine: PlaybackEngine {
     public private(set) var snapshot = PlaybackSnapshot()
     public var onSnapshotChange: (@MainActor (PlaybackSnapshot) -> Void)?
+    public var bufferGoal: BufferGoal? {
+        didSet { applyBufferGoal() }
+    }
+    /// Where the opening of a file may have been read already.
+    public var nextFile: NextFile?
 
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     // The renderer belongs to the display layer rather than standing alone:
@@ -50,7 +55,8 @@ public final class SampleBufferEngine: PlaybackEngine {
     private var subtitleCues: [SubtitleCue] = []
     private var ticker: Task<Void, Never>?
     private var activity = PlaybackActivity()
-    private var connection: MeteredByteSource?
+    /// What the item is read through, unless it is on this device.
+    private var remote: BufferedByteSource?
     private var frames: FrameCount?
     /// Counts loads and seeks, so work that finishes after a later one began
     /// can tell.
@@ -64,6 +70,7 @@ public final class SampleBufferEngine: PlaybackEngine {
 
     deinit {
         ticker?.cancel()
+        remote?.close()
     }
 
     public func stats() -> PlaybackStats {
@@ -77,7 +84,7 @@ public final class SampleBufferEngine: PlaybackEngine {
         }
         stats.droppedFrames = frames?.dropped
         stats.totalFrames = frames?.total
-        stats.connectionBitsPerSecond = connection?.bitsPerSecond
+        stats.connectionBitsPerSecond = remote?.bitsPerSecond
         return stats
     }
 
@@ -110,12 +117,13 @@ public final class SampleBufferEngine: PlaybackEngine {
         activity.load(at: item.startPositionSeconds)
         update { $0.position = item.startPositionSeconds }
         let current = generation
+        let remote = item.url.isFileURL ? nil : follow(item)
 
         // Opening reads the length and then the header, which is network I/O
         // on a blocking byte source. Off the main actor, always.
         let opening: Result<OpenedFile, any Error> = await withCheckedContinuation { continuation in
             demuxQueue.async {
-                continuation.resume(returning: Result { try OpenedFile(item) })
+                continuation.resume(returning: Result { try OpenedFile(item, over: remote) })
             }
         }
         // Another item was opened, or this one was stopped.
@@ -124,6 +132,8 @@ public final class SampleBufferEngine: PlaybackEngine {
         do {
             opened = try opening.get()
         } catch {
+            // Given up on while it was opening, for a reason of its own.
+            if case .failed(let failure) = activity.status { throw failure }
             activity.fail(PlaybackFailure.from(error))
             update()
             throw error
@@ -147,7 +157,6 @@ public final class SampleBufferEngine: PlaybackEngine {
             if audioFormat != nil { replaceAudioRenderer() }
         }
         pump = opened.pump
-        connection = opened.connection
 
         activity.becameReady()
         update {
@@ -160,7 +169,53 @@ public final class SampleBufferEngine: PlaybackEngine {
 
         await seek(to: item.startPositionSeconds)
         guard pump === opened.pump else { return }
+        applyBufferGoal()
         startTicking()
+    }
+
+    /// Read `item` from its server, from what has been read of it already where
+    /// it has.
+    private func follow(_ item: PlaybackItem) -> BufferedByteSource {
+        let remote = nextFile?.takeSource(for: item.url) ?? BufferedByteSource.over(item)
+        self.remote = remote
+        // Only what is asked for while the file is opened, which takes a few
+        // places far apart.
+        remote.readAhead(0)
+        remote.onStateChange { [weak self] in
+            Task { @MainActor [weak self] in self?.readingChanged() }
+        }
+        // What failed ahead of time is worth another try now.
+        remote.retry()
+        return remote
+    }
+
+    private func readingChanged() {
+        guard let remote, !activity.status.isOver else { return }
+        update { $0.reading = remote.state }
+    }
+
+    /// The renderers take only a moment of film, so the goal is for the bytes
+    /// behind them.
+    private func applyBufferGoal() {
+        guard let remote, let bufferGoal, pump != nil, let held = remote.held else { return }
+        var bytes = bufferGoal.aheadBytes
+        if let duration = snapshot.duration, duration > 0 {
+            let wanted = Double(held.total) / duration * Double(bufferGoal.aheadMs) / 1000
+            bytes = min(bytes, UInt64(wanted))
+        }
+        remote.readAhead(bytes)
+    }
+
+    /// How much film follows `position`: what the renderers were given, up to
+    /// `fedThrough`, and what has been read but not demuxed.
+    private func bufferedAhead(of position: Double, fedThrough: Double?) -> Double {
+        let fed = max(0, (fedThrough ?? position) - position)
+        guard let duration = snapshot.duration, duration > 0 else { return fed }
+        let left = max(0, duration - position)
+        guard let remote else { return left }
+        guard let held = remote.held else { return fed }
+        if held.isRest { return left }
+        return min(left, fed + Double(held.bytes) / Double(held.total) * duration)
     }
 
     public func play() {
@@ -281,6 +336,19 @@ public final class SampleBufferEngine: PlaybackEngine {
         Task { await self.seek(to: self.snapshot.position) }
     }
 
+    public func retry() {
+        guard let remote else { return }
+        remote.retry()
+        readingChanged()
+    }
+
+    public func giveUp(_ failure: PlaybackFailure) {
+        activity.fail(failure)
+        synchronizer.rate = 0
+        remote?.close()
+        update()
+    }
+
     public func stop() {
         detach()
         activity = PlaybackActivity()
@@ -297,7 +365,8 @@ public final class SampleBufferEngine: PlaybackEngine {
         videoRenderer.flush()
         removeAudioRenderer()
         pump = nil
-        connection = nil
+        remote?.close()
+        remote = nil
         frames = nil
         tracks = []
         videoTrack = nil
@@ -401,9 +470,10 @@ public final class SampleBufferEngine: PlaybackEngine {
         if displayLayer.isReadyForDisplay { activity.showedPicture() }
 
         drainSubtitles()
+        let ahead = bufferedAhead(of: seconds, fedThrough: progress.fedThrough)
         update {
             $0.position = seconds
-            $0.bufferedAhead = max(0, (progress.fedThrough ?? seconds) - seconds)
+            $0.bufferedAhead = ahead
             $0.activeSubtitleText = self.subtitleCues.first { $0.contains(seconds) }?.text
         }
     }
@@ -715,40 +785,16 @@ final class MeteredByteSource: ByteSource, @unchecked Sendable {
 /// A file whose header has been read.
 private struct OpenedFile: Sendable {
     let pump: DemuxPump
-    /// What it is read over, unless it is on this device.
-    let connection: MeteredByteSource?
     let tracks: [ExtractorTrack]
     let duration: Double?
 
-    /// Open `item`, blocking until its header has arrived.
-    init(_ item: PlaybackItem) throws {
+    /// Open `item`, read over `remote` unless it is on this device, blocking
+    /// until its header has arrived.
+    init(_ item: PlaybackItem, over remote: BufferedByteSource?) throws {
         let source: any ByteSource
-        let hasLostConnection: @Sendable () -> Bool
-        if item.url.isFileURL {
-            source = try FileByteSource(url: item.url)
-            connection = nil
-            hasLostConnection = { false }
-        } else {
-            let http = try HTTPByteSource(
-                url: item.url,
-                headers: item.headers,
-                evaluator: CertificateTrustEvaluator(
-                    trustedFingerprints: item.trustedFingerprints,
-                    pinnedHost: item.pinnedHost
-                )
-            )
-            let metered = MeteredByteSource(http)
-            source = metered
-            connection = metered
-            hasLostConnection = { http.hasLostConnection }
-        }
+        if let remote { source = remote } else { source = try FileByteSource(url: item.url) }
         let describe: @Sendable (any Error) -> PlaybackFailure = { _ in
-            hasLostConnection()
-                ? PlaybackFailure(
-                    message: "The connection to the server was lost.",
-                    isConnectionLoss: true
-                )
-                : PlaybackFailure(message: "This file could not be read.")
+            remote?.lastingFailure ?? PlaybackFailure(message: "This file could not be read.")
         }
         do {
             let extractor = try MatroskaExtractor.open(source: source)

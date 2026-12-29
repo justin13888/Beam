@@ -7,6 +7,7 @@ import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.R
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.PlaybackFailure
+import dev.beam.android.core.media.player.PlaybackHistory
 import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.asPlaybackFailure
@@ -56,6 +57,7 @@ internal class CastingBeamPlayer(
 
     /** What was last asked for, and what the television was given for it. */
     private var asked: PlaybackRequest? = null
+    private var askedAtMs: Long? = null
     private var handedOver: CastHandover? = null
 
     private var handingOver: Job? = null
@@ -68,12 +70,31 @@ internal class CastingBeamPlayer(
 
     override fun stats(): PlaybackStats? = if (receiver == null) local.stats() else null
 
+    /** A television's own waits are not this device's to know. */
+    override fun history(): PlaybackHistory = if (receiver == null) local.history() else PlaybackHistory()
+
     override suspend fun play(request: PlaybackRequest) {
         val receiver = receiver ?: return local.play(request)
         handOver(receiver, request, atMs = null).join()
     }
 
     override fun resume(): Unit = receiver.driving(local::resume) { it.play() }
+
+    override suspend fun retry() {
+        val receiver = receiver ?: return local.retry()
+        val asked = asked ?: return
+        handOver(receiver, asked, askedAtMs).join()
+    }
+
+    /** A television fetches the file itself. */
+    override suspend fun readOpening(
+        titleId: String,
+        fileId: String,
+    ) {
+        if (receiver == null) local.readOpening(titleId, fileId)
+    }
+
+    override suspend fun isOnDevice(fileId: String): Boolean = local.isOnDevice(fileId)
 
     override fun pause(): Unit = receiver.driving(local::pause) { it.pause() }
 
@@ -193,15 +214,9 @@ internal class CastingBeamPlayer(
         handingOver?.cancel()
         television.stop()
         asked = request
+        askedAtMs = atMs
         handedOver = null
-        television.expect(
-            PlaybackUiState(
-                request = request,
-                isBuffering = true,
-                positionMs = (request.startPositionSecs * MILLIS_PER_SECOND).toLong(),
-                castingTo = receiver.name,
-            ),
-        )
+        television.expect(request.expectedOn(receiver))
         return scope
             .launch {
                 try {
@@ -284,23 +299,10 @@ internal class CastingBeamPlayer(
         }
     }
 
-    private fun Player.empty() {
-        stop()
-        clearMediaItems()
-    }
-
     private fun forget() {
         television.expect(null)
         asked = null
         handedOver = null
-    }
-
-    /** [there] on the television's player while one is connected, else [here]. */
-    private inline fun CastReceiver?.driving(
-        here: () -> Unit,
-        there: (Player) -> Unit,
-    ) {
-        if (this == null) here() else there(player)
     }
 
     private companion object {

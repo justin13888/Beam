@@ -385,6 +385,7 @@ async fn a_plan_queues_every_part_and_starts_in_the_one_named() {
         "https://beam.test/v1/files/c2c2c2c2-0000-4000-8000-000000000002/stream"
     );
     assert_eq!(plan.parts[0].duration_secs, Some(3000.0));
+    assert!(plan.parts[0].size_bytes.is_some_and(|size| size > 0));
     assert!(plan.parts[0].sidecar_subtitles.is_empty());
     assert_eq!(
         plan.parts[1].sidecar_subtitles[0].language.as_deref(),
@@ -452,6 +453,10 @@ async fn a_plan_whose_source_cannot_be_listed_is_the_file_alone() {
     );
     assert_eq!(plan.start_part_index, 0);
     assert_eq!(
+        plan.parts[0].size_bytes, None,
+        "nothing said how large it is"
+    );
+    assert_eq!(
         plan.parts[0].start_tracks, None,
         "with no source list the server named no tracks, so the player keeps its own choice"
     );
@@ -517,7 +522,7 @@ async fn a_plan_whose_source_lookup_never_answers_is_the_file_alone_once_bounded
 
 /// Two H.264 versions of one title: a 1080p file at 8 Mbps and a 720p
 /// file at 3 Mbps.
-const TWO_H264_SOURCES: &str = r#"{"items":[
+pub(super) const TWO_H264_SOURCES: &str = r#"{"items":[
     {"file_id":"a1a1a1a1-0000-4000-8000-000000000001","is_primary":true,
      "edition":null,"episode_span":null,"parts":[],
      "size_bytes":4000000000,"mime_type":"video/mp4","container_format":"mp4",
@@ -546,7 +551,7 @@ const TWO_H264_SOURCES: &str = r#"{"items":[
 "page_info":{"has_next_page":false,"has_previous_page":false,
              "start_cursor":null,"end_cursor":null}}"#;
 
-async fn client_answering_sources(body: &'static str) -> Arc<BeamClient> {
+pub(super) async fn client_answering_sources(body: &'static str) -> Arc<BeamClient> {
     let (client, id, _) = signed_in_client().await;
     let backend = Arc::new(CannedBackend::answering(200, "application/json", body));
     client
@@ -673,7 +678,7 @@ async fn a_title_nothing_here_can_play_is_not_found_with_the_first_reason() {
     );
 
     let refused = client
-        .select_playback_source(MEDIA_ID.to_owned(), QualityPolicy::Highest)
+        .select_playback_source(MEDIA_ID.to_owned(), QualityPolicy::Highest, None)
         .await;
 
     assert_eq!(
@@ -693,7 +698,7 @@ async fn the_highest_playable_source_is_selected() {
     );
 
     let selection = client
-        .select_playback_source(MEDIA_ID.to_owned(), QualityPolicy::Highest)
+        .select_playback_source(MEDIA_ID.to_owned(), QualityPolicy::Highest, None)
         .await
         .expect("both files play");
 
@@ -853,7 +858,7 @@ async fn selection_is_refused_before_the_profile_is_set() {
 
     assert!(matches!(
         client
-            .select_playback_source(MEDIA_ID.to_owned(), QualityPolicy::Highest)
+            .select_playback_source(MEDIA_ID.to_owned(), QualityPolicy::Highest, None)
             .await,
         Err(BeamError::BadRequest { .. })
     ));

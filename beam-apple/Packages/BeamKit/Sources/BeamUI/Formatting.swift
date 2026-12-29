@@ -52,6 +52,12 @@ public enum BeamFormat {
         return "\(bitsPerSecond / 1000) kbps"
     }
 
+    /// The speed of a connection, or what a file needs of one, as "24 Mbit/s".
+    public static func linkSpeed(bitsPerSecond: UInt64) -> String {
+        let megabits = Double(bitsPerSecond) / 1_000_000
+        return "\(megabits.formatted(.number.precision(.fractionLength(0...1)))) Mbit/s"
+    }
+
     /// A resolution, named the way a viewer would name it.
     ///
     /// Keyed on **width**, not height. A 2.39:1 scope rip of a 1080p master is

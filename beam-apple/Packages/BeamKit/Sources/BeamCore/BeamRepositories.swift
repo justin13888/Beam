@@ -163,10 +163,29 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         try await mapping { try await client.mediaSources(mediaId: mediaId) }
     }
 
-    public func selectSource(mediaId: String, policy: QualityPolicy) async throws -> SourceSelection
-    {
+    public func linkSpeed(network: String, mayMeasure: Bool) async -> UInt64? {
+        await client.linkSpeed(network: network, mayMeasure: mayMeasure)
+    }
+
+    public func linkSpeedWhilePlaying(network: String) async -> UInt64? {
+        client.linkSpeedWhilePlaying(network: network)
+    }
+
+    public func isServerReachable() async -> Bool {
+        await client.isServerReachable()
+    }
+
+    public func selectSource(
+        mediaId: String,
+        policy: QualityPolicy,
+        linkBps: UInt64?
+    ) async throws -> SourceSelection {
         try await mapping {
-            try await client.selectPlaybackSource(mediaId: mediaId, policy: policy)
+            try await client.selectPlaybackSource(
+                mediaId: mediaId,
+                policy: policy,
+                linkBps: linkBps
+            )
         }
     }
 

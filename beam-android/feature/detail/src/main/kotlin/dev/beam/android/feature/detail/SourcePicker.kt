@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.component.BeamBottomSheet
 import dev.beam.android.core.ffi.asUiText
+import dev.beam.android.core.ffi.requiredSpeed
 import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.entryFocus
@@ -37,6 +39,7 @@ import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.RejectedSource
 import uniffi.beam_client_core.RejectionCause
 import uniffi.beam_client_core.SourceSelection
+import java.util.Locale
 
 /**
  * The files behind a title, and whether this device can play each one.
@@ -49,8 +52,9 @@ import uniffi.beam_client_core.SourceSelection
  * unplayable one.
  *
  * A source the core set aside only because another suited the policy better
- * ([RejectionCause.NotBestMatch]) plays here, so it stays choosable: picking it
- * pins that file for playback, which is what `QualityPolicy.Specific` is for.
+ * ([RejectionCause.NotBestMatch]), or because the link would not keep up with
+ * it ([RejectionCause.ExceedsLink]), plays here, so it stays choosable: picking
+ * it pins that file for playback, which is what `QualityPolicy.Specific` is for.
  */
 @Composable
 internal fun SourcePicker(
@@ -59,6 +63,9 @@ internal fun SourcePicker(
     onPick: (MediaSourceView) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    offersMeasuring: Boolean = false,
+    isMeasuring: Boolean = false,
+    onMeasure: () -> Unit = {},
 ) {
     val rejections: Map<String, RejectedSource> =
         selection?.rejected.orEmpty().associateBy { it.fileId }
@@ -92,6 +99,21 @@ internal fun SourcePicker(
                 )
             }
 
+            selection?.linkBps?.let { bps ->
+                Text(
+                    text = stringResource(R.string.detail_link_speed, megabits(bps)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier.padding(
+                            start = BeamSpacing.Medium,
+                            end = BeamSpacing.Medium,
+                            bottom = BeamSpacing.Medium,
+                        ),
+                )
+            }
+            if (offersMeasuring) MeasureLink(isMeasuring, onMeasure)
+
             LazyColumn(modifier = Modifier.entryFocus(rememberEntryFocus())) {
                 items(sources, key = { it.fileId }) { source ->
                     val rejection = rejections[source.fileId]
@@ -103,9 +125,16 @@ internal fun SourcePicker(
                         supportingContent = {
                             Text(
                                 text =
-                                    rejection?.cause?.asUiText()?.asString()
-                                        ?: source.detailLine()
-                                        ?: playabilityNote(selection, isSelected),
+                                    listOfNotNull(
+                                        rejection?.cause?.asUiText()?.asString()
+                                            ?: source.detailLine()
+                                            ?: playabilityNote(selection, isSelected),
+                                        // The cause names it itself.
+                                        source
+                                            .requiredSpeed()
+                                            ?.takeUnless { rejection?.cause is RejectionCause.ExceedsLink }
+                                            ?.asString(),
+                                    ).joinMetadata(),
                             )
                         },
                         leadingContent = {
@@ -150,6 +179,30 @@ internal fun SourcePicker(
     }
 }
 
+/** Measuring costs somebody money here, so it is theirs to start. */
+@Composable
+private fun MeasureLink(
+    isMeasuring: Boolean,
+    onMeasure: () -> Unit,
+) {
+    Column(modifier = Modifier.padding(horizontal = BeamSpacing.Medium)) {
+        OutlinedButton(onClick = onMeasure, enabled = !isMeasuring) {
+            Text(stringResource(if (isMeasuring) R.string.detail_measuring_link else R.string.detail_measure_link))
+        }
+        Text(
+            text = stringResource(R.string.detail_measure_link_cost),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** `24`, or `2.4` where the tenths tell. */
+private fun megabits(bitsPerSecond: ULong): String {
+    val megabits = bitsPerSecond.toDouble() / 1_000_000
+    return String.format(Locale.US, if (megabits < 10) "%.1f" else "%.0f", megabits)
+}
+
 /** "1080p · HEVC · MKV · 4.2 GB". */
 @Composable
 internal fun MediaSourceView.describe(): String =
@@ -192,14 +245,8 @@ private fun playabilityNote(
         }
     }
 
-/**
- * Whether the viewer can pick a source with this rejection, or with none.
- *
- * Keyed on the cause rather than on [uniffi.beam_client_core.RejectionReason.EXCLUDED_BY_POLICY]:
- * that reason also covers [RejectionCause.NoLongerAvailable], a file that is
- * gone and so cannot be played however it is picked.
- */
-private fun RejectedSource?.isChoosable(): Boolean = this == null || cause is RejectionCause.NotBestMatch
+/** Whether the viewer can pick a source with this rejection, or with none. */
+private fun RejectedSource?.isChoosable(): Boolean = this == null || plays()
 
 private fun MediaSourceView.icon(
     selection: SourceSelection?,

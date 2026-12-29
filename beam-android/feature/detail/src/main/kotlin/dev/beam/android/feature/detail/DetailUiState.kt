@@ -20,6 +20,10 @@ public data class DetailUiState(
     val sources: List<MediaSourceView> = emptyList(),
     /** The file that would play, and why. */
     val selection: SourceSelection? = null,
+    /** Whether the viewer may be asked to spend the data that measuring the connection takes. */
+    val offersMeasuring: Boolean = false,
+    /** Whether it is being measured at their asking. */
+    val isMeasuring: Boolean = false,
     /** Whether the source picker is open. */
     val isPickingSource: Boolean = false,
     /** Files downloaded in full, so the action reads "Play offline"; read at each load. */

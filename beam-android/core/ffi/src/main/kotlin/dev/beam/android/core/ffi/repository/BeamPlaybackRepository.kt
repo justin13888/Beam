@@ -30,7 +30,17 @@ internal class BeamPlaybackRepository
         override suspend fun selectSource(
             mediaId: String,
             policy: QualityPolicy,
-        ): SourceSelection = client.selectPlaybackSource(mediaId, policy)
+            linkBps: ULong?,
+        ): SourceSelection = client.selectPlaybackSource(mediaId, policy, linkBps)
+
+        override suspend fun linkSpeed(
+            network: String,
+            mayMeasure: Boolean,
+        ): ULong? = client.linkSpeed(network, mayMeasure)
+
+        override suspend fun linkSpeedWhilePlaying(network: String): ULong? = client.linkSpeedWhilePlaying(network)
+
+        override suspend fun isServerReachable(): Boolean = client.isServerReachable()
 
         override suspend fun downgradeSource(
             titleId: String,

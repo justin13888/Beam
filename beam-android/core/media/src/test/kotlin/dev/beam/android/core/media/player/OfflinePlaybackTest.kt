@@ -12,6 +12,7 @@ import dev.beam.android.core.media.download.CompletedDownload
 import dev.beam.android.core.media.download.CompletedDownloads
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import dev.beam.android.core.testing.Fixtures
@@ -93,6 +94,9 @@ class OfflinePlaybackTest {
         completedDownloads = completed,
         scope = scope,
         sessions = NoPlaybackSession,
+        network = FakeNetwork(),
+        loadControl = FilmLoadControl(),
+        openings = Openings(downloads.openings),
     )
 
     @Test
@@ -212,7 +216,8 @@ class OfflinePlaybackTest {
         }
 
     /** The core's plan for [FILE_ID], streamed from [uri] under a session. */
-    private fun planAt(uri: String) = Fixtures.plan(listOf(Fixtures.part(FILE_ID).copy(url = uri)))
+    private fun planAt(uri: String) =
+        Fixtures.plan(listOf(Fixtures.part(FILE_ID, sizeBytes = WAV.size.toULong()).copy(url = uri)))
 
     private fun mediaUrl(): String = server.url("/v1/files/$FILE_ID/stream").toString()
 

@@ -185,7 +185,8 @@ public struct BeamRootView: View {
                     mediaId: mediaId,
                     catalog: model.services.catalog,
                     playback: model.services.playback,
-                    quality: model.services.currentPreferences.quality
+                    quality: model.services.currentPreferences.quality,
+                    network: model.network
                 ),
                 playbacksFinished: model.playbacksFinished,
                 onPlay: { model.play($0, isSourcePicked: $1) },

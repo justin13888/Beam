@@ -15,6 +15,7 @@ import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.media.download.DownloadRepositoryHarness
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,6 +42,8 @@ import uniffi.beam_client_core.PlaybackPlan
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class OfflineFilmTest : DownloadRepositoryHarness() {
+    @get:Rule val rooms = DownloadCacheRule()
+
     /** With the renderers the app's player has, since the test player's own draw no subtitles. */
     private val exoPlayer: ExoPlayer =
         TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
@@ -149,6 +153,9 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
                 scope = scope,
                 sessions = NoPlaybackSession,
                 rebuffers = NeverSustained,
+                network = FakeNetwork(),
+                loadControl = FilmLoadControl(),
+                openings = Openings(rooms.openings),
             )
         player.play(PlaybackRequest(mediaId = FILM, fileId = CD1, title = "The Third Man", durationSecs = 2.0))
         scope.runCurrent()

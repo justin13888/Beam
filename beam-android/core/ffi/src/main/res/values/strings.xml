@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- What a viewer is told when a call to the server fails. See BeamErrors.kt. -->
     <string name="error_no_active_server">No server selected. Add a Beam server to get started.</string>
     <string name="error_unknown_server">That server is no longer set up on this device.</string>
@@ -36,6 +36,8 @@
     <string name="selection_smallest">Smallest version, to save data</string>
     <string name="selection_best_for_screen">Best match for this screen</string>
     <string name="selection_lowest_above_screen">Lowest version above this screen\'s resolution</string>
+    <string name="selection_fits_link">Best version your connection can carry</string>
+    <string name="selection_none_fits_link">Your connection is too slow for every version. This one needs the least.</string>
     <!-- After playback kept stalling, with the new file's height: "Switched to 720p because playback kept stalling". -->
     <string name="selection_downgraded_to">Switched to %1$dp because playback kept stalling</string>
     <string name="selection_downgraded">Switched to a smaller version because playback kept stalling</string>
@@ -59,4 +61,8 @@
     <string name="rejection_software_disabled">%1$s on this device is software-only, which is turned off</string>
     <string name="rejection_no_longer_available">That version is no longer available</string>
     <string name="rejection_not_best_match">Available, but not the best match for this device</string>
+    <!-- The speed the file needs, in whole megabits per second: "Needs 40 Mbit/s, more than your connection carries". It can still be played. -->
+    <string name="rejection_exceeds_link" tools:ignore="PluralsCandidate">Needs %1$d Mbit/s, more than your connection carries</string>
+    <!-- The same speed, of a file the connection carries or one it was not measured for. -->
+    <string name="source_needs_speed" tools:ignore="PluralsCandidate">Needs %1$d Mbit/s</string>
 </resources>

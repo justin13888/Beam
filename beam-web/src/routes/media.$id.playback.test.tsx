@@ -1,10 +1,19 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	onTestFinished,
+	vi,
+} from "vitest";
 import type { components } from "@/api.gen";
 import type { VideoPlayerProps } from "@/components/VideoPlayer";
+import { forgetLinkSpeeds } from "@/lib/linkSpeed";
 import type { PlayerController } from "@/lib/playerController";
 import * as factory from "@/test/factories";
 import { BASE_URL, meUnauthenticatedHandler } from "@/test/handlers";
@@ -69,6 +78,7 @@ type MediaSource = Schemas["MediaSource"];
 type UserTitleState = Schemas["UserTitleState"];
 
 beforeEach(() => {
+	forgetLinkSpeeds();
 	stage.mounts = 0;
 	stage.element = { currentTime: 0, duration: 1_000 };
 	vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue(
@@ -117,6 +127,28 @@ async function elementPlaysTo(secs: number) {
 		stage.element.currentTime = secs;
 		controller.timeUpdate();
 	});
+}
+
+/** Give the page its element, where `stage.element` plays, with the film
+ * buffered from its beginning to `secs`. */
+async function showBuffered(secs: number) {
+	const video = document.createElement("video");
+	Object.defineProperties(video, {
+		buffered: { value: { length: 1, start: () => 0, end: () => secs } },
+		currentTime: { get: () => stage.element.currentTime },
+	});
+	await raise((p) => p.onVideo?.(video));
+}
+
+/** The element fails mid-play, and the server stays out of reach until the
+ * player gives up on it. */
+async function loseConnection() {
+	await raise((p) => p.onError?.(2));
+	await screen.findByText("Reconnecting…");
+	const later = performance.now() + 60_000;
+	vi.spyOn(performance, "now").mockReturnValue(later);
+	window.dispatchEvent(new Event("online"));
+	await screen.findByRole("alert");
 }
 
 /** Hold back the server's answer about movie-1, over a cached position. */
@@ -393,13 +425,13 @@ describe("resuming", () => {
 						HttpResponse.error(),
 					),
 				);
-				await raise((p) => p.onError?.(2));
+				await loseConnection();
 				await userEvent.click(
 					await screen.findByRole("button", { name: "Try again" }),
 				);
 			},
 		],
-		["a step down", "sd", () => raise((p) => p.onSustainedStall?.())],
+		["a step down", "sd", () => raise((p) => p.onSustainedStall?.(() => {}))],
 	])(
 		"resumes after %s before the server has answered",
 		async (_, fileId, act) => {
@@ -612,6 +644,291 @@ describe("a session refused while a title plays", () => {
 	});
 });
 
+describe("a connection that drops", () => {
+	const answers = (answer: () => Response) =>
+		server.use(http.head(`${BASE_URL}/v1/files/:id/stream`, answer));
+
+	async function dropAt(secs: number, answer: () => Response) {
+		serveMovie([source("hd", 1080), source("sd", 480)]);
+		answers(answer);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(secs);
+		await raise((p) => p.onError?.(2));
+	}
+
+	it("is ridden out in the same player, from the same moment", async () => {
+		await dropAt(77, () => HttpResponse.error());
+		expect(await screen.findByText("Reconnecting…")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+		answers(() => new HttpResponse(null, { status: 200 }));
+		window.dispatchEvent(new Event("online"));
+		// The same address under another fragment, which loads it again.
+		await waitFor(() =>
+			expect(player().src).toBe(`${BASE_URL}/v1/files/hd/stream#1`),
+		);
+		expect(player().startTime).toBe(77);
+		expect(player().autoPlay).toBe(true);
+		expect(stage.mounts).toBe(1);
+
+		await playTo(77);
+		expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
+	});
+
+	it("leaves paused a film the viewer paused", async () => {
+		await dropAt(77, () => HttpResponse.error());
+		await screen.findByText("Reconnecting…");
+		await raise((p) => p.onPlayingChange?.(false));
+		answers(() => new HttpResponse(null, { status: 200 }));
+		window.dispatchEvent(new Event("online"));
+		await waitFor(() => expect(player().src).toContain("#1"));
+		expect(player().startTime).toBe(77);
+		expect(player().autoPlay).toBe(false);
+		expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["stays paused", false],
+		["plays if it is played again", true],
+	])(
+		"comes back after a pause during the wait a seek began, and %s",
+		async (_, playsAgain) => {
+			serveMovie([source("hd", 1080)]);
+			answers(() => HttpResponse.error());
+			renderRoute("/media/movie-1");
+			await starts("hd", 0);
+			await elementPlaysTo(77);
+			await element((controller) => {
+				stage.element.currentTime = 500;
+				controller.seeking();
+				controller.stop();
+			});
+			await raise((p) => p.onError?.(2));
+			await screen.findByText("Reconnecting…");
+			await element((controller) => controller.pause());
+			expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+			if (playsAgain) await element((controller) => controller.play());
+
+			answers(() => new HttpResponse(null, { status: 200 }));
+			window.dispatchEvent(new Event("online"));
+			await waitFor(() => expect(player().src).toContain("#1"));
+			expect(player().startTime).toBe(500);
+			expect(player().autoPlay).toBe(playsAgain);
+		},
+	);
+
+	it("ends at once where the server refuses the viewer or the file", async () => {
+		await dropAt(77, () => problem(403, "Forbidden"));
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"This file is no longer available to you.",
+		);
+		expect(player().src).not.toContain("#");
+	});
+
+	it("does not step down for an outage or for a slow device", async () => {
+		serveMovie([source("hd", 1080), source("sd", 480)]);
+		answers(() => HttpResponse.error());
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(20);
+		const excuse = vi.fn();
+		await raise((p) => p.onWaitStarted?.(true));
+		await raise((p) => p.onSustainedStall?.(excuse));
+		await waitFor(() => expect(excuse).toHaveBeenCalledTimes(1));
+
+		answers(() => new HttpResponse(null, { status: 200 }));
+		// Twenty seconds of film are here, and it does not play.
+		stage.element.currentTime = 20;
+		await showBuffered(40);
+		await raise((p) => p.onSustainedStall?.(excuse));
+		await waitFor(() => expect(excuse).toHaveBeenCalledTimes(2));
+		expect(player().src).toContain("/hd/");
+	});
+
+	it("is told of in a report that names nobody and nothing", async () => {
+		serveMovie([source("hd", 1080, { edition: "Director's Cut" })]);
+		answers(() => HttpResponse.error());
+		// biome-ignore lint/suspicious/noDocumentCookie: what the report must not have.
+		document.cookie = "beam_session=secret-cookie";
+		renderRoute("/media/movie-1");
+		const user = userEvent.setup();
+		const copied = vi.spyOn(navigator.clipboard, "writeText");
+		await starts("hd", 0);
+		await playTo(77);
+		await raise((p) => p.onWaitStarted?.(true));
+		await raise((p) => p.onStall?.(1_500, true));
+		await loseConnection();
+		await user.click(screen.getByRole("button", { name: "Copy report" }));
+		await screen.findByText(/^Stats copied/);
+
+		const report = copied.mock.calls[0][0];
+		expect(report).toContain("Video: H264 · 2160x1080 · 24 fps");
+		expect(report).toContain("Speed needed: ");
+		expect(report).toContain("Stalls: 1 (1.5 s): slow connection 1");
+		expect(report).toContain("Stopped: server unreachable");
+		const title = screen.getByRole("heading", { level: 1 }).textContent;
+		for (const secret of [
+			title,
+			"Director's Cut",
+			"movie-1",
+			"/v1/",
+			new URL(BASE_URL).host,
+			"secret-cookie",
+			"user-1",
+		]) {
+			expect(report).not.toContain(secret);
+		}
+	});
+});
+
+describe("the speed of the link", () => {
+	/** The server's probe arrives at about `mbps`, by the page's own clock. */
+	function linkAt(mbps: number) {
+		const PIECE = 16 * 1024;
+		const asked = vi.fn();
+		let now = performance.now();
+		const wait = (ms: number) => {
+			now += ms;
+		};
+		vi.spyOn(performance, "now").mockImplementation(() => now);
+		server.use(
+			http.get(`${BASE_URL}/v1/link-probe`, ({ request }) => {
+				const bytes = Number(new URL(request.url).searchParams.get("bytes"));
+				asked(bytes);
+				let left = bytes / PIECE;
+				const body = new ReadableStream({
+					pull(controller) {
+						if (left === 0) return controller.close();
+						left -= 1;
+						now += (PIECE * 8) / (mbps * 1_000);
+						controller.enqueue(new Uint8Array(PIECE));
+					},
+				});
+				return new HttpResponse(body, {
+					headers: { "content-type": "application/octet-stream" },
+				});
+			}),
+		);
+		return Object.assign(asked, { wait });
+	}
+
+	/** An hour of `mbps`: it needs a quarter more. */
+	const rated = (fileId: string, height: number, mbps: number) =>
+		source(fileId, height, {
+			duration_secs: 3_600,
+			size_bytes: (mbps * 1_000_000 * 3_600) / 8,
+		});
+	const VERSIONS = [
+		rated("uhd", 2160, 40),
+		rated("hd", 1080, 8),
+		rated("sd", 480, 2),
+	];
+
+	it("starts the best version it carries, and says what each needs", async () => {
+		linkAt(20);
+		serveMovie(VERSIONS, stoppedAt(300, "uhd"));
+		renderRoute("/media/movie-1?fileId=uhd");
+		await starts("hd", 300);
+		expect(screen.getByText(/^Your connection: \d+\.\d Mbps$/)).toBeVisible();
+		expect(
+			screen.getByRole("option", { name: /^4K .* Needs 50\.0 Mbps$/ }),
+		).toBeEnabled();
+	});
+
+	it("still counts for the next episode after a long one, unmeasured", async () => {
+		const link = linkAt(20);
+		serveShow();
+		server.use(
+			http.get(`${BASE_URL}/v1/media/:id/sources`, ({ params }) =>
+				HttpResponse.json(
+					factory.connection([
+						rated(`${params.id}-uhd`, 2160, 40),
+						rated(`${params.id}-hd`, 1080, 8),
+					]),
+				),
+			),
+		);
+		renderRoute("/media/show-1?episodeId=ep-1");
+		await starts("ep-1-hd", 0);
+		await playTo(900);
+		const asked = link.mock.calls.length;
+
+		link.wait(45 * 60_000);
+		await raise((p) => p.onEnded?.(1_000));
+		await starts("ep-2-hd", 0);
+		expect(link).toHaveBeenCalledTimes(asked);
+	});
+
+	it("starts the lightest and says so when it carries none", async () => {
+		linkAt(0.5);
+		serveMovie(VERSIONS);
+		renderRoute("/media/movie-1");
+		await starts("sd", 0);
+		expect(
+			screen.getByText(/No version fits it, so playback may stop to load/),
+		).toBeVisible();
+	});
+
+	it("never changes a version the viewer picked", async () => {
+		linkAt(20);
+		serveMovie(VERSIONS);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await userEvent.selectOptions(
+			screen.getByRole("combobox", { name: "Version" }),
+			"uhd",
+		);
+		await starts("uhd", 0);
+	});
+
+	it("is not measured where there is nothing to choose", async () => {
+		const asked = linkAt(20);
+		serveMovie([VERSIONS[0]]);
+		renderRoute("/media/movie-1");
+		await starts("uhd", 0);
+		expect(asked).not.toHaveBeenCalled();
+	});
+
+	it("is not measured on a metered connection until the viewer allows it", async () => {
+		Object.defineProperty(navigator, "connection", {
+			value: { type: "cellular", saveData: false },
+			configurable: true,
+		});
+		onTestFinished(() => {
+			Reflect.deleteProperty(navigator, "connection");
+		});
+		const asked = linkAt(20);
+		serveMovie(VERSIONS);
+		renderRoute("/media/movie-1");
+		await starts("uhd", 0);
+		expect(asked).not.toHaveBeenCalled();
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: /^Measure connection speed/ }),
+		);
+		await starts("hd", 0);
+		expect(asked).toHaveBeenCalled();
+	});
+
+	it("asks a slow link for little, and a fast one for more", async () => {
+		const slow = linkAt(1);
+		serveMovie(VERSIONS);
+		renderRoute("/media/movie-1");
+		await starts("sd", 0);
+		expect(slow.mock.calls).toEqual([[256 * 1024]]);
+
+		forgetLinkSpeeds();
+		cleanup();
+		const fast = linkAt(200);
+		renderRoute("/media/movie-1");
+		await starts("uhd", 0);
+		const sizes = fast.mock.calls.map(([bytes]) => bytes);
+		expect(sizes).toHaveLength(3);
+		expect(sizes.reduce((sum, bytes) => sum + bytes)).toBeLessThan(4_000_000);
+	});
+});
+
 describe("sustained stalls", () => {
 	async function stallAtHd() {
 		serveMovie([source("uhd", 2160), source("hd", 1080), source("sd", 480)]);
@@ -619,7 +936,7 @@ describe("sustained stalls", () => {
 		renderRoute("/media/movie-1?fileId=uhd");
 		await starts("uhd", 0);
 		await playTo(200);
-		await raise((p) => p.onSustainedStall?.());
+		await raise((p) => p.onSustainedStall?.(() => {}));
 		await starts("hd", 200);
 	}
 
@@ -639,7 +956,7 @@ describe("sustained stalls", () => {
 
 		// The viewer has said which version they want.
 		await raise((p) => p.onStarted?.(null));
-		await raise((p) => p.onSustainedStall?.());
+		await raise((p) => p.onSustainedStall?.(() => {}));
 		expect(player().src).toContain("/uhd/");
 
 		await raise((p) => p.onPlayingChange?.(false));
@@ -659,7 +976,7 @@ describe("sustained stalls", () => {
 		await user.selectOptions(screen.getByRole("combobox"), "sd");
 		await user.selectOptions(screen.getByRole("combobox"), "hd");
 		await playTo(20);
-		await raise((p) => p.onSustainedStall?.());
+		await raise((p) => p.onSustainedStall?.(() => {}));
 		expect(player().src).toContain("/hd/");
 	});
 
@@ -669,7 +986,7 @@ describe("sustained stalls", () => {
 		renderRoute("/media/movie-1");
 		await starts("hd", 0);
 		await playTo(20);
-		await raise((p) => p.onStall?.(1_250));
+		await raise((p) => p.onStall?.(1_250, true));
 		await raise((p) => p.onPlayingChange?.(false));
 		await waitFor(() =>
 			expect(telemetry().rebuffers).toEqual([
@@ -691,12 +1008,15 @@ describe("sustained stalls", () => {
 		expect(row()).toHaveTextContent(/^0$/);
 
 		await playTo(20);
-		await raise((p) => p.onStall?.(1_250));
-		await raise((p) => p.onStall?.(2_150));
+		await raise((p) => p.onStall?.(1_250, true));
+		await raise((p) => p.onStall?.(2_150, true));
 		expect(row()).toHaveTextContent("2 (3.4 s)");
 
 		// The same file, loaded again.
-		await raise((p) => p.onError?.(2));
+		server.use(
+			http.head(`${BASE_URL}/v1/files/:id/stream`, () => HttpResponse.error()),
+		);
+		await loseConnection();
 		await user.click(await screen.findByRole("button", { name: "Try again" }));
 		await starts("hd", 20);
 		expect(row()).toHaveTextContent("2 (3.4 s)");
@@ -720,7 +1040,7 @@ describe("failures", () => {
 		renderRoute("/media/movie-1");
 		await starts("hd", 0);
 		await playTo(77);
-		await raise((p) => p.onError?.(2));
+		await loseConnection();
 
 		const alert = await screen.findByRole("alert");
 		expect(alert).toHaveTextContent("Lost the connection to the server.");
@@ -843,6 +1163,69 @@ describe("failures", () => {
 });
 
 describe("the next episode", () => {
+	describe("made ready as this one ends", () => {
+		/** The current episode is all here, for the page to see. */
+		async function openPilot(bufferedTo = 1_000) {
+			serveShow();
+			const read = vi.fn();
+			const requests = recordRequests();
+			server.use(
+				http.get(`${BASE_URL}/v1/files/:id/stream`, ({ params, request }) => {
+					read(params.id, request.headers.get("range"));
+					return new HttpResponse(new Uint8Array(8), { status: 206 });
+				}),
+			);
+			renderRoute("/media/show-1?episodeId=ep-1");
+			await starts("file-ep-1", 0);
+			await playTo(10);
+			await showBuffered(bufferedTo);
+			return { read, requests };
+		}
+		const reach = async (secs: number) => {
+			stage.element.currentTime = secs;
+			await raise((p) => p.onPosition?.(secs, 1_000, false));
+		};
+
+		it("is chosen and its opening read, with nothing reported of it", async () => {
+			const { read, requests } = await openPilot();
+			await reach(500);
+			expect(requests.matching("GET", "/v1/media/ep-2/sources")).toEqual([]);
+
+			await reach(900);
+			await reach(901);
+			await waitFor(() =>
+				expect(read.mock.calls).toEqual([["file-ep-2", "bytes=0-4194303"]]),
+			);
+			const reported = requests
+				.all()
+				.filter(({ method }) => method === "PUT" || method === "POST");
+			await waitFor(() =>
+				expect(JSON.stringify(reported)).toContain("file-ep-1"),
+			);
+			expect(JSON.stringify(reported)).not.toContain("ep-2");
+		});
+
+		it("is only chosen while this one is still being read", async () => {
+			const { read, requests } = await openPilot(950);
+			await reach(900);
+			await waitFor(() =>
+				expect(requests.matching("GET", "/v1/media/ep-2/sources")).toHaveLength(
+					1,
+				),
+			);
+			expect(read).not.toHaveBeenCalled();
+		});
+
+		it("is left alone where autoplay is off", async () => {
+			const { requests } = await openPilot();
+			await userEvent.click(
+				screen.getByRole("checkbox", { name: "Autoplay next episode" }),
+			);
+			await reach(900);
+			expect(requests.matching("GET", "/v1/media/ep-2/sources")).toEqual([]);
+		});
+	});
+
 	async function finishPilot() {
 		renderRoute("/media/show-1?episodeId=ep-1");
 		await starts("file-ep-1", 0);
@@ -919,7 +1302,7 @@ describe("the next episode", () => {
 			() =>
 				userEvent.selectOptions(screen.getByRole("combobox"), "file-ep-2-sd"),
 		],
-		["a step down", () => raise((p) => p.onSustainedStall?.())],
+		["a step down", () => raise((p) => p.onSustainedStall?.(() => {}))],
 	])(
 		"goes on playing through %s when it was picked mid-play",
 		async (_, change) => {

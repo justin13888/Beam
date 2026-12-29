@@ -638,9 +638,103 @@ highest, which is how far one run is from the next.
 | continent | h2 | mp4 | 1.37 (1.34-1.45) | 0.46 (0.36-0.52) | 0 (0-0) | 0.00 (0.00-0.00) |
 | continent | h2 | mkv | 2.54 (2.53-2.57) | 1.50 (1.02-1.70) | 1 (1-2) | 0.45 (0.37-0.83) |
 
-**Not measured:** `continent` over HTTP/1.1, and `mobile` and `hotel` over either, in the browser. Their
-networks were checked with `verify` and compared in the table below, but no film was played over them.
-`mise run perf:network` without arguments fills the gaps, in about an hour.
+The rest was measured on 2026-12-29 at `3c3ebdb3`, on the same host at a load of about 2, three plays each:
+
+| Network | Protocol | Container | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|---|
+| continent | h2 | mp4 | 1.37 (1.35-1.42) | 0.55 (0.40-1.49) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | h2 | mkv | 2.65 (2.60-2.75) | 1.12 (1.07-1.63) | 1 (1-1) | 0.45 (0.28-0.48) |
+| continent | http/1.1 | mp4 | 1.41 (1.36-1.45) | 0.75 (0.73-0.77) | 1 (0-1) | 0.30 (0.00-0.67) |
+| continent | http/1.1 | mkv | 5.17 (2.56-5.64) | 1.10 (1.06-1.48) | 2 (2-3) | 0.73 (0.69-2.82) |
+| mobile | h2 | mp4 | 0.84 (0.83-0.85) | 0.56 (0.46-0.65) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | h2 | mkv | 1.91 (1.73-2.08) | 1.01 (1.00-1.19) | 1 (1-1) | 0.52 (0.38-0.52) |
+| mobile | http/1.1 | mp4 | 0.74 (0.73-0.74) | 0.45 (0.42-0.69) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | http/1.1 | mkv | 2.05 (1.94-2.38) | 1.10 (1.06-1.97) | 4 (1-4) | 1.48 (0.48-2.13) |
+| hotel | h2 | mp4 | 1.66 (1.26-1.71) | 5.76 (4.24-6.70) | 1 (0-3) | 0.27 (0.00-2.93) |
+| hotel | h2 | mkv | 3.50 (2.93-3.91) | 2.46 (1.87-3.22) | 14 (10-16) | 8.34 (7.62-10.75) |
+| hotel | http/1.1 | mp4 | 1.53 (1.29-1.63) | 3.47 (1.12-5.28) | 3 (0-5) | 1.18 (0.00-2.98) |
+| hotel | http/1.1 | mkv | 3.00 (2.95-3.90) | 2.15 (1.98-2.51) | 10 (4-11) | 5.97 (1.96-8.13) |
+
+On `hotel` a connection carries about 1 Mbit/s of the film's 3 (see [TCP settings](#tcp-settings)), so it
+has to stall whatever the client does.
+
+### The Matroska reader
+
+On 2026-12-29, on that host at a load under 3, three plays each: the reader that waited for one request
+after another, and the one that asks ahead
+([ADR-0025](architecture/decisions/ADR-0025-browser-matroska-playback.md), D695-1). Both hold sixty
+seconds.
+
+| Network | Protocol | Requests | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|---|
+| continent | h2 | one at a time | 2.77 (2.70-2.86) | 1.15 (1.13-1.27) | 2 (1-2) | 0.83 (0.32-0.87) |
+| continent | h2 | ahead | 2.62 (2.52-2.68) | 0.09 (0.07-0.11) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | http/1.1 | one at a time | 2.57 (2.57-2.58) | 1.44 (1.10-1.67) | 2 (2-2) | 0.87 (0.85-1.08) |
+| continent | http/1.1 | ahead | 2.57 (2.56-2.59) | 2.33 (0.19-3.12) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | h2 | one at a time | 1.78 (1.75-1.80) | 1.27 (0.88-1.40) | 2 (1-2) | 0.87 (0.82-0.95) |
+| mobile | h2 | ahead | 1.80 (1.76-1.83) | 1.51 (1.10-2.08) | 0 (0-1) | 0.00 (0.00-0.33) |
+| mobile | http/1.1 | one at a time | 1.75 (1.74-1.76) | 0.91 (0.88-1.66) | 2 (2-2) | 0.82 (0.80-0.82) |
+| mobile | http/1.1 | ahead | 1.76 (1.74-1.76) | 1.70 (1.38-1.72) | 0 (0-0) | 0.00 (0.00-0.00) |
+| hotel | h2 | one at a time | 2.92 (2.78-3.96) | 2.69 (2.29-2.98) | 9 (9-16) | 5.41 (5.04-9.96) |
+| hotel | h2 | ahead | 2.97 (2.78-3.49) | 3.46 (2.52-4.69) | 3 (3-11) | 1.92 (1.78-5.15) |
+| hotel | http/1.1 | one at a time | 2.75 (2.69-3.34) | 2.16 (1.80-2.36) | 3 (3-6) | 1.73 (1.25-3.15) |
+| hotel | http/1.1 | ahead | 2.84 (2.84-2.84) | 3.63 (3.55-4.32) | 1 (1-2) | 1.03 (0.90-1.40) |
+
+A seek takes up to a second and a half longer while the link is full, since what the proxy has already
+sent arrives first.
+
+### Choosing by link speed
+
+On 2026-12-29, on that host at a load under 2, three plays each over HTTP/2: the browser client before
+it timed the link ([#695](https://github.com/justin13888/beam/issues/695)) and after. The film is the MP4
+at 3 Mbit/s with a second version at 0.5 Mbit/s added by hand, so the better one needs 3.9 Mbit/s.
+`slow` is not in `profiles.json`: 80 ms, 2.5 Mbit/s, 0.5% loss and a queue of 300 ms.
+
+| Network | Client | Measured | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|---|
+| slow | before | | 1.56 (1.55-1.78) | 23.61 (20.19-25.13) | 4 (4-5) | 14.19 (13.99-14.56) |
+| slow | after | 2.5 Mbit/s | 2.38 (2.35-4.85) | 10.77 (10.66-13.10) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | before | | 0.73 (0.71-0.73) | 0.61 (0.41-0.99) | 0 (0-1) | 0.00 (0.00-1.88) |
+| mobile | after | 12.2-12.3 Mbit/s | 1.75 (1.74-1.77) | 0.55 (0.42-0.64) | 0 (0-0) | 0.00 (0.00-0.00) |
+| hotel | before | | 1.28 (1.27-1.28) | 8.19 (4.38-10.53) | 0 (0-0) | 0.00 (0.00-0.00) |
+| hotel | after | 4.4-4.8 Mbit/s | 2.44 (2.02-4.70) | 6.12 (4.29-6.68) | 1 (0-1) | 0.60 (0.00-0.68) |
+
+On `slow` the old client began the better version, stalled, and stepped down. The new one began the
+lighter. Where the link carries the better version, timing it only costs: about a second before the
+first picture, once in ten minutes for each network and only for a title with several versions. On
+`hotel` the reading leaves little to spare, and the film still stalled there.
+
+### Player buffers
+
+The same evening and film, with the reader that asks ahead, holding thirty and sixty seconds:
+
+| Network | Protocol | Held | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|---|
+| continent | h2 | 30 s | 2.52 (2.52-2.94) | 1.29 (1.26-1.34) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | h2 | 60 s | 2.62 (2.52-2.68) | 0.09 (0.07-0.11) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | http/1.1 | 30 s | 2.68 (2.56-2.82) | 1.27 (1.26-1.91) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | http/1.1 | 60 s | 2.57 (2.56-2.59) | 2.33 (0.19-3.12) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | h2 | 30 s | 1.75 (1.74-1.81) | 1.21 (1.13-1.30) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | h2 | 60 s | 1.80 (1.76-1.83) | 1.51 (1.10-2.08) | 0 (0-1) | 0.00 (0.00-0.33) |
+| mobile | http/1.1 | 30 s | 1.77 (1.74-1.86) | 0.96 (0.93-1.01) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | http/1.1 | 60 s | 1.76 (1.74-1.76) | 1.70 (1.38-1.72) | 0 (0-0) | 0.00 (0.00-0.00) |
+| hotel | h2 | 30 s | 3.35 (2.73-3.36) | 3.43 (3.19-3.46) | 2 (2-4) | 1.13 (1.12-1.62) |
+| hotel | h2 | 60 s | 2.97 (2.78-3.49) | 3.46 (2.52-4.69) | 3 (3-11) | 1.92 (1.78-5.15) |
+| hotel | http/1.1 | 30 s | 3.49 (2.75-4.32) | 2.73 (2.65-3.48) | 2 (2-3) | 1.18 (0.98-1.18) |
+| hotel | http/1.1 | 60 s | 2.84 (2.84-2.84) | 3.63 (3.55-4.32) | 1 (1-2) | 1.03 (0.90-1.40) |
+
+Neither stalls where the link carries the film. With thirty the buffer is more often full by the seek, and
+the link idle when it comes. Sixty was chosen all the same, for what a steady network does not show:
+it is how long the picture goes on after a connection drops. The seek is the price.
+
+Memory was measured with two minutes of 1080p at a steady 40 Mbit/s, in Matroska over `nearby`: what
+the browser's container held outside of files, sampled each second, three plays each. A browser with
+nothing open held about 190 MiB. The peak was 663 MiB (660-731) before this change and 628 MiB (625-685)
+after it, so holding more seconds of an ordinary film
+costs no more memory on a heavy one: there the bound in bytes decides, and 128 MiB are 27 seconds.
+
+**Not measured:** the buffers and memory of the Android and Apple players, which follow the same rule
+(`capability/buffering.rs`).
 
 In the debug app on the `medium_phone` emulator (Android 17, software decoding), on the same host at a
 load of 10, one play each, so with no spread. The host was out of memory about ten minutes earlier,
@@ -960,6 +1054,14 @@ everything up to the trait boundary hermetically, and validate the real round-tr
   Matroska files, and `avcC`/`hvcC` parsing against the records those files actually carry. What no
   simulator can establish is whether a hardware decoder, driven by buffers we built, stays in step
   with its audio over an hour -- the same edge as Android's, arrived at from the other side.
+- **A real connection that comes and goes.** Recovery, metered detection and the change from one network
+  to another ([#695](https://github.com/justin13888/beam/issues/695)) are tested with injected networks
+  and failures; `beam-web/e2e/playback.e2e.ts` takes Chromium offline and back. Not tried: a phone
+  walking from Wi-Fi to cellular, a real metered connection, focus on a television, `AVPlayer` opening a
+  film again after its connection died, how much AVFoundation reads of a file it only prepares, and
+  AirPlay or Cast through a dropped connection. No part of it has run on an Android or Apple device or
+  simulator, and `navigator.connection`, by which the web client knows a metered connection, exists in
+  Chromium alone.
 - **Dark mode in the Apple snapshot tier.** The references are light mode only, because
   `glassEffect` does not render its material offscreen and resolves content colours against the
   light appearance regardless of the host's `overrideUserInterfaceStyle`. A recorded dark reference

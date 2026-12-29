@@ -90,6 +90,9 @@ public struct DetailScreen: View {
                             sources: model.sources,
                             selection: model.selection,
                             chosenFileId: model.chosenFileId,
+                            isMeasuring: model.isMeasuringLink,
+                            onMeasure: model.canMeasureLink
+                                ? { Task { await model.measureLink() } } : nil,
                             onChoose: model.choose(fileId:)
                         )
                     }

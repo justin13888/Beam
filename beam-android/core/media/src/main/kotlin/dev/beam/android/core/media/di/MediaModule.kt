@@ -23,6 +23,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.beam.android.core.ffi.demo.RealServers
+import dev.beam.android.core.ffi.network.NetworkAvailability
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
@@ -43,6 +44,8 @@ import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.media.http.ServerCallFactory
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.ExoBeamPlayer
+import dev.beam.android.core.media.player.FilmLoadControl
+import dev.beam.android.core.media.player.Openings
 import dev.beam.android.core.media.session.PlaybackSessionConnector
 import dev.beam.android.core.media.session.PlayerProvider
 import dev.beam.android.core.media.session.ServicePlaybackSessionConnector
@@ -104,13 +107,26 @@ internal object MediaModule {
             }
         }
 
+    /** Shared by the player that is held to it and the one that sizes it. */
+    @Provides
+    @Singleton
+    fun loadControl(): FilmLoadControl = FilmLoadControl()
+
+    @Provides
+    @Singleton
+    fun openings(
+        @ApplicationContext context: Context,
+    ): Openings = Openings.inCacheOf(context)
+
     @Provides
     @Singleton
     fun exoPlayer(
         @ApplicationContext context: Context,
+        loadControl: FilmLoadControl,
     ): ExoPlayer =
         ExoPlayer
             .Builder(context)
+            .setLoadControl(loadControl)
             .setRenderersFactory(
                 DefaultRenderersFactory(context)
                     // Software decoders are a fallback, never a preference.
@@ -184,6 +200,9 @@ internal object MediaModule {
         scope: CoroutineScope,
         sessions: PlaybackSessionConnector,
         receivers: CastReceivers,
+        network: NetworkAvailability,
+        loadControl: FilmLoadControl,
+        openings: Openings,
     ): BeamPlayer =
         CastingBeamPlayer(
             local =
@@ -197,6 +216,9 @@ internal object MediaModule {
                     completedDownloads = completedDownloads,
                     scope = scope,
                     sessions = sessions,
+                    network = network,
+                    loadControl = loadControl,
+                    openings = openings,
                 ),
             receivers = receivers,
             repository = repository,

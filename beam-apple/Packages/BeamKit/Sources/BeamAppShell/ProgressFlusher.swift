@@ -2,12 +2,6 @@ import BeamCore
 import BeamFFI
 import Foundation
 
-/// Whether the device has a network at all.
-public protocol NetworkAvailability: Sendable {
-    /// The answer now, then each time it changes.
-    func updates() -> AsyncStream<Bool>
-}
-
 /// The one owner of draining the core's durable progress queue.
 ///
 /// A position the server could not take -- no network, a server down, a
@@ -86,7 +80,8 @@ public final class ProgressFlusher {
             // The first answer is the state at launch, which the signed-in
             // servers already cover.
             var wasAvailable = true
-            for await isAvailable in updates {
+            for await network in updates {
+                let isAvailable = network.isAvailable
                 if isAvailable, !wasAvailable { sink.yield(.trigger) }
                 wasAvailable = isAvailable
             }

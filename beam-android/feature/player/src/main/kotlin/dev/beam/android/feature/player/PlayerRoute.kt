@@ -79,6 +79,7 @@ public fun PlayerRoute(
     }
 
     val focus = remember { PlayerFocus() }
+    val copy = rememberCopier(R.string.player_copy_report, R.string.player_report_copied)
 
     // Controls fade out on their own while playing, and stay put while paused
     // -- a viewer who paused is usually looking at the frame, not waiting for
@@ -160,6 +161,8 @@ public fun PlayerRoute(
                 castButton = { if (!isTelevision) MediaRouteButton(state = castButton) },
                 readStats = viewModel::stats,
                 onCloseStats = { viewModel.setStatsOpen(false) },
+                onRetry = viewModel::retry,
+                onCopyReport = { copy { viewModel.report(context.describeClient()) } },
             )
         },
     )

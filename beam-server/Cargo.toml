@@ -40,6 +40,8 @@ metrics = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 metrics-process = { workspace = true }
 mutants = { workspace = true }
+# The link probe's bytes (routes/link_probe.rs). Already in the tree through beam-auth.
+rand = { workspace = true }
 # `statvfs(3)`, for the free space scrub previews must leave
 # (services/trickplay.rs), and in the tests a FIFO put in a subtitle file's
 # place, which delivery must refuse without waiting on it. Already in the tree

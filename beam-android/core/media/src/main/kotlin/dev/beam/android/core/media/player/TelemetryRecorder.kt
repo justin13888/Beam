@@ -41,6 +41,11 @@ internal class TelemetryRecorder(
         hasFailed = false
     }
 
+    /** The viewer had the same file tried again, which may fail to start again or start. */
+    fun retried() {
+        hasFailed = false
+    }
+
     /**
      * Playback moved on to the next part of the same source. Not a new start:
      * the viewer pressed play once. Later stalls are counted against the file

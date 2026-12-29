@@ -36,7 +36,7 @@ const playing: PlaybackStatsInput = {
 	part: { size_bytes: 3_000_000_000, duration_secs: 1000 },
 	audioIndex: 0,
 	isAudioDecodedHere: false,
-	stalls: { count: 0, totalMs: 0 },
+	stalls: { count: 0, totalMs: 0, causes: {} },
 };
 
 function element(ranges: [number, number][] = []): StatsElement {
@@ -132,14 +132,21 @@ describe("playbackStats", () => {
 	it("reports the connection, the stalls and sound decoded here", () => {
 		expect(
 			stats(
-				{ isAudioDecodedHere: true, stalls: { count: 2, totalMs: 3400 } },
+				{
+					isAudioDecodedHere: true,
+					stalls: {
+						count: 3,
+						totalMs: 3400,
+						causes: { slow_link: 2, decoder: 1 },
+					},
+				},
 				element(),
 				{ bitsPerSecond: 45_200_000 },
 			),
 		).toMatchObject({
 			Audio: "DTS · 6 ch · 44.1 kHz · decoded by Beam",
 			Connection: "45.2 Mbps",
-			Stalls: "2 (3.4 s)",
+			Stalls: "3 (3.4 s): slow connection 2, slow device 1",
 		});
 	});
 });
