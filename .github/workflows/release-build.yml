@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: false
 
@@ -150,7 +150,7 @@ jobs:
         name: Apply the rehearsed version
         if: ${{ !inputs.publish }}
         run: git apply --allow-empty "$RUNNER_TEMP/release-version.patch"
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: false
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -330,7 +330,7 @@ jobs:
             scripts/verify-release.sh "oci://$NAMESPACE/beam-$image:$TAG"
           done
 
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         if: ${{ !inputs.publish }}
         with:
           cache_save: false
@@ -371,7 +371,7 @@ jobs:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: false
 
@@ -476,7 +476,7 @@ jobs:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: false
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -600,7 +600,7 @@ jobs:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: false
       # For the demuxer the bundle carries (`demux:wasm`).
@@ -690,7 +690,7 @@ jobs:
         id: file
         run: echo "exists=$([ -f compose.release.yaml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         if: steps.file.outputs.exists == 'true'
         with:
           cache_save: false
@@ -767,7 +767,7 @@ jobs:
           fetch-depth: 0
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: false
       - uses: ./.github/actions/bun-install
@@ -828,7 +828,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: false
       - run: mise run docs:check-live
