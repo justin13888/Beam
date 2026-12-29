@@ -79,6 +79,8 @@ services:
       - BEAM_TVDB_PIN
       # BCP-47 tag (e.g. en-US); unset uses each provider's default.
       - BEAM_METADATA_LANGUAGE
+      # ISO 3166-1 alpha-2 country whose content rating is stored; unset is US.
+      - BEAM_CONTENT_RATING_COUNTRY
 
       # Artwork cache under BEAM_DATA_DIR/artwork (ADR-0015).
       - BEAM_ARTWORK_CACHE_MAX_BYTES=${BEAM_ARTWORK_CACHE_MAX_BYTES:-1073741824}

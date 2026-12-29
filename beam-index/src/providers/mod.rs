@@ -5,6 +5,8 @@ pub mod composite;
 pub(crate) mod contract;
 pub mod releases;
 pub(crate) mod request_metrics;
+#[cfg(test)]
+pub(crate) mod stand_in;
 pub mod telemetry;
 pub mod tvdb;
 

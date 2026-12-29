@@ -50,4 +50,12 @@
     <string name="detail_source_playable">Playable</string>
     <string name="detail_source_software">Plays in software on this device, which uses more battery</string>
     <string name="detail_source_hardware">Plays with hardware decoding</string>
+
+    <!-- The headings over the people a title credits, and over the titles a person is credited on. -->
+    <string name="detail_cast">Cast</string>
+    <string name="detail_crew">Crew</string>
+    <!-- On a film's page, leading to the franchise it is in: "Part of The Matrix Collection". -->
+    <string name="detail_part_of_collection">Part of %1$s</string>
+    <string name="collection_not_found">This collection is not in a library you can watch.</string>
+    <string name="person_not_found">This person is not credited on anything in a library you can watch.</string>
 </resources>

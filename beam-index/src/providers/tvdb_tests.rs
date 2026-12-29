@@ -6,46 +6,20 @@ use super::*;
 use std::sync::Mutex;
 
 use beam_domain::services::TestClock;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn record(value: serde_json::Value) -> WireRecord {
-    serde_json::from_value(value).expect("a record document")
-}
+use super::super::stand_in::{Answer, Received, ok, stand_in};
 
-fn episodes(value: serde_json::Value) -> Vec<WireEpisode> {
-    serde_json::from_value(value).expect("an episode list")
+/// A document as cameo reads it, whatever record `T` it is.
+fn record<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).expect("a TheTVDB document")
 }
 
 mod mapping {
     use super::*;
 
     #[test]
-    fn a_status_decides_the_error_before_the_body_is_read() {
-        assert!(classify(200, None).is_ok());
-        assert!(classify(204, None).is_ok());
-        assert!(matches!(
-            classify(404, None),
-            Err(EnrichmentError::NotFound)
-        ));
-        assert!(matches!(
-            classify(429, Some(Duration::from_secs(7))),
-            Err(EnrichmentError::RateLimited { retry_after: Some(after) }) if after.as_secs() == 7
-        ));
-        for status in [401, 403] {
-            assert!(matches!(
-                classify(status, None),
-                Err(EnrichmentError::Provider(message)) if message.contains("auth error")
-            ));
-        }
-        assert!(matches!(
-            classify(502, None),
-            Err(EnrichmentError::Provider(message)) if message.contains("HTTP 502")
-        ));
-    }
-
-    #[test]
     fn a_search_result_is_titled_in_english_beside_its_own_name() {
-        let results: Vec<WireSearchResult> = serde_json::from_value(serde_json::json!([
+        let results: Vec<TvdbSearchResult> = serde_json::from_value(serde_json::json!([
             {"tvdb_id": "424536", "name": "Sousou no Frieren", "year": "2023",
              "translations": {"eng": "Frieren: Beyond Journey's End", "jpn": "葬送のフリーレン"}},
             {"tvdb_id": "121361", "name": "Game of Thrones", "year": "2011",
@@ -84,34 +58,37 @@ mod mapping {
 
     #[test]
     fn a_series_record_maps_its_ids_art_rating_and_translations() {
-        let show = map_show(&record(serde_json::json!({
-            "id": 121361,
-            "name": "Game of Thrones",
-            "image": "https://artworks.thetvdb.com/banners/posters/121361-1.jpg",
-            "firstAired": "2011-04-17",
-            "genres": [{"name": "Drama"}, {"name": " "}, {"name": "Fantasy"}],
-            "remoteIds": [
-                {"id": "tt0944947", "type": 2, "sourceName": "IMDB"},
-                {"id": "1399", "type": 12, "sourceName": "TheMovieDB.com"},
-                {"id": "77", "sourceName": "TV.com"}
-            ],
-            "contentRatings": [
-                {"name": "15", "country": "gbr"},
-                {"name": "tv-ma", "country": "usa"}
-            ],
-            "artworks": [
-                {"image": "https://artworks.thetvdb.com/low.jpg", "type": 3, "score": 10.0},
-                {"image": "https://artworks.thetvdb.com/high.jpg", "type": 3, "score": 90.0},
-                {"image": "https://artworks.thetvdb.com/banner.jpg", "type": 1, "score": 100.0}
-            ],
-            "translations": {
-                "nameTranslations": [{"name": "Le Trône de fer", "language": "fra"}],
-                "overviewTranslations": [
-                    {"overview": "Sept familles nobles...", "language": "fra"},
-                    {"overview": "Seven noble families...", "language": "eng"}
-                ]
-            }
-        })));
+        let show = map_show(
+            &record(serde_json::json!({
+                "id": 121361,
+                "name": "Game of Thrones",
+                "image": "https://artworks.thetvdb.com/banners/posters/121361-1.jpg",
+                "firstAired": "2011-04-17",
+                "genres": [{"id": 1, "name": "Drama"}, {"id": 1, "name": " "}, {"id": 1, "name": "Fantasy"}],
+                "remoteIds": [
+                    {"id": "tt0944947", "type": 2, "sourceName": "IMDB"},
+                    {"id": "1399", "type": 12, "sourceName": "TheMovieDB.com"},
+                    {"id": "77", "sourceName": "TV.com"}
+                ],
+                "contentRatings": [
+                    {"id": 1, "name": "15", "country": "gbr"},
+                    {"id": 1, "name": "tv-ma", "country": "usa"}
+                ],
+                "artworks": [
+                    {"id": 1, "image": "https://artworks.thetvdb.com/low.jpg", "type": 3, "score": 10.0},
+                    {"id": 1, "image": "https://artworks.thetvdb.com/high.jpg", "type": 3, "score": 90.0},
+                    {"id": 1, "image": "https://artworks.thetvdb.com/banner.jpg", "type": 1, "score": 100.0}
+                ],
+                "translations": {
+                    "nameTranslations": [{"name": "Le Trône de fer", "language": "fra"}],
+                    "overviewTranslations": [
+                        {"overview": "Sept familles nobles...", "language": "fra"},
+                        {"overview": "Seven noble families...", "language": "eng"}
+                    ]
+                }
+            })),
+            CountryCode::US,
+        );
 
         assert_eq!(show.tvdb_id, Some(121361));
         assert_eq!(show.tmdb_id, Some(1399));
@@ -136,11 +113,41 @@ mod mapping {
         assert_eq!(show.credits, None, "the stored credits are left alone");
     }
 
+    /// TheTVDB spells a country in three letters, where the setting and TMDB
+    /// spell it in two.
+    #[test]
+    fn a_record_is_certified_by_the_operators_country_then_the_us() {
+        let britain = CountryCode::parse("GB").unwrap();
+        let movie: TvdbMovie = record(serde_json::json!({
+            "id": 12, "name": "Your Name.",
+            "contentRatings": [
+                {"id": 1, "name": "PG", "country": "usa"},
+                {"id": 2, "name": "12A", "country": "gbr"}
+            ]
+        }));
+        let show: TvdbSeries = record(serde_json::json!({
+            "id": 5, "name": "Show",
+            "contentRatings": [{"id": 1, "name": "TV-14", "country": "usa"}]
+        }));
+        let rated = |country| {
+            (
+                map_movie(&movie, country).content_rating,
+                map_show(&show, country).content_rating,
+            )
+        };
+        let labels = |movie: &str, show: &str| (Some(movie.to_string()), Some(show.to_string()));
+        assert_eq!(rated(britain), labels("12A", "TV-14"));
+        assert_eq!(rated(CountryCode::US), labels("PG", "TV-14"));
+    }
+
     #[test]
     fn a_bare_series_record_maps_to_its_id_and_name() {
-        let show = map_show(&record(serde_json::json!({
-            "id": 5, "name": "Bare", "overview": "Its own overview."
-        })));
+        let show = map_show(
+            &record(serde_json::json!({
+                "id": 5, "name": "Bare", "overview": "Its own overview."
+            })),
+            CountryCode::US,
+        );
         assert_eq!(show.tvdb_id, Some(5));
         assert_eq!(show.title, "Bare");
         assert_eq!(show.description.as_deref(), Some("Its own overview."));
@@ -157,18 +164,21 @@ mod mapping {
 
     #[test]
     fn a_movie_record_maps_its_release_runtime_and_backdrop() {
-        let movie = map_movie(&record(serde_json::json!({
-            "id": 12,
-            "name": "Kimi no Na wa.",
-            "runtime": 106,
-            "first_release": {"date": "2016-08-26"},
-            "remoteIds": [{"id": "372058", "sourceName": "TheMovieDB.com"}],
-            "artworks": [
-                {"image": "https://artworks.thetvdb.com/series-bg.jpg", "type": 3},
-                {"image": "https://artworks.thetvdb.com/movie-bg.jpg", "type": 15}
-            ],
-            "translations": {"nameTranslations": [{"name": "Your Name.", "language": "eng"}]}
-        })));
+        let movie = map_movie(
+            &record(serde_json::json!({
+                "id": 12,
+                "name": "Kimi no Na wa.",
+                "runtime": 106,
+                "first_release": {"date": "2016-08-26"},
+                "remoteIds": [{"id": "372058", "sourceName": "TheMovieDB.com"}],
+                "artworks": [
+                    {"id": 1, "image": "https://artworks.thetvdb.com/series-bg.jpg", "type": 3},
+                    {"id": 1, "image": "https://artworks.thetvdb.com/movie-bg.jpg", "type": 15}
+                ],
+                "translations": {"nameTranslations": [{"name": "Your Name.", "language": "eng"}]}
+            })),
+            CountryCode::US,
+        );
         assert_eq!(movie.tmdb_id, Some(372058));
         assert_eq!(movie.title, "Your Name.");
         assert_eq!(movie.original_title.as_deref(), Some("Kimi no Na wa."));
@@ -187,14 +197,14 @@ mod mapping {
 
     #[test]
     fn a_season_is_its_episodes_with_their_absolute_numbers_and_specials_apart() {
-        let listed = episodes(serde_json::json!([
-            {"seasonNumber": 1, "number": 2, "absoluteNumber": 2, "name": "Second",
+        let listed: Vec<TvdbEpisode> = record(serde_json::json!([
+            {"id": 1, "seasonNumber": 1, "number": 2, "absoluteNumber": 2, "name": "Second",
              "aired": "2023-09-29", "runtime": 24, "image": "https://artworks.thetvdb.com/e2.jpg"},
-            {"seasonNumber": 1, "number": 1, "absoluteNumber": 1, "name": "First",
+            {"id": 1, "seasonNumber": 1, "number": 1, "absoluteNumber": 1, "name": "First",
              "overview": "It begins.", "aired": "2023-09-29"},
-            {"seasonNumber": 1, "number": 0, "name": "Unnumbered"},
-            {"seasonNumber": 0, "number": 1, "name": "Recap", "aired": "2023-12-01"},
-            {"seasonNumber": 2, "number": 1, "absoluteNumber": 29, "aired": "not a date"}
+            {"id": 1, "seasonNumber": 1, "number": 0, "name": "Unnumbered"},
+            {"id": 1, "seasonNumber": 0, "number": 1, "name": "Recap", "aired": "2023-12-01"},
+            {"id": 1, "seasonNumber": 2, "number": 1, "absoluteNumber": 29, "aired": "not a date"}
         ]));
 
         let season = map_season(&listed, 1).expect("season 1 has episodes");
@@ -255,6 +265,7 @@ mod mapping {
                 TvdbWiringConfig {
                     api_key,
                     pin: Some("1234".to_string()),
+                    rating_country: CountryCode::US,
                 },
                 clock.clone(),
             )
@@ -265,6 +276,7 @@ mod mapping {
             TvdbWiringConfig {
                 api_key: Some("key".to_string()),
                 pin: None,
+                rating_country: CountryCode::US,
             },
             clock,
         )
@@ -278,6 +290,7 @@ mod mapping {
         let config = TvdbWiringConfig {
             api_key: Some("secret-key".to_string()),
             pin: Some("secret-pin".to_string()),
+            rating_country: CountryCode::US,
         };
         let shown = format!("{config:?}");
         assert!(!shown.contains("secret"), "{shown}");
@@ -286,109 +299,18 @@ mod mapping {
 
 // ── The request flow, against a local stand-in for TheTVDB ────────────────
 
-/// One request the stand-in received.
-#[derive(Debug, Clone)]
-struct Received {
-    method: String,
-    target: String,
-    authorization: Option<String>,
-    body: String,
-}
-
-/// The stand-in's answer: status, extra headers, body.
-type Answer = (u16, Vec<(&'static str, String)>, String);
-
-type Routes = Arc<dyn Fn(&Received) -> Answer + Send + Sync>;
-
-/// A listener answering every connection by `routes`, and what it was asked.
-async fn stand_in(routes: Routes) -> (Url, Arc<Mutex<Vec<Received>>>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = Url::parse(&format!("http://{}/v4/", listener.local_addr().unwrap())).unwrap();
-    let received = Arc::new(Mutex::new(Vec::new()));
-    let log = received.clone();
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                return;
-            };
-            let routes = routes.clone();
-            let log = log.clone();
-            tokio::spawn(async move {
-                let mut raw = Vec::new();
-                let mut buf = [0u8; 4096];
-                let head_end = loop {
-                    let n = socket.read(&mut buf).await.unwrap();
-                    if n == 0 {
-                        return;
-                    }
-                    raw.extend_from_slice(&buf[..n]);
-                    if let Some(at) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                        break at + 4;
-                    }
-                };
-                let head = String::from_utf8_lossy(&raw[..head_end]).to_string();
-                let mut lines = head.lines();
-                let mut request_line = lines.next().unwrap().split(' ');
-                let method = request_line.next().unwrap().to_string();
-                let target = request_line.next().unwrap().to_string();
-                let header = |name: &str| {
-                    head.lines().find_map(|line| {
-                        let (key, value) = line.split_once(':')?;
-                        key.eq_ignore_ascii_case(name)
-                            .then(|| value.trim().to_string())
-                    })
-                };
-                let length: usize = header("content-length")
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(0);
-                while raw.len() < head_end + length {
-                    let n = socket.read(&mut buf).await.unwrap();
-                    if n == 0 {
-                        break;
-                    }
-                    raw.extend_from_slice(&buf[..n]);
-                }
-                let request = Received {
-                    method,
-                    target,
-                    authorization: header("authorization"),
-                    body: String::from_utf8_lossy(&raw[head_end..]).to_string(),
-                };
-                log.lock().unwrap().push(request.clone());
-                let (status, headers, body) = routes(&request);
-                let mut response = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
-                    body.len()
-                );
-                for (name, value) in headers {
-                    response.push_str(&format!("{name}: {value}\r\n"));
-                }
-                response.push_str("\r\n");
-                response.push_str(&body);
-                let _ = socket.write_all(response.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            });
-        }
-    });
-    (base, received)
-}
-
-fn ok(body: serde_json::Value) -> Answer {
-    (200, Vec::new(), body.to_string())
-}
-
 fn login(token: &str) -> Answer {
     ok(serde_json::json!({"status": "success", "data": {"token": token}}))
 }
 
-fn provider(base: Url, clock: Arc<TestClock>) -> TvdbEnrichmentProvider {
-    TvdbEnrichmentProvider::new(
-        base,
-        "the-key".to_string(),
-        Some("the-pin".to_string()),
-        clock,
-    )
-    .unwrap()
+/// The adapter over the TheTVDB at `origin`, asked once per request: what is
+/// under test is what an answer is read as, not cameo's retries of it.
+fn provider(origin: String, clock: Arc<TestClock>) -> TvdbEnrichmentProvider {
+    let config = TvdbConfig::new("the-key")
+        .with_pin("the-pin")
+        .with_base_url(format!("{origin}/v4"))
+        .with_retry(cameo::RetryPolicy::disabled());
+    TvdbEnrichmentProvider::new(config, CountryCode::US, clock).unwrap()
 }
 
 fn targets(received: &Mutex<Vec<Received>>) -> Vec<String> {
@@ -427,8 +349,8 @@ async fn a_search_logs_in_and_asks_with_the_bearer_token() {
         targets(&received),
         [
             "POST /v4/login",
-            "GET /v4/search?query=Frieren+%26+co&type=series&limit=20",
-            "GET /v4/search?query=Frieren+%26+co&type=movie&limit=20",
+            "GET /v4/search?query=Frieren+%26+co&limit=20&offset=0&type=series",
+            "GET /v4/search?query=Frieren+%26+co&limit=20&offset=0&type=movie",
         ],
         "one login serves every later request"
     );
@@ -511,7 +433,7 @@ async fn a_refused_api_key_is_an_auth_error() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, EnrichmentError::Provider(m) if m.contains("API key")),
+        matches!(&err, EnrichmentError::Provider(m) if m.contains("auth error")),
         "{err:?}"
     );
 }
@@ -589,14 +511,14 @@ async fn a_series_episodes_are_listed_across_pages_once_for_all_its_seasons() {
             "/v4/login" => login("token"),
             "/v4/series/81797/episodes/default/eng?page=0" => ok(serde_json::json!({
                 "data": {"episodes": [
-                    {"seasonNumber": 0, "number": 1, "name": "Special"},
-                    {"seasonNumber": 1, "number": 1, "absoluteNumber": 1, "name": "One"}
+                    {"id": 1, "seasonNumber": 0, "number": 1, "name": "Special"},
+                    {"id": 1, "seasonNumber": 1, "number": 1, "absoluteNumber": 1, "name": "One"}
                 ]},
                 "links": {"next": "https://api4.thetvdb.com/v4/series/81797/episodes/default/eng?page=1"}
             })),
             "/v4/series/81797/episodes/default/eng?page=1" => ok(serde_json::json!({
                 "data": {"episodes": [
-                    {"seasonNumber": 2, "number": 1, "absoluteNumber": 2, "name": "Two"}
+                    {"id": 1, "seasonNumber": 2, "number": 1, "absoluteNumber": 2, "name": "Two"}
                 ]},
                 "links": {"next": null}
             })),
@@ -675,7 +597,7 @@ async fn a_malformed_success_body_is_a_provider_error_not_an_empty_answer() {
 #[tokio::test]
 async fn an_unreachable_tvdb_is_a_transport_error() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = Url::parse(&format!("http://{}/v4/", listener.local_addr().unwrap())).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
     let provider = provider(base, Arc::new(TestClock::new()));
 
@@ -705,7 +627,7 @@ async fn a_login_answered_without_a_token_is_an_error() {
 
         let err = provider.search_shows(&any_query()).await.unwrap_err();
         assert!(
-            matches!(&err, EnrichmentError::Provider(m) if m.contains("no token")),
+            matches!(&err, EnrichmentError::Provider(m) if m.contains("no data")),
             "{err:?}"
         );
         assert_eq!(targets(&received), ["POST /v4/login"]);
@@ -739,36 +661,6 @@ async fn a_rate_limited_login_is_a_rate_limit_whatever_its_retry_after() {
     }
 }
 
-/// A listing that always names a next page is read to the page cap and no
-/// further, and what it read is kept.
-#[tokio::test]
-async fn an_endless_episode_listing_stops_at_the_page_cap() {
-    let (base, received) = stand_in(Arc::new(|request: &Received| {
-        match request.target.as_str() {
-            "/v4/login" => login("token"),
-            _ => ok(serde_json::json!({
-                "data": {"episodes": [
-                    {"seasonNumber": 1, "number": 1, "name": "Again"}
-                ]},
-                "links": {"next": "https://api4.thetvdb.com/v4/more"}
-            })),
-        }
-    }))
-    .await;
-    let provider = provider(base, Arc::new(TestClock::new()));
-
-    let season = provider
-        .season_enrichment(&ExternalMediaRef::new("tvdb", "5"), 1)
-        .await
-        .unwrap();
-    let pages = targets(&received)
-        .into_iter()
-        .filter(|target| target.contains("/episodes/"))
-        .count();
-    assert_eq!(pages, MAX_EPISODE_PAGES as usize);
-    assert!(!season.episodes.is_empty());
-}
-
 /// The shared contract, against a stand-in for TheTVDB that knows one
 /// movie, one show and its first season, and answers anything else as
 /// TheTVDB does: an empty search, and a 404 for an id it does not have.
@@ -780,10 +672,10 @@ mod contract {
         let (base, _received) = stand_in(Arc::new(|request: &Received| {
             match request.target.as_str() {
                 "/v4/login" => login("token"),
-                "/v4/search?query=Contract+Movie&type=movie&limit=20" => {
+                "/v4/search?query=Contract+Movie&limit=20&offset=0&type=movie" => {
                     ok(serde_json::json!({"data": [{"tvdb_id": "11", "name": "Contract Movie"}]}))
                 }
-                "/v4/search?query=Contract+Show&type=series&limit=20" => {
+                "/v4/search?query=Contract+Show&limit=20&offset=0&type=series" => {
                     ok(serde_json::json!({"data": [{"tvdb_id": "22", "name": "Contract Show"}]}))
                 }
                 target if target.starts_with("/v4/search?") => ok(serde_json::json!({"data": []})),
@@ -794,7 +686,7 @@ mod contract {
                     ok(serde_json::json!({"data": {"id": 22, "name": "Contract Show"}}))
                 }
                 "/v4/series/22/episodes/default/eng?page=0" => ok(serde_json::json!({
-                    "data": {"episodes": [{"seasonNumber": 1, "number": 1, "name": "Pilot"}]},
+                    "data": {"episodes": [{"id": 1, "seasonNumber": 1, "number": 1, "name": "Pilot"}]},
                     "links": {"next": null}
                 })),
                 _ => (404, Vec::new(), "{}".to_string()),

@@ -42,6 +42,10 @@ class DestinationsTest {
                 *TopLevel.entries.toTypedArray(),
                 MediaDetail(mediaId = "movie-1"),
                 LibraryDetail(libraryId = "library-1"),
+                Collections,
+                CollectionDetail(collectionId = "collection-1"),
+                People,
+                PersonDetail(personId = "person-1"),
                 History,
                 Admin,
                 Player(

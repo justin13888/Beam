@@ -218,11 +218,13 @@ public class ExploreViewModel
         }
 
         private companion object {
-            /**
-             * Matches `beam-web`'s `useDebouncedValue`, so the two clients feel
-             * the same rather than one seeming laggier than the other.
-             */
-            const val SEARCH_DEBOUNCE_MS = 300L
             const val PAGE_SIZE: UInt = 40u
         }
     }
+
+/**
+ * How long typing must pause before it is searched for. Matches `beam-web`'s,
+ * so the two clients feel the same rather than one seeming laggier than the
+ * other.
+ */
+internal const val SEARCH_DEBOUNCE_MS: Long = 300L

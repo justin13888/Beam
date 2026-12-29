@@ -45,11 +45,17 @@ import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaTypeFilter
 import uniffi.beam_client_core.SortOrder
 
-/** Explore, wired to its view model. */
+/**
+ * Explore, wired to its view model.
+ *
+ * @param links the other ways into the catalog, offered where this is the
+ *   whole of it and not one library.
+ */
 @Composable
 public fun ExploreRoute(
     onOpenMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
+    links: CatalogLinks? = null,
     viewModel: ExploreViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -64,6 +70,7 @@ public fun ExploreRoute(
         onRetry = viewModel::reload,
         onOpenMedia = onOpenMedia,
         modifier = modifier,
+        links = links,
     )
 }
 
@@ -80,6 +87,7 @@ internal fun ExploreScreen(
     onRetry: () -> Unit,
     onOpenMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
+    links: CatalogLinks? = null,
 ) {
     // Started again by each "Try again": a retry that works takes that button
     // away, and the content then has the remote to place.
@@ -90,6 +98,7 @@ internal fun ExploreScreen(
 
         FilterBar(
             state = state,
+            links = links,
             onGenreChange = onGenreChange,
             onMediaTypeChange = onMediaTypeChange,
             onSortChange = onSortChange,
@@ -164,6 +173,7 @@ internal fun ExploreScreen(
 @Composable
 private fun FilterBar(
     state: ExploreUiState,
+    links: CatalogLinks?,
     onGenreChange: (String?) -> Unit,
     onMediaTypeChange: (MediaTypeFilter?) -> Unit,
     onSortChange: (MediaSortField, SortOrder) -> Unit,
@@ -175,6 +185,7 @@ private fun FilterBar(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().remoteRow(),
     ) {
+        links?.let { catalogLinks(it) }
         item(key = "sort") {
             SortChip(state = state, onSortChange = onSortChange)
         }

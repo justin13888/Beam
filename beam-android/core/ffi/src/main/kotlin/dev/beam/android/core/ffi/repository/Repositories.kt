@@ -3,6 +3,8 @@ package dev.beam.android.core.ffi.repository
 import kotlinx.coroutines.flow.Flow
 import uniffi.beam_client_core.BrowseQuery
 import uniffi.beam_client_core.BrowserSignIn
+import uniffi.beam_client_core.CollectionDetail
+import uniffi.beam_client_core.CollectionPage
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.DeviceProfile
@@ -13,6 +15,8 @@ import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaGrant
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSourceView
+import uniffi.beam_client_core.PersonDetail
+import uniffi.beam_client_core.PersonPage
 import uniffi.beam_client_core.PlaybackHttpConfig
 import uniffi.beam_client_core.PlaybackPlan
 import uniffi.beam_client_core.ProgressDrain
@@ -150,6 +154,25 @@ public interface CatalogRepository {
 
     /** Everything a detail screen shows for one title. */
     public suspend fun detail(mediaId: String): MediaDetail
+
+    /** One page of the collections the library's films are in, by name. */
+    public suspend fun collections(
+        first: UInt,
+        after: String?,
+    ): CollectionPage
+
+    /** One collection, with its films in release order. */
+    public suspend fun collection(collectionId: String): CollectionDetail
+
+    /** One page of the people the library credits, by name: those [query] finds, or everyone. */
+    public suspend fun people(
+        query: String?,
+        first: UInt,
+        after: String?,
+    ): PersonPage
+
+    /** One person, with the titles they are credited on. */
+    public suspend fun person(personId: String): PersonDetail
 
     /** Every genre in the catalog, for the filter chips. */
     public suspend fun genres(): List<String>

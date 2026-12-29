@@ -491,8 +491,6 @@ async fn an_access_lookup_failure_never_echoes_its_cause_on_any_route() {
         format!("/v1/media/{id}/progress"),
         "/v1/continue-watching".to_owned(),
         "/v1/history".to_owned(),
-        "/v1/watchlist".to_owned(),
-        "/v1/favourites".to_owned(),
         "/v1/libraries".to_owned(),
         format!("/v1/libraries/{id}"),
         format!("/v1/libraries/{id}/files"),

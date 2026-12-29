@@ -488,10 +488,11 @@ pub struct UpdateAdminUserRequest {
 // ── Per-user access (issue #263) ─────────────────────────────────────────────
 
 /// An age band content ratings are grouped into, youngest first: the unit a
-/// user's maximum content rating is set in. Each takes the US film and TV
-/// certifications for that audience -- `all_ages` takes `G`, `TV-Y` and
-/// `TV-G`; `older_children` `TV-Y7`; `parental_guidance` `PG` and `TV-PG`;
-/// `teen` `PG-13` and `TV-14`; `mature` `R` and `TV-MA`; `adult` `NC-17`.
+/// user's maximum content rating is set in. Each takes the certifications
+/// for that audience -- `all_ages` takes `G`, `TV-Y` and `TV-G`;
+/// `older_children` `TV-Y7`; `parental_guidance` `PG` and `TV-PG`; `teen`
+/// `PG-13` and `TV-14`; `mature` `R` and `TV-MA`; `adult` `NC-17` -- and
+/// another country's by the youngest age each is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum ContentRatingBand {

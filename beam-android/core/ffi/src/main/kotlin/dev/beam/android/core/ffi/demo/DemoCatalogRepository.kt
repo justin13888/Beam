@@ -2,6 +2,8 @@ package dev.beam.android.core.ffi.demo
 
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import uniffi.beam_client_core.BrowseQuery
+import uniffi.beam_client_core.CollectionDetail
+import uniffi.beam_client_core.CollectionPage
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
@@ -10,6 +12,8 @@ import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaSummary
 import uniffi.beam_client_core.MediaTypeFilter
+import uniffi.beam_client_core.PersonDetail
+import uniffi.beam_client_core.PersonPage
 import uniffi.beam_client_core.SeasonSummary
 import uniffi.beam_client_core.SortOrder
 import uniffi.beam_client_core.startPositionSecs
@@ -54,6 +58,23 @@ internal class DemoCatalogRepository
                 ),
             )
         }
+
+        // The demo's titles are in no collection and credit no one, so nothing
+        // leads to either page.
+        override suspend fun collections(
+            first: UInt,
+            after: String?,
+        ): CollectionPage = CollectionPage(emptyList(), endCursor = null, hasNextPage = false)
+
+        override suspend fun collection(collectionId: String): CollectionDetail = throw DemoWorld.missing(collectionId)
+
+        override suspend fun people(
+            query: String?,
+            first: UInt,
+            after: String?,
+        ): PersonPage = PersonPage(emptyList(), endCursor = null, hasNextPage = false)
+
+        override suspend fun person(personId: String): PersonDetail = throw DemoWorld.missing(personId)
 
         override suspend fun genres(): List<String> =
             worlds.world.titles

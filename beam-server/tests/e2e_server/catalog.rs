@@ -406,12 +406,11 @@ async fn a_restricted_viewer_sees_only_their_libraries_over_postgres() {
     admin.finish().await;
 }
 
-/// The watchlist, the favourites and a collection, each written and read
-/// back through its SQL store. Collections arrive from a metadata provider,
+/// A collection, read back through its SQL store. Collections arrive from a metadata provider,
 /// which this tier never reaches, so the one here is written straight into
 /// the database the way enrichment would write it.
 #[tokio::test]
-async fn lists_and_collections_round_trip_over_postgres() {
+async fn collections_round_trip_over_postgres() {
     use sea_orm::{ActiveModelTrait, Set};
 
     let mut admin = Admin::start().await;
@@ -429,64 +428,6 @@ async fn lists_and_collections_round_trip_over_postgres() {
     let heat = admin.title("Heat").await.id;
 
     let viewer = admin.stack.client(&admin.stack.sign_in(VIEWER).await);
-    viewer
-        .add_to_watchlist(arrival)
-        .await
-        .expect("put Arrival on the watchlist");
-    viewer
-        .add_to_favourites(heat)
-        .await
-        .expect("make Heat a favourite");
-    let ids = |page: api::types::UserListConnection| {
-        page.items
-            .iter()
-            .map(|item| common::title_of(&item.media).id)
-            .collect::<Vec<_>>()
-    };
-    let watchlist = viewer
-        .get_watchlist(api::GetWatchlistParams {
-            first: None,
-            after: None,
-        })
-        .await
-        .expect("read the watchlist")
-        .into_inner();
-    assert_eq!(watchlist.total, 1);
-    assert_eq!(ids(watchlist), vec![arrival]);
-    let favourites = viewer
-        .get_favourites(api::GetFavouritesParams {
-            first: None,
-            after: None,
-        })
-        .await
-        .expect("read the favourites")
-        .into_inner();
-    assert_eq!(ids(favourites), vec![heat]);
-    let admins_own = admin
-        .api
-        .get_watchlist(api::GetWatchlistParams {
-            first: None,
-            after: None,
-        })
-        .await
-        .expect("read the administrator's watchlist")
-        .into_inner();
-    assert_eq!(admins_own.total, 0, "a list is its owner's alone");
-
-    viewer
-        .remove_from_watchlist(arrival)
-        .await
-        .expect("take Arrival off the watchlist");
-    let emptied = viewer
-        .get_watchlist(api::GetWatchlistParams {
-            first: None,
-            after: None,
-        })
-        .await
-        .expect("read the watchlist")
-        .into_inner();
-    assert_eq!(emptied.total, 0);
-
     let now = chrono::Utc::now().fixed_offset();
     let collection = beam_entity::collection::ActiveModel {
         id: Set(uuid::Uuid::new_v4()),

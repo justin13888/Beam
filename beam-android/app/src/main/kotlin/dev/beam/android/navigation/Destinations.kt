@@ -43,6 +43,26 @@ public data class MediaDetail(
     val mediaId: String,
 ) : Destination
 
+/** Every collection the viewer's films are in. */
+@Serializable
+public data object Collections : Destination
+
+/** One collection's films. */
+@Serializable
+public data class CollectionDetail(
+    val collectionId: String,
+) : Destination
+
+/** The people the viewer's titles credit, and the search for them. */
+@Serializable
+public data object People : Destination
+
+/** One person's page. */
+@Serializable
+public data class PersonDetail(
+    val personId: String,
+) : Destination
+
 /** One library's contents. */
 @Serializable
 public data class LibraryDetail(
@@ -101,13 +121,15 @@ public data object SignIn : Destination
  *
  * On a wide window the detail is laid beside its list rather than over it
  * (#533): a library's contents beside the libraries, and watch history or the
- * administrative area beside settings. A title's page and the player are not
- * details of a list -- each is a place of its own, shown alone.
+ * administrative area beside settings. A title's page, a person's, a
+ * collection's and the player are not details of a list -- each is a place of
+ * its own, shown alone.
  */
 public val Destination.detailOf: TopLevel?
     get() =
         when (this) {
             is LibraryDetail -> TopLevel.Libraries
             History, Admin -> TopLevel.Settings
-            is TopLevel, is MediaDetail, is Player, SignIn -> null
+            is TopLevel, is MediaDetail, is CollectionDetail, is PersonDetail, is Player -> null
+            Collections, People, SignIn -> null
         }

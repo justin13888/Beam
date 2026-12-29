@@ -56,6 +56,22 @@ export const handlers = [
 	http.get(`${BASE_URL}/v1/media/:id`, () =>
 		problem(404, "Not found", "#media-not-found"),
 	),
+	http.get(`${BASE_URL}/v1/collections`, () =>
+		HttpResponse.json<Schemas["CollectionConnection"]>(
+			factory.countedConnection([]),
+		),
+	),
+	http.get(`${BASE_URL}/v1/collections/:id`, () =>
+		problem(404, "Not found", "#collection-not-found"),
+	),
+	http.get(`${BASE_URL}/v1/people`, () =>
+		HttpResponse.json<Schemas["PersonConnection"]>(
+			factory.countedConnection([]),
+		),
+	),
+	http.get(`${BASE_URL}/v1/people/:id`, () =>
+		problem(404, "Not found", "#person-not-found"),
+	),
 	http.get(`${BASE_URL}/v1/media/:id/sources`, () =>
 		HttpResponse.json<Schemas["MediaSourceConnection"]>(factory.connection([])),
 	),

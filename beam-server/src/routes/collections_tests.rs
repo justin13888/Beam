@@ -89,12 +89,6 @@ fn fixture_over(collections: Arc<dyn CollectionRepository>) -> Fixture {
         genre_repo: genres,
         file_repo: files,
         people: crate::routes::test_support::idle_people(movies.clone(), shows.clone()),
-        lists: crate::routes::test_support::idle_lists(
-            movies.clone(),
-            shows.clone(),
-            metadata.clone(),
-            playback.clone(),
-        ),
         collections: Arc::new(CollectionService::new(
             collections.clone(),
             metadata,

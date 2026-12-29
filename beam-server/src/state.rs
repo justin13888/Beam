@@ -46,7 +46,6 @@ use crate::{
             LibraryService, LibraryServiceDependencies, LocalLibraryService, OsPathValidator,
             audit_existing_roots,
         },
-        lists::{ListDependencies, ListService},
         live::LiveState,
         markers::{MarkerDependencies, MarkerService},
         media_grant::MediaGrantSigner,
@@ -264,9 +263,6 @@ pub struct AppServices {
     /// People search and filmographies (issue #261), and the portrait URL
     /// the artwork endpoint fetches a person's portrait from.
     pub people: Arc<PeopleService>,
-    /// Users' watchlists and favourites (issue #262), and the flags a
-    /// title's detail carries for them.
-    pub lists: Arc<ListService>,
     /// Provider collections (issue #262), and the art URL the artwork
     /// endpoint fetches a collection's art from.
     pub collections: Arc<CollectionService>,
@@ -408,9 +404,6 @@ impl AppServices {
         let collection_repo: Arc<dyn beam_domain::repositories::CollectionRepository> = Arc::new(
             beam_index::repositories::SqlCollectionRepository::new(db.clone()),
         );
-        let user_list_repo: Arc<dyn beam_domain::repositories::UserListRepository> = Arc::new(
-            beam_index::repositories::SqlUserListRepository::with_clock(db.clone(), clock.clone()),
-        );
         let watch_state_repo: Arc<dyn beam_domain::repositories::WatchStateRepository> = Arc::new(
             beam_index::repositories::SqlWatchStateRepository::with_clock(
                 db.clone(),
@@ -518,8 +511,7 @@ impl AppServices {
             .with_chapter_repo(chapter_repo.clone())
             .with_applied_nfo_repo(Arc::new(
                 beam_index::repositories::SqlAppliedNfoRepository::new(db.clone()),
-            ))
-            .with_user_list_repo(user_list_repo.clone()),
+            )),
             &enrichment_service,
         ));
         let enrichment_control = Arc::new(EnrichmentControl::new(EnrichmentControlDeps {
@@ -563,13 +555,6 @@ impl AppServices {
                 people: person_repo.clone(),
                 collections: collection_repo.clone(),
             }));
-        let lists = Arc::new(ListService::new(ListDependencies {
-            lists: user_list_repo,
-            movies: movie_repo.clone(),
-            shows: show_repo.clone(),
-            metadata: metadata.clone(),
-            playback: playback_service.clone(),
-        }));
         let collections = Arc::new(CollectionService::new(
             collection_repo,
             metadata.clone(),
@@ -722,7 +707,6 @@ impl AppServices {
                 movie_repo.clone(),
                 show_repo.clone(),
             )),
-            lists,
             collections,
             movie_repo,
             show_repo,
@@ -814,18 +798,21 @@ pub(crate) async fn connect_oidc(
 /// matching the fail-fast precedent of `validate_values` and the
 /// cookie-Secure verdict.
 ///
-/// TheTVDB (issue #267) is Beam's own client beside cameo's, whose TheTVDB
-/// provider is not adopted yet (#723): with `BEAM_TVDB_API_KEY` set the two
-/// are asked together, cameo's providers first.
+/// TheTVDB (issue #267) is an adapter of its own over cameo's TheTVDB client:
+/// with `BEAM_TVDB_API_KEY` set it is asked after TMDB and AniList.
+///
+/// Both store the certification of `BEAM_CONTENT_RATING_COUNTRY`.
 pub(crate) fn build_enrichment_provider(
     config: &ServerConfig,
     clock: Arc<dyn Clock>,
 ) -> eyre::Result<Arc<dyn EnrichmentProvider>> {
+    let rating_country = config.rating_country()?;
     let built = beam_index::providers::cameo::build_client(
         CameoWiringConfig {
             tmdb_api_token: config.tmdb_api_token.clone(),
             anilist_enabled: config.anilist_enabled,
             metadata_language: config.metadata_language.clone(),
+            rating_country,
         },
         clock.clone(),
     );
@@ -834,6 +821,7 @@ pub(crate) fn build_enrichment_provider(
         TvdbWiringConfig {
             api_key: config.tvdb_api_key.clone(),
             pin: config.tvdb_pin.clone(),
+            rating_country,
         },
         clock,
     ) {

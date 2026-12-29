@@ -2,14 +2,9 @@ use super::*;
 use std::collections::BTreeSet;
 
 use beam_domain::models::access::{AccessPolicy, ContentRating, LibraryAccess};
-use beam_domain::models::user_list::{UserList, UserListPosition};
-use beam_domain::repositories::{
-    CollectionRepository, GenreRepository, PersonRepository, UserListRepository,
-};
+use beam_domain::repositories::{CollectionRepository, GenreRepository, PersonRepository};
 
-use crate::repositories::{
-    SqlCollectionRepository, SqlGenreRepository, SqlPersonRepository, SqlUserListRepository,
-};
+use crate::repositories::{SqlCollectionRepository, SqlGenreRepository, SqlPersonRepository};
 
 const KIDS: Uuid = Uuid::from_u128(0x1d);
 
@@ -44,57 +39,6 @@ fn assert_every_value_is_placed(statement: &Statement) {
         "a placeholder past the {count} bound: {}",
         statement.sql
     );
-}
-
-#[tokio::test]
-async fn a_list_page_places_the_policy_between_its_owner_and_its_cursor() {
-    let (user, entry) = (Uuid::from_u128(0x51), Uuid::from_u128(0xe1));
-    let added_at = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
-    let db = connection(empty_mock());
-    let repo = SqlUserListRepository::new(db.clone());
-    repo.find_page(
-        user,
-        UserList::Watchlist,
-        &restricted(),
-        Some(UserListPosition {
-            added_at,
-            id: entry,
-        }),
-        7,
-    )
-    .await
-    .unwrap();
-    repo.count(user, UserList::Watchlist, &restricted())
-        .await
-        .unwrap();
-    drop(repo);
-
-    let sql = statements(db);
-    let page = &sql[0];
-    assert_every_value_is_placed(page);
-    let kids = placeholder_of(page, KIDS.into());
-    assert_contains(
-        page,
-        &format!("l.movie_id = e.movie_id AND l.library_id IN ({kids})"),
-    );
-    assert_contains(
-        page,
-        &format!("l.show_id = e.show_id AND l.library_id IN ({kids})"),
-    );
-    assert_contains(
-        page,
-        &format!(
-            "(e.added_at, e.id) < ({}, {})",
-            placeholder_of(page, added_at.into()),
-            placeholder_of(page, entry.into())
-        ),
-    );
-    assert_contains(
-        page,
-        &format!("LIMIT {}", placeholder_of(page, 7i64.into())),
-    );
-    assert_every_value_is_placed(&sql[1]);
-    assert_contains(&sql[1], "l.movie_id = e.movie_id");
 }
 
 #[tokio::test]

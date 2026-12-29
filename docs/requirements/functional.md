@@ -452,9 +452,10 @@ strength. Each requirement is independently testable. See `product.md` for narra
 ## FR-3xx — Metadata Enrichment
 
 - **FR-301**: The server MUST enrich indexed movies and shows with metadata (poster URL, backdrop
-  URL, description, ratings, genres, release date) via the `cameo` crate, which unifies TMDB and
-  AniList sources, and via Beam's own TheTVDB adapter, asked after cameo's providers
-  ([ADR-0006](../architecture/decisions/ADR-0006-cameo-enrichment.md)).
+  URL, description, ratings, genres, release date) via the `cameo` crate, from TMDB and
+  AniList and then TheTVDB ([ADR-0006](../architecture/decisions/ADR-0006-cameo-enrichment.md)).
+  A title's content rating MUST be the one its provider lists for the country the operator
+  configures (`BEAM_CONTENT_RATING_COUNTRY`, default `US`), else the US one, else none.
 - **FR-302**: Metadata enrichment MUST run as a background pipeline that begins after a title has been
   indexed and classified, and MUST NOT block the indexing/classification scan itself.
 - **FR-303**: The server MUST persist enrichment status per title (e.g., pending, enriched, failed)
@@ -546,13 +547,9 @@ strength. Each requirement is independently testable. See `product.md` for narra
   answers one collection with those movies in release order, each with the caller's state; and a
   movie's detail MUST name the collection it is in. A collection whose every movie the caller's
   access policy hides MUST be left out of the listing and answer `404` as an unknown id does.
-- **FR-410**: The server MUST keep a watchlist and a favourites list per user, each holding movies
-  and shows: `PUT /v1/watchlist/{id}` and `PUT /v1/favourites/{id}` add a title, an already-listed
-  one keeping its place; `DELETE` on the same paths removes it, an unlisted one changing nothing;
-  and `GET /v1/watchlist` and `GET /v1/favourites` list each most recently added first, a page at a
-  time. A season or an episode MUST be refused, and a title the caller's access policy hides MUST
-  answer `404` as an unknown id does. A listed title the policy hides MUST be left out of every
-  page and of the total, and kept on the list, so it appears again once the policy admits it.
+FR-410 (a watchlist and favourites per user) was removed: Beam keeps no user preferences beyond what
+playback needs ([ADR-0021](../architecture/decisions/ADR-0021-v1-frozen.md)). The number is not
+reused.
 
 ## FR-5xx — Playback, Streaming & Download
 
@@ -784,3 +781,8 @@ strength. Each requirement is independently testable. See `product.md` for narra
   (FR-504) and never the session. A player that casts MUST choose a version the receiver is
   documented to play, say so where there is none, go on reporting progress, and replace the grant
   before it expires. Progress in another player is not followed.
+- **FR-711**: The web, Android and Apple clients MUST show a title's cast and key crew (FR-408) on
+  its page, each leading to the person's own page, and MUST name a film's collection (FR-409) there,
+  leading to its films in release order. They MUST let a viewer browse the collections and search
+  the people. A page for one the server answers `404` for MUST say it is not available, and MUST NOT
+  say whether it exists.

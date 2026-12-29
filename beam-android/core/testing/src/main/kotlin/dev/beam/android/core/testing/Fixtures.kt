@@ -4,7 +4,11 @@ import uniffi.beam_client_core.AdminCounts
 import uniffi.beam_client_core.AdminStatus
 import uniffi.beam_client_core.AdminUser
 import uniffi.beam_client_core.AudioTrackView
+import uniffi.beam_client_core.CollectionDetail
+import uniffi.beam_client_core.CollectionRef
 import uniffi.beam_client_core.ContinueWatchingEntry
+import uniffi.beam_client_core.CreditedPerson
+import uniffi.beam_client_core.CreditedTitle
 import uniffi.beam_client_core.DeviceSession
 import uniffi.beam_client_core.EnrichmentCounts
 import uniffi.beam_client_core.EpisodeSummary
@@ -16,6 +20,7 @@ import uniffi.beam_client_core.MediaKind
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.MediaSummary
+import uniffi.beam_client_core.PersonDetail
 import uniffi.beam_client_core.PlaybackPart
 import uniffi.beam_client_core.PlaybackPlan
 import uniffi.beam_client_core.PlaybackTelemetrySummary
@@ -134,12 +139,52 @@ public object Fixtures {
             watchedEpisodeCount = episodes.count { it.played }.toUInt(),
         )
 
-    public fun movieDetail(summary: MediaSummary = movie()): MediaDetail = MediaDetail.Movie(summary)
+    public fun movieDetail(
+        summary: MediaSummary = movie(),
+        cast: List<CreditedPerson> = emptyList(),
+        crew: List<CreditedPerson> = emptyList(),
+        collection: CollectionRef? = null,
+    ): MediaDetail = MediaDetail.Movie(summary, cast, crew, collection)
+
+    /** Someone a title credits; with no portrait unless one is given. */
+    public fun credited(
+        id: String = "person-1",
+        name: String = "Alain Delon",
+        roles: List<String> = listOf("Jef Costello"),
+        profileUrl: String? = null,
+    ): CreditedPerson = CreditedPerson(id, name, profileUrl, roles)
+
+    /** A person credited on a film and a series, in the cast of one and the crew of both. */
+    public fun person(
+        id: String = "person-1",
+        name: String = "Alain Delon",
+        profileUrl: String? = null,
+    ): PersonDetail {
+        val film = CreditedTitle("movie-1", MediaKind.MOVIE, "Le Samouraï", 1967u, null, listOf("Jef Costello"))
+        val series = CreditedTitle("show-1", MediaKind.SHOW, "Le Bureau", null, null, listOf("Director", "Writer"))
+        return PersonDetail(
+            id = id,
+            name = name,
+            profileUrl = profileUrl,
+            cast = listOf(film),
+            crew = listOf(series, film.copy(roles = listOf("Producer"))),
+        )
+    }
+
+    /** A franchise of two films, with no picture of its own. */
+    public fun collection(
+        id: String = "collection-1",
+        name: String = "The Samurai Collection",
+        movies: List<MediaSummary> =
+            listOf(movie(), movie(id = "movie-2", title = "The Return")),
+    ): CollectionDetail = CollectionDetail(id, name, posterUrl = null, backdropUrl = null, movies = movies)
 
     public fun showDetail(
         summary: MediaSummary = show(),
         seasons: List<SeasonSummary> = listOf(season()),
-    ): MediaDetail = MediaDetail.Show(summary, seasons)
+        cast: List<CreditedPerson> = emptyList(),
+        crew: List<CreditedPerson> = emptyList(),
+    ): MediaDetail = MediaDetail.Show(summary, seasons, cast, crew)
 
     public fun page(
         items: List<MediaSummary> = listOf(movie(), show()),

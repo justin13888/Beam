@@ -14,7 +14,9 @@ use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseConnection, Statement}
 const STORED_RELEASE: &str = include_str!("../fixtures/v0.2.0-rc.1.sql");
 
 /// What a user would miss: an account, a movie and an episode with their files,
-/// and how far each was watched.
+/// and how far each was watched. The movie is also on the watchlist and in the
+/// favourites, which a later release drops (issue #723): the upgrade must not
+/// trip over the entries, nor take their title with them.
 const STORED_DATA: &str = "
 INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, created_at, updated_at) VALUES
   ('00000000-0000-0000-0000-000000000001', 'https://idp.example.test', 'alice', 'Alice', now(), now());
@@ -49,6 +51,11 @@ INSERT INTO watch_state (id, user_id, movie_id, episode_id, show_id, last_file_i
   ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-000000000001', NULL,
    '00000000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000005',
    '00000000-0000-0000-0000-000000000009', 62, now());
+INSERT INTO user_list_entries (id, user_id, list, movie_id, added_at) VALUES
+  ('00000000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-000000000001', 'watchlist',
+   '00000000-0000-0000-0000-000000000003', now()),
+  ('00000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-000000000001', 'favourites',
+   '00000000-0000-0000-0000-000000000003', now());
 ";
 
 /// The first column of every row `sql` returns.
@@ -158,6 +165,16 @@ async fn a_stored_release_upgrades_to_the_schema_of_a_fresh_database_and_keeps_i
             "Alice Movie /videos/library/movie.mkv 61",
             "Alice Pilot /videos/library/pilot.mkv 62",
         ]
+    );
+    assert!(
+        texts(
+            db.as_ref(),
+            "SELECT table_name::text FROM information_schema.tables
+              WHERE table_schema = current_schema() AND table_name = 'user_list_entries'",
+        )
+        .await
+        .is_empty(),
+        "the watchlist and favourites are gone"
     );
 
     drop(db);

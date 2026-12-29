@@ -668,9 +668,6 @@ impl LocalIndexService {
                     WatchTarget::Movie { movie_id: survivor },
                 )
                 .await?;
-            // So are their watchlists and favourites, for the same reason.
-            self.carry_list_entries(TitleRef::Movie(loser), TitleRef::Movie(survivor))
-                .await?;
             for entry in self.movie_repo.find_entries_by_movie_id(loser).await? {
                 let MovieEntry {
                     id: entry_id,
@@ -822,10 +819,6 @@ impl LocalIndexService {
                 settled.insert(loser);
                 continue;
             }
-            // Users' lists hold the show itself, not its episodes: carried
-            // once, before anything moves, as a movie merge carries them.
-            self.carry_list_entries(TitleRef::Show(loser), TitleRef::Show(survivor))
-                .await?;
             for season in self.show_repo.find_seasons_by_show_id(loser).await? {
                 let target_season = self
                     .show_repo
@@ -1173,11 +1166,6 @@ impl LocalIndexService {
     /// would otherwise retire it with its viewers' state (issue #246). A
     /// title another file still holds keeps its state; so does one moving to
     /// a title of the other kind, which no watch state can follow.
-    ///
-    /// Users' watchlist and favourites entries are carried the same way
-    /// (issue #262): a movie's with its watch state, and a show's when the
-    /// move leaves the show itself -- not only the episode -- with no other
-    /// file, since lists hold the show rather than its episodes.
     pub(super) async fn carry_from_emptied_title(
         &self,
         file_id: Uuid,
@@ -1232,49 +1220,7 @@ impl LocalIndexService {
         if keeps_a_file {
             return Ok(());
         }
-        self.progress_repo.carry(from, to).await?;
-        match (from, to) {
-            (WatchTarget::Movie { movie_id }, WatchTarget::Movie { movie_id: to_movie }) => {
-                self.carry_list_entries(TitleRef::Movie(movie_id), TitleRef::Movie(to_movie))
-                    .await
-            }
-            (
-                WatchTarget::Episode { show_id, .. },
-                WatchTarget::Episode {
-                    show_id: to_show, ..
-                },
-            ) => {
-                if show_id == to_show || self.show_keeps_a_file(show_id, file_id).await? {
-                    return Ok(());
-                }
-                self.carry_list_entries(TitleRef::Show(show_id), TitleRef::Show(to_show))
-                    .await
-            }
-            (WatchTarget::Movie { .. }, WatchTarget::Episode { .. })
-            | (WatchTarget::Episode { .. }, WatchTarget::Movie { .. }) => Ok(()),
-        }
-    }
-
-    /// Whether any episode of `show_id` holds a file other than `file_id`.
-    pub(super) async fn show_keeps_a_file(
-        &self,
-        show_id: Uuid,
-        file_id: Uuid,
-    ) -> Result<bool, DbErr> {
-        for season in self.show_repo.find_seasons_by_show_id(show_id).await? {
-            for episode in self.show_repo.find_episodes_by_season_id(season.id).await? {
-                if self
-                    .file_repo
-                    .find_by_episode_id(episode.id)
-                    .await?
-                    .iter()
-                    .any(|file| file.id != file_id)
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        self.progress_repo.carry(from, to).await
     }
 
     /// Point `file` at `content`, keeping its status and classifier version.

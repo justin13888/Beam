@@ -8,6 +8,8 @@ import kotlinx.coroutines.sync.withLock
 import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.BrowseQuery
 import uniffi.beam_client_core.BrowserSignIn
+import uniffi.beam_client_core.CollectionDetail
+import uniffi.beam_client_core.CollectionPage
 import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.DeviceSession
 import uniffi.beam_client_core.EpisodeSummary
@@ -15,6 +17,8 @@ import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaPage
+import uniffi.beam_client_core.PersonDetail
+import uniffi.beam_client_core.PersonPage
 import uniffi.beam_client_core.ServerSummary
 import uniffi.beam_client_core.SessionObserver
 import uniffi.beam_client_core.StartFailureCause
@@ -171,6 +175,21 @@ internal class BeamCatalogRepository
         override suspend fun browse(query: BrowseQuery): MediaPage = client.browseMedia(query)
 
         override suspend fun detail(mediaId: String): MediaDetail = client.mediaDetail(mediaId)
+
+        override suspend fun collections(
+            first: UInt,
+            after: String?,
+        ): CollectionPage = client.collections(first, after)
+
+        override suspend fun collection(collectionId: String): CollectionDetail = client.collection(collectionId)
+
+        override suspend fun people(
+            query: String?,
+            first: UInt,
+            after: String?,
+        ): PersonPage = client.people(query, first, after)
+
+        override suspend fun person(personId: String): PersonDetail = client.person(personId)
 
         override suspend fun genres(): List<String> = client.genres()
 

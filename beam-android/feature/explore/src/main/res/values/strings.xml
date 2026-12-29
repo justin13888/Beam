@@ -19,4 +19,20 @@
     <string name="explore_sort_rating">Rating</string>
     <string name="explore_sort_date_added">Recently added</string>
     <string name="explore_sort_runtime">Runtime</string>
+
+    <string name="collections_title">Collections</string>
+    <!-- How many of a collection's films the viewer has, under its name. -->
+    <plurals name="collections_films">
+        <item quantity="one">%d film</item>
+        <item quantity="other">%d films</item>
+    </plurals>
+    <string name="collections_empty_title">No collections yet</string>
+    <string name="collections_empty_description">Films that belong to a series appear here once their details have been fetched.</string>
+
+    <string name="people_title">People</string>
+    <string name="people_search_placeholder">Search cast and crew</string>
+    <string name="people_empty_title">No people yet</string>
+    <string name="people_empty_description">The cast and crew of your titles appear here once their details have been fetched.</string>
+    <string name="people_no_matches_title">No matches</string>
+    <string name="people_no_matches_description">No one by that name is in your libraries.</string>
 </resources>

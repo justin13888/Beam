@@ -9,8 +9,10 @@ import { RefreshCw, Star } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { components } from "@/api.gen";
+import { Credits } from "@/components/Credits";
 import { EpisodeList } from "@/components/EpisodeList";
 import { ListLoading } from "@/components/ListStatus";
+import { NotFoundPage } from "@/components/NotFoundPage";
 import { RouteError } from "@/components/RouteError";
 import { sourcesQueryOptions, TitlePlayer } from "@/components/TitlePlayer";
 import { Button } from "@/components/ui/button";
@@ -216,15 +218,9 @@ function MediaDetailPage({ mediaId }: { mediaId: string }) {
 	usePageTitle(metadata ? displayTitle(metadata.title) : "Media not found");
 	if (!metadata) {
 		return (
-			<div className="container mx-auto space-y-4 p-4">
-				<h1 className="text-2xl font-bold">Media not found</h1>
-				<p className="text-muted-foreground">
-					It is not in a library you can watch, or has been removed.
-				</p>
-				<Button asChild>
-					<Link to="/explore">Explore titles</Link>
-				</Button>
-			</div>
+			<NotFoundPage heading="Media not found">
+				It is not in a library you can watch, or has been removed.
+			</NotFoundPage>
 		);
 	}
 
@@ -337,6 +333,18 @@ function MediaDetailPage({ mediaId }: { mediaId: string }) {
 							))}
 						</ul>
 					)}
+					{movie?.collection && (
+						<p className="mt-3 text-sm">
+							Part of{" "}
+							<Link
+								to="/collections/$id"
+								params={{ id: movie.collection.id }}
+								className="font-medium text-link hover:underline"
+							>
+								{movie.collection.name}
+							</Link>
+						</p>
+					)}
 					{metadata.description && (
 						<p className="mt-4 max-w-prose">{metadata.description}</p>
 					)}
@@ -401,6 +409,8 @@ function MediaDetailPage({ mediaId }: { mediaId: string }) {
 					isMarking={watchedMutation.isPending}
 				/>
 			)}
+
+			<Credits cast={metadata.cast ?? []} crew={metadata.crew ?? []} />
 		</div>
 	);
 }

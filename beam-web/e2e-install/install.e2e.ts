@@ -82,12 +82,12 @@ test("a new install signs in, adds a library and plays a file @install", async (
 		).toBeVisible({ timeout: 2_000 });
 	}).toPass({ timeout: 60_000 });
 
-	const favourite = await page.request.put(
-		`/v1/favourites/${await film(page)}`,
+	await play(page);
+	const watched = await page.request.put(
+		`/v1/media/${await film(page)}/watched`,
 		{ headers: { Origin: process.env.BEAM_URL ?? "" } },
 	);
-	expect(favourite.ok(), await favourite.text()).toBe(true);
-	await play(page);
+	expect(watched.ok(), await watched.text()).toBe(true);
 	await page.context().storageState({ path: SESSION });
 });
 
@@ -101,8 +101,8 @@ test.describe("after an upgrade", () => {
 		await expect(
 			page.getByRole("banner").getByRole("link", { name: /Hello, / }),
 		).toBeVisible();
-		const favourites = await page.request.get("/v1/favourites");
-		expect(await favourites.text()).toContain(id);
+		const detail = await page.request.get(`/v1/media/${id}`);
+		expect((await detail.json()).user_state.played).toBe(true);
 		await play(page);
 	});
 });

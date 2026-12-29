@@ -1416,3 +1416,73 @@ async fn the_enrichment_category_migration_has_a_no_op_down_that_reapplies() {
 
     scoped.drop_schema().await.expect("drop schema");
 }
+
+/// The watchlist and favourites go, entries and all, and nothing else does
+/// (issue #723): the title, the user and the collections the same earlier
+/// migration created stay. `down()` brings the table back empty and as it
+/// was, down to its constraints and indexes.
+#[tokio::test]
+async fn the_user_lists_migration_drops_entries_and_reverses_to_an_empty_table() {
+    use sea_orm_migration::sea_orm::ConnectionTrait;
+
+    const MIGRATION: &str = "m20261229_000001_drop_user_lists";
+    let scoped = ScopedSchema::create("drop_user_lists")
+        .await
+        .expect("create schema");
+    let db = scoped.db();
+    let db = db.as_ref();
+    up_to_just_before(db, MIGRATION).await;
+    db.execute_unprepared(
+        "INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, created_at, updated_at) \
+         VALUES ('00000000-0000-0000-0000-000000000001', 'https://idp', 'alice', 'Alice', now(), now()); \
+         INSERT INTO movies (id, title, created_at, updated_at) \
+         VALUES ('00000000-0000-0000-0000-000000000002', 'Heat', now(), now()); \
+         INSERT INTO collections (id, external_ref, name, created_at, updated_at) \
+         VALUES ('00000000-0000-0000-0000-000000000003', 'tmdb:1', 'Heat Collection', now(), now()); \
+         INSERT INTO collection_movies (movie_id, collection_id) \
+         VALUES ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000003'); \
+         INSERT INTO user_list_entries (id, user_id, list, movie_id, added_at) \
+         VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', \
+                 'watchlist', '00000000-0000-0000-0000-000000000002', now())",
+    )
+    .await
+    .expect("seed a list entry");
+    // Constraints and indexes as Postgres spells them, so the two tables are
+    // compared by what they are rather than by how each was written.
+    let shape = "SELECT conname::text || ' ' || pg_get_constraintdef(oid) AS v FROM pg_constraint \
+          WHERE conrelid = to_regclass('user_list_entries') \
+         UNION ALL SELECT replace(indexdef, current_schema() || '.', '') FROM pg_indexes \
+          WHERE schemaname = current_schema() AND tablename = 'user_list_entries' ORDER BY v";
+    let before = text_rows(db, shape).await;
+    assert!(!before.is_empty(), "the table is there before");
+
+    up_all_or_nothing::<beam_migration::Migrator, _>(db, Some(1))
+        .await
+        .expect("the migration applies over saved entries");
+    assert!(text_rows(db, shape).await.is_empty(), "the table is gone");
+    assert_eq!(
+        text_rows(
+            db,
+            "SELECT concat_ws('|', u.display_name, m.title, c.name) AS v \
+               FROM users u, movies m \
+               JOIN collection_movies cm ON cm.movie_id = m.id \
+               JOIN collections c ON c.id = cm.collection_id",
+        )
+        .await,
+        ["Alice|Heat|Heat Collection"],
+        "the user, the title and its collection stay"
+    );
+
+    beam_migration::Migrator::down(db, Some(1))
+        .await
+        .expect("the migration rolls back");
+    assert_eq!(text_rows(db, shape).await, before, "as it was");
+    assert!(
+        text_rows(db, "SELECT id::text AS v FROM user_list_entries")
+            .await
+            .is_empty(),
+        "deleted entries do not come back"
+    );
+
+    scoped.drop_schema().await.expect("drop schema");
+}

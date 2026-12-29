@@ -13,7 +13,6 @@ pub mod enrichment;
 pub mod genres;
 pub mod health;
 pub mod library_changes;
-pub mod lists;
 pub mod markers;
 pub mod me;
 pub mod media;
@@ -230,14 +229,6 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             playback::dismiss_continue_watching,
             playback::get_history,
             playback::report_playback_telemetry,
-        ])
-        .mount(kynos::routes![
-            lists::add_to_watchlist,
-            lists::remove_from_watchlist,
-            lists::get_watchlist,
-            lists::add_to_favourites,
-            lists::remove_from_favourites,
-            lists::get_favourites,
         ])
         .mount(kynos::routes![
             stream::stream_file,

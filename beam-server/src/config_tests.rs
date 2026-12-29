@@ -949,6 +949,50 @@ fn metadata_language_normalization_maps_empty_and_whitespace_to_none() {
 }
 
 #[test]
+fn the_rating_country_is_a_real_one_and_the_us_when_unset() {
+    let country = |raw: Option<&str>| {
+        let mut config = ServerConfig {
+            content_rating_country: raw.map(str::to_string),
+            ..config_with_secrets()
+        };
+        config.normalize_values();
+        config.rating_country().map(|country| country.alpha2())
+    };
+    // `BEAM_CONTENT_RATING_COUNTRY=` in a compose file is unset.
+    for (raw, expected) in [
+        (None, "US"),
+        (Some("  "), "US"),
+        (Some(" gb "), "GB"),
+        (Some("DE"), "DE"),
+    ] {
+        assert_eq!(country(raw).unwrap(), expected, "{raw:?}");
+    }
+    // The United Kingdom is `GB`: a code nobody is rated under must not pass.
+    for raw in ["UK", "USA", "Germany"] {
+        let error = country(Some(raw)).unwrap_err().to_string();
+        assert!(error.contains("BEAM_CONTENT_RATING_COUNTRY"), "{error}");
+        assert!(error.contains(raw), "{error}");
+    }
+}
+
+#[test]
+fn a_rating_country_that_is_none_fails_startup() {
+    let temp = tempfile::tempdir().unwrap();
+    let error = ServerConfig {
+        video_dir: temp.path().join("videos"),
+        data_dir: temp.path().join("data"),
+        content_rating_country: Some("UK".to_string()),
+        ..Default::default()
+    }
+    .normalize_and_validate()
+    .expect_err("no country has the code UK");
+    assert!(
+        matches!(&error, ConfigError::InvalidValue(field, _) if field == "BEAM_CONTENT_RATING_COUNTRY"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
 fn a_blank_tvdb_credential_is_no_credential() {
     // `BEAM_TVDB_API_KEY=` in a compose file must leave TheTVDB
     // unconfigured, not configured with an empty key it refuses.

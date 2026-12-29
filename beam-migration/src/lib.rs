@@ -42,6 +42,7 @@ mod m20261101_000001_file_markers;
 mod m20261102_000001_app_logins;
 mod m20261228_000001_session_names;
 mod m20261228_000002_upload_limits;
+mod m20261229_000001_drop_user_lists;
 
 pub use m20261008_000001_tracks_subtitles::RENAMED_FFMPEG_CODECS;
 
@@ -90,6 +91,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261102_000001_app_logins::Migration),
             Box::new(m20261228_000001_session_names::Migration),
             Box::new(m20261228_000002_upload_limits::Migration),
+            Box::new(m20261229_000001_drop_user_lists::Migration),
         ]
     }
 }

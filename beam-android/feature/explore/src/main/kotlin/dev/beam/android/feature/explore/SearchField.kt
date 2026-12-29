@@ -24,6 +24,7 @@ import dev.beam.android.core.ui.RemoteTextInput
 internal fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
+    placeholder: String = stringResource(R.string.explore_search_placeholder),
 ) {
     val isTelevision = LocalIsTelevision.current
     val field = remember { FocusRequester() }
@@ -32,7 +33,7 @@ internal fun SearchField(
             value = query,
             onValueChange = onQueryChange,
             singleLine = true,
-            placeholder = { Text(stringResource(R.string.explore_search_placeholder)) },
+            placeholder = { Text(placeholder) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {

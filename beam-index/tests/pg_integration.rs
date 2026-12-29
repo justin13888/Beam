@@ -59,7 +59,5 @@ mod sidecar_subtitle;
 mod stream;
 #[path = "pg_integration/upload_limits.rs"]
 mod upload_limits;
-#[path = "pg_integration/user_list.rs"]
-mod user_list;
 #[path = "pg_integration/watch_state.rs"]
 mod watch_state;

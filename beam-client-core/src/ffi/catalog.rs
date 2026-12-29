@@ -3,8 +3,9 @@
 
 use super::{BeamClient, parse_uuid};
 use crate::catalog::{
-    BrowseQuery, ContinueWatchingEntry, EpisodeSummary, HistoryPage, LibraryChanges,
-    LibraryFileSummary, LibrarySummary, MediaDetail, MediaPage, browse_params,
+    BrowseQuery, CollectionDetail, CollectionPage, ContinueWatchingEntry, EpisodeSummary,
+    HistoryPage, LibraryChanges, LibraryFileSummary, LibrarySummary, MediaDetail, MediaPage,
+    PersonDetail, PersonPage, browse_params,
 };
 use crate::error::BeamError;
 
@@ -49,6 +50,87 @@ impl BeamClient {
             .send(&server_id, client.get_media_detail(wire_media_id))
             .await?;
         MediaDetail::from_generated(response.into_inner(), &record)
+    }
+
+    /// One page of the collections the library's films are in, by name:
+    /// `first` of them, after the page whose `end_cursor` is `after`, or from
+    /// the start.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::NoActiveServer`] when no server is selected, and
+    /// the [request failures](BeamClient#request-failures).
+    pub async fn collections(
+        &self,
+        first: Option<u32>,
+        after: Option<String>,
+    ) -> Result<CollectionPage, BeamError> {
+        let (server_id, client, record) = self.active_context()?;
+        let params = crate::api::ListCollectionsParams { first, after };
+        let response = self
+            .send(&server_id, client.list_collections(params))
+            .await?;
+        Ok(CollectionPage::from_generated(
+            response.into_inner(),
+            &record,
+        ))
+    }
+
+    /// One collection and the library's films in it, in release order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::NoActiveServer`] when no server is selected,
+    /// [`BeamError::BadRequest`] when `collection_id` is not a UUID,
+    /// [`BeamError::NotFound`] for one the server does not know or whose every
+    /// film is hidden from the viewer, and the
+    /// [request failures](BeamClient#request-failures).
+    pub async fn collection(&self, collection_id: String) -> Result<CollectionDetail, BeamError> {
+        let wire_id = parse_uuid("collection_id", &collection_id)?;
+        let (server_id, client, record) = self.active_context()?;
+        let response = self
+            .send(&server_id, client.get_collection(wire_id))
+            .await?;
+        Ok(CollectionDetail::from_generated(
+            response.into_inner(),
+            &record,
+        ))
+    }
+
+    /// One page of the people the library's titles credit, by name: those
+    /// whose name contains `query`, or everyone without one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::NoActiveServer`] when no server is selected, and
+    /// the [request failures](BeamClient#request-failures).
+    pub async fn people(
+        &self,
+        query: Option<String>,
+        first: Option<u32>,
+        after: Option<String>,
+    ) -> Result<PersonPage, BeamError> {
+        let (server_id, client, record) = self.active_context()?;
+        let params = crate::api::SearchPeopleParams {
+            query,
+            first,
+            after,
+        };
+        let response = self.send(&server_id, client.search_people(params)).await?;
+        Ok(PersonPage::from_generated(response.into_inner(), &record))
+    }
+
+    /// One person and the titles in the library they are credited on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::collection`]: [`BeamError::NotFound`] also for someone
+    /// credited only on titles hidden from the viewer.
+    pub async fn person(&self, person_id: String) -> Result<PersonDetail, BeamError> {
+        let wire_id = parse_uuid("person_id", &person_id)?;
+        let (server_id, client, record) = self.active_context()?;
+        let response = self.send(&server_id, client.get_person(wire_id)).await?;
+        Ok(PersonDetail::from_generated(response.into_inner(), &record))
     }
 
     /// Mark a movie, an episode, a season or a whole show watched.
