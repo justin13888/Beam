@@ -33,7 +33,10 @@ beforeEach(() => {
 	);
 });
 
-afterEach(() => {
+afterEach(async () => {
+	// The player's seek bar places its preview a frame after it is set up, and
+	// throws if it was unmounted by then, as `test/setup.ts` does after this.
+	await new Promise(requestAnimationFrame);
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -284,7 +287,11 @@ describe("/media/$id (player element)", () => {
 			await screen.findByRole("button", { name: "Stats for nerds" }),
 		);
 		const stats = screen.getByRole("region", { name: "Stats for nerds" });
-		expect(stats).toHaveTextContent("AAC · stereo");
+		// The page can be told of its element only after the element is there, and
+		// the panel then waits for its next reading.
+		await waitFor(() => expect(stats).toHaveTextContent("AAC · stereo"), {
+			timeout: 3_000,
+		});
 
 		// Nothing tells the page: only the next reading can.
 		audioTracks[0].enabled = false;
