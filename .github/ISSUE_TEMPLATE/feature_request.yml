@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest something Beam should do, or do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search the existing issues](https://github.com/justin13888/Beam/issues?q=is%3Aissue) first, and check the [non-goals](https://github.com/justin13888/Beam/blob/master/docs/requirements/product.md#non-goals): Beam will not add live transcoding, for example.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Say what you are trying to do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Beam to do?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which parts of Beam?
+      multiple: true
+      options:
+        - Server
+        - Web app
+        - Android app
+        - iOS or iPadOS app
+        - macOS app
+        - Deployment
+        - Documentation
+        - Not sure
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds or alternatives
+      description: What you do today, or how another app handles it.
