@@ -47,7 +47,7 @@ requirements (referenced below as FR-xxx).
   and on the browse and search endpoints (`GET /v1/media`, `GET /v1/people`, which share one
   budget), keyed per client IP. Each device login is additionally paced by its own poll interval,
   so no client can reach the IdP through Beam faster than RFC 8628 allows. Streaming and download paths are deliberately excluded (a player legitimately
-  bursts range requests). Tunable and switchable via the `BEAM_RATE_LIMIT_*` variables.
+  bursts range requests); what limits them is bytes, not requests (FR-519). Tunable and switchable via the `BEAM_RATE_LIMIT_*` variables.
 - **NFR-108**: The domain API MUST NOT expose raw filesystem paths, database primary keys of internal
   infrastructure tables, or other implementation details capable of enabling path traversal or
   infrastructure-probing, in any unauthenticated or ordinary client-facing response, including the
@@ -283,6 +283,7 @@ requirements (referenced below as FR-xxx).
   |---|---|
   | HTTP | `beam_http_requests_total` (`method`, `route`, `status`); `beam_http_request_duration_seconds` (`method`, `route`); `beam_http_requests_in_flight`; `beam_http_response_disconnects_total`, `beam_http_response_delivery_seconds` (`method`, `route`); `beam_rate_limited_total` (`route_class`) |
   | Streaming | `beam_stream_bytes_total`, `beam_streams_active`, `beam_stream_aborted_total` (`endpoint`: `stream`, `download`) |
+  | Upload limits | `beam_upload_limit_bytes_per_second` (`scope`: `server`, `user`); `beam_upload_limited_bytes_total`, `beam_upload_wait_seconds` (`endpoint`) |
   | Database | `beam_db_pool_connections` (`state`: `idle`, `in_use`); `beam_db_pool_max`; `beam_db_acquire_duration_seconds`; `beam_db_errors_total` (`kind`) |
   | Health and build | `beam_dependency_up` (`dependency`); `beam_build_info` (`version`, `commit`) |
   | Indexing and watcher | `beam_scan_duration_seconds` (`library`, `trigger`); `beam_scan_last_success_timestamp_seconds`, `beam_scan_failures_total`, `beam_scan_in_progress`, `beam_library_files` (`library`); `beam_index_files_processed_total` (`result`); `beam_index_divergence_warnings_total`; `beam_watcher_events_total` (`library`, `kind`); `beam_watcher_errors_total` (`library`); `beam_watcher_mode` (`library`, `mode`: `native`, `poll`); `beam_watcher_pending_paths`; `beam_watcher_deferred_paths` |

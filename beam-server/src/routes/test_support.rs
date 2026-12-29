@@ -740,6 +740,9 @@ fn services_over(
         admin_log,
         user_repo: Arc::new(InMemoryUserRepository::default()),
         language_preferences: idle_language_preferences(),
+        upload_limits: Arc::new(
+            beam_domain::repositories::upload_limits::in_memory::InMemoryUploadLimitsRepository::default(),
+        ),
         playback,
         genre_repo: Arc::new(
             beam_domain::repositories::genre::in_memory::InMemoryGenreRepository::default(),

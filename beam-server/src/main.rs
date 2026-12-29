@@ -205,6 +205,14 @@ async fn main() -> Result<()> {
         metrics_handle,
     );
 
+    // An administrator's own upload limits replace the configured ones.
+    state
+        .live
+        .uploads
+        .restore(state.services.upload_limits.as_ref())
+        .await
+        .map_err(|e| eyre!("Failed to read the upload limits: {e}"))?;
+
     // `build` is where Kynos checks that every operation can be described and
     // that no two interceptors contribute the same header or status. A router
     // that cannot describe itself never reaches a listener.

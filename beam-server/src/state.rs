@@ -14,7 +14,9 @@ use beam_auth::utils::{
 };
 use beam_domain::providers::artwork::ArtworkFetcher;
 use beam_domain::providers::enrichment::{EnrichmentProvider, NoopEnrichmentProvider};
-use beam_domain::repositories::{AdminLogRepository, LanguagePreferenceRepository};
+use beam_domain::repositories::{
+    AdminLogRepository, LanguagePreferenceRepository, UploadLimitsRepository,
+};
 use beam_domain::services::{Clock, RealClock};
 use beam_index::providers::artwork::{ArtworkFetchLimits, ReqwestArtworkFetcher};
 use beam_index::providers::cameo::{CameoEnrichmentProvider, CameoWiringConfig};
@@ -37,6 +39,7 @@ use crate::{
         access::{AccessRepositories, AccessService},
         admin_users::{AdminUserDependencies, AdminUserService},
         artwork::{ArtworkCache, ArtworkCacheConfig},
+        bandwidth::UploadBudget,
         collections::CollectionService,
         health::DependencyProbe,
         library::{
@@ -107,13 +110,14 @@ impl AppState {
         clock: Arc<dyn Clock>,
         metrics: Option<PrometheusHandle>,
     ) -> Self {
+        let uploads = UploadBudget::configured_by(&config, clock.clone());
         Self {
             inner: Arc::new(AppStateInner {
                 config,
                 services,
                 probe,
                 start_instant: clock.monotonic(),
-                live: LiveState::new(clock.clone()),
+                live: LiveState::new(clock.clone(), uploads),
                 clock,
                 metrics,
             }),
@@ -215,6 +219,8 @@ pub struct AppServices {
     /// Each user's audio and subtitle languages (issue #264), read by the
     /// sources route to name each source's default tracks.
     pub language_preferences: Arc<dyn LanguagePreferenceRepository>,
+    /// The upload limits an administrator set (issue #691).
+    pub upload_limits: Arc<dyn UploadLimitsRepository>,
     pub playback: Arc<dyn PlaybackService>,
     /// Distinct genre catalog, backing `GET /v1/genres`. Shared with the
     /// enrichment service, which populates it as titles are enriched.
@@ -673,6 +679,12 @@ impl AppServices {
             user_repo,
             language_preferences: Arc::new(
                 beam_index::repositories::SqlLanguagePreferenceRepository::with_clock(
+                    db.clone(),
+                    clock.clone(),
+                ),
+            ),
+            upload_limits: Arc::new(
+                beam_index::repositories::SqlUploadLimitsRepository::with_clock(
                     db.clone(),
                     clock.clone(),
                 ),

@@ -19,6 +19,7 @@ pub mod me;
 pub mod media;
 pub mod metrics_mw;
 pub mod middleware;
+mod origin;
 pub mod people;
 pub mod playback;
 pub mod rate_limit;
@@ -27,6 +28,7 @@ pub mod stream;
 pub mod subtitle;
 pub mod tags;
 pub mod trickplay;
+pub mod upload_limits;
 
 // No `pub use <module>::*`. Two modules declare a `FilePath` -- `playback` for
 // progress reporting and `stream` for delivery -- and glob re-exporting both
@@ -287,6 +289,11 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             admin_sessions::list_admin_streams,
             admin_sessions::stop_admin_stream,
             admin_sessions::list_admin_problems,
+        ])
+        .mount(kynos::routes![
+            upload_limits::get_upload_limits,
+            upload_limits::set_upload_limits,
+            upload_limits::clear_upload_limits,
         ])
         .mount(kynos::routes![
             enrichment::list_enrichment,

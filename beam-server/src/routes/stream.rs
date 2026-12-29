@@ -21,7 +21,7 @@
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use kynos::http::etag::ETag;
@@ -40,6 +40,7 @@ use crate::routes::api_error::{DeliveryError, ServerFault};
 use crate::routes::auth::client_address;
 use crate::routes::session_auth::{DeliveryAuth, DeliveryCaller, SessionAuth, SessionCaller};
 use crate::routes::tags::Playback;
+use crate::services::bandwidth::{Origin, UploadShare};
 use crate::services::library::LocatedFile;
 use crate::services::media_grant::IssuedGrant;
 use crate::services::stream_access::{StreamAccess, StreamAccessDependencies};
@@ -140,6 +141,13 @@ impl DeliveryEndpoint {
         }
     }
 
+    /// Counts `bytes` the upload limits let through after `waited`.
+    fn waited(self, waited: Duration, bytes: u64) {
+        metrics::counter!("beam_upload_limited_bytes_total", "endpoint" => self.label())
+            .increment(bytes);
+        metrics::histogram!("beam_upload_wait_seconds", "endpoint" => self.label()).record(waited);
+    }
+
     /// The endpoint whose body-carrying operation is `operation_id`.
     ///
     /// Read by the HTTP observer, which learns of a dropped body only through
@@ -225,6 +233,8 @@ struct GuardedSource {
     state: AppState,
     key: StreamKey,
     viewer: Viewer,
+    /// What it may send, and when.
+    share: UploadShare,
     /// `None` inside when an administrator had stopped it before it began.
     open: OnceLock<Option<OpenStream>>,
 }
@@ -240,8 +250,16 @@ impl ByteSource for GuardedSource {
         let open = self
             .open
             .get_or_init(|| self.state.live.streams.open(self.key, self.viewer.clone()));
-        if open.as_ref().is_none_or(OpenStream::is_stopped) {
-            return Err(std::io::Error::other("an administrator stopped the stream"));
+        let refuse_stopped = || match open {
+            Some(open) if !open.is_stopped() => Ok(()),
+            _ => Err(std::io::Error::other("an administrator stopped the stream")),
+        };
+        refuse_stopped()?;
+        // Before the checks, not after: what was allowed when the wait began
+        // may not be by its end.
+        if let Some(waited) = self.share.take(last - first + 1).await {
+            self.inner.endpoint.waited(waited, last - first + 1);
+            refuse_stopped()?;
         }
         if let Err(reason) = self.access.confirm().await {
             tracing::info!(user_id = %self.viewer.user_id, %reason, "ended a running stream");
@@ -398,7 +416,7 @@ pub(crate) fn validator_tag(modified: SystemTime, length: u64) -> String {
 async fn deliver(
     state: &AppState,
     auth: &DeliveryAuth,
-    forwarded: &Forwarded,
+    (forwarded, origin): (&Forwarded, &Origin),
     file_id: Uuid,
     conditions: &Conditions,
     attachment: bool,
@@ -452,6 +470,7 @@ async fn deliver(
             device: session.name.clone(),
             address: client_address(forwarded),
         },
+        share: state.live.uploads.share(user_id, kind, origin),
         open: OnceLock::new(),
     };
     let mut served = Served::<_, SourceFileRanges>::new(source)
@@ -490,11 +509,20 @@ fn download_filename(path: &FsPath, file_id: Uuid) -> String {
 pub async fn stream_file(
     auth: DeliveryAuth,
     forwarded: Forwarded,
+    origin: Origin,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, &forwarded, path.file_id, &conditions, false).await
+    deliver(
+        &state,
+        &auth,
+        (&forwarded, &origin),
+        path.file_id,
+        &conditions,
+        false,
+    )
+    .await
 }
 
 /// The same fields with no body, for a player sizing the stream before it
@@ -504,11 +532,20 @@ pub async fn stream_file(
 pub async fn head_stream_file(
     auth: DeliveryAuth,
     forwarded: Forwarded,
+    origin: Origin,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, &forwarded, path.file_id, &conditions, false).await
+    deliver(
+        &state,
+        &auth,
+        (&forwarded, &origin),
+        path.file_id,
+        &conditions,
+        false,
+    )
+    .await
 }
 
 /// Download the full source file as an attachment. Same auth and Range
@@ -520,11 +557,20 @@ pub async fn head_stream_file(
 pub async fn download_file(
     auth: DeliveryAuth,
     forwarded: Forwarded,
+    origin: Origin,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, &forwarded, path.file_id, &conditions, true).await
+    deliver(
+        &state,
+        &auth,
+        (&forwarded, &origin),
+        path.file_id,
+        &conditions,
+        true,
+    )
+    .await
 }
 
 /// The same fields with no body, for a client sizing the download first.
@@ -533,11 +579,20 @@ pub async fn download_file(
 pub async fn head_download_file(
     auth: DeliveryAuth,
     forwarded: Forwarded,
+    origin: Origin,
     Path(path): Path<FilePath>,
     conditions: Conditions,
     Inject(state): Inject<AppState>,
 ) -> Result<MediaDelivery, DeliveryError> {
-    deliver(&state, &auth, &forwarded, path.file_id, &conditions, true).await
+    deliver(
+        &state,
+        &auth,
+        (&forwarded, &origin),
+        path.file_id,
+        &conditions,
+        true,
+    )
+    .await
 }
 
 /// A media grant (ADR-0022): URLs that fetch one file with no session

@@ -291,6 +291,24 @@ pub const DESCRIPTIONS: &[Description] = &[
         help: "Stream and download bodies dropped before their last byte, by endpoint.",
     },
     Description {
+        name: "beam_upload_limit_bytes_per_second",
+        kind: Kind::Gauge,
+        unit: None,
+        help: "The upload limit in force, in bytes per second, by scope (server, or each user); 0 when there is none.",
+    },
+    Description {
+        name: "beam_upload_limited_bytes_total",
+        kind: Kind::Counter,
+        unit: Some(Unit::Bytes),
+        help: "Media bytes the upload limits let through, by endpoint; exempt networks, and a server with no limit, count none.",
+    },
+    Description {
+        name: "beam_upload_wait_seconds",
+        kind: Kind::Histogram,
+        unit: Some(Unit::Seconds),
+        help: "Time each piece of a limited stream or download (at most 64 KiB) waited for its turn, by endpoint.",
+    },
+    Description {
         name: "beam_auth_logins_total",
         kind: Kind::Counter,
         unit: Some(Unit::Count),
