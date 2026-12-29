@@ -614,8 +614,8 @@ within the tolerance is taken as the end. `PUT /v1/me/language-preferences`: eac
 `audio_languages` and `subtitle_languages` names a language, as an ISO 639 code, an English name
 or a BCP 47 tag (`/audio_languages/<index>`, `/subtitle_languages/<index>`); its schema's own
 bound, at most 16 entries a list, is checked first, as a 422 with `"type": "about:blank"`.
-`POST /v1/media/{id}/reports`: a `note` is at most 1000 characters (`/note`), once the whitespace
-around it is removed.
+`POST /v1/media/{id}/reports`: a `note` is at most 1000 characters, once the whitespace around it
+is removed, and holds no NUL character (`/note`).
 
 **What to do.** Fix the request at each pointer. A client queuing progress reports drops a report
 refused with this code rather than retrying it: the same report is refused every time. A 422 with `"type": "about:blank"` is the other

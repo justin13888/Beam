@@ -51,7 +51,7 @@ impl From<domain::TitleReportReason> for TitleReportReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub struct ReportTitleRequest {
     pub reason: TitleReportReason,
-    /// More about it, in up to 1000 characters.
+    /// More about it, in up to 1000 characters, none of them NUL.
     pub note: Option<String>,
 }
 

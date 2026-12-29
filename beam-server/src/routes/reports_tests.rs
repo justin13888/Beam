@@ -176,7 +176,7 @@ async fn a_viewer_may_neither_read_nor_close_reports() {
 }
 
 #[tokio::test]
-async fn a_report_of_no_title_or_with_too_long_a_note_is_refused_and_not_kept() {
+async fn a_report_of_no_title_or_with_an_unusable_note_is_refused_and_not_kept() {
     let state = app_state();
     let (_, viewer) = sign_in(&state, "Grace", false).await;
     let (_, admin) = sign_in(&state, "Ada", true).await;
@@ -191,15 +191,18 @@ async fn a_report_of_no_title_or_with_too_long_a_note_is_refused_and_not_kept() 
         .assert_problem_type(&format!("{ERRORS}#media-not-found"));
 
     let report = format!("/v1/media/{film}/reports");
-    let refused = viewer
-        .post(&report)
-        .json(&json!({ "reason": "other", "note": "é".repeat(1001) }))
-        .send()
-        .await;
-    refused
-        .assert_status(StatusCode::UNPROCESSABLE_ENTITY)
-        .assert_problem_type(&format!("{ERRORS}#validation-failed"));
-    assert!(refused.text().contains("/note"));
+    // Too long, and holding a NUL, which a Postgres text column refuses.
+    for note in ["é".repeat(1001), "a\0b".to_owned()] {
+        let refused = viewer
+            .post(&report)
+            .json(&json!({ "reason": "other", "note": note }))
+            .send()
+            .await;
+        refused
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY)
+            .assert_problem_type(&format!("{ERRORS}#validation-failed"));
+        assert!(refused.text().contains("/note"));
+    }
     assert_eq!(reports(&admin, "").await.total, 0);
 
     // The longest note there is, once trimmed.

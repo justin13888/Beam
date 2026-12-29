@@ -31,7 +31,7 @@ pub enum TitleReportError {
     #[problem(status = 404, title = "Media not found")]
     MediaNotFound(String),
 
-    /// The note is longer than 1000 characters.
+    /// The note is longer than 1000 characters, or holds a NUL character.
     #[error("the request body breaks {} rule(s)", errors.len())]
     #[problem(status = 422, title = "Validation failed")]
     ValidationFailed {
@@ -138,17 +138,24 @@ pub async fn report_title(
     let note = note
         .map(|note| note.trim().to_owned())
         .filter(|note| !note.is_empty());
-    if note
-        .as_ref()
-        .is_some_and(|note| note.chars().count() > domain::REPORT_NOTE_MAX_CHARS)
-    {
+    let broken_rule = note.as_ref().and_then(|note| {
+        if note.chars().count() > domain::REPORT_NOTE_MAX_CHARS {
+            Some(format!(
+                "a note is at most {} characters",
+                domain::REPORT_NOTE_MAX_CHARS
+            ))
+        } else if note.contains('\0') {
+            // Postgres text cannot hold one, so storing it would be a 500.
+            Some("a note must not contain a NUL character".to_owned())
+        } else {
+            None
+        }
+    });
+    if let Some(detail) = broken_rule {
         return Err(TitleReportError::ValidationFailed {
             errors: vec![FieldError {
                 pointer: "/note".to_owned(),
-                detail: format!(
-                    "a note is at most {} characters",
-                    domain::REPORT_NOTE_MAX_CHARS
-                ),
+                detail,
             }],
         });
     }

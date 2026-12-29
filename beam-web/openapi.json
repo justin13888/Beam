@@ -32220,7 +32220,7 @@
               "string",
               "null"
             ],
-            "description": "More about it, in up to 1000 characters."
+            "description": "More about it, in up to 1000 characters, none of them NUL."
           }
         },
         "type": "object",
