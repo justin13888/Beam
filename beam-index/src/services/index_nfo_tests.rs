@@ -223,6 +223,40 @@ async fn an_edited_nfo_repins_its_movie_when_the_watcher_sees_it() {
     );
 }
 
+/// A video a scan listed and has not indexed (issue #751) records no stat, which
+/// says nothing of whether it moved: an NFO edited beside it still re-pins
+/// its show on its event, rather than being left to the next scan.
+#[tokio::test]
+async fn an_edited_nfo_repins_on_its_event_beside_a_queued_video() {
+    let h = Harness::new().await;
+    h.video("Severance/Season 01/Severance S01E01.mkv");
+    h.write(
+        "Severance/tvshow.nfo",
+        r#"<tvshow><uniqueid type="tmdb">1</uniqueid></tvshow>"#,
+    );
+    h.scan().await;
+    let waiting = h.video("Severance/Season 01/Severance S01E02.mkv");
+    h.file_repo
+        .queue(
+            h.library.id,
+            vec![beam_domain::models::file::QueuedFile {
+                size_bytes: std::fs::metadata(&waiting).unwrap().len(),
+                path: waiting,
+            }],
+        )
+        .await
+        .unwrap();
+
+    h.write(
+        "Severance/tvshow.nfo",
+        r#"<tvshow><uniqueid type="tmdb">95396</uniqueid></tvshow>"#,
+    );
+    h.event("Severance/tvshow.nfo", FsEventKind::Modified).await;
+
+    let (show, _, _) = h.show_of("Severance/Season 01/Severance S01E01.mkv");
+    assert_eq!(show.pinned_ref.as_deref(), Some("tmdb:95396"));
+}
+
 /// A row a Postgres `FileRepository` returns holds its file's mtime in whole
 /// microseconds, while the filesystem reports nanoseconds (issue #229). The
 /// video beside an edited NFO is unmoved, so the NFO still re-pins on its

@@ -52,9 +52,10 @@ fn content_columns(content: Option<MediaFileContent>) -> ContentColumns {
 
 use beam_domain::repositories::FileRepository;
 
-/// How many rows one `queue` statement inserts: nine parameters each, well
-/// inside the 65,535 a Postgres statement may bind.
-const QUEUE_BATCH: usize = 1_000;
+/// How many files one statement of `queue` or `relink` names. `queue` binds
+/// nine parameters for each, well inside the 65,535 a Postgres statement may
+/// bind.
+const PATH_BATCH: usize = 1_000;
 
 /// SQL-based implementation of the FileRepository trait.
 #[derive(Debug, Clone)]
@@ -312,11 +313,17 @@ impl FileRepository for SqlFileRepository {
         files: Vec<QueuedFile>,
     ) -> Result<Vec<MediaFile>, DbErr> {
         use beam_entity::files;
-        use sea_orm::{EntityTrait, Set, TryInsertResult};
+        use sea_orm::{EntityTrait, Set, TransactionTrait, TryInsertResult};
 
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        // One transaction, rolled back when dropped unfinished: a caller told
+        // of a failure is never told of the rows, so none may be left behind.
+        let txn = self.db.begin().await?;
         let now: DateTimeWithTimeZone = chrono::Utc::now().into();
         let mut queued = Vec::with_capacity(files.len());
-        for batch in files.chunks(QUEUE_BATCH) {
+        for batch in files.chunks(PATH_BATCH) {
             let rows = batch
                 .iter()
                 .map(|QueuedFile { path, size_bytes }| files::ActiveModel {
@@ -333,7 +340,7 @@ impl FileRepository for SqlFileRepository {
                 });
             let inserted = files::Entity::insert_many(rows)
                 .on_conflict_do_nothing_on([files::Column::FilePath])
-                .exec_with_returning_many(self.db.as_ref())
+                .exec_with_returning_many(&txn)
                 .await?;
             match inserted {
                 TryInsertResult::Inserted(models) => {
@@ -342,6 +349,7 @@ impl FileRepository for SqlFileRepository {
                 TryInsertResult::Empty | TryInsertResult::Conflicted => {}
             }
         }
+        txn.commit().await?;
         Ok(queued)
     }
 
@@ -516,9 +524,9 @@ impl FileRepository for SqlFileRepository {
         // back when dropped unfinished -- leaves every row as it was.
         let txn = self.db.begin().await?;
         let now: DateTimeWithTimeZone = chrono::Utc::now().into();
-        if !relinks.is_empty() {
+        for batch in relinks.chunks(PATH_BATCH) {
             files::Entity::delete_many()
-                .filter(files::Column::FilePath.is_in(relinks.iter().map(|r| to_text(&r.path))))
+                .filter(files::Column::FilePath.is_in(batch.iter().map(|r| to_text(&r.path))))
                 .filter(files::Column::FileStatus.eq(files::FileStatus::Queued))
                 .exec(&txn)
                 .await?;

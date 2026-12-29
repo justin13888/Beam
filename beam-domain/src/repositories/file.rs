@@ -99,7 +99,8 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     /// Store a `Queued` row -- unhashed, unprobed, with no content -- for
     /// each of `files` whose path has no row, and return the rows stored. A
     /// path that already has one, missing or not and in any library, is
-    /// skipped and its row left as it is. An empty list touches nothing.
+    /// skipped and its row left as it is. An empty list touches nothing. All
+    /// or nothing: a failure stores no row.
     async fn queue(
         &self,
         library_id: Uuid,

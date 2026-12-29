@@ -28,9 +28,10 @@ pub(super) struct StoreFaults {
     pub(super) sidecars: AtomicBool,
     pub(super) chapters: AtomicBool,
     pub(super) enrichment: AtomicBool,
-    /// Listing the files waiting to be indexed; every other write of the
-    /// file store succeeds.
+    /// Listing the files waiting to be indexed.
     pub(super) queue: AtomicBool,
+    /// Classifying a row the file store already holds.
+    pub(super) classification: AtomicBool,
 }
 
 impl StoreFaults {
@@ -419,6 +420,33 @@ async fn files_that_cannot_be_listed_as_queued_are_indexed_all_the_same() {
 
     let video = h.file("Heat (1995)/Heat (1995).mkv");
     assert_eq!(video.status, FileStatus::Known);
+}
+
+/// A queued file is indexed in two writes, its status with the last. Cut
+/// short between them, its row holds what was hashed and probed but stays
+/// queued, and the next scan indexes the file again, in the same row and as
+/// the same movie.
+#[tokio::test]
+async fn a_queued_file_whose_classification_is_not_stored_is_indexed_by_the_next_scan() {
+    let h = Harness::new().await;
+    h.video("Heat (1995)/Heat (1995).mkv");
+    fail(&h.faults.classification);
+
+    h.scan().await;
+
+    let cut_short = h.file("Heat (1995)/Heat (1995).mkv");
+    assert_ne!(cut_short.hash, 0, "the first write was stored");
+    assert_eq!(cut_short.status, FileStatus::Queued);
+    assert_eq!(cut_short.content, None);
+
+    heal(&h.faults.classification);
+    h.scan().await;
+
+    let video = h.file("Heat (1995)/Heat (1995).mkv");
+    assert_eq!(video.id, cut_short.id);
+    assert_eq!(video.status, FileStatus::Known);
+    assert_eq!(h.movie_of("Heat (1995)/Heat (1995).mkv").title, "Heat");
+    assert_eq!(h.movie_repo.movies.lock().unwrap().len(), 1);
 }
 
 /// A new video whose title cannot be queued for enrichment fails as a file

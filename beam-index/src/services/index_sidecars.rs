@@ -464,8 +464,11 @@ impl LocalIndexService {
             return Ok(());
         };
         let under = self.file_repo.find_all_under(library.id, dir).await?;
+        // A queued row has no title to apply the NFO to, and records no stat to
+        // tell whether its file moved (issue #751).
         let candidates: Vec<&MediaFile> = under
             .iter()
+            .filter(|file| file.status != FileStatus::Queued)
             .filter(|file| hints::may_describe(path, &file.path))
             .collect();
         if !stored

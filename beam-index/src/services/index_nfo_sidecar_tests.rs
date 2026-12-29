@@ -136,6 +136,7 @@ impl FileRepository for CountingFileRepository {
         id: Uuid,
         classification: FileClassification,
     ) -> Result<MediaFile, DbErr> {
+        store_fault_tests::StoreFaults::failing(&self.faults.classification)?;
         self.inner.set_classification(id, classification).await
     }
     async fn mark_missing(&self, ids: Vec<Uuid>, at: DateTime<Utc>) -> Result<u64, DbErr> {

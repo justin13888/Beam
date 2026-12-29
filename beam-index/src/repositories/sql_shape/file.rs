@@ -241,13 +241,86 @@ async fn queueing_inserts_in_batches_and_skips_a_held_path() {
     drop(repo);
 
     let sql = statements(db);
-    assert_eq!(sql.len(), 1, "a thousand files are one statement");
-    assert_contains(&sql[0], r#"INSERT INTO "files""#);
-    assert_contains(&sql[0], r#"ON CONFLICT ("file_path") DO NOTHING"#);
-    assert_bound(&sql[0], &library.to_string());
-    assert_bound(&sql[0], "/lib/999.mkv");
-    assert_bound(&sql[0], "4242");
-    assert_bound(&sql[0], "queued");
+    assert_eq!(sql.len(), 3, "a thousand files are one statement");
+    assert_eq!(sql[0].sql, "BEGIN");
+    assert_eq!(sql[2].sql, "COMMIT");
+    assert_contains(&sql[1], r#"INSERT INTO "files""#);
+    assert_contains(&sql[1], r#"ON CONFLICT ("file_path") DO NOTHING"#);
+    assert_bound(&sql[1], &library.to_string());
+    assert_bound(&sql[1], "/lib/999.mkv");
+    assert_bound(&sql[1], "4242");
+    assert_bound(&sql[1], "queued");
+}
+
+/// A batch that fails takes the ones before it back with it: the scan is
+/// told only of the failure, and would store a second row for a file already
+/// queued (issue #751).
+#[tokio::test]
+async fn a_batch_that_cannot_be_queued_rolls_back_the_ones_before_it() {
+    use beam_domain::models::file::QueuedFile;
+
+    let mock = MockDatabase::new(DbBackend::Postgres)
+        .append_query_results([Vec::<Row>::new()])
+        .append_query_errors([sea_orm::DbErr::Custom("connection reset".to_string())]);
+    let db = connection(mock);
+    let repo = SqlFileRepository::new(db.clone());
+    let files = (0..1_001)
+        .map(|n| QueuedFile {
+            path: format!("/lib/{n}.mkv").into(),
+            size_bytes: 1,
+        })
+        .collect();
+    let result = repo.queue(Uuid::from_u128(20), files).await;
+    drop(repo);
+
+    assert!(result.is_err());
+    let sql = statements(db);
+    assert_eq!(
+        sql.len(),
+        4,
+        "BEGIN, the insert that ran, the one that failed, ROLLBACK"
+    );
+    assert_eq!(sql[0].sql, "BEGIN");
+    assert_bound(&sql[1], "/lib/999.mkv");
+    assert_bound(&sql[2], "/lib/1000.mkv");
+    assert_eq!(sql[3].sql, "ROLLBACK");
+}
+
+/// However many files a scan follows, no statement clearing the queued rows
+/// at their new paths names more than a thousand: Postgres refuses one that
+/// binds over 65,535 parameters.
+#[tokio::test]
+async fn relinking_clears_queued_rows_in_batches() {
+    use beam_domain::models::file::FileRelink;
+
+    let db = connection(empty_mock());
+    let repo = SqlFileRepository::new(db.clone());
+    let relinks = (0..1_001_u32)
+        .map(|n| FileRelink {
+            id: Uuid::from_u128(n.into()),
+            path: format!("/lib/{n}.mkv").into(),
+            size_bytes: 1,
+            mtime: None,
+            identity: None,
+        })
+        .collect();
+    let _ = repo
+        .relink(relinks, Vec::new(), chrono::DateTime::UNIX_EPOCH)
+        .await;
+    drop(repo);
+
+    let sql = statements(db);
+    let deletes: Vec<&Statement> = sql
+        .iter()
+        .filter(|statement| statement.sql.starts_with("DELETE"))
+        .collect();
+    assert_eq!(deletes.len(), 2);
+    for delete in &deletes {
+        assert_filters(delete, "files", "file_status", "=");
+        assert_bound(delete, "queued");
+    }
+    assert_bound(deletes[0], "/lib/999.mkv");
+    assert_bound(deletes[1], "/lib/1000.mkv");
 }
 
 /// The rows beneath a directory are found by one prefix match scoped to
