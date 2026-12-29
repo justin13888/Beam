@@ -6,9 +6,10 @@ use super::{BeamClient, parse_uuid};
 use crate::catalog::{
     AdminEvent, AdminLogPage, AdminStatus, AdminUserPage, EnrichmentStatus, LibrarySummary,
     LibraryTelemetryPreview, MatchCandidate, MediaEnrichment, MediaEnrichmentPage, MetadataField,
-    ScanJob,
+    ScanJob, UploadLimits, UploadLimitsChange,
 };
 use crate::error::BeamError;
+use crate::transport::{FailureKind, TransportFailure};
 
 /// The fragment of the problem type `GET /v1/admin/libraries/{id}/scan`
 /// answers with when the library has not been scanned since the server
@@ -429,4 +430,72 @@ impl BeamClient {
             response.into_inner(),
         ))
     }
+    /// The upload limits in force, whether an administrator set them or the
+    /// server was configured with them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::NoActiveServer`] when no server is selected,
+    /// [`BeamError::Forbidden`] for a non-administrator, and the
+    /// [request failures](BeamClient#request-failures).
+    pub async fn upload_limits(&self) -> Result<UploadLimits, BeamError> {
+        let (server_id, client, _) = self.active_context()?;
+        let response = self.send(&server_id, client.get_upload_limits()).await?;
+        Ok(UploadLimits::from_generated(response.into_inner()))
+    }
+
+    /// Put `limits` in force, both of them, for what is already streaming too.
+    /// They replace the ones the server was configured with until
+    /// [`Self::clear_upload_limits`].
+    ///
+    /// A rate the server does not take is [`UploadLimitsChange::Refused`],
+    /// naming which.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::NoActiveServer`] when no server is selected,
+    /// [`BeamError::Forbidden`] for a non-administrator, and the
+    /// [request failures](BeamClient#request-failures).
+    pub async fn set_upload_limits(
+        &self,
+        limits: UploadLimits,
+    ) -> Result<UploadLimitsChange, BeamError> {
+        let (server_id, client, _) = self.active_context()?;
+        match TransportFailure::capture(client.set_upload_limits(limits.to_wire())).await {
+            Ok(response) => Ok(UploadLimitsChange::Made {
+                limits: UploadLimits::from_generated(response.into_inner()),
+            }),
+            Err(failure) => match refused_limits(&failure) {
+                Some(refused) => Ok(refused),
+                None => Err(self.fail(&server_id, &failure).await),
+            },
+        }
+    }
+
+    /// Forget the limits an administrator set and return to the ones the
+    /// server was configured with, answering those.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::NoActiveServer`] when no server is selected,
+    /// [`BeamError::Forbidden`] for a non-administrator, and the
+    /// [request failures](BeamClient#request-failures).
+    pub async fn clear_upload_limits(&self) -> Result<UploadLimits, BeamError> {
+        let (server_id, client, _) = self.active_context()?;
+        let response = self.send(&server_id, client.clear_upload_limits()).await?;
+        Ok(UploadLimits::from_generated(response.into_inner()))
+    }
+}
+
+/// Which limits a 422 names, or `None` for any other failure, and for one that
+/// names neither.
+fn refused_limits(failure: &TransportFailure) -> Option<UploadLimitsChange> {
+    if failure.kind != FailureKind::Answered(422) {
+        return None;
+    }
+    let pointers = &failure.problem.as_ref()?.pointers;
+    let names = |member: &str| pointers.iter().any(|pointer| pointer == member);
+    let server = names("/server_kbps");
+    let per_user = names("/per_user_kbps");
+    (server || per_user).then_some(UploadLimitsChange::Refused { server, per_user })
 }

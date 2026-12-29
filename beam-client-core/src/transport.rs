@@ -224,8 +224,8 @@ pub struct ProblemDetail {
     /// body a `validation-failed` refusal found each problem. Empty for a
     /// document without them.
     ///
-    /// Kept for a log line, never for a decision: it is what lets a refused
-    /// batch be diagnosed after it has been dropped.
+    /// It lets a refused telemetry batch be diagnosed after it has been dropped,
+    /// and a refused upload limit be reported beside its own field.
     pub pointers: Vec<String>,
 }
 

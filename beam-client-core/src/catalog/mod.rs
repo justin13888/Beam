@@ -30,6 +30,7 @@ mod watching;
 pub use admin::{
     AdminCounts, AdminEvent, AdminLogEntry, AdminLogPage, AdminStatus, AdminUser, AdminUserPage,
     DeviceSession, EnrichmentCounts, EventCategory, LogLevel, RecentScan, ServerHealth,
+    UploadLimits, UploadLimitsChange,
 };
 pub use browse::{BrowseQuery, MediaSortField, MediaTypeFilter, SortOrder, browse_params};
 pub use collection::{CollectionDetail, CollectionPage, CollectionRef, CollectionSummary};

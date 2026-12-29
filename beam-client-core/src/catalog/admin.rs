@@ -70,6 +70,38 @@ pub struct EnrichmentCounts {
     pub unmatched: u64,
 }
 
+/// How fast files may leave the server, in kilobits (1000 bits) per second.
+/// `None` is no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct UploadLimits {
+    /// Every stream and download together.
+    pub server_kbps: Option<u32>,
+    /// Each user's streams and downloads together.
+    pub per_user_kbps: Option<u32>,
+}
+
+/// What came of asking the server for new [`UploadLimits`].
+///
+/// A refusal is an answer rather than a [`BeamError`](crate::error::BeamError),
+/// because it is about one of the two values, and a screen says so beside that
+/// one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum UploadLimitsChange {
+    /// They are in force.
+    Made {
+        /// The limits as the server answered them.
+        limits: UploadLimits,
+    },
+    /// The server takes no such rate, and nothing changed. At least one of the
+    /// two is set.
+    Refused {
+        /// The limit on the whole server was refused.
+        server: bool,
+        /// The limit on each user was refused.
+        per_user: bool,
+    },
+}
+
 /// A recent scan line on the admin dashboard.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RecentScan {
@@ -283,6 +315,32 @@ impl AdminStatus {
                     timestamp_unix: scan.created_at.0.unix_timestamp(),
                 })
                 .collect(),
+        }
+    }
+}
+
+impl UploadLimits {
+    /// The generated settings, which name both limits.
+    #[must_use]
+    pub fn from_generated(settings: wire::UploadLimitSettings) -> Self {
+        let wire::UploadLimitSettings {
+            server_kbps,
+            per_user_kbps,
+        } = settings;
+        Self {
+            server_kbps,
+            per_user_kbps,
+        }
+    }
+
+    pub(crate) fn to_wire(self) -> wire::UploadLimitSettings {
+        let Self {
+            server_kbps,
+            per_user_kbps,
+        } = self;
+        wire::UploadLimitSettings {
+            server_kbps,
+            per_user_kbps,
         }
     }
 }

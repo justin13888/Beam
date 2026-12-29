@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalog::{UploadLimits, UploadLimitsChange};
 
 /// `GET /v1/admin/libraries/{id}/scan` for a scan part-way through.
 const RUNNING_SCAN: &str = r#"{"id":"5c000000-0000-4000-8000-000000000001",
@@ -616,4 +617,128 @@ async fn the_library_telemetry_preview_is_read_and_sends_nothing() {
     let request = the_request(&backend);
     assert_eq!(request.method, reqwest::Method::GET);
     assert_eq!(request.url.path(), "/v1/admin/telemetry/library");
+}
+
+const UPLOAD_LIMITS_PATH: &str = "/v1/admin/upload-limits";
+
+#[tokio::test]
+async fn the_upload_limits_in_force_are_read() {
+    let (client, backend) = one_answer(200, r#"{"server_kbps":20000,"per_user_kbps":null}"#).await;
+
+    let limits = client.upload_limits().await.expect("answered");
+
+    assert_eq!(
+        limits,
+        UploadLimits {
+            server_kbps: Some(20_000),
+            per_user_kbps: None,
+        }
+    );
+    let request = the_request(&backend);
+    assert_eq!(request.method, reqwest::Method::GET);
+    assert_eq!(request.url.path(), UPLOAD_LIMITS_PATH);
+}
+
+/// The server refuses a body that leaves a limit out, so no limit is sent as
+/// `null`.
+#[tokio::test]
+async fn setting_the_upload_limits_names_both_and_answers_those_in_force() {
+    let (client, backend) = one_answer(200, r#"{"server_kbps":null,"per_user_kbps":8000}"#).await;
+    let limits = UploadLimits {
+        server_kbps: None,
+        per_user_kbps: Some(8_000),
+    };
+
+    let change = client.set_upload_limits(limits).await.expect("answered");
+
+    assert_eq!(change, UploadLimitsChange::Made { limits });
+    let request = the_request(&backend);
+    assert_eq!(request.method, reqwest::Method::PUT);
+    assert_eq!(request.url.path(), UPLOAD_LIMITS_PATH);
+    assert_eq!(
+        json_body(&request),
+        serde_json::json!({"server_kbps": null, "per_user_kbps": 8_000})
+    );
+}
+
+#[tokio::test]
+async fn clearing_the_upload_limits_answers_the_configured_ones() {
+    let (client, backend) = one_answer(200, r#"{"server_kbps":20000,"per_user_kbps":4000}"#).await;
+
+    let limits = client.clear_upload_limits().await.expect("answered");
+
+    assert_eq!(
+        limits,
+        UploadLimits {
+            server_kbps: Some(20_000),
+            per_user_kbps: Some(4_000),
+        }
+    );
+    let request = the_request(&backend);
+    assert_eq!(request.method, reqwest::Method::DELETE);
+    assert_eq!(request.url.path(), UPLOAD_LIMITS_PATH);
+}
+
+/// Asks for limits a server answers `status` and `body` to.
+async fn set_against(status: u16, body: &'static str) -> Result<UploadLimitsChange, BeamError> {
+    let (client, _) =
+        client_answering_in_turn(vec![(status, "application/problem+json", body)]).await;
+    client
+        .set_upload_limits(UploadLimits {
+            server_kbps: Some(1),
+            per_user_kbps: Some(1),
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_refused_upload_limit_names_the_one_refused() {
+    let refused = |server, per_user| Ok(UploadLimitsChange::Refused { server, per_user });
+
+    assert_eq!(
+        set_against(
+            422,
+            r#"{"type":"about:blank","status":422,"errors":[{"pointer":"/server_kbps","detail":"too low"}]}"#,
+        )
+        .await,
+        refused(true, false)
+    );
+    assert_eq!(
+        set_against(
+            422,
+            r#"{"type":"about:blank","status":422,"errors":[{"pointer":"/per_user_kbps","detail":"too low"}]}"#,
+        )
+        .await,
+        refused(false, true)
+    );
+    assert_eq!(
+        set_against(
+            422,
+            r#"{"type":"about:blank","status":422,"errors":[{"pointer":"/server_kbps","detail":"too low"},{"pointer":"/per_user_kbps","detail":"too low"}]}"#,
+        )
+        .await,
+        refused(true, true)
+    );
+}
+
+/// Only a refusal of a limit is one: a 422 about the body as a whole, and any
+/// other status whatever it names, stay the failures they are.
+#[tokio::test]
+async fn a_failure_that_names_no_limit_is_still_a_failure() {
+    assert!(matches!(
+        set_against(
+            422,
+            r#"{"type":"about:blank","status":422,"errors":[{"pointer":"","detail":"not an object"}]}"#,
+        )
+        .await,
+        Err(BeamError::Server { status: 422, .. })
+    ));
+    assert!(matches!(
+        set_against(
+            403,
+            r#"{"type":"about:blank","status":403,"errors":[{"pointer":"/server_kbps","detail":"no"}]}"#,
+        )
+        .await,
+        Err(BeamError::Forbidden { .. })
+    ));
 }
