@@ -458,6 +458,30 @@ async fn marking_and_purging_split_a_long_list_and_sum_the_rows() {
     }
 }
 
+/// A page of shows can hold more episodes than one statement can bind.
+#[tokio::test]
+async fn files_of_many_episodes_are_read_in_batches_that_skip_missing_rows() {
+    let db = connection(empty_mock());
+    let repo = SqlFileRepository::new(db.clone());
+    let entry = Uuid::from_u128(5_000);
+    let episodes: Vec<Uuid> = (0..1_001).map(Uuid::from_u128).collect();
+    repo.find_by_contents(&[entry], &episodes).await.unwrap();
+    drop(repo);
+
+    let sql = statements(db);
+    assert_eq!(sql.len(), 3);
+    assert_filters(&sql[0], "files", "movie_entry_id", "IN");
+    assert_bound(&sql[0], &entry.to_string());
+    for (statement, batch) in sql[1..].iter().zip(episodes.chunks(1_000)) {
+        assert_filters(statement, "files", "episode_id", "IN");
+        assert_eq!(bound_values(statement).len(), batch.len());
+        assert_bound(statement, &batch[batch.len() - 1].to_string());
+    }
+    for statement in &sql {
+        assert_filters(statement, "files", "missing_since", "IS NULL");
+    }
+}
+
 #[tokio::test]
 async fn empty_id_lists_issue_no_statement() {
     let db = connection(empty_mock());
@@ -467,9 +491,10 @@ async fn empty_id_lists_issue_no_statement() {
         .await
         .unwrap();
     let purged = repo.purge_missing(Vec::new()).await.unwrap();
+    let found = repo.find_by_contents(&[], &[]).await.unwrap();
     drop(repo);
 
-    assert_eq!((marked, purged), (0, 0));
+    assert_eq!((marked, purged, found.len()), (0, 0, 0));
     assert!(
         statements(db).is_empty(),
         "an empty id list must not reach the database -- `... IN ()` is \

@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import type { components } from "@/api.gen";
 import { readAgain, useAdminEvents } from "@/hooks/useAdminEventStream";
 import { apiClient } from "@/lib/apiClient";
-import { useCursorPages } from "@/lib/cursorPages";
+import { useCursorPages, useLeaveEmptiedPage } from "@/lib/cursorPages";
 import { apiError } from "@/lib/problem";
 import {
 	ENRICHMENT_KEY,
@@ -14,6 +14,7 @@ import {
 	titleKey,
 	titleWithYear,
 } from "./enrichment";
+import { SourceFiles } from "./SourceFiles";
 import { PAGE_SIZE, Pager } from "./shared";
 import { TitleMetadata } from "./TitleMetadata";
 
@@ -36,6 +37,9 @@ const LIST_KEY = [...ENRICHMENT_KEY, "list"] as const;
 /** How often at most the list is read again while titles are being enriched:
  * a sweep sends an event for every title it tries. */
 const LIST_REFRESH_MS = 2_000;
+
+/** How many of a title's files its row names; its own page names them all. */
+const LISTED_FILES = 5;
 
 /** Titles by where their enrichment stands, or the one being corrected. */
 export function MetadataTab({
@@ -110,7 +114,7 @@ function TitleList({
 	onOpenTitle: (mediaId: string) => void;
 }) {
 	const pages = useCursorPages();
-	const { data, isLoading, error } = useQuery({
+	const { data, isLoading, isFetching, error } = useQuery({
 		queryKey: [...LIST_KEY, filter, pages.after ?? null],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/v1/admin/enrichment", {
@@ -128,6 +132,7 @@ function TitleList({
 		},
 	});
 
+	const emptied = useLeaveEmptiedPage(pages, data, isFetching);
 	const total = data?.total ?? 0;
 
 	return (
@@ -146,12 +151,12 @@ function TitleList({
 					<p className="text-danger font-medium">{error.message}</p>
 				</div>
 			)}
-			{isLoading && (
+			{(isLoading || emptied) && (
 				<div className="px-6 py-12 text-center text-muted-foreground">
 					Loading titles...
 				</div>
 			)}
-			{data?.items.length === 0 && (
+			{data?.items.length === 0 && !emptied && (
 				<div className="px-6 py-12 text-center text-muted-foreground">
 					No titles have this status.
 				</div>
@@ -173,6 +178,7 @@ function TitleList({
 										{KIND_LABELS[title.kind]} · {STATUS_LABELS[title.status]}
 										{matchSummary(title) && ` · ${matchSummary(title)}`}
 									</span>
+									<SourceFiles title={title} limit={LISTED_FILES} />
 									{title.last_error && (
 										<span className="block text-xs text-danger mt-0.5">
 											{title.last_error}

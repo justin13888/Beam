@@ -97,6 +97,10 @@ that is set but whose client could not start shows as `unavailable` (the server 
 `GET /v1/admin/enrichment?status=unmatched` (or `failed`) lists the titles to fix, newest first,
 each with the reason it was left that way.
 
+Each title also names the files it came from, by library and path, so two titles called the same can
+be told apart. Only administrators are told them. The list names the first few files of a long show
+and counts the rest; open the title to see them all.
+
 ## Pinned titles
 
 A provider id in an `.nfo` beside your media **pins** the title to it (see
@@ -121,8 +125,9 @@ editing a file in your library.
 
 ## Fixing a wrong match
 
-When search keeps picking the wrong title, fix the match rather than the filename. Open the title under
-**Metadata** in the admin area of the web app or the Android app, or use the API:
+When search keeps picking the wrong title, fix the match rather than the filename. Choose **Fix match** on
+the title's page in the web app, open the title under **Metadata** in the admin area of the web app or
+the Android app, or use the API:
 
 1. `GET /v1/admin/media/{id}/match-candidates` lists what the configured providers offer, best
    first, scored as enrichment scores them. Pass `query` (and `year`) to search for something
@@ -140,6 +145,14 @@ When search keeps picking the wrong title, fix the match rather than the filenam
 
 The id must be from a provider you have configured, and one id pins one title: if another title
 already holds it, the two are probably the same title — fix the other one first.
+
+## Reports from your users
+
+In the web app, a user who is not an administrator has **Report issue** on every title's page: the
+wrong title, wrong details, playback, audio or subtitles, or something else, with an optional note.
+Reports are listed under **Title reports** in the admin area, last filed first. Each links to the
+title's fix-match page. **Close** a report once it is dealt with; it is then deleted, and the user is
+not told. A report also goes when its title or its user is deleted.
 
 ## Locking fields
 

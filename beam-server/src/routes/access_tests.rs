@@ -362,6 +362,7 @@ fn client(fixture: &Fixture) -> TestClient<AppState> {
                     dismiss_continue_watching,
                     get_history,
                 ])
+                .mount(kynos::routes![crate::routes::reports::report_title])
                 .mount(kynos::routes![
                     list_collections,
                     get_collection,
@@ -1368,6 +1369,35 @@ async fn a_hidden_title_cannot_be_played_marked_or_dismissed() {
         shelf.items.is_empty(),
         "nothing refused is on the shelf, and the one title played was finished"
     );
+}
+
+/// A report of a hidden title answers as one of no title at all, and none is
+/// kept: either would tell the viewer the title is there.
+#[tokio::test]
+async fn a_hidden_title_cannot_be_reported() {
+    let fixture = fixture();
+    let (kids, titles) = fixture.catalogue().await;
+    let (restricted, _) = fixture.kids_viewer(kids).await;
+    let report = |id: Uuid| {
+        restricted
+            .post(&format!("/v1/media/{id}/reports"))
+            .json(&serde_json::json!({ "reason": "wrong_title" }))
+            .send()
+    };
+
+    for id in [titles.grown_movie, titles.show, titles.episode] {
+        report(id)
+            .await
+            .assert_status(StatusCode::NOT_FOUND)
+            .assert_problem_type(MEDIA_NOT_FOUND);
+    }
+    let kept = &fixture.state.services.title_reports;
+    assert_eq!(kept.count().await.unwrap(), 0);
+
+    report(titles.kids_movie)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(kept.count().await.unwrap(), 1);
 }
 
 /// What a viewer watched before an administrator restricted them leaves

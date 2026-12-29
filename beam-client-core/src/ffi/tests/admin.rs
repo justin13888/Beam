@@ -393,6 +393,11 @@ async fn the_unmatched_list_asks_for_its_status_and_page() {
     assert_eq!((page.total, page.has_next_page), (9, true));
     assert_eq!(page.end_cursor.as_deref(), Some("m2"));
     assert_eq!(page.items[0].last_error.as_deref(), Some("no candidate"));
+    // A server from before a title's files sends neither field.
+    assert_eq!(
+        (page.items[0].files.len(), page.items[0].file_count),
+        (0, 0)
+    );
     let request = the_request(&backend);
     assert_eq!(request.url.path(), "/v1/admin/enrichment");
     let query = query_of(&request);

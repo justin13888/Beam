@@ -2,6 +2,9 @@
 //! title's detail, and the paged list of the queue.
 
 use super::*;
+use beam_domain::models::{CreateEpisode, CreateMediaFile, CreateMovieEntry, FileStatus};
+use beam_domain::test_utils::create_media_file;
+use beam_domain::utils::media_path::EpisodeNumbering;
 
 // ── one title's detail ──────────────────────────────────────────────────────
 
@@ -149,4 +152,149 @@ async fn the_list_names_each_title_and_says_whether_more_follow() {
         .unwrap();
     assert_eq!(movies.total, 2);
     assert!(!movies.has_next_page);
+}
+
+// ── the files a title came from ─────────────────────────────────────────────
+
+impl Harness {
+    async fn library(&self, name: &str) -> Uuid {
+        let root_path = std::path::PathBuf::from(format!("/videos/{name}"));
+        self.libraries
+            .create(CreateLibrary {
+                name: name.to_string(),
+                root_path,
+                description: None,
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    async fn file(&self, library_id: Uuid, path: &str, content: MediaFileContent) -> Uuid {
+        self.files
+            .create(CreateMediaFile {
+                content: Some(content),
+                status: FileStatus::Known,
+                ..create_media_file(library_id, path)
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    async fn movie_file(&self, movie_id: Uuid, library_id: Uuid, path: &str) -> Uuid {
+        let entry = self
+            .movies
+            .find_or_create_entry(CreateMovieEntry {
+                library_id,
+                movie_id,
+                edition: None,
+            })
+            .await
+            .unwrap();
+        self.file(library_id, path, MediaFileContent::movie(entry.id))
+            .await
+    }
+
+    async fn episode_file(&self, show_id: Uuid, library_id: Uuid, number: u32) {
+        let season = self.shows.find_or_create_season(show_id, 1).await.unwrap();
+        let episode = self
+            .shows
+            .find_or_create_episode(CreateEpisode {
+                season_id: season.id,
+                episode_number: number,
+                title: format!("Episode {number}"),
+                runtime: None,
+                air_date: None,
+                numbering: EpisodeNumbering::Standard,
+            })
+            .await
+            .unwrap();
+        self.file(
+            library_id,
+            &format!("/videos/TV/The Office/{number:03}.mkv"),
+            MediaFileContent::episode(episode.id),
+        )
+        .await;
+    }
+}
+
+fn located(files: &[SourceFile]) -> Vec<(&str, &str)> {
+    files
+        .iter()
+        .map(|file| (file.library_name.as_str(), file.path.to_str().unwrap()))
+        .collect()
+}
+
+/// Two titles that read alike are told apart by their files, wherever each is
+/// shown; a file gone from disk is not one of them.
+#[tokio::test]
+async fn a_title_names_the_library_and_path_of_each_present_file_behind_it() {
+    let h = Harness::new(InMemoryEnrichmentProvider::new(&["tmdb"]));
+    let films = h.library("Films").await;
+    let archive = h.library("Archive").await;
+    let twenty = h.movie("20", None).await;
+    let other = h.movie("20", Some(2020)).await;
+    h.movie_file(twenty, films, "/videos/Films/20/b.mkv").await;
+    h.movie_file(twenty, films, "/videos/Films/20/a.mkv").await;
+    h.movie_file(twenty, archive, "/videos/Archive/20.mkv")
+        .await;
+    let gone = h.movie_file(twenty, films, "/videos/Films/20/c.mkv").await;
+    h.files.mark_missing(vec![gone], Utc::now()).await.unwrap();
+    h.movie_file(other, films, "/videos/Films/20 (2020).mkv")
+        .await;
+
+    let expected = vec![
+        ("Archive", "/videos/Archive/20.mkv"),
+        ("Films", "/videos/Films/20/a.mkv"),
+        ("Films", "/videos/Films/20/b.mkv"),
+    ];
+    let detail = h.control.detail(twenty).await.unwrap();
+    assert_eq!(located(&detail.files), expected);
+    assert_eq!(detail.file_count, 3);
+    let locked = h.control.set_locks(twenty, &[], ADMIN).await.unwrap();
+    assert_eq!(located(&locked.files), expected);
+
+    let page = h
+        .control
+        .list(
+            EnrichmentListFilter::default(),
+            None,
+            NonZeroU32::new(10).unwrap(),
+        )
+        .await
+        .unwrap();
+    let listed = |id| {
+        let item = page.items.iter().find(|item| item.target.id() == id);
+        located(&item.unwrap().files)
+    };
+    assert_eq!(listed(twenty), expected);
+    assert_eq!(
+        listed(other),
+        vec![("Films", "/videos/Films/20 (2020).mkv")]
+    );
+}
+
+#[tokio::test]
+async fn the_list_gives_a_long_shows_first_files_and_its_detail_every_one() {
+    let h = Harness::new(InMemoryEnrichmentProvider::new(&["tmdb"]));
+    let library = h.library("TV").await;
+    let show = h.show("The Office").await;
+    let count = MAX_LISTED_FILES as u32 + 1;
+    for number in (1..=count).rev() {
+        h.episode_file(show, library, number).await;
+    }
+
+    let page = h
+        .control
+        .list(EnrichmentListFilter::default(), None, NonZeroU32::MIN)
+        .await
+        .unwrap();
+    let listed = &page.items[0];
+    assert_eq!(listed.files.len(), MAX_LISTED_FILES);
+    assert_eq!(listed.file_count, u64::from(count));
+
+    let detail = h.control.detail(show).await.unwrap();
+    assert_eq!(detail.files.len(), count as usize);
+    assert_eq!(detail.files[..MAX_LISTED_FILES], listed.files[..]);
 }

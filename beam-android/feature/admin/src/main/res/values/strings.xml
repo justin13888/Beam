@@ -246,6 +246,13 @@
     <string name="admin_matched_to">Matched to %s</string>
     <string name="admin_matched_to_with_confidence">Matched to %1$s (%2$d%% sure)</string>
     <string name="admin_locked_fields_list">Locked: %s</string>
+    <!-- A file a title came from: its library's name, then its path there. -->
+    <string name="admin_source_file">%1$s: %2$s</string>
+    <!-- After the first few of a title's files: how many are not shown. -->
+    <plurals name="admin_more_files">
+        <item quantity="one">and %d more</item>
+        <item quantity="other">and %d more</item>
+    </plurals>
     <string name="admin_field_title">Title</string>
     <string name="admin_field_original_title">Original title</string>
     <string name="admin_field_description">Description</string>
@@ -272,6 +279,7 @@
     <string name="admin_search_matches">Search for a match</string>
     <!-- What a screen reader says for a candidate's pick button: "Pick Dark (2017)". -->
     <string name="admin_pick_candidate">Pick %1$s</string>
+    <string name="admin_files">Files</string>
     <string name="admin_locked_fields">Locked fields</string>
     <!-- What a screen reader says for a field's lock, checked when locked: "Lock Year". -->
     <string name="admin_lock_field">Lock %1$s</string>

@@ -808,6 +808,49 @@ describe("/admin metadata tab", () => {
 		);
 	});
 
+	it("steps back to the page before when a later page's last title leaves the filter", async () => {
+		serveAdmin();
+		let unmatched = [
+			factory.mediaEnrichment(),
+			factory.mediaEnrichment({ media_id: "media-2", title: "Dark" }),
+		];
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/enrichment`, ({ request }) => {
+				const later = new URL(request.url).searchParams.has("after");
+				const items = later ? unmatched.slice(1) : unmatched.slice(0, 1);
+				return HttpResponse.json(counted(request, items, unmatched.length));
+			}),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=metadata");
+
+		await screen.findByText("Arival (2016)");
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await screen.findByText("Dark (2016)");
+		unmatched = unmatched.slice(0, 1);
+		// Opening the stream reads the list again.
+		FakeEventSource.current().open();
+
+		expect(await screen.findByText("Arival (2016)")).toBeInTheDocument();
+		expect(
+			screen.queryByText("No titles have this status."),
+		).not.toBeInTheDocument();
+		expect(await screen.findByText("1 total")).toBeInTheDocument();
+	});
+
+	it("claims nothing about files a server from before them does not send", async () => {
+		serveAdmin();
+		serveTitle({ files: undefined, file_count: undefined });
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=metadata");
+
+		const row = await screen.findByRole("button", { name: /Arival/ });
+		expect(row).not.toHaveTextContent(/files/i);
+		await user.click(row);
+		const title = await screen.findByRole("region", { name: "Title" });
+		expect(title).not.toHaveTextContent(/files/i);
+	});
+
 	it("says why the list could not be loaded", async () => {
 		serveAdmin();
 		server.use(
@@ -859,6 +902,63 @@ describe("/admin metadata tab", () => {
 		);
 		return held;
 	}
+
+	it("tells two titles of one name apart by their libraries and paths", async () => {
+		serveAdmin();
+		const [first, second] = ["Asian films/20/20.mkv", "20.2024/20.mkv"].map(
+			(path, i) =>
+				factory.mediaEnrichment({
+					media_id: `media-${i}`,
+					title: "20",
+					year: null,
+					files: [factory.titleFile({ file_id: `file-${i}`, path })],
+				}),
+		);
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/enrichment`, () =>
+				HttpResponse.json(factory.countedConnection([first, second])),
+			),
+			http.get(`${BASE_URL}/v1/admin/media/media-1/enrichment`, () =>
+				HttpResponse.json(second),
+			),
+		);
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/admin?tab=metadata");
+
+		expect(
+			await screen.findByRole("button", {
+				name: /20.*Films: Asian films\/20\/20\.mkv/,
+			}),
+		).toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", { name: /Films: 20\.2024\/20\.mkv/ }),
+		);
+
+		const title = await screen.findByRole("region", { name: "Title" });
+		expect(title).toHaveTextContent("Films: 20.2024/20.mkv");
+		expect(getLocation()).toBe("/admin?tab=metadata&media=media-1");
+	});
+
+	it("names a long show's first files on its row and all of them on its page", async () => {
+		const files = Array.from({ length: 8 }, (_, i) =>
+			factory.titleFile({ file_id: `file-${i}`, path: `Dark/E${i + 1}.mkv` }),
+		);
+		serveAdmin();
+		serveTitle({ title: "Dark", kind: "show", files, file_count: 8 });
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=metadata");
+
+		const row = await screen.findByRole("button", { name: /Dark/ });
+		expect(row).toHaveTextContent("Dark/E5.mkv");
+		expect(row).not.toHaveTextContent("Dark/E6.mkv");
+		expect(row).toHaveTextContent("and 3 more");
+		await user.click(row);
+
+		const title = await screen.findByRole("region", { name: "Title" });
+		expect(title).toHaveTextContent("8 files");
+		expect(title).toHaveTextContent("Dark/E8.mkv");
+		expect(title).not.toHaveTextContent("more");
+	});
 
 	it("searches, fixes the match, and shows the title once it is fetched", async () => {
 		const requests = recordRequests();
@@ -1151,6 +1251,148 @@ describe("/admin metadata tab", () => {
 
 		expect(await screen.findByText("Arrival (2016)")).toBeInTheDocument();
 		expect(lists()).toBe(3);
+	});
+});
+
+describe("/admin title reports tab", () => {
+	it("lists what viewers reported, links each title to its fix-match page, and closes one", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		let open = [
+			factory.titleReport({ note: "It is the 2024 film" }),
+			factory.titleReport({
+				id: "report-2",
+				media_id: "media-2",
+				title: "Dark",
+				year: null,
+				kind: "show",
+				reason: "audio_or_subtitles",
+				user_name: null,
+			}),
+		];
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/reports`, () =>
+				HttpResponse.json(factory.countedConnection(open)),
+			),
+			http.delete(`${BASE_URL}/v1/admin/reports/:id`, ({ params }) => {
+				open = open.filter(({ id }) => id !== params.id);
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=reports");
+
+		const list = await screen.findByRole("region", { name: "Title reports" });
+		const [first, second] = await within(list).findAllByRole("listitem");
+		expect(first).toHaveTextContent("Wrong title");
+		expect(first).toHaveTextContent("It is the 2024 film");
+		expect(first).toHaveTextContent("Grace Hopper");
+		expect(
+			within(first).getByRole("link", { name: "20 (2009)" }),
+		).toHaveAttribute("href", "/admin?tab=metadata&media=media-1");
+		expect(second).toHaveTextContent("Audio or subtitles");
+		expect(second).toHaveTextContent("Deleted user");
+
+		await user.click(
+			screen.getByRole("button", { name: "Close report of 20 (2009)" }),
+		);
+		await waitFor(() =>
+			expect(screen.queryByText("20 (2009)")).not.toBeInTheDocument(),
+		);
+		expect(screen.getByText("Dark")).toBeInTheDocument();
+		expect(screen.getByText("1 open")).toBeInTheDocument();
+		expect(
+			requests.matching("DELETE", "/v1/admin/reports/report-1"),
+		).toHaveLength(1);
+	});
+
+	it("says why a report could not be closed, and reads the list again", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/reports`, () =>
+				HttpResponse.json(factory.countedConnection([factory.titleReport()])),
+			),
+			http.delete(`${BASE_URL}/v1/admin/reports/:id`, () =>
+				problem(404, "no open report report-1", "#title-report-not-found"),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=reports");
+
+		await user.click(
+			await screen.findByRole("button", { name: /Close report/ }),
+		);
+		expect(
+			await screen.findByText(
+				"The report could not be closed: no open report report-1",
+			),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(requests.matching("GET", "/v1/admin/reports")).toHaveLength(2),
+		);
+	});
+
+	it("steps back to the page before when a later page's last report is closed", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		let open = [
+			factory.titleReport(),
+			factory.titleReport({ id: "report-2", title: "Dark", year: null }),
+		];
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/reports`, ({ request }) => {
+				const later = new URL(request.url).searchParams.has("after");
+				const items = later ? open.slice(1) : open.slice(0, 1);
+				return HttpResponse.json(counted(request, items, open.length));
+			}),
+			http.delete(`${BASE_URL}/v1/admin/reports/:id`, ({ params }) => {
+				open = open.filter(({ id }) => id !== params.id);
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=reports");
+
+		await screen.findByText("20 (2009)");
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await user.click(
+			await screen.findByRole("button", { name: "Close report of Dark" }),
+		);
+
+		expect(await screen.findByText("20 (2009)")).toBeInTheDocument();
+		expect(screen.queryByText("No open reports.")).not.toBeInTheDocument();
+		expect(await screen.findByText("1 open")).toBeInTheDocument();
+		// The first page is read again, so it no longer offers the one that went.
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("button", { name: "Next" }),
+			).not.toBeInTheDocument(),
+		);
+		expect(
+			requests
+				.matching("GET", "/v1/admin/reports")
+				.map(({ query }) => query.get("after")),
+		).toEqual([null, "cursor-1", "cursor-1", null]);
+	});
+
+	it("tells a failed read from no reports", async () => {
+		serveAdmin();
+		server.use(
+			http.get(
+				`${BASE_URL}/v1/admin/reports`,
+				() => problem(500, "boom", "#internal"),
+				{ once: true },
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=reports");
+
+		expect(
+			await screen.findByText("Failed to load reports"),
+		).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("No open reports.")).toBeInTheDocument();
 	});
 });
 

@@ -23,8 +23,8 @@ use beam_domain::repositories::watch_state::in_memory::InMemoryWatchStateReposit
 
 use beam_domain::providers::enrichment::{EnrichmentProvider, NoopEnrichmentProvider};
 use beam_domain::repositories::{
-    AdminLogRepository, EnrichmentStateRepository, LibraryRepository, MovieRepository,
-    ShowRepository,
+    AdminLogRepository, EnrichmentStateRepository, FileRepository, LibraryRepository,
+    MovieRepository, ShowRepository,
 };
 use beam_index::services::enrichment::control::{
     EnrichmentControl, EnrichmentControlDeps, TitleNfoPins,
@@ -277,6 +277,7 @@ pub(crate) fn enrichment_control(
     movies: Arc<dyn MovieRepository>,
     shows: Arc<dyn ShowRepository>,
     states: Arc<dyn EnrichmentStateRepository>,
+    files: Arc<dyn FileRepository>,
     libraries: Arc<dyn LibraryRepository>,
     provider: Arc<dyn EnrichmentProvider>,
     admin_log: Arc<dyn AdminLogRepository>,
@@ -289,6 +290,7 @@ pub(crate) fn enrichment_control(
         movies,
         shows,
         states,
+        files,
         libraries,
         provider,
         admin_log,
@@ -508,6 +510,15 @@ pub(crate) fn open_access() -> Arc<crate::services::access::AccessService> {
     )
 }
 
+/// No title reported, and a real store to report one in.
+pub(crate) fn idle_title_reports() -> Arc<dyn beam_domain::repositories::TitleReportRepository> {
+    Arc::new(
+        beam_domain::repositories::title_report::in_memory::InMemoryTitleReportRepository::with_clock(
+            Arc::new(beam_domain::services::RealClock),
+        ),
+    )
+}
+
 /// Language preferences nobody has set: every user has the defaults until a
 /// test replaces theirs.
 pub(crate) fn idle_language_preferences()
@@ -676,7 +687,7 @@ fn services_over(
     let show_repo = Arc::new(InMemoryShowRepository::default());
     let playback = in_memory_playback(
         clock.clone(),
-        file_repo,
+        file_repo.clone(),
         movie_repo.clone(),
         show_repo.clone(),
     );
@@ -694,6 +705,7 @@ fn services_over(
         movie_repo.clone(),
         show_repo.clone(),
         enrichment_repo.clone(),
+        file_repo.clone(),
         library_repo.clone(),
         enrichment_provider,
         admin_log.clone(),
@@ -713,12 +725,13 @@ fn services_over(
         upload_limits: Arc::new(
             beam_domain::repositories::upload_limits::in_memory::InMemoryUploadLimitsRepository::default(),
         ),
+        title_reports: idle_title_reports(),
         playback,
         genre_repo: Arc::new(
             beam_domain::repositories::genre::in_memory::InMemoryGenreRepository::default(),
         ),
         library_repo,
-        file_repo: Arc::new(InMemoryFileRepository::default()),
+        file_repo,
         enrichment_repo,
         enrichment_control,
         people: idle_people(movie_repo.clone(), show_repo.clone()),

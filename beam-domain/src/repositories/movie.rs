@@ -128,6 +128,9 @@ pub trait MovieRepository: Send + Sync + std::fmt::Debug {
     /// stored entry is returned unchanged.
     async fn find_or_create_entry(&self, create: CreateMovieEntry) -> Result<MovieEntry, DbErr>;
     async fn find_entries_by_movie_id(&self, movie_id: Uuid) -> Result<Vec<MovieEntry>, DbErr>;
+    /// Every entry of any of these movies, in no particular order.
+    async fn find_entries_by_movie_ids(&self, movie_ids: &[Uuid])
+    -> Result<Vec<MovieEntry>, DbErr>;
     /// Reverse lookup from a `MediaFileContent::Movie { movie_entry_id }` back
     /// to the entry (and, via `MovieEntry::movie_id`, the movie) -- used to
     /// resolve a file id to its movie for continue-watching.
@@ -538,6 +541,20 @@ pub mod in_memory {
                 .unwrap()
                 .values()
                 .filter(|e| e.movie_id == movie_id)
+                .cloned()
+                .collect())
+        }
+
+        async fn find_entries_by_movie_ids(
+            &self,
+            movie_ids: &[Uuid],
+        ) -> Result<Vec<MovieEntry>, DbErr> {
+            Ok(self
+                .entries
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|e| movie_ids.contains(&e.movie_id))
                 .cloned()
                 .collect())
         }

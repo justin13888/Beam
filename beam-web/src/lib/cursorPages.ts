@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * Page-at-a-time navigation over a forward-only `/v1` connection.
@@ -36,4 +36,28 @@ export function useCursorPages(): CursorPages {
 		prev: () => setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c)),
 		reset: () => setCursors([undefined]),
 	};
+}
+
+/**
+ * Step back from a later page that a refetch found empty, as closing its last
+ * item leaves it: the cursor still answers, with nothing after it.
+ *
+ * Returns whether the current page is such a one, so the list can show it as
+ * loading rather than as a list with nothing in it.
+ */
+export function useLeaveEmptiedPage(
+	pages: CursorPages,
+	data:
+		| { items: readonly unknown[]; page_info: { has_next_page: boolean } }
+		| undefined,
+	isFetching: boolean,
+): boolean {
+	const { page, prev } = pages;
+	const emptied =
+		page > 0 && data?.items.length === 0 && !data.page_info.has_next_page;
+	useEffect(() => {
+		// Not on a cached answer still being read again: it may have filled.
+		if (emptied && !isFetching) prev();
+	}, [emptied, isFetching, prev]);
+	return emptied;
 }

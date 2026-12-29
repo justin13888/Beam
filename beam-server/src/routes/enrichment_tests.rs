@@ -8,16 +8,20 @@ use std::sync::Arc;
 use beam_auth::utils::models::CreateUser;
 use beam_auth::utils::session_store::SessionData;
 use beam_domain::models::enrichment::{EnrichmentStatus, EnrichmentTargetId, MetadataField};
-use beam_domain::models::{CreateLibrary, CreateMovie, CreateShow, PinSource};
+use beam_domain::models::{
+    CreateLibrary, CreateMediaFile, CreateMovie, CreateMovieEntry, CreateShow, FileStatus,
+    MediaFileContent, PinSource,
+};
 use beam_domain::providers::enrichment::test_utils::InMemoryEnrichmentProvider;
 use beam_domain::providers::enrichment::{EnrichmentError, ExternalMediaRef, MovieSearchHit};
+use beam_domain::test_utils::create_media_file;
 use chrono::Utc;
 use kynos::http::StatusCode;
 use kynos::test::TestClient;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::models::{MediaEnrichment, MediaEnrichmentConnection};
+use crate::models::{MediaEnrichment, MediaEnrichmentConnection, TitleFile};
 use crate::routes::test_support::{WithSession, served_client};
 use crate::state::AppState;
 
@@ -306,6 +310,7 @@ async fn an_enrichment_store_failure_is_a_500_never_an_empty_queue_or_a_queued_r
             services.movie_repo.clone(),
             services.show_repo.clone(),
             Arc::new(FailingStates),
+            services.file_repo.clone(),
             services.library_repo.clone(),
             Arc::new(InMemoryEnrichmentProvider::new(&["tmdb"])),
             services.admin_log.clone(),
@@ -443,6 +448,69 @@ async fn one_titles_enrichment_is_read_by_its_id() {
             .status(),
         StatusCode::BAD_REQUEST
     );
+}
+
+/// An entry titled "20" and matched to nothing is identified by its files, on
+/// the list and on its own; a viewer is told of neither.
+#[tokio::test]
+async fn an_unmatched_title_names_the_library_and_path_of_its_file_to_administrators_only() {
+    let f = fixture(InMemoryEnrichmentProvider::new(&["tmdb"])).await;
+    let id = f.movie("20", None).await;
+    f.mark_unmatched(EnrichmentTargetId::Movie(id), 1).await;
+    let services = &f.state.services;
+    let library = services
+        .library_repo
+        .create(CreateLibrary {
+            name: "Films".to_string(),
+            root_path: "/srv/private/films".into(),
+            description: None,
+        })
+        .await
+        .unwrap();
+    let entry = services
+        .movie_repo
+        .find_or_create_entry(CreateMovieEntry {
+            library_id: library.id,
+            movie_id: id,
+            edition: None,
+        })
+        .await
+        .unwrap();
+    let file = services
+        .file_repo
+        .create(CreateMediaFile {
+            content: Some(MediaFileContent::movie(entry.id)),
+            status: FileStatus::Known,
+            ..create_media_file(library.id, "/srv/private/films/20/20.1080p.mkv")
+        })
+        .await
+        .unwrap();
+    let expected = vec![TitleFile {
+        file_id: file.id,
+        library_id: library.id,
+        library_name: "Films".to_string(),
+        path: "20/20.1080p.mkv".to_string(),
+    }];
+    let paths = [
+        "/v1/admin/enrichment?status=unmatched".to_string(),
+        format!("/v1/admin/media/{id}/enrichment"),
+    ];
+
+    let listed = f.client.get(&paths[0]).send().await;
+    assert!(!listed.text().contains("/srv"), "never an absolute path");
+    let listed: MediaEnrichmentConnection = listed.json();
+    assert_eq!(listed.items[0].files, expected);
+    assert_eq!(listed.items[0].file_count, 1);
+    let detail: MediaEnrichment = f.client.get(&paths[1]).send().await.json();
+    assert_eq!(detail.files, expected);
+
+    let viewer = session(&f.state, false).await;
+    let viewer = served_client(f.state.clone()).with_session(&viewer);
+    for path in &paths {
+        let refused = viewer.get(path).send().await;
+        refused.assert_status(StatusCode::FORBIDDEN);
+        assert!(!refused.text().contains("20.1080p"), "{path}");
+    }
 }
 
 #[tokio::test]

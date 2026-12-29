@@ -52,7 +52,7 @@ fn content_columns(content: Option<MediaFileContent>) -> ContentColumns {
 
 use beam_domain::repositories::FileRepository;
 
-/// How many rows one statement names when a scan sets the length of the list.
+/// How many rows one statement names when the library sets the length of the list.
 /// `queue` binds the most, nine parameters for each, well inside the 65,535 a
 /// Postgres statement may bind.
 pub(super) const ROW_BATCH: usize = 1_000;
@@ -261,6 +261,31 @@ impl FileRepository for SqlFileRepository {
             .await?;
 
         Ok(models.into_iter().map(MediaFile::from).collect())
+    }
+
+    async fn find_by_contents(
+        &self,
+        movie_entry_ids: &[Uuid],
+        episode_ids: &[Uuid],
+    ) -> Result<Vec<MediaFile>, DbErr> {
+        use beam_entity::files;
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+        let mut found = Vec::new();
+        for (column, ids) in [
+            (files::Column::MovieEntryId, movie_entry_ids),
+            (files::Column::EpisodeId, episode_ids),
+        ] {
+            for batch in ids.chunks(ROW_BATCH) {
+                let models = files::Entity::find()
+                    .filter(column.is_in(batch.iter().copied()))
+                    .filter(files::Column::MissingSince.is_null())
+                    .all(self.db.as_ref())
+                    .await?;
+                found.extend(models.into_iter().map(MediaFile::from));
+            }
+        }
+        Ok(found)
     }
 
     async fn create(&self, create: CreateMediaFile) -> Result<MediaFile, DbErr> {

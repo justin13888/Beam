@@ -20,6 +20,7 @@ import {
 	titleKey,
 	titleWithYear,
 } from "./enrichment";
+import { SourceFiles } from "./SourceFiles";
 import { cardClass } from "./shared";
 
 type MediaEnrichment = components["schemas"]["MediaEnrichment"];
@@ -125,6 +126,16 @@ function TitleStatus({ title }: { title: MediaEnrichment }) {
 			</p>
 			{title.last_error && (
 				<p className="text-sm text-danger mt-1">{title.last_error}</p>
+			)}
+			{title.file_count !== undefined && (
+				<>
+					<h3 className="mt-4 text-sm font-semibold text-foreground">
+						{title.file_count === 1 ? "1 file" : `${title.file_count} files`}
+					</h3>
+					<div className="max-h-64 overflow-y-auto">
+						<SourceFiles title={title} />
+					</div>
+				</>
 			)}
 			{title.pin_source === "admin" && (
 				<Button

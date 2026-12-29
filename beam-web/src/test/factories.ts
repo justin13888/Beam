@@ -35,6 +35,8 @@ export type UserTitleState = Schemas["UserTitleState"];
 export type ScanJob = Schemas["ScanJob"];
 export type ScanProgress = Schemas["ScanProgress"];
 export type MediaEnrichment = Schemas["MediaEnrichment"];
+export type TitleFile = Schemas["TitleFile"];
+export type TitleReport = Schemas["TitleReport"];
 export type MatchCandidate = Schemas["MatchCandidate"];
 export type LibraryTelemetryPreview = Schemas["LibraryTelemetryPreview"];
 
@@ -382,6 +384,36 @@ export function mediaEnrichment(
 		next_attempt_at: null,
 		enriched_at: null,
 		updated_at: "2026-01-01T00:00:00Z",
+		files: [titleFile()],
+		file_count: 1,
+		...overrides,
+	};
+}
+
+/** What a viewer reported of a title, not closed yet. */
+export function titleReport(overrides: Partial<TitleReport> = {}): TitleReport {
+	return {
+		id: "report-1",
+		media_id: "media-1",
+		kind: "movie",
+		title: "20",
+		year: 2009,
+		reason: "wrong_title",
+		note: null,
+		user_id: "user-2",
+		user_name: "Grace Hopper",
+		reported_at: "2026-01-01T00:00:00Z",
+		...overrides,
+	};
+}
+
+/** A file a title came from, at `path` in the library called `library_name`. */
+export function titleFile(overrides: Partial<TitleFile> = {}): TitleFile {
+	return {
+		file_id: "file-1",
+		library_id: "library-1",
+		library_name: "Films",
+		path: "Arival (2016)/Arival.mkv",
 		...overrides,
 	};
 }

@@ -433,6 +433,23 @@ impl MovieRepository for SqlMovieRepository {
         Ok(models.into_iter().map(MovieEntry::from).collect())
     }
 
+    async fn find_entries_by_movie_ids(
+        &self,
+        movie_ids: &[Uuid],
+    ) -> Result<Vec<MovieEntry>, DbErr> {
+        use beam_entity::movie_entry;
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+        if movie_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let models = movie_entry::Entity::find()
+            .filter(movie_entry::Column::MovieId.is_in(movie_ids.iter().copied()))
+            .all(self.db.as_ref())
+            .await?;
+        Ok(models.into_iter().map(MovieEntry::from).collect())
+    }
+
     async fn find_entry_by_id(&self, entry_id: Uuid) -> Result<Option<MovieEntry>, DbErr> {
         use beam_entity::movie_entry;
         use sea_orm::EntityTrait;

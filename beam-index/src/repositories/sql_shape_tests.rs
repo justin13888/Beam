@@ -154,6 +154,8 @@ mod applied_nfo;
 #[path = "sql_shape/language_preferences.rs"]
 mod language_preferences;
 
+#[path = "sql_shape/title_report.rs"]
+mod title_report;
 #[path = "sql_shape/upload_limits.rs"]
 mod upload_limits;
 

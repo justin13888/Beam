@@ -10,7 +10,7 @@ use beam_domain::models::catalog;
 use beam_domain::models::enrichment as domain;
 use beam_domain::models::pin as domain_pin;
 use beam_index::services::enrichment::control::{
-    MatchCandidate as DomainCandidate, TitleEnrichment,
+    MatchCandidate as DomainCandidate, SourceFile, TitleEnrichment,
 };
 use beam_index::services::notification::EnrichmentEvent as DomainEvent;
 use jiff::Timestamp;
@@ -18,6 +18,7 @@ use kynos::{ParamValue, Schema};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::models::library::root_relative_path;
 use crate::models::search::{PageInfo, TitleKind};
 use crate::models::time;
 
@@ -139,6 +140,35 @@ impl From<domain_pin::PinSource> for PinSource {
     }
 }
 
+/// A file a title came from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub struct TitleFile {
+    pub file_id: Uuid,
+    pub library_id: Uuid,
+    pub library_name: String,
+    /// Path of the file relative to its library's root, '/'-separated. Never
+    /// absolute (NFR-108).
+    pub path: String,
+}
+
+impl From<SourceFile> for TitleFile {
+    fn from(file: SourceFile) -> Self {
+        let SourceFile {
+            file_id,
+            library_id,
+            library_name,
+            library_root,
+            path,
+        } = file;
+        Self {
+            file_id,
+            library_id,
+            library_name,
+            path: root_relative_path(&library_root, &path),
+        }
+    }
+}
+
 /// Where one title's enrichment stands, with the title it is for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MediaEnrichment {
@@ -169,6 +199,17 @@ pub struct MediaEnrichment {
     pub enriched_at: Option<Timestamp>,
     /// When its enrichment last changed; absent for a title not queued yet.
     pub updated_at: Option<Timestamp>,
+    /// The files the title came from, by library name, then path. The list
+    /// gives at most 20 of each title's; a single title carries every one.
+    //
+    // `default`, as `file_count` is, so both are optional on the wire: a
+    // client generated from this document still reads a server from before
+    // them.
+    #[serde(default)]
+    pub files: Vec<TitleFile>,
+    /// How many files the title came from in all.
+    #[serde(default)]
+    pub file_count: u64,
 }
 
 impl From<TitleEnrichment> for MediaEnrichment {
@@ -189,6 +230,8 @@ impl From<TitleEnrichment> for MediaEnrichment {
             locked_fields,
             updated_at,
             position: _,
+            files,
+            file_count,
         } = view;
         Self {
             media_id: target.id(),
@@ -206,6 +249,8 @@ impl From<TitleEnrichment> for MediaEnrichment {
             next_attempt_at: next_attempt_at.map(time::timestamp),
             enriched_at: enriched_at.map(time::timestamp),
             updated_at: updated_at.map(time::timestamp),
+            files: files.into_iter().map(TitleFile::from).collect(),
+            file_count,
         }
     }
 }

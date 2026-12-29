@@ -15,7 +15,7 @@ use beam_auth::utils::{
 use beam_domain::providers::artwork::ArtworkFetcher;
 use beam_domain::providers::enrichment::{EnrichmentProvider, NoopEnrichmentProvider};
 use beam_domain::repositories::{
-    AdminLogRepository, LanguagePreferenceRepository, UploadLimitsRepository,
+    AdminLogRepository, LanguagePreferenceRepository, TitleReportRepository, UploadLimitsRepository,
 };
 use beam_domain::services::Clock;
 use beam_index::providers::artwork::{ArtworkFetchLimits, ReqwestArtworkFetcher};
@@ -246,6 +246,8 @@ pub struct AppServices {
     pub language_preferences: Arc<dyn LanguagePreferenceRepository>,
     /// The upload limits an administrator set (issue #691).
     pub upload_limits: Arc<dyn UploadLimitsRepository>,
+    /// What viewers reported wrong with titles (issue #753).
+    pub title_reports: Arc<dyn TitleReportRepository>,
     pub playback: Arc<dyn PlaybackService>,
     /// Distinct genre catalog, backing `GET /v1/genres`. Shared with the
     /// enrichment service, which populates it as titles are enriched.
@@ -522,6 +524,7 @@ impl AppServices {
             movies: movie_repo.clone(),
             shows: show_repo.clone(),
             states: enrichment_repo.clone(),
+            files: file_repo.clone(),
             libraries: library_repo.clone(),
             provider: enrichment_provider,
             admin_log: admin_log_repo.clone(),
@@ -696,6 +699,12 @@ impl AppServices {
             ),
             upload_limits: Arc::new(
                 beam_index::repositories::SqlUploadLimitsRepository::with_clock(
+                    db.clone(),
+                    clock.clone(),
+                ),
+            ),
+            title_reports: Arc::new(
+                beam_index::repositories::SqlTitleReportRepository::with_clock(
                     db.clone(),
                     clock.clone(),
                 ),

@@ -57,6 +57,8 @@ mod show_repository;
 mod sidecar_subtitle;
 #[path = "pg_integration/stream.rs"]
 mod stream;
+#[path = "pg_integration/title_report.rs"]
+mod title_report;
 #[path = "pg_integration/upload_limits.rs"]
 mod upload_limits;
 #[path = "pg_integration/watch_state.rs"]

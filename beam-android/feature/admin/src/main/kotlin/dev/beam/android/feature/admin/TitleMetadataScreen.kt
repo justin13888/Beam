@@ -249,6 +249,17 @@ private fun TitleMetadataContent(
                         ).semantics { contentDescription = lockField },
             )
         }
+
+        // The status above names the first few.
+        if (enrichment.files.size > LISTED_FILES) {
+            item(key = "files-header") { SectionHeader(title = stringResource(R.string.admin_files)) }
+            items(enrichment.files) { file ->
+                ListItem(
+                    overlineContent = { Text(file.libraryName) },
+                    headlineContent = { Text(file.path) },
+                )
+            }
+        }
     }
 }
 

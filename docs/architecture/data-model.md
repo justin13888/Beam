@@ -785,6 +785,27 @@ no row means the server's configuration decides, and clearing the limits deletes
 
 **CHECK constraints:** each limit is between 500 and 100000000.
 
+### `title_reports`
+What users reported wrong with a title (FR-617). A row is one open report: closing it deletes it.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | UUID | no | PK |
+| `user_id` | UUID | no | FK -> `users.id`, ON DELETE CASCADE |
+| `movie_id` | UUID | yes | FK -> `movies.id`, ON DELETE CASCADE |
+| `show_id` | UUID | yes | FK -> `shows.id`, ON DELETE CASCADE |
+| `reason` | TEXT | no | `wrong_title` \| `wrong_details` \| `playback_problem` \| `audio_or_subtitles` \| `other` |
+| `note` | TEXT | yes | at most 1000 characters |
+| `reported_at` | TIMESTAMPTZ | no | when it was last filed |
+
+**CHECK constraints:** exactly one of `movie_id` and `show_id` is set; `reason` is one of those
+listed; the note's length.
+
+Indexes: unique on `(user_id, movie_id, reason)` and on `(user_id, show_id, reason)`, which filing
+again upserts on; `(reported_at DESC, id DESC)` for the administrator's pages; `movie_id` and
+`show_id` for the cascades. A report goes with its title, so one of two titles a scan merges loses
+its reports.
+
 ## Invariants
 
 - **Files dual-FK CHECK:** a `files` row has `movie_entry_id` XOR `episode_id` set, unless
