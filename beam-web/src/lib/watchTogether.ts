@@ -173,6 +173,12 @@ export class WatchParty {
 		);
 	}
 
+	/** Whether this player is to play, now or once the room holds it for nobody
+	 * any more. */
+	get wantsPlay(): boolean {
+		return this.#state.absence === null && this.#target().isPlaying;
+	}
+
 	/** Where the film should be now. */
 	positionSecs(): number {
 		return this.#target().secs;
