@@ -11,10 +11,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::search::{MediaConnection, MediaSortField, SortOrder, TitleKind};
-use crate::models::{EpisodeDetail, MediaMetadata, MediaSourceConnection, SeasonDetail};
+use crate::models::{
+    EpisodeDetail, MediaLanguages, MediaMetadata, MediaSourceConnection, SeasonDetail,
+};
 use crate::routes::access::{caller_access, hides, media_not_found};
 use crate::routes::api_error::{
-    MediaBrowseError, MediaLookupError, MediaRefLookupError, MediaSourcesError, ServerFault,
+    InternalError, MediaBrowseError, MediaLookupError, MediaRefLookupError, MediaSourcesError,
+    ServerFault,
 };
 use crate::routes::session_auth::SessionAuth;
 use crate::routes::tags::Media;
@@ -75,6 +78,24 @@ pub struct BrowseQuery {
     /// may not see, or one that does not exist, lists nothing: the answer is
     /// the same either way, so it does not say which libraries exist.
     pub library_id: Option<Uuid>,
+    /// Filter to the titles with a file whose audio is in this language, by
+    /// ISO 639 code, BCP 47 tag or English name: `de`, `ger`, `deu`, `de-AT`
+    /// and `German` name the same language. For a show, some episode's file.
+    /// A value naming no language is refused as `#invalid-filter`.
+    pub audio_language: Option<String>,
+    /// Filter to the titles with a file that has subtitles in this language,
+    /// embedded or beside it, spelled as `audio_language` is. Forced
+    /// subtitles, which cover only foreign dialogue, do not count. With
+    /// `audio_language` too, one file must have both.
+    pub subtitle_language: Option<String>,
+}
+
+/// What `GET /v1/languages` accepts.
+#[derive(Debug, Default, Serialize, Deserialize, Schema, QueryParams)]
+pub struct LanguagesQuery {
+    /// Only the languages of the titles indexed in this library. As for
+    /// `GET /v1/media`, one the caller may not see has none.
+    pub library_id: Option<Uuid>,
 }
 
 /// What `/v1/media/{id}` and `/v1/media/{id}/sources` capture.
@@ -121,6 +142,8 @@ pub async fn browse_media(
         query,
         min_rating,
         library_id,
+        audio_language,
+        subtitle_language,
     } = params;
 
     let filters = MediaSearchFilters {
@@ -131,6 +154,8 @@ pub async fn browse_media(
         year_to,
         query,
         min_rating,
+        audio_language,
+        subtitle_language,
     };
 
     let result = state
@@ -172,6 +197,27 @@ pub async fn browse_media(
             | MetadataError::Unsupported(_)),
         ) => Err(MediaBrowseError::Internal(ServerFault::new(err))),
     }
+}
+
+/// List the audio and subtitle languages `GET /v1/media` can be filtered by.
+///
+/// Each lists at least one title for this caller: a language carried only by
+/// titles their access policy hides, or by missing files, is left out.
+#[kynos::get("/languages", tag = Media, operation_id = "listLanguages")]
+pub async fn list_languages(
+    auth: SessionAuth,
+    Query(params): Query<LanguagesQuery>,
+    Inject(state): Inject<AppState>,
+) -> Result<Json<MediaLanguages>, InternalError> {
+    let LanguagesQuery { library_id } = params;
+    let (_, access) = caller_access(&state, &auth).await?;
+    state
+        .services
+        .metadata
+        .languages(&narrowed_to_library(access, library_id))
+        .await
+        .map(Json)
+        .map_err(|err| InternalError::Internal(ServerFault::new(err)))
 }
 
 /// `access` narrowed to the one library a browse asked for, or `access` as

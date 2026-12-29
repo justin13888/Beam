@@ -153,13 +153,15 @@ one there is nothing to rank by.
 
 ### invalid-filter
 
-**400.** From `GET /v1/media`. A numeric filter is outside the range it can take: `year`,
-`year_from` or `year_to` above 2147483647. The filter is refused rather than narrowed, so an
+**400.** From `GET /v1/media`. A filter has a value no title can match by: `year`, `year_from` or
+`year_to` above 2147483647, or an `audio_language` or `subtitle_language` that names no language
+(`und` and an empty value included). The filter is refused rather than narrowed, so an
 out-of-range bound can never quietly match everything or nothing. A `min_rating` outside 0-10
 (TMDB's scale, the one `ratings.tmdb` is reported on), infinities and `NaN` included, is refused
 before this check, as a `400` with `"type": "about:blank"`.
 
-**What to do.** Fix the caller: send a year a title can have, and a rating between 0 and 10.
+**What to do.** Fix the caller: send a year a title can have, a rating between 0 and 10, and a language
+from `GET /v1/languages`.
 
 ### library-not-found
 

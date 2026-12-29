@@ -12,10 +12,13 @@
 //! added or removed since -- including the row the position was taken from.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
+
+use crate::models::language_preferences::LanguageCode;
 
 /// Whether a catalogue entry is a film or a series.
 ///
@@ -191,6 +194,21 @@ pub struct CatalogFilters {
     /// Minimum rating on the provider's 0-10 scale, in the single precision
     /// the rating is stored in; an unrated title counts as 0.
     pub min_rating: Option<f32>,
+    /// Titles with a present file carrying an audio track in this language.
+    pub audio_language: Option<LanguageCode>,
+    /// Titles with a present file that has full subtitles in this language,
+    /// embedded in it or in a file beside it. A forced track is not full
+    /// subtitles. With `audio_language` too, one file must carry both.
+    pub subtitle_language: Option<LanguageCode>,
+}
+
+/// The languages a listing can be narrowed to: those
+/// [`CatalogFilters::audio_language`] and
+/// [`CatalogFilters::subtitle_language`] each match some title for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CatalogLanguages {
+    pub audio: BTreeSet<LanguageCode>,
+    pub subtitle: BTreeSet<LanguageCode>,
 }
 
 /// Which side of a position a page is taken from.

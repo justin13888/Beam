@@ -126,6 +126,14 @@ impl MetadataService for StubMetadataService {
             },
         })
     }
+
+    async fn languages(
+        &self,
+        _access: &beam_domain::models::access::AccessPolicy,
+    ) -> Result<crate::models::MediaLanguages, MetadataError> {
+        unimplemented!("not called in routing tests")
+    }
+
     async fn get_media_sources(
         &self,
         _media_id: uuid::Uuid,

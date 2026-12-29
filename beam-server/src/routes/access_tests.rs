@@ -56,14 +56,15 @@ use crate::models::playback::{
     ContinueWatchingConnection, HistoryConnection, ReportProgressRequest,
 };
 use crate::models::{
-    CollectionConnection, CollectionDetail, MediaConnection, MediaMetadata, PersonConnection,
-    PersonDetail,
+    CollectionConnection, CollectionDetail, MediaConnection, MediaLanguages, MediaMetadata,
+    PersonConnection, PersonDetail,
 };
 use crate::routes::artwork::{get_artwork, head_artwork};
 use crate::routes::collections::{get_collection, list_collections};
 use crate::routes::genres::{GenreConnection, list_genres};
 use crate::routes::media::{
     browse_media, get_episode_detail, get_media_detail, get_media_sources, get_season_detail,
+    list_languages,
 };
 use crate::routes::people::{get_person, search_people};
 use crate::routes::playback::{
@@ -239,11 +240,10 @@ fn fixture() -> Fixture {
         movies: movies.clone(),
         shows: shows.clone(),
         sources,
-        catalog: Arc::new(InMemoryCatalogRepository::new(
-            movies.clone(),
-            shows.clone(),
-            genres.clone(),
-        )),
+        catalog: Arc::new(
+            InMemoryCatalogRepository::new(movies.clone(), shows.clone(), genres.clone())
+                .with_tracks(files.clone(), Arc::default(), sidecars.clone()),
+        ),
         genres: genres.clone(),
         people: people.clone(),
         collections: collections.clone(),
@@ -368,6 +368,7 @@ fn client(fixture: &Fixture) -> TestClient<AppState> {
                     search_people,
                     get_person,
                     list_genres,
+                    list_languages,
                 ]),
         )
         .build(fixture.state.clone())
@@ -581,13 +582,17 @@ impl Fixture {
 
     /// A real SubRip subtitle beside `file_id`, indexed as the scanner would.
     async fn subtitle(&self, file_id: Uuid) -> Uuid {
+        self.subtitle_in(file_id, "eng").await
+    }
+
+    async fn subtitle_in(&self, file_id: Uuid, language: &str) -> Uuid {
         let file = self
             .files
             .find_by_id(file_id)
             .await
             .expect("the file store answers")
             .expect("the file exists");
-        let path = file.path.with_extension("en.srt");
+        let path = file.path.with_extension(format!("{language}.srt"));
         let bytes = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n";
         std::fs::write(&path, bytes).expect("write the subtitle");
         self.sidecars
@@ -597,7 +602,7 @@ impl Fixture {
                 path,
                 info: SidecarInfo {
                     format: SubtitleFormat::Srt,
-                    language: Some("eng".to_owned()),
+                    language: Some(language.to_owned()),
                     title: None,
                     is_forced: false,
                     is_sdh: false,
@@ -1663,6 +1668,41 @@ async fn people_are_found_only_through_the_titles_the_viewer_may_see() {
     assert_eq!(
         status(&restricted, &format!("/v1/artwork/person/{shared}/profile")).await,
         StatusCode::OK
+    );
+}
+
+/// The language filters offer only the languages of titles a viewer may see,
+/// and within one library only that library's -- none at all for a library the
+/// viewer may not see, as for one that does not exist.
+#[tokio::test]
+async fn the_languages_listed_are_those_of_the_titles_the_viewer_may_see() {
+    let fixture = fixture();
+    let (kids, titles) = fixture.catalogue().await;
+    fixture.subtitle_in(titles.kids_file, "ger").await;
+    fixture.subtitle_in(titles.grown_file, "fre").await;
+    let grown = titles.grown;
+    let (restricted, _) = fixture.kids_viewer(kids).await;
+    let (open, _) = fixture.viewer().await;
+
+    async fn subtitles(client: &TestClient<AppState>, library: Option<Uuid>) -> Vec<String> {
+        let query = library.map_or_else(String::new, |id| format!("?library_id={id}"));
+        client
+            .get(&format!("/v1/languages{query}"))
+            .send()
+            .await
+            .assert_status(StatusCode::OK)
+            .json::<MediaLanguages>()
+            .subtitle_languages
+    }
+    assert_eq!(subtitles(&open, None).await, ["de", "fr"]);
+    assert_eq!(subtitles(&open, Some(grown)).await, ["fr"]);
+    assert_eq!(subtitles(&restricted, None).await, ["de"]);
+    assert_eq!(subtitles(&restricted, Some(kids)).await, ["de"]);
+    assert!(subtitles(&restricted, Some(grown)).await.is_empty());
+    assert!(
+        subtitles(&restricted, Some(Uuid::new_v4()))
+            .await
+            .is_empty()
     );
 }
 

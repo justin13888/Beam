@@ -204,6 +204,8 @@ pub mod fixture {
         fn shows(&self) -> &dyn crate::repositories::ShowRepository;
         fn genres(&self) -> &dyn crate::repositories::GenreRepository;
         fn files(&self) -> &dyn crate::repositories::FileRepository;
+        fn streams(&self) -> &dyn crate::repositories::MediaStreamRepository;
+        fn sidecars(&self) -> &dyn crate::repositories::SidecarSubtitleRepository;
 
         /// A library that exists as far as the backing store is concerned.
         async fn new_library(&self) -> Uuid;

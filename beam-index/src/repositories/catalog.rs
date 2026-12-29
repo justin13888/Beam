@@ -49,6 +49,14 @@
 //! Which plan is cheaper depends on the value, so each page is planned with
 //! its own.
 //!
+//! **Languages** (issue #752). Tracks are tagged as their files spell them, so
+//! a language is resolved first to the tags in the store that name it, read
+//! from `idx_media_streams_type_language` / `idx_sidecar_subtitles_language`
+//! by skipping from one distinct tag to the next. The page then compares those
+//! tags inside the liveness condition itself, so the file that carries the
+//! language is one that is present, and one file carries both when both are
+//! asked for.
+//!
 //! **Access** (issue #263). A caller restricted to some libraries sees a
 //! title only when `library_movies` / `library_shows` associates it with one
 //! of them, and a caller under a rating ceiling only one whose
@@ -61,6 +69,7 @@
 //! comparison and the `ORDER BY`, takes the nearest rows, and is reversed
 //! into display order by the caller.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -72,24 +81,115 @@ use uuid::Uuid;
 
 use beam_domain::models::access::AccessPolicy;
 use beam_domain::models::catalog::{
-    CatalogFilters, CatalogPosition, CatalogQuery, CatalogSort, CatalogSortField, Seek,
-    SortDirection, SortKey, TitleKind,
+    CatalogFilters, CatalogLanguages, CatalogPosition, CatalogQuery, CatalogSort, CatalogSortField,
+    Seek, SortDirection, SortKey, TitleKind,
 };
+use beam_domain::models::language_preferences::LanguageCode;
 use beam_domain::repositories::CatalogRepository;
 use beam_domain::repositories::catalog::{mismatched_position, unranked_relevance};
 
 use crate::repositories::access_sql::AccessConditions;
 
-/// Only live movies: a present file behind one of the movie's entries.
-const LIVE_MOVIE: &str = "EXISTS (SELECT 1 FROM movie_entries me \
-     JOIN files f ON f.movie_entry_id = me.id \
-     WHERE me.movie_id = movies.id AND f.missing_since IS NULL)";
+/// That a title of `kind` is live: a present file behind one of a movie's
+/// entries, or behind an episode of a show. `file` narrows which files count,
+/// as conditions on `f`.
+fn live(kind: TitleKind, file: &str) -> String {
+    match kind {
+        TitleKind::Movie => format!(
+            "EXISTS (SELECT 1 FROM movie_entries me \
+             JOIN files f ON f.movie_entry_id = me.id \
+             WHERE me.movie_id = movies.id AND f.missing_since IS NULL{file})"
+        ),
+        TitleKind::Show => format!(
+            "EXISTS (SELECT 1 FROM seasons se \
+             JOIN episodes e ON e.season_id = se.id \
+             JOIN files f ON f.episode_id = e.id \
+             WHERE se.show_id = shows.id AND f.missing_since IS NULL{file})"
+        ),
+    }
+}
 
-/// Only live shows: some episode with a present file.
-const LIVE_SHOW: &str = "EXISTS (SELECT 1 FROM seasons se \
-     JOIN episodes e ON e.season_id = se.id \
-     JOIN files f ON f.episode_id = e.id \
-     WHERE se.show_id = shows.id AND f.missing_since IS NULL)";
+/// Rows that give a file a language: a table with `file_id` and `language`,
+/// and the condition on its rows, aliased `c`.
+#[derive(Debug, Clone, Copy)]
+struct Carrier {
+    table: &'static str,
+    condition: &'static str,
+}
+
+const AUDIO: Carrier = Carrier {
+    table: "media_streams",
+    condition: "c.stream_type = 'audio'",
+};
+/// Full subtitles only: a forced track covers a film's foreign dialogue, not
+/// the film.
+const EMBEDDED_SUBTITLE: Carrier = Carrier {
+    table: "media_streams",
+    condition: "c.stream_type = 'subtitle' AND NOT c.is_forced",
+};
+const SIDECAR_SUBTITLE: Carrier = Carrier {
+    table: "sidecar_subtitles",
+    condition: "NOT c.is_forced",
+};
+
+impl Carrier {
+    /// Every distinct tag its rows carry, as a query of one `language`
+    /// column. `DISTINCT` would read every row, so this steps through the
+    /// index from each tag to the next greater one.
+    fn tags(self) -> String {
+        let Self { table, condition } = self;
+        let first_after = |after: &str| {
+            format!(
+                "SELECT c.language FROM {table} c WHERE {condition} AND {after} \
+                 ORDER BY c.language LIMIT 1"
+            )
+        };
+        format!(
+            "WITH RECURSIVE tag(language) AS (({}) UNION ALL SELECT ({}) FROM tag \
+             WHERE tag.language IS NOT NULL) \
+             SELECT language FROM tag WHERE language IS NOT NULL",
+            first_after("c.language IS NOT NULL"),
+            first_after("c.language > tag.language"),
+        )
+    }
+
+    /// The files it gives one of the languages `tags`, an `IN` list.
+    fn files(self, tags: &str) -> String {
+        let Self { table, condition } = self;
+        format!("SELECT c.file_id FROM {table} c WHERE {condition} AND c.language IN ({tags})")
+    }
+
+    /// Of its [`Self::tags`], those a present file of a title `access` admits
+    /// carries.
+    fn offered(self, access: &AccessConditions) -> String {
+        let Self { table, condition } = self;
+        let carried = |kind: TitleKind, joins: &str, title: &str| {
+            let visible = access
+                .on_id(kind, title)
+                .map(|visible| format!(" AND {visible}"))
+                .unwrap_or_default();
+            format!(
+                "EXISTS (SELECT 1 FROM {table} c JOIN files f ON f.id = c.file_id {joins} \
+                 WHERE {condition} AND c.language = tags.language \
+                 AND f.missing_since IS NULL{visible})"
+            )
+        };
+        format!(
+            "SELECT tags.language FROM ({}) AS tags WHERE {} OR {}",
+            self.tags(),
+            carried(
+                TitleKind::Movie,
+                "JOIN movie_entries me ON me.id = f.movie_entry_id",
+                "me.movie_id",
+            ),
+            carried(
+                TitleKind::Show,
+                "JOIN episodes e ON e.id = f.episode_id JOIN seasons se ON se.id = e.season_id",
+                "se.show_id",
+            ),
+        )
+    }
+}
 
 /// SQL-based implementation of the catalogue read model.
 #[derive(Debug, Clone)]
@@ -163,6 +263,20 @@ impl Binds {
     }
 }
 
+/// What the store calls the values a filter names in the API's terms.
+///
+/// Each is `Some` exactly when its filter is set; [`browse_statement`] refuses
+/// a query and names that disagree.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct ResolvedNames {
+    /// The id `filters.genre_slug` names.
+    genre: Option<Uuid>,
+    /// The tags files spell `filters.audio_language` with.
+    audio_tags: Option<Vec<String>>,
+    /// The tags files spell `filters.subtitle_language` with.
+    subtitle_tags: Option<Vec<String>>,
+}
+
 /// The `WHERE` of one branch: liveness, then every filter that is set.
 ///
 /// The placeholders each filter binds are shared by both branches, so a
@@ -174,16 +288,18 @@ struct BranchFilters {
     year_from: Option<String>,
     year_to: Option<String>,
     min_rating: Option<String>,
+    /// The conditions a language filter puts on a title's file, `f`; empty
+    /// without one.
+    file: String,
     /// What the caller's policy restricts them to.
     access: AccessConditions,
 }
 
 impl BranchFilters {
-    /// `genre` is the id `filters.genre_slug` names, resolved beforehand.
     fn bind(
         filters: &CatalogFilters,
         access: &AccessPolicy,
-        genre: Option<Uuid>,
+        names: &ResolvedNames,
         binds: &mut Binds,
     ) -> Self {
         let CatalogFilters {
@@ -194,8 +310,34 @@ impl BranchFilters {
             year_from,
             year_to,
             min_rating,
+            audio_language: _,
+            subtitle_language: _,
         } = filters;
+        let ResolvedNames {
+            genre,
+            audio_tags,
+            subtitle_tags,
+        } = names;
+        let mut in_list = |tags: &[String]| {
+            tags.iter()
+                .map(|tag| binds.push(tag.clone()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut file = String::new();
+        if let Some(tags) = audio_tags {
+            file += &format!(" AND f.id IN ({})", AUDIO.files(&in_list(tags)));
+        }
+        if let Some(tags) = subtitle_tags {
+            let tags = in_list(tags);
+            file += &format!(
+                " AND f.id IN ({} UNION ALL {})",
+                EMBEDDED_SUBTITLE.files(&tags),
+                SIDECAR_SUBTITLE.files(&tags)
+            );
+        }
         Self {
+            file,
             query: query.clone().map(|q| binds.push(q)),
             genre: genre.map(|id| binds.push(id)),
             year: year.map(|y| binds.push(y)),
@@ -207,19 +349,11 @@ impl BranchFilters {
     }
 
     fn conditions(&self, kind: TitleKind) -> Vec<String> {
-        let (table, live, genre_join) = match kind {
-            TitleKind::Movie => (
-                "movies",
-                LIVE_MOVIE,
-                "movie_genres j WHERE j.movie_id = movies.id",
-            ),
-            TitleKind::Show => (
-                "shows",
-                LIVE_SHOW,
-                "show_genres j WHERE j.show_id = shows.id",
-            ),
+        let (table, genre_join) = match kind {
+            TitleKind::Movie => ("movies", "movie_genres j WHERE j.movie_id = movies.id"),
+            TitleKind::Show => ("shows", "show_genres j WHERE j.show_id = shows.id"),
         };
-        let mut conditions = vec![live.to_string()];
+        let mut conditions = vec![live(kind, &self.file)];
         // Access first (issue #263): a title the caller may not see is not
         // there to filter.
         conditions.extend(self.access.on(
@@ -474,19 +608,26 @@ fn keyset(sort: CatalogSort, seek: &Seek, binds: &mut Binds) -> Result<Keyset, D
     })
 }
 
-/// The whole statement for `query`, its genre filter -- if it has one --
-/// already resolved to `genre`, the genre's id.
-fn browse_statement(query: &CatalogQuery, genre: Option<Uuid>) -> Result<Statement, DbErr> {
+/// The whole statement for `query`, the filters the store names its own way
+/// already resolved to `names`.
+fn browse_statement(query: &CatalogQuery, names: &ResolvedNames) -> Result<Statement, DbErr> {
     if let Some(err) = mismatched_position(query).or_else(|| unranked_relevance(query)) {
         return Err(err);
     }
-    if query.filters.genre_slug.is_some() != genre.is_some() {
+    if query.filters.genre_slug.is_some() != names.genre.is_some() {
         return Err(DbErr::Custom(
             "a genre filter is read by the id its slug resolves to".to_string(),
         ));
     }
+    if query.filters.audio_language.is_some() != names.audio_tags.is_some()
+        || query.filters.subtitle_language.is_some() != names.subtitle_tags.is_some()
+    {
+        return Err(DbErr::Custom(
+            "a language filter is read by the tags its language resolves to".to_string(),
+        ));
+    }
     let mut binds = Binds::default();
-    let filters = BranchFilters::bind(&query.filters, &query.access, genre, &mut binds);
+    let filters = BranchFilters::bind(&query.filters, &query.access, names, &mut binds);
     let keyset = keyset(query.sort, &query.seek, &mut binds)?;
     let limit = binds.push(i64::from(query.limit.get()));
     let branches: Vec<String> = [TitleKind::Movie, TitleKind::Show]
@@ -532,7 +673,41 @@ struct GenreId {
     id: Uuid,
 }
 
+/// A language tag some file's track carries.
+#[derive(Debug, FromQueryResult)]
+struct Tag {
+    language: String,
+}
+
+/// A language tag a caller can filter by, and which filter it is for.
+#[derive(Debug, FromQueryResult)]
+struct OfferedTag {
+    is_audio: bool,
+    language: String,
+}
+
 impl SqlCatalogRepository {
+    /// The tags `carriers` spell `language` with; empty when none names it.
+    async fn tags_naming(
+        &self,
+        language: &LanguageCode,
+        carriers: &[Carrier],
+    ) -> Result<Vec<String>, DbErr> {
+        let sql = carriers
+            .iter()
+            .map(|carrier| format!("SELECT t.language FROM ({}) AS t", carrier.tags()))
+            .collect::<Vec<_>>()
+            .join(" UNION ");
+        let tags = Tag::find_by_statement(Statement::from_string(DbBackend::Postgres, sql))
+            .all(self.db.as_ref())
+            .await?;
+        Ok(tags
+            .into_iter()
+            .map(|tag| tag.language)
+            .filter(|tag| language.matches(Some(tag)))
+            .collect())
+    }
+
     /// The genre `slug` names, if any does.
     async fn genre_id(&self, slug: &str) -> Result<Option<Uuid>, DbErr> {
         let genre = GenreId::find_by_statement(Statement::from_sql_and_values(
@@ -547,8 +722,9 @@ impl SqlCatalogRepository {
 
     /// The one statement [`CatalogRepository::browse`] runs for `query`,
     /// exposed so the `pg-integration` tier can `EXPLAIN` exactly it -- or
-    /// `None` when its genre filter names no genre, so nothing is listed and
-    /// nothing is run.
+    /// `None` when its genre filter names no genre, or a language filter a
+    /// language no file is tagged with, so nothing is listed and nothing is
+    /// run.
     pub async fn statement(&self, query: &CatalogQuery) -> Result<Option<Statement>, DbErr> {
         let genre = match &query.filters.genre_slug {
             Some(slug) => match self.genre_id(slug).await? {
@@ -557,7 +733,31 @@ impl SqlCatalogRepository {
             },
             None => None,
         };
-        browse_statement(query, genre).map(Some)
+        let audio_tags = match &query.filters.audio_language {
+            Some(language) => match self.tags_naming(language, &[AUDIO]).await? {
+                tags if tags.is_empty() => return Ok(None),
+                tags => Some(tags),
+            },
+            None => None,
+        };
+        let subtitle_tags = match &query.filters.subtitle_language {
+            Some(language) => {
+                match self
+                    .tags_naming(language, &[EMBEDDED_SUBTITLE, SIDECAR_SUBTITLE])
+                    .await?
+                {
+                    tags if tags.is_empty() => return Ok(None),
+                    tags => Some(tags),
+                }
+            }
+            None => None,
+        };
+        let names = ResolvedNames {
+            genre,
+            audio_tags,
+            subtitle_tags,
+        };
+        browse_statement(query, &names).map(Some)
     }
 
     /// The settings `browse` runs [`Self::statement`] under, in a
@@ -575,13 +775,17 @@ impl SqlCatalogRepository {
             year_from,
             year_to,
             min_rating,
+            audio_language,
+            subtitle_language,
         } = &query.filters;
         let filtered = search.is_some()
             || genre_slug.is_some()
             || year.is_some()
             || year_from.is_some()
             || year_to.is_some()
-            || min_rating.is_some();
+            || min_rating.is_some()
+            || audio_language.is_some()
+            || subtitle_language.is_some();
         match (filtered, search.is_some()) {
             (false, _) => None,
             (true, false) => Some(CUSTOM_PLAN.to_string()),
@@ -623,6 +827,41 @@ impl CatalogRepository for SqlCatalogRepository {
             positions.reverse();
         }
         Ok(positions)
+    }
+
+    async fn languages(&self, access: &AccessPolicy) -> Result<CatalogLanguages, DbErr> {
+        let mut binds = Binds::default();
+        let access = AccessConditions::bind(access, |value| binds.push(value));
+        let sql = [
+            (true, AUDIO),
+            (false, EMBEDDED_SUBTITLE),
+            (false, SIDECAR_SUBTITLE),
+        ]
+        .map(|(is_audio, carrier)| {
+            format!(
+                "SELECT {is_audio} AS is_audio, o.language FROM ({}) AS o",
+                carrier.offered(&access)
+            )
+        })
+        .join(" UNION ");
+        let offered = OfferedTag::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            binds.values,
+        ))
+        .all(self.db.as_ref())
+        .await?;
+        let codes = |audio: bool| -> BTreeSet<LanguageCode> {
+            offered
+                .iter()
+                .filter(|tag| tag.is_audio == audio)
+                .filter_map(|tag| LanguageCode::parse(&tag.language))
+                .collect()
+        };
+        Ok(CatalogLanguages {
+            audio: codes(true),
+            subtitle: codes(false),
+        })
     }
 }
 

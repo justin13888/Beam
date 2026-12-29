@@ -551,6 +551,15 @@ strength. Each requirement is independently testable. See `product.md` for narra
   answers one collection with those movies in release order, each with the caller's state; and a
   movie's detail MUST name the collection it is in. A collection whose every movie the caller's
   access policy hides MUST be left out of the listing and answer `404` as an unknown id does.
+- **FR-411**: The browse endpoint MUST accept an audio language and a subtitle language filter, in
+  any spelling FR-516 accepts, each keeping the titles with a present file -- for a show, some
+  episode's -- in that language: an audio track, or full (not forced) subtitles embedded in the
+  file or indexed beside it (FR-220). Both together MUST be met by one file. The server MUST list
+  the languages each filter can be given, holding only those that keep at least one title the
+  caller's access policy (FR-610) admits, for every library or for one; and each client MUST offer
+  both filters wherever it browses the catalogue or a library
+  ([#752](https://github.com/justin13888/beam/issues/752)).
+
 FR-410 (a watchlist and favourites per user) was removed: Beam keeps no user preferences beyond what
 playback needs ([ADR-0021](../architecture/decisions/ADR-0021-v1-frozen.md)). The number is not
 reused.

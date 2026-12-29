@@ -494,7 +494,8 @@ One row per elementary stream (video/audio/subtitle track) within a `files` row,
 | `sample_rate` | INTEGER | yes | audio only |
 | `channel_layout` | TEXT | yes | audio only |
 
-Unique index on `(file_id, stream_index)`. Indexes on `file_id`, `stream_type`, `language`.
+Unique index on `(file_id, stream_index)`. Indexes on `file_id`, `stream_type`, `language`,
+and `(stream_type, language, file_id)` for the browse language filters (issue #752).
 
 ### `sidecar_subtitles`
 A text subtitle file beside an indexed video, recorded as a subtitle of that video (issue #184). A
@@ -522,7 +523,8 @@ served. Its `format` maps to the FFmpeg codec name `media_streams.codec` uses: `
 | `mtime` | TIMESTAMPTZ | yes | whole microseconds, as `files.mtime`: the indexer compares a subtitle's mtime with its row at that precision (`mtime_as_stored`, [#229](https://github.com/justin13888/beam/issues/229)) |
 | `created_at` / `updated_at` | TIMESTAMPTZ | no | |
 
-Indexes on `file_id` and `library_id`. A row no scan finds any more, or whose video is no longer
+Indexes on `file_id`, `library_id` and `(language, file_id)`, the last for the browse subtitle
+language filter (issue #752). A row no scan finds any more, or whose video is no longer
 indexed, is deleted outright: nothing references it. Purging a video's `files` row takes its
 subtitles with it.
 

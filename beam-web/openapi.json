@@ -161,6 +161,183 @@
         ]
       }
     },
+    "/v1/languages": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "List the audio and subtitle languages `GET /v1/media` can be filtered by.",
+        "description": "Each lists at least one title for this caller: a language carried only by\ntitles their access policy hides, or by missing files, is left out.",
+        "operationId": "listLanguages",
+        "parameters": [
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Only the languages of the titles indexed in this library. As for\n`GET /v1/media`, one the caller may not see has none.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaLanguages"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": []
+          },
+          {
+            "BeamSessionPlainHttp": []
+          }
+        ]
+      }
+    },
     "/v1/artwork/{kind}/{id}/{variant}": {
       "get": {
         "tags": [
@@ -2607,6 +2784,24 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "audio_language",
+            "in": "query",
+            "description": "Filter to the titles with a file whose audio is in this language, by\nISO 639 code, BCP 47 tag or English name: `de`, `ger`, `deu`, `de-AT`\nand `German` name the same language. For a show, some episode's file.\nA value naming no language is refused as `#invalid-filter`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subtitle_language",
+            "in": "query",
+            "description": "Filter to the titles with a file that has subtitles in this language,\nembedded or beside it, spelled as `audio_language` is. Forced\nsubtitles, which cover only foreign dialogue, do not count. With\n`audio_language` too, one file must have both.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -26583,6 +26778,30 @@
           "page_info"
         ],
         "description": "The distinct genre names present in the library, sorted alphabetically.\n\nA connection, as every `/v1` list is, though a catalog's genres are few\nenough that it is never paged: `items` is the whole list, both of\n`page_info`'s `has_*_page` flags are `false`, and it carries no cursors."
+      },
+      "MediaLanguages": {
+        "properties": {
+          "audio_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "Languages some title has audio in."
+          },
+          "subtitle_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "Languages some title has full subtitles in, embedded or beside the file."
+          }
+        },
+        "type": "object",
+        "required": [
+          "audio_languages",
+          "subtitle_languages"
+        ],
+        "description": "The languages `GET /v1/media` can be filtered by.\n\nEach is a BCP 47 language tag (`de`, `en`, `haw`), which is what a client's\nplatform names languages by, and is accepted as it is by `audio_language`\nand `subtitle_language`. Sorted by tag: a client orders them by the names\nit shows."
       },
       "ArtworkKind": {
         "type": "string",

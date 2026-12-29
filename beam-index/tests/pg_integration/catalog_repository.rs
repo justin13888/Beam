@@ -7,11 +7,12 @@
 
 use async_trait::async_trait;
 use beam_domain::repositories::{
-    CatalogRepository, FileRepository, GenreRepository, MovieRepository, ShowRepository,
+    CatalogRepository, FileRepository, GenreRepository, MediaStreamRepository, MovieRepository,
+    ShowRepository, SidecarSubtitleRepository,
 };
 use beam_index::repositories::{
-    SqlCatalogRepository, SqlFileRepository, SqlGenreRepository, SqlMovieRepository,
-    SqlShowRepository,
+    SqlCatalogRepository, SqlFileRepository, SqlGenreRepository, SqlMediaStreamRepository,
+    SqlMovieRepository, SqlShowRepository, SqlSidecarSubtitleRepository,
 };
 use beam_test_support::postgres::ScopedSchema;
 use beam_test_support::seed;
@@ -23,6 +24,8 @@ struct PgFixture {
     shows: SqlShowRepository,
     genres: SqlGenreRepository,
     files: SqlFileRepository,
+    streams: SqlMediaStreamRepository,
+    sidecars: SqlSidecarSubtitleRepository,
 }
 
 #[async_trait]
@@ -47,6 +50,14 @@ impl beam_domain::repositories::contract::fixture::CatalogRepositoryFixture for 
         &self.files
     }
 
+    fn streams(&self) -> &dyn MediaStreamRepository {
+        &self.streams
+    }
+
+    fn sidecars(&self) -> &dyn SidecarSubtitleRepository {
+        &self.sidecars
+    }
+
     async fn new_library(&self) -> Uuid {
         seed::library(self.schema.db().as_ref())
             .await
@@ -66,7 +77,9 @@ async fn setup() -> PgFixture {
         movies: SqlMovieRepository::new(db.clone()),
         shows: SqlShowRepository::new(db.clone()),
         genres: SqlGenreRepository::new(db.clone()),
-        files: SqlFileRepository::new(db),
+        files: SqlFileRepository::new(db.clone()),
+        streams: SqlMediaStreamRepository::new(db.clone()),
+        sidecars: SqlSidecarSubtitleRepository::new(db),
         schema,
     }
 }
@@ -291,6 +304,7 @@ mod plans {
         CatalogFilters, CatalogPosition, CatalogQuery, CatalogSort, CatalogSortField, Seek,
         SortDirection, TitleKind,
     };
+    use beam_domain::models::language_preferences::test_utils::lang;
     use beam_domain::repositories::CatalogRepository;
     use beam_index::repositories::SqlCatalogRepository;
     use beam_test_support::postgres::ScopedSchema;
@@ -387,8 +401,36 @@ mod plans {
                         genres g \
                   WHERE (g.slug = 'rare' AND s.title LIKE 'Needle %') \
                      OR (g.slug = 'common' AND s.n % 2 = 0)".to_string(),
+            // Every file has English audio and a Japanese-tagged one only a
+            // rare title's; the rare titles alone have Korean subtitles, the
+            // movies' beside the file and the shows' in it.
+            "INSERT INTO media_streams (id, file_id, stream_index, stream_type, codec, language) \
+             SELECT gen_random_uuid(), id, 0, 'audio', 'aac', 'eng' FROM files"
+                .to_string(),
+            "INSERT INTO media_streams (id, file_id, stream_index, stream_type, codec, language) \
+             SELECT gen_random_uuid(), f.id, n, k::stream_type, 'x', l \
+               FROM files f JOIN episodes e ON e.id = f.episode_id \
+                    JOIN seasons se ON se.id = e.season_id JOIN shows s ON s.id = se.show_id, \
+                    (VALUES (1, 'audio', 'jpn'), (2, 'subtitle', 'kor')) AS t(n, k, l) \
+              WHERE s.title LIKE 'Needle %'"
+                .to_string(),
+            "INSERT INTO media_streams (id, file_id, stream_index, stream_type, codec, language) \
+             SELECT gen_random_uuid(), f.id, 1, 'audio', 'aac', 'jpn' \
+               FROM files f JOIN movie_entries me ON me.id = f.movie_entry_id \
+                    JOIN movies m ON m.id = me.movie_id \
+              WHERE m.title LIKE 'Needle %'"
+                .to_string(),
+            "INSERT INTO sidecar_subtitles (id, file_id, library_id, path, format, language, \
+                                            is_forced, is_sdh, is_default, size_bytes, \
+                                            created_at, updated_at) \
+             SELECT gen_random_uuid(), f.id, f.library_id, f.file_path || '.srt', 'srt', 'kor', \
+                    false, false, false, 1, now(), now() \
+               FROM files f JOIN movie_entries me ON me.id = f.movie_entry_id \
+                    JOIN movies m ON m.id = me.movie_id \
+              WHERE m.title LIKE 'Needle %'"
+                .to_string(),
             "VACUUM ANALYZE movies, movie_entries, shows, seasons, episodes, files, genres, \
-             movie_genres, show_genres"
+             movie_genres, show_genres, media_streams, sidecar_subtitles"
                 .to_string(),
         ];
         for sql in statements {
@@ -599,6 +641,14 @@ mod plans {
             },
             CatalogFilters {
                 min_rating: Some(10.0),
+                ..Default::default()
+            },
+            CatalogFilters {
+                audio_language: Some(lang("jpn")),
+                ..Default::default()
+            },
+            CatalogFilters {
+                subtitle_language: Some(lang("kor")),
                 ..Default::default()
             },
         ];

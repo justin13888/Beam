@@ -183,10 +183,10 @@ pub enum MediaBrowseError {
     #[problem(status = 400, title = "Invalid search query")]
     InvalidSearchQuery(String),
 
-    /// A numeric filter outside the range it can take: a year beyond what the
-    /// catalogue stores, or a `min_rating` outside 0-10. Refused rather than
-    /// narrowed, so an out-of-range bound can never wrap into one that matches
-    /// everything.
+    /// A filter value no title can match by: a year beyond what the catalogue
+    /// stores, a `min_rating` outside 0-10, or a language that is none. Refused
+    /// rather than narrowed, so an out-of-range bound can never wrap into one
+    /// that matches everything.
     #[error("{0}")]
     #[problem(status = 400, title = "Invalid filter")]
     InvalidFilter(String),
