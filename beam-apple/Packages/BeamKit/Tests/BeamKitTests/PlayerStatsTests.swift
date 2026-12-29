@@ -105,6 +105,7 @@ struct PlayerStatsTests {
 
     @Test("a renewed grant opens the same file, whose stalls still count")
     func stallsOutliveAGrant() async {
+        playback.setGrantsMedia(true)
         let model = await playing(container: "mp4")
         engine.simulate { $0.status = .buffering(.stall) }
         time.now += 1500
