@@ -180,15 +180,39 @@ public final class DetailModel {
     /// The title's own summary, whichever kind it is.
     public var summary: MediaSummary? {
         switch detail.value {
-        case .movie(let summary): summary
-        case .show(let summary, _): summary
+        case .movie(let summary, _, _, _): summary
+        case .show(let summary, _, _, _): summary
         case nil: nil
         }
     }
 
+    /// The people in its cast, top-billed first; empty while none is known.
+    public var cast: [CreditedPerson] {
+        switch detail.value {
+        case .movie(_, let cast, _, _): cast
+        case .show(_, _, let cast, _): cast
+        case nil: []
+        }
+    }
+
+    /// The people in its crew.
+    public var crew: [CreditedPerson] {
+        switch detail.value {
+        case .movie(_, _, let crew, _): crew
+        case .show(_, _, _, let crew): crew
+        case nil: []
+        }
+    }
+
+    /// The collection a film is in; `nil` for one in none, and for a show.
+    public var collection: CollectionRef? {
+        if case .movie(_, _, _, let collection) = detail.value { return collection }
+        return nil
+    }
+
     /// The seasons, for a show.
     public var seasons: [SeasonSummary] {
-        if case .show(_, let seasons) = detail.value { return seasons }
+        if case .show(_, let seasons, _, _) = detail.value { return seasons }
         return []
     }
 

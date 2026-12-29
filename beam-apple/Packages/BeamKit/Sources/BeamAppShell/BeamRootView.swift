@@ -145,7 +145,9 @@ public struct BeamRootView: View {
         case .explore:
             ExploreScreen(
                 model: ExploreModel(catalog: model.services.catalog),
-                onOpenTitle: { model.navigate(to: .mediaDetail(mediaId: $0)) }
+                onOpenTitle: { model.navigate(to: .mediaDetail(mediaId: $0)) },
+                onOpenCollections: { model.navigate(to: .collections) },
+                onOpenPeople: { model.navigate(to: .people) }
             )
         case .downloads:
             DownloadsScreen(coordinator: model.downloads) { record in
@@ -197,7 +199,9 @@ public struct BeamRootView: View {
                         artworkPath: nil
                     )
                     Task { await model.downloads.enqueue(request) }
-                }
+                },
+                onOpenPerson: { model.navigate(to: .personDetail(personId: $0)) },
+                onOpenCollection: { model.navigate(to: .collectionDetail(collectionId: $0)) }
             )
         case .libraryDetail(let libraryId, let name):
             // A library is the catalogue filtered, not a screen of its own --
@@ -211,6 +215,28 @@ public struct BeamRootView: View {
                 onOpenTitle: { model.navigate(to: .mediaDetail(mediaId: $0)) }
             )
             .id(libraryId)
+        case .collections:
+            CollectionsScreen(
+                model: .collections(in: model.services.catalog),
+                onOpenCollection: { model.navigate(to: .collectionDetail(collectionId: $0)) }
+            )
+        case .collectionDetail(let collectionId):
+            CollectionScreen(
+                model: .collection(collectionId, in: model.services.catalog),
+                onOpenTitle: { model.navigate(to: .mediaDetail(mediaId: $0)) }
+            )
+            .id(collectionId)
+        case .people:
+            PeopleScreen(
+                model: .people(in: model.services.catalog),
+                onOpenPerson: { model.navigate(to: .personDetail(personId: $0)) }
+            )
+        case .personDetail(let personId):
+            PersonScreen(
+                model: .person(personId, in: model.services.catalog),
+                onOpenTitle: { model.navigate(to: .mediaDetail(mediaId: $0)) }
+            )
+            .id(personId)
         case .history:
             HistoryScreen(
                 model: HistoryModel(playback: model.services.playback),

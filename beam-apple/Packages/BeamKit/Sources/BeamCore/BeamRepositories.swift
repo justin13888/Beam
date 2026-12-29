@@ -115,6 +115,22 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         try await mapping { try await client.mediaDetail(mediaId: mediaId) }
     }
 
+    public func collections(first: UInt32, after: String?) async throws -> CollectionPage {
+        try await mapping { try await client.collections(first: first, after: after) }
+    }
+
+    public func collection(id collectionId: String) async throws -> CollectionDetail {
+        try await mapping { try await client.collection(collectionId: collectionId) }
+    }
+
+    public func people(query: String?, first: UInt32, after: String?) async throws -> PersonPage {
+        try await mapping { try await client.people(query: query, first: first, after: after) }
+    }
+
+    public func person(id personId: String) async throws -> PersonDetail {
+        try await mapping { try await client.person(personId: personId) }
+    }
+
     public func genres() async throws -> [String] {
         try await mapping { try await client.genres() }
     }

@@ -64,6 +64,15 @@ public protocol CatalogRepository: Sendable {
     func browse(query: BrowseQuery) async throws -> MediaPage
     /// One title, with its seasons and episodes where it is a show.
     func detail(mediaId: String) async throws -> MediaDetail
+    /// One page of the collections the library's films are in, by name.
+    func collections(first: UInt32, after: String?) async throws -> CollectionPage
+    /// One collection, with its films in release order.
+    func collection(id collectionId: String) async throws -> CollectionDetail
+    /// One page of the people the library credits, by name: those `query`
+    /// finds, or everyone.
+    func people(query: String?, first: UInt32, after: String?) async throws -> PersonPage
+    /// One person, with the titles they are credited on.
+    func person(id personId: String) async throws -> PersonDetail
     /// Every genre present in the library, for the filter control.
     func genres() async throws -> [String]
     /// The next episode worth playing after `currentEpisodeId`.
