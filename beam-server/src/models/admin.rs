@@ -14,8 +14,8 @@ use beam_index::services::notification::{self, EventCategory, EventLevel};
 use beam_index::services::scan as index_scan;
 use beam_index::services::watch_status::{PollReason, WatchMode, WatchStatusSnapshot};
 use jiff::Timestamp;
-use kynos::Schema;
 use kynos::schema::unchecked::Unchecked;
+use kynos::{ParamValue, Schema};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -23,7 +23,7 @@ use crate::models::time;
 
 /// How severe an admin event or admin log entry is. One enum for both: the
 /// live event stream and the persisted log speak the same three levels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema, ParamValue)]
 #[serde(rename_all = "snake_case")]
 pub enum LogLevel {
     Info,
@@ -324,7 +324,7 @@ impl From<index_scan::ScanEvent> for ScanEvent {
 }
 
 /// What part of the server wrote an admin log entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema, ParamValue)]
 #[serde(rename_all = "snake_case")]
 pub enum AdminLogCategory {
     /// Library scanning and indexing.
@@ -397,13 +397,13 @@ pub struct CreateLibraryRequest {
 /// One page of the operational log, newest first: what
 /// `GET /v1/admin/logs` returns.
 ///
-/// Pass `page_info.end_cursor` as `after` for the next page. `total` counts
-/// every entry the log holds.
+/// Pass `page_info.end_cursor` as `after`, with the same filters, for the next
+/// page.
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub struct AdminLogConnection {
     pub items: Vec<AdminLogEntry>,
     pub page_info: crate::models::search::PageInfo,
-    /// Every entry in the log, across all pages.
+    /// Every entry that matches the filters, across all pages.
     pub total: u64,
 }
 
@@ -811,6 +811,13 @@ mod tests {
                 error: Some("no candidate".to_string()),
             })
         );
+    }
+
+    #[test]
+    fn every_log_level_and_category_round_trips_as_a_query_value() {
+        use crate::models::param_value_contract::assert_param_value_round_trips;
+        assert_param_value_round_trips::<LogLevel>();
+        assert_param_value_round_trips::<AdminLogCategory>();
     }
 
     /// An admin log category is spelled on the wire exactly as it is stored:

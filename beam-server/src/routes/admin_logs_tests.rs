@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use beam_domain::models::enrichment::EnrichmentTargetId;
-use beam_domain::models::{AdminLog, AdminLogCategory, CreateAdminLog};
-use beam_domain::repositories::{AdminLogRepository, EnrichmentStateRepository};
+use beam_domain::models::{AdminLog, AdminLogCategory, AdminLogLevel, CreateAdminLog};
+use beam_domain::repositories::EnrichmentStateRepository;
+use beam_domain::repositories::admin_log::{AdminLogFilter, AdminLogRepository};
 use beam_index::services::notification::{
     AdminEvent, EventCategory, LibraryChangeCursor, LibraryChanges, NewAdminEvent,
     NotificationService,
@@ -185,6 +186,93 @@ async fn the_admin_log_pages_by_cursor() {
     );
 }
 
+/// `level` and `category` narrow the page, its `total` and the pages after it
+/// together, and an entry must match both.
+#[tokio::test]
+async fn the_admin_log_filters_by_level_and_category() {
+    let fixture = make_test_state();
+    for (level, category, message) in [
+        (
+            AdminLogLevel::Error,
+            AdminLogCategory::LibraryScan,
+            "scan 1",
+        ),
+        (AdminLogLevel::Error, AdminLogCategory::Auth, "auth"),
+        (AdminLogLevel::Info, AdminLogCategory::LibraryScan, "scan 2"),
+        (AdminLogLevel::Warning, AdminLogCategory::System, "system"),
+        (AdminLogLevel::Error, AdminLogCategory::Enrichment, "match"),
+        (
+            AdminLogLevel::Error,
+            AdminLogCategory::LibraryScan,
+            "scan 3",
+        ),
+    ] {
+        fixture
+            .state
+            .services
+            .admin_log
+            .create(CreateAdminLog {
+                level,
+                category,
+                message: message.to_owned(),
+                details: None,
+            })
+            .await
+            .unwrap();
+    }
+    let client = signed_in(&fixture, true).await;
+
+    for (query, expected) in [
+        ("level=info", vec!["scan 2"]),
+        ("level=warning", vec!["system"]),
+        ("level=error", vec!["auth", "match", "scan 1", "scan 3"]),
+        ("category=library_scan", vec!["scan 1", "scan 2", "scan 3"]),
+        ("category=system", vec!["system"]),
+        ("category=auth", vec!["auth"]),
+        ("category=enrichment", vec!["match"]),
+        (
+            "level=error&category=library_scan",
+            vec!["scan 1", "scan 3"],
+        ),
+        ("level=warning&category=auth", vec![]),
+    ] {
+        let mut read = Vec::new();
+        let mut after = String::new();
+        loop {
+            let page: AdminLogConnection = client
+                .get(&format!("/v1/admin/logs?first=1&{query}{after}"))
+                .send()
+                .await
+                .json();
+            assert_eq!(page.total, expected.len() as u64, "{query}");
+            read.extend(page.items.into_iter().map(|entry| entry.message));
+            if !page.page_info.has_next_page {
+                break;
+            }
+            let end = page.page_info.end_cursor.expect("a next page has a cursor");
+            after = format!("&after={end}");
+        }
+        read.sort_unstable();
+        assert_eq!(read, expected, "{query}");
+    }
+}
+
+/// A level or category that does not exist is refused, never read as no
+/// filter at all.
+#[tokio::test]
+async fn the_admin_log_refuses_a_filter_value_it_does_not_know() {
+    let fixture = make_test_state();
+    let client = signed_in(&fixture, true).await;
+
+    for query in ["level=fatal", "category=scan_progress"] {
+        client
+            .get(&format!("/v1/admin/logs?{query}"))
+            .send()
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
 /// A cursor the log did not issue -- the user list's, or none at all -- is
 /// `400 #invalid-cursor`, never read as a position.
 #[tokio::test]
@@ -216,20 +304,16 @@ impl AdminLogRepository for UnavailableAdminLog {
         Err(outage())
     }
 
-    async fn list(&self, _limit: u64, _offset: u64) -> Result<Vec<AdminLog>, sea_orm::DbErr> {
-        Err(outage())
-    }
-
-    async fn list_by_category(
+    async fn list_matching(
         &self,
-        _category: AdminLogCategory,
+        _filter: &AdminLogFilter,
         _limit: u64,
         _offset: u64,
     ) -> Result<Vec<AdminLog>, sea_orm::DbErr> {
         Err(outage())
     }
 
-    async fn count(&self) -> Result<u64, sea_orm::DbErr> {
+    async fn count_matching(&self, _filter: &AdminLogFilter) -> Result<u64, sea_orm::DbErr> {
         Err(outage())
     }
 }

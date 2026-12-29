@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use sea_orm::*;
 use uuid::Uuid;
 
-use beam_domain::models::{AdminLog, AdminLogCategory, CreateAdminLog};
-use beam_domain::repositories::AdminLogRepository;
+use beam_domain::models::{AdminLog, CreateAdminLog};
+use beam_domain::repositories::admin_log::{AdminLogFilter, AdminLogRepository};
 use beam_domain::services::{Clock, RealClock};
 
 #[derive(Debug)]
@@ -48,32 +48,16 @@ impl AdminLogRepository for SqlAdminLogRepository {
         Ok(AdminLog::from(result))
     }
 
-    async fn list(&self, limit: u64, offset: u64) -> Result<Vec<AdminLog>, DbErr> {
-        use beam_entity::admin_log;
-        use sea_orm::{EntityTrait, QueryOrder, QuerySelect};
-
-        let models = admin_log::Entity::find()
-            .order_by_desc(admin_log::Column::CreatedAt)
-            .limit(limit)
-            .offset(offset)
-            .all(self.db.as_ref())
-            .await?;
-
-        Ok(models.into_iter().map(AdminLog::from).collect())
-    }
-
-    async fn list_by_category(
+    async fn list_matching(
         &self,
-        category: AdminLogCategory,
+        filter: &AdminLogFilter,
         limit: u64,
         offset: u64,
     ) -> Result<Vec<AdminLog>, DbErr> {
         use beam_entity::admin_log;
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-        let entity_category: admin_log::AdminLogCategory = category.into();
         let models = admin_log::Entity::find()
-            .filter(admin_log::Column::Category.eq(entity_category))
+            .filter(condition(filter))
             .order_by_desc(admin_log::Column::CreatedAt)
             .limit(limit)
             .offset(offset)
@@ -83,10 +67,28 @@ impl AdminLogRepository for SqlAdminLogRepository {
         Ok(models.into_iter().map(AdminLog::from).collect())
     }
 
-    async fn count(&self) -> Result<u64, DbErr> {
-        use beam_entity::admin_log;
-        use sea_orm::EntityTrait;
-
-        admin_log::Entity::find().count(self.db.as_ref()).await
+    async fn count_matching(&self, filter: &AdminLogFilter) -> Result<u64, DbErr> {
+        beam_entity::admin_log::Entity::find()
+            .filter(condition(filter))
+            .count(self.db.as_ref())
+            .await
     }
+}
+
+/// The rows `filter` selects; every row when it sets nothing.
+fn condition(filter: &AdminLogFilter) -> Condition {
+    use beam_entity::admin_log::{AdminLogCategory, AdminLogLevel, Column};
+
+    let AdminLogFilter { level, category } = filter;
+    Condition::all()
+        .add_option(
+            level
+                .clone()
+                .map(|level| Column::Level.eq(AdminLogLevel::from(level))),
+        )
+        .add_option(
+            category
+                .clone()
+                .map(|category| Column::Category.eq(AdminLogCategory::from(category))),
+        )
 }
