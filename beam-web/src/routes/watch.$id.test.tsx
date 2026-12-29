@@ -507,7 +507,9 @@ describe("/watch/$id", () => {
 
 		it("is not offered to a guest who may not control the room", async () => {
 			serveRoom(room(), [source("file-1", 360, [INTRO])]);
-			await watchFrom(9);
+			const { state } = await watchFrom(9);
+			// In step with the room, which so does not move it and end the offer.
+			state.currentTime = 12;
 			await raise((p) => p.onPosition?.(12, 1_000, false));
 			await screen.findByRole("button", { name: "Skip intro" });
 			sendRoom({
