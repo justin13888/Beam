@@ -1,0 +1,153 @@
+package dev.beam.android.e2e
+
+import android.os.Bundle
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dagger.hilt.android.EntryPointAccessors
+import dev.beam.android.MainActivity
+import dev.beam.android.core.media.session.PlayerProvider
+import dev.beam.android.testing.dex.ADMIN
+import dev.beam.android.testing.dex.DexBrowser
+import org.junit.Assume.assumeNotNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import dev.beam.android.R as AppR
+
+/**
+ * One play of one title for `mise run perf:network android` (#691), over
+ * whatever network its host has put the server on: scripts/netbench says which,
+ * starts this once for each play, and reads the numbers from what it reports.
+ *
+ * Not a journey. It measures and asserts nothing, and is skipped by every run
+ * that does not name a title to play. The app is driven as a viewer drives it as
+ * far as pressing play; from there the times come from the app's own player,
+ * since what the screen says is only read every so often.
+ */
+@RunWith(AndroidJUnit4::class)
+class NetworkBench {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test
+    fun play() {
+        val title = InstrumentationRegistry.getArguments().getString("beamBenchTitle")
+        assumeNotNull(title)
+        val app = AppDriver(compose, Screens("netbench"))
+        app.waitUntil("the app to open", AppDriver.NETWORK_TIMEOUT_MS) {
+            app.isAskingForServer() || app.exists(app.tab(AppR.string.nav_home)) || isPermissionPromptShown()
+        }
+        if (isPermissionPromptShown()) allowLocalNetworkIfAsked()
+        if (app.isAskingForServer()) app.signIn(E2eStack.serverA, ADMIN, DexBrowser(e2eStackClient()))
+        app.waitFor(app.tab(AppR.string.nav_home), AppDriver.NETWORK_TIMEOUT_MS)
+        app.allowSoftwareDecoding()
+        app.openTitle(title!!)
+
+        val timings = Timings()
+        val player =
+            EntryPointAccessors.fromApplication(instrumentation.targetContext, PlayerProvider::class.java).exoPlayer()
+        instrumentation.runOnMainSync { player.addListener(timings) }
+
+        val pressed = SystemClock.elapsedRealtime()
+        app.click(app.playAction())
+        val first = timings.awaitPicture()
+        SystemClock.sleep(PLAYED_MS)
+        val sought = seek(player, timings)
+        val resumed = timings.awaitPicture()
+        SystemClock.sleep(PLAYED_MS)
+        val stalls = timings.stalls(SystemClock.elapsedRealtime())
+
+        instrumentation.sendStatus(
+            0,
+            Bundle().apply {
+                putString(
+                    "netbench",
+                    """{"start":${first?.minus(pressed)},"seek":${resumed?.minus(sought)},""" +
+                        """"stalls":${stalls.size},"stalled":${stalls.sum()}}""",
+                )
+            },
+        )
+    }
+
+    private fun seek(
+        player: ExoPlayer,
+        timings: Timings,
+    ): Long {
+        instrumentation.runOnMainSync {
+            timings.sought()
+            player.seekTo(SEEK_TO_MS)
+        }
+        return SystemClock.elapsedRealtime()
+    }
+
+    /** When the player showed a picture, and when it ran out of film. */
+    @OptIn(UnstableApi::class)
+    private class Timings : Player.Listener {
+        @Volatile private var pictureAt: Long? = null
+
+        @Volatile private var isPlaying = false
+        private var stalledSince: Long? = null
+        private val stalls = mutableListOf<Long>()
+
+        /** The next picture is a seek's, and waiting for it is no stall. */
+        @Synchronized
+        fun sought() {
+            end(SystemClock.elapsedRealtime())
+            pictureAt = null
+            isPlaying = false
+        }
+
+        override fun onRenderedFirstFrame() {
+            if (pictureAt == null) pictureAt = SystemClock.elapsedRealtime()
+        }
+
+        @Synchronized
+        override fun onPlaybackStateChanged(state: Int) {
+            val now = SystemClock.elapsedRealtime()
+            when (state) {
+                Player.STATE_READY -> {
+                    end(now)
+                    isPlaying = true
+                }
+
+                Player.STATE_BUFFERING -> {
+                    if (isPlaying) stalledSince = now
+                }
+            }
+        }
+
+        private fun end(now: Long) {
+            stalledSince?.let { stalls += now - it }
+            stalledSince = null
+        }
+
+        fun awaitPicture(): Long? {
+            val deadline = SystemClock.elapsedRealtime() + PICTURE_TIMEOUT_MS
+            while (pictureAt == null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(POLL_MS)
+            return pictureAt
+        }
+
+        /** How long each stall lasted, one still going included. */
+        @Synchronized
+        fun stalls(now: Long): List<Long> {
+            end(now)
+            return stalls.toList()
+        }
+    }
+
+    private companion object {
+        // As scripts/netbench/bench.mjs has them for the browser.
+        const val PLAYED_MS = 20_000L
+        const val SEEK_TO_MS = 90_000L
+        const val PICTURE_TIMEOUT_MS = 90_000L
+        const val POLL_MS = 5L
+    }
+}

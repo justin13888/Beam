@@ -1,0 +1,56 @@
+# The long-distance bench's own services (#691), layered over the root
+# compose.yaml by scripts/netbench/run.sh, which is the only supported entry
+# point. Nothing here belongs in an operator's stack, the one added capability
+# least of all: it is for the container that shapes the bench's network.
+
+# podman-compose otherwise puts every container in one pod, and so in one
+# network namespace, where shaping one would shape them all.
+x-podman:
+  in_pod: false
+
+services:
+  server:
+    image: localhost/beam-netbench-server:latest
+
+  web:
+    image: localhost/beam-netbench-web:latest
+
+  # The proxy a remote viewer reaches: one origin for the web app and the API,
+  # over TLS, as docs/operations/deployment.md describes. HTTP/2 or HTTP/1.1 is
+  # the client's choice.
+  edge:
+    image: docker.io/traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    profiles: [netbench]
+    command:
+      - --entrypoints.beam.address=:8443
+      - --entrypoints.dex.address=:5558
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+    volumes:
+      - ./scripts/netbench/traefik.yaml:/etc/traefik/dynamic.yaml:ro,z
+      - ${NETBENCH_TLS_DIR:?set by scripts/netbench/run.sh}:/certs:ro,z
+    ports:
+      - "127.0.0.1:${NETBENCH_PORT:-8443}:8443"
+      - "127.0.0.1:5558:5558"
+    networks: [default]
+
+  shaper:
+    image: localhost/beam-netbench-shaper:latest
+    container_name: beam-netbench-shaper
+    profiles: [netbench]
+    network_mode: "service:edge"
+    cap_add: [NET_ADMIN]
+    init: true
+    depends_on: [edge]
+
+  # Puts the film, a tar archive on stdin, into the library volume, for the
+  # reason beam-web/e2e/compose.e2e.yaml gives.
+  netbench-media:
+    image: localhost/beam-netbench-shaper:latest
+    profiles: [netbench]
+    network_mode: none
+    volumes:
+      - server_videos:/videos
+    command: ["tar", "-x", "-C", "/videos"]
+
+volumes:
+  server_videos:

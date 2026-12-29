@@ -1,0 +1,6 @@
+{
+    "nearby": { "rtt_ms": 20, "rate_kbit": 100000, "loss_percent": 0, "queue_ms": 100 },
+    "continent": { "rtt_ms": 200, "rate_kbit": 25000, "loss_percent": 0.1, "queue_ms": 100 },
+    "mobile": { "rtt_ms": 80, "rate_kbit": 12000, "loss_percent": 0.5, "queue_ms": 300 },
+    "hotel": { "rtt_ms": 120, "rate_kbit": 5000, "loss_percent": 2, "queue_ms": 200 }
+}
