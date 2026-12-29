@@ -105,3 +105,25 @@ own `Cargo.toml` lacks, and every Rust task in it fails until it merges this cha
 `BEAM_CARGO_FEATURES=beam-index/vendored-ffmpeg,beam-server/vendored-ffmpeg`). Branches in flight
 when this lands should therefore merge the default branch before their next Rust task; once both
 sides carry this change they agree and the inheritance is invisible.
+
+## Amendment: the image ships a minimal FFmpeg, built by one script (2026-12-28, issue #713)
+
+The server image and CI used to link a general FFmpeg: every demuxer and decoder, GPL encoders
+(`libx264`, `libx265`) and others, their Debian packages, and the `ffmpeg` program. Beam only reads
+media, so all of that was size and attack surface.
+
+`scripts/build-ffmpeg.sh` now builds the one FFmpeg that the image ships and that CI's system-FFmpeg
+jobs test against. It holds the demuxers, decoders and parsers that probing, scrub previews and
+intro detection use, the one image encoder previews are written with, and nothing else: no other
+encoder, no muxer, filter, device, network protocol or program. It is LGPL, and the image still
+links it dynamically. The script refuses a source archive whose SHA-256 is not the one it names,
+and the image build fails if an encoder library is present. The server image went from 256 MB to
+159 MB (amd64, unpacked).
+
+A codec missing from the script is a file Beam cannot index. `beam-index/tests/fixtures/formats` holds
+a sample of every extension Beam claims to index, which the tests probe, preview and listen to with
+whichever FFmpeg they link, this one in CI. Add to the script before adding a format.
+
+The local default is unchanged: `prebuilt-ffmpeg` still links the fuller static build, so a gap
+between the two shows only in CI, or by building with the script and `BEAM_CARGO_FEATURES=""`. CI
+steps that make media with the `ffmpeg` program install the distribution's.

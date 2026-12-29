@@ -27,6 +27,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 . scripts/compose.sh
 
+# Read by every compose command below. The drill makes one, which the hooks it
+# calls back inherit; they reach the database over its Unix socket.
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-$(random_password)}
+export POSTGRES_PASSWORD
+
 deps() {
     compose -p beam-backup-drill --env-file /dev/null \
         -f compose.dependencies.yaml --profile dev-idp "$@"
@@ -146,7 +151,7 @@ drill() {
     trap 'deps down -v >/dev/null 2>&1 || true' EXIT
     deps up -d --wait postgres dex
 
-    export BEAM_E2E_DATABASE_URL="postgres://$user:password@localhost:$port/beam"
+    export BEAM_E2E_DATABASE_URL="postgres://$user:$POSTGRES_PASSWORD@localhost:$port/beam"
     export BEAM_BACKUP_DRILL_HOOK="$root/scripts/backup-drill.sh"
     features="beam-server/e2e-server"
     case "${BEAM_CARGO_FEATURES:-}" in

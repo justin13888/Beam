@@ -5,7 +5,7 @@
 # gitignored: a fresh clone has none, and `compose up` has to work on one with
 # only a container runtime installed.
 # ----------------------------------------------------
-FROM docker.io/rust:1-slim-trixie AS demuxer
+FROM docker.io/rust:1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS demuxer
 # The image's own toolchain, not the one rust-toolchain.toml names, which would
 # download a second compiler and every Android and Apple target. See
 # beam-server/Containerfile.
@@ -22,7 +22,7 @@ RUN scripts/build-demux-wasm.sh
 # The same compiler release `mise run audio:wasm` pins. FFmpeg is LGPL, so its
 # licence is taken along with the module.
 # ----------------------------------------------------
-FROM ghcr.io/webassembly/wasi-sdk:wasi-sdk-35 AS audio
+FROM ghcr.io/webassembly/wasi-sdk:wasi-sdk-35@sha256:0a1e96c278f235f8c93ec53da49d3267c44dcea4125c956e438e56fbaf19304b AS audio
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
@@ -39,7 +39,7 @@ RUN mkdir -p beam-web/src/lib/matroska \
 # inside the image would mean compiling FFmpeg and the entire Rust workspace
 # just to emit a JSON file.
 # ----------------------------------------------------
-FROM docker.io/oven/bun:1.5.0-debian AS builder
+FROM docker.io/oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS builder
 
 # Accept build arguments for environment variables
 ARG C_APP_TITLE=Beam
@@ -99,55 +99,12 @@ RUN bun -e ' \
 # ----------------------------------------------------
 # Serve statically-built web app with HTTP (caching handled externally)
 # ----------------------------------------------------
-FROM docker.io/caddy:2.11.9-alpine
+FROM docker.io/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 # Copy built assets from builder stage (bun run build outputs to /app/beam-web/dist)
 COPY --from=builder /app/beam-web/dist /srv
 
-# Copy Caddyfile. Podman reads quotes even in its comments, so one apostrophe alone
-# fails the build.
-COPY <<EOF /etc/caddy/Caddyfile
-{
-    auto_https off
-    admin off
-}
-
-:8080 {
-    root * /srv
-    encode gzip zstd
-    file_server
-    try_files {path} /index.html
-
-    header {
-        # Security headers
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        # Defense in depth against XSS. @API_ORIGIN@ is replaced at build
-        # time with the origin of C_STREAM_SERVER_URL, or nothing (see below).
-        # - script-src 'self': the Vite build emits no inline script.
-        #   'wasm-unsafe-eval' lets the Matroska demuxer (ADR-0025), and the audio
-        #   decoders and the subtitle renderer (ADR-0027), compile. It
-        #   admits WebAssembly alone: eval and inline script stay refused.
-        # - style-src 'unsafe-inline': React, Radix and the player set
-        #   inline style attributes.
-        # - connect-src: the API, including the admin EventSource.
-        # - img-src: artwork is served by the API (/v1/artwork/...).
-        # - media-src: direct-play <video> streams from the API. blob: is a
-        #   Media Source the page feeds, which is how a repackaged file plays;
-        #   only a script of the page can make one.
-        # `mise run ts:e2e` serves the app under this very line, which
-        # beam-web/vite.config.ts reads from here.
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'@API_ORIGIN@; media-src 'self' blob:@API_ORIGIN@; connect-src 'self'@API_ORIGIN@; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-    }
-
-    # Cache static assets
-    @static {
-        path *.js *.css *.woff *.woff2 *.ttf *.eot *.ico *.png *.jpg *.jpeg *.gif *.svg *.webp
-    }
-    header @static Cache-Control "public, max-age=31536000, immutable"
-}
-EOF
+COPY beam-web/Caddyfile /etc/caddy/Caddyfile
 
 # Substitute the API origin into the CSP, then refuse to build an image whose
 # Caddyfile still holds the placeholder or does not parse.

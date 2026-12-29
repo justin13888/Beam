@@ -4,6 +4,7 @@ pub mod db;
 pub mod logging;
 pub mod metrics;
 pub mod models;
+mod published_password;
 pub mod routes;
 pub mod services;
 pub mod state;

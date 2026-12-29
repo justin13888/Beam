@@ -1,0 +1,10 @@
+# The registry a release rehearsal pushes its images to, on this machine's
+# loopback: nothing a rehearsal builds is pushed anywhere else. A file rather
+# than a `docker run`, so that check:pins and Dependabot read its image.
+name: beam-rehearsal
+
+services:
+  registry:
+    image: docker.io/registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+    ports:
+      - "127.0.0.1:5000:5000"

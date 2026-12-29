@@ -343,7 +343,8 @@ unconditional. Run it deliberately:
 
 ```
 docker compose -f compose.dependencies.yaml up -d
-BEAM_TEST_DATABASE_URL=postgres://beam:password@localhost:5432/beam mise run rust:test:pg
+export POSTGRES_PASSWORD=$(grep ^POSTGRES_PASSWORD .env | cut -d= -f2-)
+BEAM_TEST_DATABASE_URL=postgres://beam:$POSTGRES_PASSWORD@localhost:5432/beam mise run rust:test:pg
 ```
 
 With the variable unset the tier fails loudly rather than skipping: a tier that silently passes
@@ -405,8 +406,8 @@ Content-Security-Policy violation fails the test it happens in.
 The fixtures are generated per run, not committed: short H.264/AAC MP4s -- one title for the core
 loop, a movie in two versions, and two episodes with a subtitle file each -- and the Matroska films,
 written into the
-library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml` that runs the server's
-own image, since that image already carries the FFmpeg CLI. The server still mounts the library
+library volume by a one-shot service in `beam-web/e2e/compose.e2e.yaml`. It runs an image of its
+own, `beam-web/e2e/Containerfile.fixtures`, since the server's has no `ffmpeg` program. The server still mounts the library
 read-only (FR-202).
 
 `mise run ts:e2e` is the entry point. It builds the server image, runs the stack as its own compose
@@ -421,7 +422,7 @@ Two gaps are deliberate:
   `tsc`, which could not pass until [#146](https://github.com/justin13888/beam/issues/146)
   regenerated beam-web against the OpenAPI 3.2 contract. The bundle is the same `vite build`
   output, under the image's Content-Security-Policy, which `vite.config.ts` reads from the
-  `Containerfile`; what the suite does not exercise is the rest of the image's Caddy configuration.
+  `Caddyfile`; what the suite does not exercise is the rest of the image's Caddy configuration.
   Switching to the `web` service is now possible and not yet done.
 - **One browser engine.** Chromium only. Whether a title direct-plays is decided by the browser's
   decoders, and the cross-browser matrix is a separate question

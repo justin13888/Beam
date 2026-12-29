@@ -8,18 +8,17 @@
 # compose.yaml includes.
 services:
   server:
-    # Built by `ts:e2e` before the stack starts, so the fixture seeder below
-    # can run the very same image. With the image present, compose uses it
-    # rather than building the service again.
+    # Built by `ts:e2e` before the stack starts, with its layer cache. With the
+    # image present, compose uses it rather than building the service again.
     image: ${BEAM_E2E_SERVER_IMAGE:?set by mise run ts:e2e}
 
   # Writes the suite's fixtures into the library volume, then exits. It is
   # run with `compose run` before the server starts, never by `up`, which is
   # what the profile guarantees.
   #
-  # The server's own image is reused because it already carries the FFmpeg
-  # CLI with libx264 (beam-server/Containerfile), so the fixture needs no host
-  # FFmpeg and no third image. Writing into the named volume rather than
+  # The server's own image cannot encode (scripts/build-ffmpeg.sh), so `ts:e2e`
+  # builds this one, which has Debian's FFmpeg, and the fixture needs none on
+  # the host. Writing into the named volume rather than
   # bind-mounting a host directory keeps the run identical on Docker and on
   # rootless podman under SELinux, where an unlabelled bind mount is
   # unreadable from the container.
@@ -28,7 +27,7 @@ services:
   # the seeder is test infrastructure standing in for the operator who put the
   # files there, not Beam writing under a library root.
   e2e-fixtures:
-    image: ${BEAM_E2E_SERVER_IMAGE:?set by mise run ts:e2e}
+    image: ${BEAM_E2E_FIXTURES_IMAGE:?set by mise run ts:e2e}
     profiles: [e2e]
     user: "0:0"
     network_mode: none

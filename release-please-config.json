@@ -38,6 +38,10 @@
         },
         {
           "type": "generic",
+          "path": "compose.release.yaml"
+        },
+        {
+          "type": "generic",
           "path": "charts/beam/Chart.yaml"
         },
         {

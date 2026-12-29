@@ -15,7 +15,10 @@ use beam_index::probe::fingerprint::FingerprintSpec;
 use beam_index::probe::markers::fingerprint_file;
 use beam_index::probe::trickplay::{TrickplaySpec, generate_sheets};
 use ffmpeg_next as ffmpeg;
-use ffmpeg_next::ffi;
+
+#[path = "support/matroska.rs"]
+mod matroska;
+use matroska::{AUDIO, Block, Tracks, VIDEO};
 
 /// Held for the whole of each test: both numbers are the whole process's.
 static MEASURING: Mutex<()> = Mutex::new(());
@@ -29,11 +32,8 @@ const MIN_READ: u64 = 60 * MIB;
 /// [`MIN_READ`].
 const MAX_GROWTH: u64 = 16 * MIB;
 
-const VIDEO: usize = 0;
-const AUDIO: usize = 1;
-
-const WIDTH: i32 = 640;
-const HEIGHT: i32 = 480;
+const WIDTH: u64 = 640;
+const HEIGHT: u64 = 480;
 /// One raw 4:2:0 picture.
 const PICTURE_BYTES: usize = (WIDTH * HEIGHT * 3 / 2) as usize;
 
@@ -66,65 +66,21 @@ fn assert_memory_is_bounded<T>(work: impl FnOnce() -> T) -> T {
     result
 }
 
-/// One packet of a file to write.
-struct Block {
-    stream: usize,
-    at_ms: i64,
-    bytes: usize,
+/// `bytes` of silence, or of a black-green picture, at `at_ms`.
+fn zeros(track: u8, at_ms: u64, bytes: usize) -> Block {
+    Block {
+        track,
+        at_ms,
+        data: vec![0; bytes],
+    }
 }
 
-/// Write `blocks`, all zeros, in order as a Matroska file of raw video and
-/// 16-bit PCM audio at `audio_rate` in `audio_channels`. Uncompressed, so it
-/// needs no encoder and a packet is as large as the test wants.
-fn write_matroska(
-    path: &Path,
-    audio_rate: i32,
-    audio_channels: i32,
-    blocks: impl Iterator<Item = Block>,
-) {
-    let mut output = ffmpeg::format::output(path).expect("create the file");
-    for _ in [VIDEO, AUDIO] {
-        output
-            .add_stream(None::<ffmpeg::Codec>)
-            .expect("add a stream");
+fn tracks(audio_rate: u32, audio_channels: u64) -> Tracks {
+    Tracks {
+        video: Some((WIDTH, HEIGHT)),
+        audio_rate,
+        audio_channels,
     }
-    // SAFETY: `output` owns a live `AVFormatContext` holding the two streams
-    // just added, each with the `codecpar` FFmpeg allocated for it; only plain
-    // fields of those are written.
-    unsafe {
-        let streams = (*output.as_mut_ptr()).streams;
-        let video = (**streams.add(VIDEO)).codecpar;
-        (*video).codec_type = ffi::AVMediaType::AVMEDIA_TYPE_VIDEO;
-        (*video).codec_id = ffi::AVCodecID::AV_CODEC_ID_RAWVIDEO;
-        (*video).codec_tag = u32::from_le_bytes(*b"I420");
-        (*video).format = ffi::AVPixelFormat::AV_PIX_FMT_YUV420P as i32;
-        (*video).width = WIDTH;
-        (*video).height = HEIGHT;
-        let audio = (**streams.add(AUDIO)).codecpar;
-        (*audio).codec_type = ffi::AVMediaType::AVMEDIA_TYPE_AUDIO;
-        (*audio).codec_id = ffi::AVCodecID::AV_CODEC_ID_PCM_S16LE;
-        (*audio).format = ffi::AVSampleFormat::AV_SAMPLE_FMT_S16 as i32;
-        (*audio).bits_per_coded_sample = 16;
-        (*audio).sample_rate = audio_rate;
-        ffi::av_channel_layout_default(&mut (*audio).ch_layout, audio_channels);
-    }
-    output.write_header().expect("write the header");
-    for Block {
-        stream,
-        at_ms,
-        bytes,
-    } in blocks
-    {
-        let time_base = output.stream(stream).expect("the stream").time_base();
-        let mut packet = ffmpeg::Packet::copy(&vec![0; bytes]);
-        packet.set_stream(stream);
-        packet.set_flags(ffmpeg::codec::packet::Flags::KEY);
-        packet.set_pts(Some(at_ms));
-        packet.set_dts(Some(at_ms));
-        packet.rescale_ts((1, 1_000), time_base);
-        packet.write(&mut output).expect("write a packet");
-    }
-    output.write_trailer().expect("write the trailer");
 }
 
 /// A folder on the build's disk rather than in `/tmp`, which is often memory.
@@ -146,24 +102,17 @@ fn ffmpeg_init() {
 fn listening_for_skip_markers_frees_the_packets_it_reads() {
     let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
     let (dir, path) = workspace();
-    const STEP_MS: i64 = 250;
-    let blocks = (0..60_000 / STEP_MS).flat_map(|step| {
+    const LENGTH_MS: u64 = 60_000;
+    const STEP_MS: u64 = 250;
+    let blocks = (0..LENGTH_MS / STEP_MS).flat_map(|step| {
         let at_ms = step * STEP_MS;
         [
-            Block {
-                stream: VIDEO,
-                at_ms,
-                bytes: PICTURE_BYTES,
-            },
+            zeros(VIDEO, at_ms, PICTURE_BYTES),
             // A quarter second of 8 kHz mono.
-            Block {
-                stream: AUDIO,
-                at_ms,
-                bytes: 4_000,
-            },
+            zeros(AUDIO, at_ms, 4_000),
         ]
     });
-    write_matroska(&path, 8_000, 1, blocks);
+    matroska::write(&path, &tracks(8_000, 1), LENGTH_MS, blocks);
     let file = LibraryFile::open(dir.path(), &path).expect("open the file");
 
     let print = assert_memory_is_bounded(|| {
@@ -183,22 +132,14 @@ fn making_trickplay_sheets_frees_the_packets_it_reads() {
     let (dir, path) = workspace();
     // A third of a second of 48 kHz stereo to a packet, and fewer packets
     // than a tile may read.
-    const STEP_MS: i64 = 341;
-    const PACKETS: i64 = 1_000;
-    let picture = |at_ms, bytes| Block {
-        stream: VIDEO,
-        at_ms,
-        bytes,
-    };
-    let audio = (0..PACKETS).map(|step| Block {
-        stream: AUDIO,
-        at_ms: step * STEP_MS,
-        bytes: 65_536,
-    });
-    let blocks = std::iter::once(picture(0, 1))
+    const STEP_MS: u64 = 341;
+    const PACKETS: u64 = 1_000;
+    const LENGTH_MS: u64 = PACKETS * STEP_MS;
+    let audio = (0..PACKETS).map(|step| zeros(AUDIO, step * STEP_MS, 65_536));
+    let blocks = std::iter::once(zeros(VIDEO, 0, 1))
         .chain(audio)
-        .chain([picture(PACKETS * STEP_MS, PICTURE_BYTES)]);
-    write_matroska(&path, 48_000, 2, blocks);
+        .chain([zeros(VIDEO, LENGTH_MS, PICTURE_BYTES)]);
+    matroska::write(&path, &tracks(48_000, 2), LENGTH_MS, blocks);
     let file = LibraryFile::open(dir.path(), &path).expect("open the file");
     let spec = TrickplaySpec {
         max_tiles: 1,

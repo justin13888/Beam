@@ -1,0 +1,29 @@
+# The identity provider scripts/install-test.sh signs in through, layered over
+# the release's own Compose file: Pocket ID, a small one a household would run.
+#
+# Its address is one name on the host and in the server's container, for the
+# reason compose.dependencies.yaml gives for Dex.
+services:
+  pocket-id:
+    image: ghcr.io/pocket-id/pocket-id:v2.9.0@sha256:a2a38a96699d7483d65b5849b015d954f294938306a03a9c0699bc5b79554e86
+    environment:
+      APP_URL: http://id.beam.localhost:1411
+      ENCRYPTION_KEY: ${INSTALL_IDP_ENCRYPTION_KEY:?set by scripts/install-test.sh}
+      # What the test creates the client and its user with.
+      STATIC_API_KEY: ${INSTALL_IDP_API_KEY:?set by scripts/install-test.sh}
+      ANALYTICS_DISABLED: "true"
+      VERSION_CHECK_DISABLED: "true"
+    ports:
+      - "127.0.0.1:1411:1411"
+    healthcheck:
+      test: ["CMD", "/app/pocket-id", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    networks:
+      default:
+        aliases:
+          - id.beam.localhost
+
+networks:
+  default:

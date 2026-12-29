@@ -452,18 +452,20 @@ export class MatroskaPlayback {
 		const lane = (kind: Lane["kind"]) =>
 			this.#lanes.find((lane) => lane.kind === kind);
 		const audio = lane("audio");
+		// What is tried now: the viewer may change the lane's track meanwhile.
+		const tried = audio?.isDecoded ? audio.track : null;
 		try {
 			await this.#demuxer.select(
 				lane("video")?.track.number ?? 0,
 				audio?.track.number ?? null,
-				audio?.isDecoded ? softwareCodec(audio.track) : null,
+				tried && softwareCodec(tried),
 			);
 		} catch (error) {
 			const isUndecoded =
 				error instanceof DemuxError && error.kind !== "source";
-			if (!audio?.isDecoded || !isUndecoded) throw error;
+			if (!audio || !tried || !isUndecoded) throw error;
 			// The film goes on without it: this is begun again.
-			this.#giveUpOn(audio);
+			this.#giveUpOn(audio, tried);
 			return;
 		}
 		await this.#demuxer.seek(restart.at);
@@ -478,11 +480,16 @@ export class MatroskaPlayback {
 		}
 	}
 
-	/** Play another audio track in place of one that does not decode, or none. */
-	#giveUpOn(lane: Lane): void {
+	/** Play another audio track in place of `tried`, which does not decode, or
+	 * none. A lane the viewer has since given another track keeps that one. */
+	#giveUpOn(lane: Lane, tried: MatroskaTrack): void {
 		const tracks = this.#description?.tracks ?? [];
 		const audio = tracks.filter((track) => track.kind === "audio");
-		this.#undecoded.set(audio.indexOf(lane.track), "it could not be decoded");
+		this.#undecoded.set(audio.indexOf(tried), "it could not be decoded");
+		if (lane.track !== tried) {
+			this.#tellRefused();
+			return;
+		}
 		const next = this.#playableAudio();
 		if (next) {
 			lane.track = next.track;

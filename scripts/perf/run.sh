@@ -57,6 +57,9 @@ esac
 
 port=${BEAM_PERF_PORT:-8080}
 pg_port=${BEAM_PERF_POSTGRES_PORT:-55433}
+# Read by every compose command below.
+POSTGRES_PASSWORD=$(random_password)
+export POSTGRES_PASSWORD
 stall_ms=${BEAM_PERF_INJECT_STALL_MS:-0}
 case "$stall_ms" in
     *[!0-9]* | "") echo "$0: BEAM_PERF_INJECT_STALL_MS is a whole number of milliseconds" >&2; exit 2 ;;
@@ -162,7 +165,7 @@ POSTGRES_HOST_PORT=$pg_port deps up -d --wait postgres dex
         BEAM_BIND_ADDRESS="127.0.0.1:$port" \
         BEAM_SERVER_URL="$base_url" \
         BEAM_WEB_URL="$base_url" \
-        BEAM_DATABASE_URL="postgres://beam:password@localhost:$pg_port/beam" \
+        BEAM_DATABASE_URL="postgres://beam:$POSTGRES_PASSWORD@localhost:$pg_port/beam" \
         BEAM_DB_MAX_CONNECTIONS=20 \
         BEAM_DB_MIN_CONNECTIONS=5 \
         BEAM_VIDEO_DIR="$media" \
