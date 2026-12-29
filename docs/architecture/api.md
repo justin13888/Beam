@@ -1,7 +1,7 @@
 # API Architecture
 
 Beam exposes exactly one client-facing API: a domain-specific REST API, versioned under `/v1`,
-described by one **OpenAPI 3.2** document, with real-time admin events over SSE. There is no
+described by one **OpenAPI 3.2** document, with real-time admin events and watch-together rooms over SSE. There is no
 GraphQL endpoint — see [ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md) for why REST-only.
 
 The HTTP runtime is Kynos ([ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md), whose Outcomes
@@ -12,7 +12,7 @@ and the process refuses to start on a router it cannot describe. There is no sec
 step, so an operation cannot be served without appearing in the spec, or documented without being
 served.
 
-The document is 3.2 rather than 3.1 for one reason: `GET /v1/admin/events/stream`. Only 3.2 can
+The document is 3.2 rather than 3.1 for one reason: its SSE operations. Only 3.2 can
 describe a sequential body, and describing the SSE stream honestly is worth more than compatibility
 with tooling that has not caught up — see "OpenAPI docs and codegen" for what that currently costs.
 
@@ -56,6 +56,12 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/libraries`, `/v1/libraries/{id}`, `/v1/libraries/{id}/files` | GET | Library listing (a `LibraryConnection`, never paged) and contents: a `LibraryFileConnection` paged by `first` (1-500, default 100) and `after`, by stored path then id. File paths are relative to the library root, in the listing and inside its cursor (NFR-108); another library's cursor is `400 #invalid-cursor` |
 | `/v1/libraries/changes` | GET | The library change feed (issue #454; see [Library change feed](#library-change-feed)): `LibraryChanges` -- the `library_ids` the caller may see whose contents the filesystem watcher changed since the `since` cursor, the `cursor` to pass next, and `reset: true` (no ids) when `since` is absent, malformed or from before a restart |
 | `/v1/link-probe` | GET | Random bytes, `bytes` of them (1 MiB unless named, 4 MiB at most), for a client to time its link with before it chooses a version ([streaming](streaming.md#choosing-by-link-speed)). `no-store, no-transform`, under the upload limits, and `429` past 30 a minute |
+| `/v1/watch-rooms` | POST | Start watching a movie or an episode together (issue #711; see [Watch together](#watch-together)): `JoinedWatchRoom`, with the caller as host. `404` `media-not-found` for anything else or hidden from the caller, `409` `too-many-watch-rooms` past four |
+| `/v1/watch-rooms/{id}/participants` | POST | Join a room, or take a place in it again by `participant_id`. `404` `watch-room-not-found` for a room that is gone or plays what the caller may not see, `409` `watch-room-full` past 20 |
+| `/v1/watch-rooms/{id}/participants/{participantId}` | PUT, DELETE | Say whether the caller's film has stopped to load, and read the room with its clock / leave |
+| `/v1/watch-rooms/{id}/participants/{participantId}/events` | GET | The room, whole at each change (SSE) |
+| `/v1/watch-rooms/{id}/playback` | PUT | Play, pause or seek for everyone; `409` `watch-host-required` where the host keeps that to themselves |
+| `/v1/watch-rooms/{id}/settings` | PUT | Who controls, and whether the others wait for a stall; the host only |
 | `/v1/files/{fileId}/stream` | GET, HEAD | Direct-play byte-range streaming (see `streaming.md`) |
 | `/v1/files/{fileId}/download` | GET, HEAD | Full-file download (attachment) |
 | `/v1/files/{fileId}/grant` | POST | A media grant for a client without the session cookie: `stream_url` and `download_url` carrying a signed `grant` query parameter that the four operations above accept, and only they, until `expires_at` (four hours). `404` `file-not-found` for a file the caller may not see ([ADR-0022](decisions/ADR-0022-signed-media-grants.md)) |
@@ -465,6 +471,20 @@ library would flush the snapshot, and where every title stands is `GET /v1/admin
 title the sweep never reached -- it stopped for a provider's rate limit -- sends nothing. SSE was
 chosen over WebSockets because the channel is strictly server-to-client — see
 [ADR-0010](decisions/ADR-0010-openapi-3-2-kynos.md).
+
+## Watch together
+
+People in one room follow it over a second SSE stream,
+`GET /v1/watch-rooms/{id}/participants/{participantId}/events`, and act on it with ordinary requests
+([ADR-0028](decisions/ADR-0028-watch-together.md)). It is described in the document as the admin stream
+is. Every event is the whole `WatchRoom`, so there is nothing to replay and no event id: of two, the one
+with the higher `revision` is newer.
+
+The stream is also the participant's place. One with none open for 30 seconds has left, and a room
+nobody is in is gone. Rooms live in memory, so a restart ends them.
+
+It is a stream, where the change feed below is polled, because somebody's pause has to reach the others
+at once and not at their next poll.
 
 ## Library change feed
 
