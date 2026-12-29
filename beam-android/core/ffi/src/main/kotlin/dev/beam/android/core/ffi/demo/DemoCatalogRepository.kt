@@ -8,6 +8,7 @@ import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaKind
+import uniffi.beam_client_core.MediaLanguages
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaSummary
@@ -82,6 +83,11 @@ internal class DemoCatalogRepository
                 .distinct()
                 .sorted()
 
+        // Every clip has English audio and no subtitles, as `DemoCatalog.source`
+        // describes them.
+        override suspend fun languages(libraryId: String?): MediaLanguages =
+            MediaLanguages(audio = listOf(AUDIO_LANGUAGE), subtitle = emptyList())
+
         override suspend fun libraries(): List<LibrarySummary> = worlds.world.libraries.toList()
 
         override suspend fun upNext(
@@ -104,7 +110,9 @@ internal class DemoCatalogRepository
                 (query.yearFrom?.let { year >= it } ?: true) &&
                 (query.yearTo?.let { year <= it } ?: true) &&
                 (query.minRating?.let { rating >= it } ?: true) &&
-                (query.query?.let { title.contains(it.trim(), ignoreCase = true) } ?: true)
+                (query.query?.let { title.contains(it.trim(), ignoreCase = true) } ?: true) &&
+                (query.audioLanguage == null || query.audioLanguage == AUDIO_LANGUAGE) &&
+                query.subtitleLanguage == null
 
         private fun ordering(query: BrowseQuery): Comparator<DemoTitle> {
             // The catalog is listed oldest first, which is also the order its
@@ -123,6 +131,10 @@ internal class DemoCatalogRepository
                 }
             val directed = if (query.sortOrder == SortOrder.DESCENDING) ascending.reversed() else ascending
             return directed.thenBy { it.title }
+        }
+
+        private companion object {
+            const val AUDIO_LANGUAGE = "en"
         }
     }
 

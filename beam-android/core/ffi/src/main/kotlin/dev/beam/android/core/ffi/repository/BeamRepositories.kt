@@ -16,6 +16,7 @@ import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.LanguagePreferences
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
+import uniffi.beam_client_core.MediaLanguages
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.PersonDetail
 import uniffi.beam_client_core.PersonPage
@@ -192,6 +193,8 @@ internal class BeamCatalogRepository
         override suspend fun person(personId: String): PersonDetail = client.person(personId)
 
         override suspend fun genres(): List<String> = client.genres()
+
+        override suspend fun languages(libraryId: String?): MediaLanguages = client.mediaLanguages(libraryId)
 
         override suspend fun libraries(): List<LibrarySummary> = client.libraries()
 

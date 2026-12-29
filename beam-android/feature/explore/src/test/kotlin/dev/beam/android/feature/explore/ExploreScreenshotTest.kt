@@ -12,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import uniffi.beam_client_core.MediaLanguages
 
 /** Explore and search, in every state, across the screenshot matrix (#532). */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -32,6 +33,8 @@ class ExploreScreenshotTest(
                 onQueryChange = {},
                 onGenreChange = {},
                 onMediaTypeChange = {},
+                onAudioLanguageChange = {},
+                onSubtitleLanguageChange = {},
                 onSortChange = { _, _ -> },
                 onClearFilters = {},
                 onLoadMore = {},
@@ -80,6 +83,7 @@ internal fun exploreIn(state: ScreenState): ExploreUiState =
                         Fixtures.movie(id = "movie-3", title = "Thief", year = 1981u),
                     ),
                 genres = listOf("Crime", "Drama", "Thriller"),
+                languages = MediaLanguages(audio = listOf("en", "fr"), subtitle = listOf("en")),
                 query = "samourai",
                 genre = "Crime",
             )

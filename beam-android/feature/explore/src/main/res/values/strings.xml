@@ -10,6 +10,11 @@
     <!-- The two media kinds, named as beam-web and the admin pages name them. -->
     <string name="explore_filter_movies">Movies</string>
     <string name="explore_filter_shows">Shows</string>
+    <!-- The language filters: unset, then the language chosen, "Audio: German". -->
+    <string name="explore_filter_any_audio">Any audio</string>
+    <string name="explore_filter_audio">Audio: %1$s</string>
+    <string name="explore_filter_any_subtitles">Any subtitles</string>
+    <string name="explore_filter_subtitles">Subtitles: %1$s</string>
     <string name="explore_filter_clear">Clear</string>
     <!-- What a screen reader says for the sort chip, which shows only the
          field: "Sort by Title". -->

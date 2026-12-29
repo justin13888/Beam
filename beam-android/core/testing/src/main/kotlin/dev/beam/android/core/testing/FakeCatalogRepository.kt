@@ -9,6 +9,7 @@ import uniffi.beam_client_core.CollectionSummary
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
+import uniffi.beam_client_core.MediaLanguages
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.PersonDetail
 import uniffi.beam_client_core.PersonPage
@@ -27,6 +28,12 @@ public class FakeCatalogRepository : CatalogRepository {
 
     /** Genres returned by [genres]. */
     public var genreList: List<String> = listOf("Crime", "Drama", "Thriller")
+
+    /** Languages returned by [languages]. */
+    public var languageLists: MediaLanguages = MediaLanguages(audio = emptyList(), subtitle = emptyList())
+
+    /** The library each [languages] call named, in order. */
+    public val languageCalls: MutableList<String?> = mutableListOf()
 
     /** Libraries returned by [libraries]. */
     public var libraryList: List<LibrarySummary> = listOf(Fixtures.library())
@@ -125,6 +132,12 @@ public class FakeCatalogRepository : CatalogRepository {
         genresFailWith?.let { throw it }
         failWith?.let { throw it }
         return genreList
+    }
+
+    override suspend fun languages(libraryId: String?): MediaLanguages {
+        languageCalls += libraryId
+        failWith?.let { throw it }
+        return languageLists
     }
 
     override suspend fun libraries(): List<LibrarySummary> {

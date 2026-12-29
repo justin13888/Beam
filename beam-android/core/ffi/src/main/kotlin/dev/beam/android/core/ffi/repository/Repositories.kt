@@ -9,6 +9,7 @@ import uniffi.beam_client_core.DeviceLoginPrompt
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
+import uniffi.beam_client_core.MediaLanguages
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.PersonDetail
 import uniffi.beam_client_core.PersonPage
@@ -165,6 +166,9 @@ public interface CatalogRepository {
 
     /** Every genre in the catalog, for the filter chips. */
     public suspend fun genres(): List<String>
+
+    /** The languages the catalog can be filtered by, or those of one library alone. */
+    public suspend fun languages(libraryId: String?): MediaLanguages
 
     /** Every library on the server. */
     public suspend fun libraries(): List<LibrarySummary>
