@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
+import dev.beam.android.core.model.SkipChoice
+import dev.beam.android.core.model.SkipPreferences
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
@@ -43,42 +45,11 @@ internal class DataStorePreferencesRepository
         private val dataStore: DataStore<Preferences>,
     ) : PreferencesRepository {
         override val preferences: Flow<UserPreferences> =
-            dataStore.data.map { stored ->
-                UserPreferences(
-                    // An unrecognised stored value falls back to the default rather
-                    // than throwing: a downgrade after a new option ships must not
-                    // make the app unopenable.
-                    themeMode = stored[ThemeModeKey].toEnum(ThemeMode.System),
-                    paletteSource = stored[PaletteKey].toEnum(PaletteSource.Dynamic),
-                    quality = stored[QualityKey].toEnum(QualityPreference.Best),
-                    autoPlayNext = stored[AutoPlayKey] ?: true,
-                    allowSoftwareDecode = stored[SoftwareDecodeKey] ?: false,
-                    preferredAudioLanguages =
-                        stored[AudioLanguagesKey]
-                            ?.split(',')
-                            ?.filter { it.isNotBlank() }
-                            ?: emptyList(),
-                    downloadOverCellular = stored[CellularDownloadsKey] ?: false,
-                )
-            }
+            dataStore.data.map { it.toUserPreferences() }
 
         override suspend fun update(transform: (UserPreferences) -> UserPreferences) {
             dataStore.edit { stored ->
-                val current =
-                    UserPreferences(
-                        themeMode = stored[ThemeModeKey].toEnum(ThemeMode.System),
-                        paletteSource = stored[PaletteKey].toEnum(PaletteSource.Dynamic),
-                        quality = stored[QualityKey].toEnum(QualityPreference.Best),
-                        autoPlayNext = stored[AutoPlayKey] ?: true,
-                        allowSoftwareDecode = stored[SoftwareDecodeKey] ?: false,
-                        preferredAudioLanguages =
-                            stored[AudioLanguagesKey]
-                                ?.split(',')
-                                ?.filter { it.isNotBlank() }
-                                ?: emptyList(),
-                        downloadOverCellular = stored[CellularDownloadsKey] ?: false,
-                    )
-                val next = transform(current)
+                val next = transform(stored.toUserPreferences())
                 stored[ThemeModeKey] = next.themeMode.name
                 stored[PaletteKey] = next.paletteSource.name
                 stored[QualityKey] = next.quality.name
@@ -86,8 +57,40 @@ internal class DataStorePreferencesRepository
                 stored[SoftwareDecodeKey] = next.allowSoftwareDecode
                 stored[AudioLanguagesKey] = next.preferredAudioLanguages.joinToString(",")
                 stored[CellularDownloadsKey] = next.downloadOverCellular
+                val (recap, intro, credits, preview) = next.skips
+                stored[SkipRecapKey] = recap.name
+                stored[SkipIntroKey] = intro.name
+                stored[SkipCreditsKey] = credits.name
+                stored[SkipPreviewKey] = preview.name
             }
         }
+
+        /**
+         * An unrecognised stored value falls back to the default rather than
+         * throwing: a downgrade after a new option ships must not make the app
+         * unopenable.
+         */
+        private fun Preferences.toUserPreferences(): UserPreferences =
+            UserPreferences(
+                themeMode = this[ThemeModeKey].toEnum(ThemeMode.System),
+                paletteSource = this[PaletteKey].toEnum(PaletteSource.Dynamic),
+                quality = this[QualityKey].toEnum(QualityPreference.Best),
+                autoPlayNext = this[AutoPlayKey] ?: true,
+                allowSoftwareDecode = this[SoftwareDecodeKey] ?: false,
+                preferredAudioLanguages =
+                    this[AudioLanguagesKey]
+                        ?.split(',')
+                        ?.filter { it.isNotBlank() }
+                        ?: emptyList(),
+                downloadOverCellular = this[CellularDownloadsKey] ?: false,
+                skips =
+                    SkipPreferences(
+                        recap = this[SkipRecapKey].toEnum(SkipChoice.Button),
+                        intro = this[SkipIntroKey].toEnum(SkipChoice.Button),
+                        credits = this[SkipCreditsKey].toEnum(SkipChoice.Button),
+                        preview = this[SkipPreviewKey].toEnum(SkipChoice.Button),
+                    ),
+            )
 
         override val storageWasReset: Flow<Boolean> =
             dataStore.data.map { it[StorageWasResetKey] ?: false }
@@ -104,6 +107,10 @@ internal class DataStorePreferencesRepository
             val SoftwareDecodeKey = booleanPreferencesKey("pref:allow_software_decode")
             val AudioLanguagesKey = stringPreferencesKey("pref:audio_languages")
             val CellularDownloadsKey = booleanPreferencesKey("pref:cellular_downloads")
+            val SkipRecapKey = stringPreferencesKey("pref:skip_recap")
+            val SkipIntroKey = stringPreferencesKey("pref:skip_intro")
+            val SkipCreditsKey = stringPreferencesKey("pref:skip_credits")
+            val SkipPreviewKey = stringPreferencesKey("pref:skip_preview")
 
             inline fun <reified T : Enum<T>> String?.toEnum(fallback: T): T =
                 this?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: fallback

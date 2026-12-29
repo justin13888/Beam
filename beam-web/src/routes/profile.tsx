@@ -13,6 +13,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import type { components } from "@/api.gen";
 import { LanguagePreferencesForm } from "@/components/LanguagePreferencesForm";
+import { SkipSettingsForm } from "@/components/SkipSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/auth";
@@ -297,6 +298,15 @@ export function ProfilePage() {
 					The audio and subtitles every title starts on, on every device.
 				</p>
 				<LanguagePreferencesForm />
+			</div>
+
+			{/* Skipping */}
+			<div className="mt-8 rounded-xl bg-muted p-8 shadow-2xl border border-border">
+				<h2 className="mb-2 text-xl font-bold text-foreground">Skipping</h2>
+				<p className="mb-6 text-sm text-muted-foreground">
+					What this browser does when one of these plays.
+				</p>
+				<SkipSettingsForm />
 			</div>
 
 			{/* Active sessions */}

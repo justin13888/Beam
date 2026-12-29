@@ -1,3 +1,5 @@
+import BeamModel
+import Foundation
 import Testing
 
 @testable import BeamPlayback
@@ -18,5 +20,32 @@ struct AVPlayerEngineTests {
         engine.observe(time: .nan)
 
         #expect(positions == [0.25, 0.5])
+    }
+
+    @Test("no television is handed an item that holds the session")
+    func sessionStaysOnThisDevice() async throws {
+        let engine = AVPlayerEngine()
+        let request = PlaybackRequest(fileId: "file-1", title: "The Third Man")
+        let address = try #require(URL(string: "https://beam.invalid/v1/files/file-1/stream"))
+        let signedIn = PlaybackItem(
+            url: address,
+            headers: ["Cookie": "__Host-beam_session=opaque"],
+            request: request
+        )
+        let granted = PlaybackItem(
+            url: address.appending(queryItems: [URLQueryItem(name: "grant", value: "g")]),
+            request: request
+        )
+
+        try await engine.load(signedIn)
+        #expect(!engine.allowsExternalPlayback)
+
+        try await engine.load(granted)
+        #expect(engine.allowsExternalPlayback)
+
+        // A grant that could not be had again.
+        try await engine.load(signedIn)
+        #expect(!engine.allowsExternalPlayback)
+        engine.stop()
     }
 }

@@ -4,6 +4,7 @@ import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.DeviceProfile
 import uniffi.beam_client_core.HistoryPage
+import uniffi.beam_client_core.MediaGrant
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.PlaybackHttpConfig
 import uniffi.beam_client_core.PlaybackPlan
@@ -78,4 +79,6 @@ internal class BeamPlaybackRepository
             uniffi.beam_client_core.progressRetryDelaySecs(attempt)
 
         override suspend fun localStartPositionSecs(fileId: String): Double = client.localStartPositionSecs(fileId)
+
+        override suspend fun mediaGrant(fileId: String): MediaGrant = client.mediaGrant(fileId)
     }

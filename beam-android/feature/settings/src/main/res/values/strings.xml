@@ -54,6 +54,14 @@
     <string name="settings_playback">Playback</string>
     <string name="settings_preferred_quality">Preferred quality</string>
     <string name="settings_autoplay_next">Play the next episode automatically</string>
+    <!-- Each row names a stretch of a film or an episode; its value is what happens as it plays. -->
+    <string name="settings_skip_recap">Recaps</string>
+    <string name="settings_skip_intro">Intros</string>
+    <string name="settings_skip_credits">Credits</string>
+    <string name="settings_skip_preview">Previews of the next episode</string>
+    <string name="settings_skip_button">Show a skip button</string>
+    <string name="settings_skip_automatic">Skip automatically</string>
+    <string name="settings_skip_nothing">Play them</string>
     <string name="settings_software_decode">Allow software decoding</string>
     <string name="settings_software_decode_description">Plays files this device has no hardware decoder for. Expect stuttering and heavy battery use.</string>
 

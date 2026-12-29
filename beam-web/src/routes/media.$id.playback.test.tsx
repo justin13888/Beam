@@ -933,3 +933,457 @@ describe("the next episode", () => {
 		);
 	});
 });
+
+const marked = (
+	fileId: string,
+	markers: components["schemas"]["PlaybackMarker"][],
+	durations: Record<string, number> = { [fileId]: 1_000 },
+) =>
+	source(fileId, 1080, {
+		parts: parts(durations).map((part) => ({
+			...part,
+			...(part.file_id === fileId && { markers }),
+		})),
+	});
+
+describe("skipping", () => {
+	const INTRO = { kind: "intro", start_ms: 10_000, end_ms: 40_000 } as const;
+	const CREDITS = {
+		kind: "credits",
+		start_ms: 900_000,
+		end_ms: 999_000,
+	} as const;
+
+	/** Serve the show with markers in its first episode. */
+	function serveMarkedPilot(
+		markers: components["schemas"]["PlaybackMarker"][],
+	) {
+		serveShow();
+		server.use(
+			http.get(`${BASE_URL}/v1/media/ep-1/sources`, () =>
+				HttpResponse.json(factory.connection([marked("file-ep-1", markers)])),
+			),
+		);
+	}
+
+	it("lands at the end of the span, plays on, and reports that position", async () => {
+		const positions = recordPositions();
+		serveMovie([marked("hd", [INTRO])]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(9);
+		expect(screen.queryByRole("button", { name: /^Skip/ })).toBeNull();
+		await playTo(12);
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Skip intro" }),
+		);
+
+		await starts("hd", 40);
+		expect(player().autoPlay).toBe(true);
+		expect(screen.queryByRole("button", { name: /^Skip/ })).toBeNull();
+		await waitFor(() => expect(positions().at(-1)).toBe("hd@40"));
+	});
+
+	it("does by itself what the viewer's settings say, but not to a part they went to", async () => {
+		localStorage.setItem("beam:skip", '{"intro":"automatic"}');
+		serveMovie([marked("hd", [INTRO])]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(10);
+		await starts("hd", 40);
+
+		await raise((p) => p.onPosition?.(20, 1_000, true));
+		await playTo(20.5);
+		expect(
+			await screen.findByRole("button", { name: "Skip intro" }),
+		).toBeVisible();
+		expect(player().startTime).toBe(40);
+	});
+
+	it("resumes in the middle of an intro instead of skipping it", async () => {
+		localStorage.setItem("beam:skip", '{"intro":"automatic"}');
+		serveMovie([marked("hd", [INTRO])], stoppedAt(20, "hd"));
+		renderRoute("/media/movie-1");
+		await starts("hd", 20);
+		await playTo(20.2);
+		expect(
+			await screen.findByRole("button", { name: "Skip intro" }),
+		).toBeVisible();
+		expect(player().startTime).toBe(20);
+	});
+
+	it("offers the next episode in the credits, with this one watched", async () => {
+		const positions = recordPositions();
+		serveMarkedPilot([CREDITS]);
+		renderRoute("/media/show-1?episodeId=ep-1");
+		await starts("file-ep-1", 0);
+		await playTo(905);
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Next episode" }),
+		);
+		await starts("file-ep-2", 0);
+		expect(player().autoPlay).toBe(true);
+		await waitFor(() => expect(positions()).toContain("file-ep-1@1000"));
+	});
+
+	it.each([
+		["on the end", 1_000],
+		["a moment short of it", 999.9],
+	])(
+		"skips the credits once with autoplay off, landing %s, and asks about the next episode",
+		async (_, landed) => {
+			localStorage.setItem("beam:skip", '{"credits":"automatic"}');
+			const positions = recordPositions();
+			serveMarkedPilot([{ ...CREDITS, end_ms: 1_000_000 }]);
+			renderRoute("/media/show-1?episodeId=ep-1");
+			await starts("file-ep-1", 0);
+			await userEvent.click(
+				screen.getByRole("checkbox", { name: "Autoplay next episode" }),
+			);
+			await elementPlaysTo(905);
+			await starts("file-ep-1", 1_000);
+			expect(stage.element.currentTime).toBe(1_000);
+			const { startKey } = player();
+
+			stage.element.currentTime = landed;
+			await element((controller) => controller.seeked());
+			await element((controller) => controller.timeUpdate());
+			await element((controller) => controller.timeUpdate());
+			expect(player().startKey).toBe(startKey);
+			expect(screen.queryByRole("status")).not.toBeInTheDocument();
+			await element((controller) => controller.ended());
+			await userEvent.click(
+				within(await screen.findByRole("status")).getByRole("button", {
+					name: "Dismiss",
+				}),
+			);
+			await element((controller) => controller.timeUpdate());
+
+			expect(screen.queryByRole("status")).not.toBeInTheDocument();
+			expect(player().src).toContain("/file-ep-1/");
+			expect(player().startKey).toBe(startKey);
+			await waitFor(() => expect(positions().at(-1)).toBe("file-ep-1@1000"));
+		},
+	);
+
+	it("skips a movie's credits to its end, there being nothing after them", async () => {
+		serveMovie([marked("hd", [CREDITS])]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(905);
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Skip credits" }),
+		);
+		await starts("hd", 999);
+	});
+
+	it("goes on to the next part from a span that ends the one before", async () => {
+		serveMovie([
+			marked("disc-1", [CREDITS], { "disc-1": 1_000, "disc-2": 500 }),
+		]);
+		renderRoute("/media/movie-1");
+		await starts("disc-1", 0);
+		await playTo(905);
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Skip credits" }),
+		);
+		await starts("disc-2", 0);
+	});
+});
+
+describe("handing a film over", () => {
+	const HOUR = 3_600_000;
+
+	/** The browser's device picker, and what it was shown. */
+	class FakeRemote extends EventTarget {
+		state: RemotePlaybackState = "disconnected";
+		/** The address the element had each time the picker opened. */
+		readonly offered: string[] = [];
+		refusal: string | null = null;
+		async prompt() {
+			this.offered.push(player().src);
+			if (this.refusal) throw new DOMException("", this.refusal);
+			this.state = "connected";
+			this.dispatchEvent(new Event("connect"));
+		}
+	}
+
+	let remote: FakeRemote;
+	let video: HTMLVideoElement;
+	let expiresAt: () => number;
+
+	/** The address that opens `fileId` for whoever holds its nth grant. */
+	const granted = (fileId: string, nth: number) =>
+		`${BASE_URL}/v1/files/${fileId}/stream?grant=grant-${nth}`;
+
+	beforeEach(() => {
+		remote = new FakeRemote();
+		Object.defineProperty(HTMLMediaElement.prototype, "remote", {
+			configurable: true,
+			get: () => remote,
+		});
+		Object.defineProperty(navigator, "userActivation", {
+			configurable: true,
+			value: { isActive: true },
+		});
+		video = document.createElement("video");
+		expiresAt = () => Date.now() + 4 * HOUR;
+		let issued = 0;
+		server.use(
+			http.post(`${BASE_URL}/v1/files/:fileId/grant`, ({ params }) => {
+				issued += 1;
+				const path = `/v1/files/${params.fileId}`;
+				return HttpResponse.json({
+					stream_url: `${path}/stream?grant=grant-${issued}`,
+					download_url: `${path}/download?grant=grant-${issued}`,
+					expires_at: new Date(expiresAt()).toISOString(),
+				});
+			}),
+		);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+		Reflect.deleteProperty(HTMLMediaElement.prototype, "remote");
+		Reflect.deleteProperty(navigator, "userActivation");
+	});
+
+	const castable = (
+		fileId: string,
+		overrides: Partial<MediaSource> = {},
+	): MediaSource =>
+		source(fileId, 720, { container_format: "mov,mp4", ...overrides });
+
+	const isGiven = (url: string) =>
+		waitFor(() => expect(player().src).toBe(url));
+
+	/** Press Cast, and let the element read what it was given. */
+	async function cast(url: string) {
+		await raise((p) => p.onVideo?.(video));
+		await userEvent.click(await screen.findByRole("button", { name: "Cast" }));
+		await isGiven(url);
+		await act(async () => {
+			video.dispatchEvent(new Event("loadedmetadata"));
+		});
+	}
+
+	it("shows a receiver only a grant's address, from the moment playing", async () => {
+		const positions = recordPositions();
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(100);
+		await cast(granted("hd", 1));
+
+		expect(remote.offered).toEqual([granted("hd", 1)]);
+		expect(player().startTime).toBe(100);
+		expect(player().autoPlay).toBe(true);
+		expect(
+			await screen.findByRole("button", { name: "Casting" }),
+		).toBeEnabled();
+		await playTo(130);
+		await waitFor(() => expect(positions()).toContain("hd@130"));
+
+		await act(async () => {
+			remote.state = "disconnected";
+			remote.dispatchEvent(new Event("disconnect"));
+		});
+		await starts("hd", 130);
+		expect(screen.getByRole("button", { name: "Cast" })).toBeEnabled();
+	});
+
+	it("casts another version where the receiver could not play this one", async () => {
+		serveMovie([
+			castable("hevc", {
+				video_tracks: [{ ...source("x", 720).video_tracks[0], codec: "hevc" }],
+			}),
+			castable("h264"),
+		]);
+		renderRoute("/media/movie-1");
+		await starts("hevc", 0);
+		await playTo(100);
+		await cast(granted("h264", 1));
+		expect(remote.offered).toEqual([granted("h264", 1)]);
+		expect(player().startTime).toBe(100);
+	});
+
+	it("does not offer to cast what no receiver plays", async () => {
+		serveMovie([source("mkv", 720, { container_format: "matroska,webm" })]);
+		renderRoute("/media/movie-1");
+		await screen.findByRole("button", { name: "Open in another player" });
+		expect(screen.queryByRole("button", { name: "Cast" })).toBeNull();
+	});
+
+	it("replaces a grant that runs out mid-film, and plays on", async () => {
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(100);
+		vi.useFakeTimers({
+			shouldAdvanceTime: true,
+			toFake: ["setTimeout", "clearTimeout", "Date"],
+		});
+		await cast(granted("hd", 1));
+		await playTo(200);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(3 * HOUR);
+		});
+		expect(player().src).toBe(granted("hd", 1));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(HOUR / 2);
+		});
+		await isGiven(granted("hd", 2));
+		expect(player().startTime).toBe(200);
+		expect(player().autoPlay).toBe(true);
+		expect(screen.getByRole("button", { name: "Casting" })).toBeEnabled();
+	});
+
+	it("asks again a minute later where a grant could not be replaced, and plays on", async () => {
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(100);
+		vi.useFakeTimers({
+			shouldAdvanceTime: true,
+			toFake: ["setTimeout", "clearTimeout", "Date"],
+		});
+		await cast(granted("hd", 1));
+		let refused = 0;
+		server.use(
+			http.post(
+				`${BASE_URL}/v1/files/:fileId/grant`,
+				() => {
+					refused += 1;
+					return problem(503, "The database is away");
+				},
+				{ once: true },
+			),
+		);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(3.5 * HOUR);
+		});
+		await waitFor(() => expect(refused).toBe(1));
+		await playTo(200);
+		expect(player().src).toBe(granted("hd", 1));
+		expect(screen.getByRole("button", { name: "Casting" })).toBeEnabled();
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(60_000);
+		});
+		await isGiven(granted("hd", 2));
+		expect(player().startTime).toBe(200);
+		expect(screen.getByRole("button", { name: "Casting" })).toBeEnabled();
+	});
+
+	it("asks for another press when loading the film outlasted the first", async () => {
+		Object.defineProperty(navigator, "userActivation", {
+			configurable: true,
+			value: { isActive: false },
+		});
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(100);
+		await cast(granted("hd", 1));
+		expect(remote.offered).toEqual([]);
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Choose a device" }),
+		);
+		expect(remote.offered).toEqual([granted("hd", 1)]);
+		expect(
+			await screen.findByRole("button", { name: "Casting" }),
+		).toBeEnabled();
+	});
+
+	it("gives the next episode a grant of its own, and nothing before it", async () => {
+		serveShow();
+		server.use(
+			http.get(`${BASE_URL}/v1/media/:id/sources`, ({ params }) =>
+				HttpResponse.json(factory.connection([castable(`file-${params.id}`)])),
+			),
+		);
+		renderRoute("/media/show-1?episodeId=ep-1");
+		await starts("file-ep-1", 0);
+		await playTo(900);
+		await cast(granted("file-ep-1", 1));
+		const given = new Set<string>();
+		const watched = setInterval(() => given.add(player().src), 1);
+		await playTo(990);
+		await raise((p) => p.onEnded?.(1_000));
+		await isGiven(granted("file-ep-2", 2));
+		clearInterval(watched);
+		expect([...given].filter((src) => !src.includes("grant="))).toEqual([]);
+	});
+
+	it("stops where the server refuses a grant, and says why", async () => {
+		server.use(
+			http.post(`${BASE_URL}/v1/files/:fileId/grant`, () =>
+				problem(403, "Streaming is off for this account"),
+			),
+		);
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await raise((p) => p.onVideo?.(video));
+		await userEvent.click(await screen.findByRole("button", { name: "Cast" }));
+		expect(await screen.findByRole("status")).toHaveTextContent(
+			"The server gave no link to this file",
+		);
+		expect(remote.offered).toEqual([]);
+		expect(player().src).toBe(`${BASE_URL}/v1/files/hd/stream`);
+	});
+
+	it("says when no device was found, and plays on here", async () => {
+		remote.refusal = "NotFoundError";
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(100);
+		await cast(granted("hd", 1));
+		expect(
+			await screen.findByText("No device to cast to was found."),
+		).toBeVisible();
+		await starts("hd", 100);
+	});
+
+	it("puts only grants in the playlist another player opens, one for each part", async () => {
+		const files: Blob[] = [];
+		vi.stubGlobal(
+			"URL",
+			Object.assign(class extends URL {}, {
+				createObjectURL: (file: Blob) => {
+					files.push(file);
+					return "blob:playlist";
+				},
+				revokeObjectURL: () => {},
+			}),
+		);
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
+		serveMovie([
+			source("disc-1", 1080, {
+				parts: parts({ "disc-1": 1_000, "disc-2": 500 }),
+			}),
+		]);
+		renderRoute("/media/movie-1");
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Open in another player" }),
+		);
+		await waitFor(() => expect(files).toHaveLength(1));
+		const text = await new Promise((resolve) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(reader.result);
+			reader.readAsText(files[0]);
+		});
+		expect(
+			String(text)
+				.split("\n")
+				.filter((line) => line && !line.startsWith("#"))
+				.map((line) => line.replace(/grant-\d$/, "grant")),
+		).toEqual([
+			`${BASE_URL}/v1/files/disc-1/stream?grant=grant`,
+			`${BASE_URL}/v1/files/disc-2/stream?grant=grant`,
+		]);
+	});
+});

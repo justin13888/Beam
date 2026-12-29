@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.beam.android.core.ffi.storage.DataStoreFiles
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
+import dev.beam.android.core.model.SkipChoice
+import dev.beam.android.core.model.SkipPreferences
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.model.UserPreferences
 import kotlinx.coroutines.flow.first
@@ -40,6 +42,15 @@ class DataStorePreferencesRepositoryTest {
                     allowSoftwareDecode = true,
                     preferredAudioLanguages = listOf("fra", "eng"),
                     downloadOverCellular = true,
+                    // Two values over four kinds, so two kinds stored under
+                    // each other's name would show.
+                    skips =
+                        SkipPreferences(
+                            recap = SkipChoice.Automatic,
+                            intro = SkipChoice.Nothing,
+                            credits = SkipChoice.Nothing,
+                            preview = SkipChoice.Automatic,
+                        ),
                 )
             DataStorePreferencesRepository(files.open()).update { chosen }
 

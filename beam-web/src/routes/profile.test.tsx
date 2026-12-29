@@ -57,6 +57,24 @@ describe("/profile", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("remembers what to do about each kind of span", async () => {
+		serveSessions();
+		const user = userEvent.setup();
+		const { unmount } = renderRoute("/profile");
+		const intros = await screen.findByRole("combobox", { name: "Intros" });
+		expect(intros).toHaveDisplayValue("Show a button");
+		await user.selectOptions(intros, "Skip automatically");
+		unmount();
+
+		renderRoute("/profile");
+		expect(
+			await screen.findByRole("combobox", { name: "Intros" }),
+		).toHaveDisplayValue("Skip automatically");
+		expect(
+			screen.getByRole("combobox", { name: "Credits" }),
+		).toHaveDisplayValue("Show a button");
+	});
+
 	it("redirects to login when the session is not authenticated", async () => {
 		server.use(meUnauthenticatedHandler);
 

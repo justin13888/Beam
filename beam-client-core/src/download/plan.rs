@@ -63,6 +63,9 @@ impl DownloadPlan {
                     .map(DownloadSubtitle::to_track)
                     .collect(),
                 start_tracks: None,
+                chapters: Vec::new(),
+                markers: Vec::new(),
+                trickplay: None,
             })
             .collect();
         Some((parts, u32::try_from(start).ok()?))

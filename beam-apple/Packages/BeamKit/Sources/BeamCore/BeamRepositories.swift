@@ -162,6 +162,10 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         try await mapping { try await client.downloadedPlaybackPlan(fileId: fileId) }
     }
 
+    public func mediaGrant(fileId: String) async throws -> MediaGrant {
+        try await mapping { try await client.mediaGrant(fileId: fileId) }
+    }
+
     public func downgradeSource(
         titleId: String,
         currentFileId: String

@@ -97,6 +97,9 @@ public protocol PlaybackRepository: Sendable {
     /// A smaller file of the same title, or `nil` where this device can play
     /// none.
     func downgradeSource(titleId: String, currentFileId: String) async throws -> SourceSelection?
+    /// Links to one file that work for four hours without this session, for a
+    /// television or another app to fetch it with (ADR-0022).
+    func mediaGrant(fileId: String) async throws -> MediaGrant
     /// The credential and pinned certificates for the active server, for what
     /// is fetched from it beside a file.
     func serverHTTPConfig() throws -> ServerHttpConfig

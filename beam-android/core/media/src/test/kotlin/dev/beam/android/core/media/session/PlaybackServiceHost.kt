@@ -8,7 +8,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -17,6 +19,7 @@ import dagger.hilt.android.internal.builders.ServiceComponentBuilder
 import dagger.hilt.android.internal.managers.ServiceComponentManager
 import dagger.hilt.internal.GeneratedComponent
 import dagger.hilt.internal.GeneratedComponentManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
@@ -100,6 +103,21 @@ internal class PlaybackServiceApplication :
     GeneratedComponentManager<Any> {
     lateinit var player: ExoPlayer
 
+    /** The player of the television the viewer is connected to. */
+    val television = MutableStateFlow<Player?>(null)
+
+    /** The activity the session's notification opens. */
+    fun addLauncher() {
+        val launcher = ComponentName(this, "dev.beam.android.MainActivity")
+        shadowOf(packageManager).run {
+            addActivityIfNotPresent(launcher)
+            addIntentFilterForActivity(
+                launcher,
+                IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+            )
+        }
+    }
+
     override fun generatedComponent(): Any = Component()
 
     private inner class Component :
@@ -120,6 +138,8 @@ internal class PlaybackServiceApplication :
             playbackService.playerProvider =
                 object : PlayerProvider {
                     override fun exoPlayer(): ExoPlayer = player
+
+                    override val remotePlayer = television
                 }
         }
     }

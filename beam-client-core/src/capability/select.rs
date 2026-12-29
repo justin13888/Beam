@@ -7,6 +7,9 @@
 //! Beam's answer to an unplayable file is "index a compatible version", it
 //! tells the operator exactly what to do about it.
 
+use super::extras::{
+    Chapter, PlaybackMarker, Trickplay, chapters_from, markers_from, trickplay_from,
+};
 use super::reason::{RejectionCause, SelectionReason};
 use super::start_tracks::{StartTracks, start_tracks};
 use super::{AudioCodec, DeviceProfile, VideoCodec};
@@ -112,6 +115,13 @@ impl MediaSourceView {
                     stream_url: record.absolute_url(&part.stream_url)?,
                     subtitle_tracks: subtitle_views(part.subtitle_tracks, record)?,
                     default_subtitle_track_index: part.default_subtitle_track_index.into_option(),
+                    chapters: chapters_from(part.chapters.unwrap_or_default()),
+                    markers: markers_from(part.markers.unwrap_or_default()),
+                    trickplay: part
+                        .trickplay
+                        .into_option()
+                        .map(|sheets| trickplay_from(sheets, record))
+                        .transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, BeamError>>()?;
@@ -233,6 +243,15 @@ pub struct PlaybackPart {
     /// where the player keeps its own choice.
     #[uniffi(default)]
     pub start_tracks: Option<StartTracks>,
+    /// This file's chapters, in order.
+    #[uniffi(default)]
+    pub chapters: Vec<Chapter>,
+    /// This file's spans worth skipping.
+    #[uniffi(default)]
+    pub markers: Vec<PlaybackMarker>,
+    /// This file's scrub-preview sheets, where the server has made them.
+    #[uniffi(default)]
+    pub trickplay: Option<Trickplay>,
 }
 
 /// The parts to queue for `file_id`, and which of them to start in.
@@ -263,6 +282,9 @@ pub fn plan_parts(
                 duration_secs: None,
                 sidecar_subtitles: Vec::new(),
                 start_tracks: None,
+                chapters: Vec::new(),
+                markers: Vec::new(),
+                trickplay: None,
             }],
             0,
         );
@@ -279,6 +301,9 @@ pub fn plan_parts(
                     &source.subtitle_tracks,
                     source.default_subtitle_track_index,
                 )),
+                chapters: Vec::new(),
+                markers: Vec::new(),
+                trickplay: None,
             }],
             0,
         );
@@ -296,6 +321,9 @@ pub fn plan_parts(
                 &part.subtitle_tracks,
                 part.default_subtitle_track_index,
             )),
+            chapters: part.chapters.clone(),
+            markers: part.markers.clone(),
+            trickplay: part.trickplay.clone(),
         })
         .collect();
     let start = parts
@@ -328,6 +356,15 @@ pub struct SourcePartView {
     /// `default_subtitle_track_index` is; absent for none.
     #[uniffi(default)]
     pub default_subtitle_track_index: Option<u32>,
+    /// This part's chapters, in order.
+    #[uniffi(default)]
+    pub chapters: Vec<Chapter>,
+    /// This part's spans worth skipping.
+    #[uniffi(default)]
+    pub markers: Vec<PlaybackMarker>,
+    /// This part's scrub-preview sheets, where the server has made them.
+    #[uniffi(default)]
+    pub trickplay: Option<Trickplay>,
 }
 
 /// The disc structure a source was copied from whole.

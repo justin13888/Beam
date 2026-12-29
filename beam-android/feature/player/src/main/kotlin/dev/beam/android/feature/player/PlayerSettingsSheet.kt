@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
@@ -24,21 +25,26 @@ import dev.beam.android.core.designsystem.component.BeamBottomSheet
 import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.TrackOption
+import dev.beam.android.core.model.UiText
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.entryFocus
 import dev.beam.android.core.ui.joinMetadata
 import dev.beam.android.core.ui.rememberEntryFocus
+import uniffi.beam_client_core.Chapter
 import uniffi.beam_client_core.MediaSourceView
+import uniffi.beam_client_core.currentChapter
 
 /** The speeds the sheet offers, slowest first. */
 internal val PLAYBACK_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
 /**
- * Subtitles, audio, version and speed, in one sheet over the picture.
+ * Subtitles, audio, version, speed, chapters and the way out to another app, in
+ * one sheet over the picture.
  *
- * Every row applies at once and the sheet stays open, except a version, which
- * restarts the stream and so closes it: the viewer then sees the switch
- * happen. A track the device cannot decode is listed, greyed, rather than
+ * Every row applies at once and the sheet stays open, except those that change
+ * what is on screen -- a version, a chapter, another app -- which close it: the
+ * viewer then sees that happen. A track the device cannot decode is listed, greyed, rather than
  * hidden (see [TrackOption.isSupported]).
  */
 @Composable
@@ -49,6 +55,9 @@ internal fun PlayerSettingsSheet(
     onAudio: (String) -> Unit,
     onSource: (MediaSourceView) -> Unit,
     onSpeed: (Float) -> Unit,
+    onChapter: (Chapter) -> Unit,
+    onOpenElsewhere: (() -> Unit)?,
+    elsewhereFailure: UiText?,
     onDismiss: () -> Unit,
 ) {
     BeamBottomSheet(onDismissRequest = onDismiss) {
@@ -59,6 +68,9 @@ internal fun PlayerSettingsSheet(
             onAudio = onAudio,
             onSource = onSource,
             onSpeed = onSpeed,
+            onChapter = onChapter,
+            onOpenElsewhere = onOpenElsewhere,
+            elsewhereFailure = elsewhereFailure,
         )
     }
 }
@@ -73,6 +85,9 @@ internal fun PlayerSettingsContent(
     onSource: (MediaSourceView) -> Unit,
     onSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    onChapter: (Chapter) -> Unit = {},
+    onOpenElsewhere: (() -> Unit)? = null,
+    elsewhereFailure: UiText? = null,
 ) {
     val playingFile = playback.request?.fileId
     LazyColumn(
@@ -122,6 +137,35 @@ internal fun PlayerSettingsContent(
                 selected = playback.speed == speed,
                 onClick = { onSpeed(speed) },
             )
+        }
+
+        val chapters = playback.part?.chapters.orEmpty()
+        if (chapters.isNotEmpty()) {
+            val current = currentChapter(chapters, playback.positionMs)?.toInt()
+            item(key = "chapters-header") { SectionHeader(title = stringResource(R.string.player_chapters)) }
+            itemsIndexed(chapters, key = { index, _ -> "chapter-$index" }) { index, chapter ->
+                ChoiceRow(
+                    label = chapterTitle(chapters, index),
+                    supporting = Format.timecode(chapter.startMs / 1_000.0),
+                    selected = index == current,
+                    onClick = { onChapter(chapter) },
+                )
+            }
+        }
+
+        if (onOpenElsewhere != null) {
+            item(key = "elsewhere") {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.player_open_elsewhere)) },
+                    supportingContent = {
+                        Text(
+                            elsewhereFailure?.asString()
+                                ?: stringResource(R.string.player_open_elsewhere_description),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenElsewhere),
+                )
+            }
         }
     }
 }

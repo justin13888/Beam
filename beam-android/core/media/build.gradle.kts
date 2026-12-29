@@ -36,6 +36,8 @@ dependencies {
     // the session it resolved, so playback and the API agree about who the
     // user is and which certificate is acceptable.
     implementation(libs.androidx.media3.datasource.okhttp)
+    // A Chromecast, driven as one more Media3 player.
+    implementation(libs.androidx.media3.cast)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)

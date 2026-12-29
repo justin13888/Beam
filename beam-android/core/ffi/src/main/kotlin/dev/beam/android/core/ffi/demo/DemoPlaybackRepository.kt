@@ -1,10 +1,12 @@
 package dev.beam.android.core.ffi.demo
 
 import dev.beam.android.core.ffi.repository.PlaybackRepository
+import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.DeviceProfile
 import uniffi.beam_client_core.HistoryEntry
 import uniffi.beam_client_core.HistoryPage
+import uniffi.beam_client_core.MediaGrant
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.Playability
 import uniffi.beam_client_core.PlaybackHttpConfig
@@ -144,6 +146,10 @@ internal class DemoPlaybackRepository
             val playable = world.titles.flatMap { it.playables }.firstOrNull { it.file.id == fileId } ?: return 0.0
             return startPositionSecs(world.resumePositionSecs(playable), playable.file.clip.durationSecs)
         }
+
+        /** The clips are in this package, where nothing else can reach them. */
+        override suspend fun mediaGrant(fileId: String): MediaGrant =
+            throw BeamException.NotFound("The demo's clips are only on this device", "about:blank")
     }
 
 /** [title]'s row in continue watching: what was last played of it, or the episode after one that was finished. */

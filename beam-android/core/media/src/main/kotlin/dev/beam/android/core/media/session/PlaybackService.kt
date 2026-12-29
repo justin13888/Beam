@@ -21,6 +21,11 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -43,13 +48,19 @@ public class PlaybackService : MediaSessionService() {
     internal lateinit var playerProvider: PlayerProvider
 
     private var mediaSession: MediaSession? = null
+    private val scope = MainScope()
 
     override fun onCreate() {
         super.onCreate()
-        val player = playerProvider.exoPlayer()
         val isTelevision = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        mediaSession =
-            playbackSession(this, if (isTelevision) TelevisionSessionPlayer(player) else player, openAppIntent())
+        val player = playerProvider.exoPlayer().let { if (isTelevision) TelevisionSessionPlayer(it) else it }
+        val session = playbackSession(this, player, openAppIntent())
+        mediaSession = session
+        // While a television plays, the notification and the lock screen drive
+        // it: the player on this device has nothing loaded.
+        scope.launch {
+            playerProvider.remotePlayer.collect { remote -> session.player = remote ?: player }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -67,6 +78,7 @@ public class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         // The session only: the player is the app's one instance, which the
         // next title plays on long after this service is gone.
+        scope.cancel()
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()
@@ -162,4 +174,7 @@ private object TrustedControllersOnly : MediaSession.Callback {
 public interface PlayerProvider {
     /** The shared player instance. */
     public fun exoPlayer(): ExoPlayer
+
+    /** The player of the television the viewer is connected to, while they are. */
+    public val remotePlayer: Flow<Player?> get() = flowOf(null)
 }

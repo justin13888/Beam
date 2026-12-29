@@ -42,6 +42,7 @@ import dev.beam.android.core.designsystem.component.SectionHeader
 import dev.beam.android.core.designsystem.supportsDynamicColor
 import dev.beam.android.core.model.PaletteSource
 import dev.beam.android.core.model.QualityPreference
+import dev.beam.android.core.model.SkipPreferences
 import dev.beam.android.core.model.ThemeMode
 import dev.beam.android.core.ui.ClientCertificatePicker
 import dev.beam.android.core.ui.asString
@@ -101,6 +102,7 @@ public fun SettingsRoute(
         onLanguagePreferences = viewModel::setLanguagePreferences,
         onChooseClientCertificate = viewModel::chooseClientCertificate,
         onForgetClientCertificate = viewModel::forgetClientCertificate,
+        onSkips = viewModel::setSkips,
         modifier = modifier,
     )
 }
@@ -130,6 +132,7 @@ internal fun SettingsScreen(
     onLanguagePreferences: (LanguagePreferences) -> Unit = {},
     onChooseClientCertificate: () -> Unit = {},
     onForgetClientCertificate: () -> Unit = {},
+    onSkips: (SkipPreferences) -> Unit = {},
 ) {
     var confirmingSignOutEverywhere by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<ServerSummary?>(null) }
@@ -351,6 +354,7 @@ internal fun SettingsScreen(
                 onChange = onAutoPlayNext,
             )
         }
+        skipPreferenceItems(skips = preferences.skips, onChange = onSkips)
         item(key = "software-decode") {
             SwitchRow(
                 title = R.string.settings_software_decode,

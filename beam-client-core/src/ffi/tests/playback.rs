@@ -1,4 +1,5 @@
 use super::*;
+use crate::capability::extras::{MarkerKind, trickplay_tile};
 use crate::capability::{QualityPolicy, StartSubtitle, StartTracks};
 use crate::ffi::playback::PLAYBACK_PLAN_LOOKUP_TIMEOUT;
 
@@ -777,6 +778,73 @@ async fn a_media_grant_of_a_hidden_or_malformed_file_is_refused() {
         client.media_grant("not-a-uuid".to_owned()).await,
         Err(BeamError::BadRequest { .. })
     ));
+}
+
+/// Each part's chapters, spans and sheets are its own, and the sheets are
+/// addressed on the server. A server from before them sends none.
+#[tokio::test]
+async fn a_plan_carries_what_each_part_has_to_show() {
+    const FILM: &str = r#"{"items":[
+        {"file_id":"c1c1c1c1-0000-4000-8000-000000000001","is_primary":true,
+         "parts":[
+            {"file_id":"c1c1c1c1-0000-4000-8000-000000000001","size_bytes":1,
+             "subtitle_tracks":[],
+             "chapters":[{"start_ms":0,"end_ms":5000,"title":"Overture"},
+                         {"start_ms":5000,"end_ms":9000}],
+             "markers":[{"kind":"intro","start_ms":10,"end_ms":20},
+                        {"kind":"sponsor","start_ms":20,"end_ms":30},
+                        {"kind":"credits","start_ms":80,"end_ms":90}],
+             "trickplay":{"interval_ms":10000,"tile_width":320,"tile_height":180,
+                "columns":10,"rows":10,"tile_count":1,
+                "sheet_urls":["/v1/files/c1c1c1c1-0000-4000-8000-000000000001/trickplay/0"]},
+             "stream_url":"/v1/files/1/stream","download_url":"/v1/files/1/download"},
+            {"file_id":"c1c1c1c1-0000-4000-8000-000000000002","size_bytes":1,
+             "subtitle_tracks":[],
+             "stream_url":"/v1/files/2/stream","download_url":"/v1/files/2/download"}],
+         "size_bytes":2,"video_tracks":[],"audio_tracks":[],"subtitle_tracks":[],
+         "stream_url":"/v1/files/1/stream","download_url":"/v1/files/1/download"}],
+        "page_info":{"has_next_page":false,"has_previous_page":false}}"#;
+    let (client, _) = one_answer(200, FILM).await;
+
+    let plan = client
+        .playback_plan(
+            Some(MEDIA_ID.to_owned()),
+            "c1c1c1c1-0000-4000-8000-000000000001".to_owned(),
+        )
+        .await
+        .expect("planned");
+
+    let [first, second] = plan.parts.as_slice() else {
+        panic!("two parts, not {}", plan.parts.len());
+    };
+    assert_eq!(
+        first
+            .chapters
+            .iter()
+            .map(|it| (it.start_ms, it.end_ms, it.title.as_deref()))
+            .collect::<Vec<_>>(),
+        [(0, 5000, Some("Overture")), (5000, 9000, None)]
+    );
+    assert_eq!(
+        first
+            .markers
+            .iter()
+            .map(|it| (it.kind, it.start_ms, it.end_ms))
+            .collect::<Vec<_>>(),
+        [(MarkerKind::Intro, 10, 20), (MarkerKind::Credits, 80, 90)],
+        "a kind this build cannot name is left out"
+    );
+    assert_eq!(
+        first
+            .trickplay
+            .clone()
+            .and_then(|sheets| trickplay_tile(sheets, 0))
+            .map(|tile| tile.sheet_url)
+            .as_deref(),
+        Some("https://beam.test/v1/files/c1c1c1c1-0000-4000-8000-000000000001/trickplay/0")
+    );
+    assert!(second.chapters.is_empty() && second.markers.is_empty());
+    assert_eq!(second.trickplay, None);
 }
 
 #[tokio::test]
