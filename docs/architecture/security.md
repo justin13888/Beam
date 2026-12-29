@@ -112,7 +112,8 @@ What each player hands over (issue #705):
   the item's cookies along with its address. Where no grant can be had, the file plays with the
   session and `allowsExternalPlayback` is off.
 - **Renewal.** A player that casts replaces the grant ten minutes before it expires, and goes on from
-  where the film is. A television whose app has gone stops when its grant runs out.
+  where the film is. A television whose app has gone stops when its grant runs out, and so may one
+  whose Android phone sleeps deeply past that moment (untried, below).
 - **What a grant given to another app is worth.** Whoever holds the link can fetch that file for four
   hours, or until the session ends. The players say so where they offer it.
 - **A certificate only the viewer accepted** is not known to a receiver, nor is a client certificate
@@ -550,6 +551,9 @@ candidates:
   iOS, macOS and Safari: starting, seeking, a film in parts, a version the television cannot play,
   and disconnecting;
 - a film that runs past the four hours of a grant, on each;
+- the same from Android with the phone's screen off throughout: the timer that replaces the grant, and
+  the one that reports progress, stand still while the phone sleeps deeply and nothing keeps it awake,
+  so the film may stop at four hours;
 - disabling the user while a television plays;
 - opening a file in VLC and another player on Android, iOS, macOS and a desktop browser;
 - skip buttons, chapters and scrub previews with a real TV remote, TalkBack, VoiceOver and a phone.

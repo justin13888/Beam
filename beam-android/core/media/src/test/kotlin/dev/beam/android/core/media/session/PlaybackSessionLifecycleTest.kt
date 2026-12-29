@@ -3,9 +3,6 @@
 package dev.beam.android.core.media.session
 
 import android.app.ActivityManager
-import android.content.ComponentName
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Process
 import androidx.media3.common.Player
@@ -76,14 +73,7 @@ class PlaybackSessionLifecycleTest {
     @Before
     fun setUp() {
         downloads.store(FILM, OfflinePlaybackTest.WAV)
-        val launcher = ComponentName(application, "dev.beam.android.MainActivity")
-        shadowOf(application.packageManager).run {
-            addActivityIfNotPresent(launcher)
-            addIntentFilterForActivity(
-                launcher,
-                IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
-            )
-        }
+        application.addLauncher()
     }
 
     @After

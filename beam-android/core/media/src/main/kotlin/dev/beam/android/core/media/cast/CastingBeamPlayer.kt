@@ -119,10 +119,7 @@ internal class CastingBeamPlayer(
     override fun stop() {
         handingOver?.cancel()
         television.stop()
-        if (television.state.value != null) {
-            receiver?.player?.stop()
-            receiver?.player?.clearMediaItems()
-        }
+        if (television.state.value != null) receiver?.player?.empty()
         forget()
         local.stop()
     }
@@ -207,7 +204,8 @@ internal class CastingBeamPlayer(
                 try {
                     val handover = repository.castHandover(request, atMs)
                     if (handover == null) {
-                        television.fail(
+                        refuse(
+                            receiver,
                             PlaybackFailure(uiText(R.string.media_cast_unplayable, receiver.name), isRetryable = false),
                         )
                         return@launch
@@ -233,9 +231,21 @@ internal class CastingBeamPlayer(
                     sessions.open()
                     television.start(receiver.player)
                 } catch (failure: BeamException) {
-                    television.fail(failure.toFailure().asPlaybackFailure())
+                    refuse(receiver, failure.toFailure().asPlaybackFailure())
                 }
             }.also { handingOver = it }
+    }
+
+    /**
+     * The television cannot have what was asked for. It may still be playing
+     * the title before, which nobody follows any longer, so it is stopped.
+     */
+    private fun refuse(
+        receiver: CastReceiver,
+        failure: PlaybackFailure,
+    ) {
+        television.fail(failure)
+        receiver.player.empty()
     }
 
     private fun load(
@@ -269,6 +279,11 @@ internal class CastingBeamPlayer(
             val player = receiver.player
             return load(receiver, links, player.currentMediaItemIndex, player.currentPosition)
         }
+    }
+
+    private fun Player.empty() {
+        stop()
+        clearMediaItems()
     }
 
     private fun forget() {

@@ -5,36 +5,19 @@ package dev.beam.android.core.media.cast
 
 import androidx.media3.cast.DefaultMediaItemConverter
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.test.utils.TestExoPlayerBuilder
-import dev.beam.android.core.media.http.BeamHttpClientFactory
-import dev.beam.android.core.media.player.DownloadCacheRule
-import dev.beam.android.core.media.player.ExoBeamPlayer
-import dev.beam.android.core.media.player.NeverSustained
-import dev.beam.android.core.media.player.NoPlaybackSession
 import dev.beam.android.core.media.player.PlaybackUiState
-import dev.beam.android.core.model.PlaybackRequest
-import dev.beam.android.core.testing.FakePlaybackRepository
-import dev.beam.android.core.testing.FakeTelemetryRepository
 import dev.beam.android.core.testing.Fixtures
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import uniffi.beam_client_core.BeamException
-import uniffi.beam_client_core.MediaSourceView
 
 /**
  * The player as a television is connected and let go, over the app's real
@@ -42,18 +25,7 @@ import uniffi.beam_client_core.MediaSourceView
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-class CastingBeamPlayerTest {
-    private val context = RuntimeEnvironment.getApplication()
-    private val exoPlayer = TestExoPlayerBuilder(context).build()
-    private val playback = FakePlaybackRepository().apply { sourceList = listOf(playable("file-1")) }
-    private val television = Television()
-    private val connected = MutableStateFlow<CastReceiver?>(null)
-
-    @get:Rule val downloads = DownloadCacheRule()
-
-    @After
-    fun tearDown() = exoPlayer.release()
-
+class CastingBeamPlayerTest : CastingTestCase() {
     @Test
     fun `nothing a television is sent carries the session, only a grant to the one file`() =
         casting {
@@ -99,24 +71,6 @@ class CastingBeamPlayerTest {
                     ?.fileId,
             )
             assertEquals("no link to a file it is not sent", listOf("file-hd"), playback.grantRequests)
-        }
-
-    @Test
-    fun `a title with no version it can play is refused, and stays on the phone`() =
-        runTest {
-            playback.sourceList = listOf(Fixtures.source(FILE_ID))
-            val player = player(backgroundScope)
-            player.play(REQUEST)
-
-            connected.value = LIVING_ROOM
-            settle()
-            assertNotNull(player.state.value.error)
-            assertTrue(television.given.isEmpty() && playback.grantRequests.isEmpty())
-
-            connected.value = null
-            settle()
-            assertNull(player.state.value.error)
-            assertEquals("still loaded, where it was", START_MS, exoPlayer.currentPosition)
         }
 
     @Test
@@ -236,7 +190,7 @@ class CastingBeamPlayerTest {
     fun `the next title goes to the television too, and closing the player stops it`() =
         casting { player ->
             playback.sourceList = listOf(playable("file-2"))
-            player.play(REQUEST.copy(episodeId = "episode-2", fileId = "file-2", startPositionSecs = 0.0))
+            player.play(NEXT)
             assertEquals("file-2", television.currentMediaItem?.mediaId)
             assertEquals("the phone never loads it", 0, exoPlayer.mediaItemCount)
 
@@ -245,67 +199,4 @@ class CastingBeamPlayerTest {
             settle()
             assertEquals(PlaybackUiState(), player.state.value)
         }
-
-    /** A film the television has taken over and begun. */
-    private fun casting(
-        sources: List<MediaSourceView> = playback.sourceList,
-        body: suspend TestScope.(CastingBeamPlayer) -> Unit,
-    ) = runTest {
-        playback.sourceList = sources
-        val player = player(backgroundScope)
-        player.play(REQUEST)
-        connected.value = LIVING_ROOM
-        settle()
-        television.begin()
-        settle()
-        body(player)
-    }
-
-    private fun player(scope: CoroutineScope) =
-        CastingBeamPlayer(
-            local =
-                ExoBeamPlayer(
-                    context = context,
-                    exoPlayer = exoPlayer,
-                    repository = playback,
-                    telemetry = FakeTelemetryRepository(),
-                    clients = BeamHttpClientFactory(BeamHttpClientFactory.shared()),
-                    downloadCache = downloads.cache,
-                    completedDownloads = { null },
-                    scope = scope,
-                    sessions = NoPlaybackSession,
-                    rebuffers = NeverSustained,
-                ),
-            receivers =
-                object : CastReceivers {
-                    override val connected = this@CastingBeamPlayerTest.connected
-                },
-            repository = playback,
-            resources = context.resources,
-            scope = scope,
-            sessions = NoPlaybackSession,
-            nowUnix = { 0L },
-        )
-
-    private fun offline() = BeamException.Network("connection refused", retryable = true)
-
-    private val LIVING_ROOM get() = CastReceiver(television, "Living Room")
-
-    private companion object {
-        const val FILE_ID = "file-1"
-        const val ARTWORK = "https://beam.test/v1/artwork/poster"
-        const val START_MS = 300_000L
-
-        /** The fake's grants last four hours, and the core replaces one ten minutes early at the latest. */
-        const val RENEWAL_MS = 12_600_000L
-
-        val REQUEST =
-            PlaybackRequest(
-                mediaId = "media-1",
-                fileId = FILE_ID,
-                title = "Arrival",
-                artworkUrl = ARTWORK,
-                startPositionSecs = START_MS / 1_000.0,
-            )
-    }
 }
