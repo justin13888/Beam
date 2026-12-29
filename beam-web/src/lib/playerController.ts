@@ -37,8 +37,11 @@ export interface PlaybackListener {
 	/** Playback began: told once for each start, whether of a new source, of
 	 * the same one put somewhere else, or again after it ended. */
 	onStarted?(): void;
-	/** Playback stopped mid-play, waiting for data. */
-	onStallStarted?(): void;
+	/** The picture stopped for want of data while the viewer wants to see it: mid-play,
+	 * which is a stall, or because they went elsewhere in the film. */
+	onWaitStarted?(isStall: boolean): void;
+	/** It goes on after a wait that was not a stall, or is wanted no longer. */
+	onWaitEnded?(): void;
 	/** A mid-play stall ended. Answers whether it counts against the version:
 	 * false for one a smaller version would have had too. */
 	// biome-ignore lint/suspicious/noConfusingVoidType: a listener that does not care says nothing.
@@ -94,6 +97,8 @@ export class PlayerController {
 	#hasToldStarted = false;
 	#wantsPlay = false;
 	#isFilling = true;
+	/** A seek of the viewer's has yet to show a picture. */
+	#isAwaitingSeek = false;
 	#stalledSinceMs: number | null = null;
 	#stalledAtSecs = 0;
 	#hasToldSustained = false;
@@ -114,6 +119,7 @@ export class PlayerController {
 			this.#isPositioning = false;
 			this.#isSeeking = false;
 			this.#landedAt = null;
+			this.#isAwaitingSeek = false;
 			this.#dropStall();
 			this.#detector.reset();
 			this.#hasToldSustained = false;
@@ -149,6 +155,7 @@ export class PlayerController {
 		this.#setWantsPlay(true);
 		this.#isFilling = false;
 		this.#endStall();
+		this.#endSeekWait();
 		this.#hasStarted = true;
 		this.#tellStarted();
 	}
@@ -156,6 +163,7 @@ export class PlayerController {
 	pause(): void {
 		// A paused viewer is not waiting on the network.
 		this.#endStall();
+		this.#endSeekWait();
 		this.#setWantsPlay(false);
 		const player = this.player();
 		const isAtEnd =
@@ -169,7 +177,11 @@ export class PlayerController {
 		this.#endStall();
 		this.#isFilling = true;
 		this.#isSeeking = true;
-		if (!this.#isPositioning) this.#hasSought = true;
+		if (this.#isPositioning) return;
+		this.#hasSought = true;
+		if (!this.#hasStarted || !this.#wantsPlay || this.#isAwaitingSeek) return;
+		this.#isAwaitingSeek = true;
+		this.listener().onWaitStarted?.(false);
 	}
 
 	seeked(): void {
@@ -192,6 +204,7 @@ export class PlayerController {
 			// Time moving on from where a seek landed is playback, whether or not
 			// `playing` said so: a seek inside the buffer produces no such event.
 			this.#isFilling = false;
+			this.#endSeekWait();
 			this.#tellStarted();
 			const moved = (this.player()?.currentTime ?? 0) - this.#stalledAtSecs;
 			if (moved >= RESUMED_AFTER_SECS) this.#endStall();
@@ -211,7 +224,7 @@ export class PlayerController {
 		const now = this.nowMs();
 		this.#stalledSinceMs = now;
 		this.#stalledAtSecs = this.player()?.currentTime ?? 0;
-		this.listener().onStallStarted?.();
+		this.listener().onWaitStarted?.(true);
 		this.#judge(this.#detector.stallStarted(now));
 		this.#poll = setInterval(
 			() => this.#judge(this.#detector.poll(this.nowMs())),
@@ -301,6 +314,12 @@ export class PlayerController {
 		const now = this.nowMs();
 		if (this.listener().onStall?.(now - since) === false) this.#excuseStall();
 		this.#judge(this.#detector.stallEnded(now));
+	}
+
+	#endSeekWait(): void {
+		if (!this.#isAwaitingSeek) return;
+		this.#isAwaitingSeek = false;
+		this.listener().onWaitEnded?.();
 	}
 
 	#excuseStall(): void {

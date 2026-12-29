@@ -703,7 +703,7 @@ describe("a connection that drops", () => {
 		await starts("hd", 0);
 		await playTo(20);
 		const excuse = vi.fn();
-		await raise((p) => p.onStallStarted?.());
+		await raise((p) => p.onWaitStarted?.(true));
 		await raise((p) => p.onSustainedStall?.(excuse));
 		await waitFor(() => expect(excuse).toHaveBeenCalledTimes(1));
 
@@ -726,7 +726,7 @@ describe("a connection that drops", () => {
 		const copied = vi.spyOn(navigator.clipboard, "writeText");
 		await starts("hd", 0);
 		await playTo(77);
-		await raise((p) => p.onStallStarted?.());
+		await raise((p) => p.onWaitStarted?.(true));
 		await raise((p) => p.onStall?.(1_500));
 		await loseConnection();
 		await user.click(screen.getByRole("button", { name: "Copy report" }));

@@ -18,6 +18,8 @@ function listener() {
 		onPosition: vi.fn<Required<PlaybackListener>["onPosition"]>(),
 		onEnded: vi.fn<Required<PlaybackListener>["onEnded"]>(),
 		onStarted: vi.fn<Required<PlaybackListener>["onStarted"]>(),
+		onWaitStarted: vi.fn<Required<PlaybackListener>["onWaitStarted"]>(),
+		onWaitEnded: vi.fn(),
 		onStall: vi.fn<Required<PlaybackListener>["onStall"]>(),
 		onSustainedStall: vi.fn<Required<PlaybackListener>["onSustainedStall"]>(),
 		onPlayingChange: vi.fn<Required<PlaybackListener>["onPlayingChange"]>(),
@@ -349,6 +351,35 @@ describe("what a stall is", () => {
 		expect(heard.onSustainedStall).not.toHaveBeenCalled();
 		elapse(2_000);
 		expect(heard.onSustainedStall).toHaveBeenCalledTimes(1);
+	});
+
+	it("tells of the wait after a seek apart from a stall", () => {
+		playing();
+		controller.waiting();
+		expect(heard.onWaitStarted.mock.calls).toEqual([[true]]);
+		controller.playing();
+		// The end of a stall is told as that.
+		expect(heard.onWaitEnded).not.toHaveBeenCalled();
+		advance(1);
+
+		player.currentTime = 500;
+		controller.seeking();
+		controller.waiting();
+		controller.seeked();
+		expect(heard.onWaitStarted.mock.calls).toEqual([[true], [false]]);
+		expect(heard.onWaitEnded).not.toHaveBeenCalled();
+		controller.playing();
+		expect(heard.onWaitEnded).toHaveBeenCalledTimes(1);
+		expect(heard.onStall).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not wait for a seek while paused, nor go on waiting after a pause", () => {
+		playing();
+		controller.seeking();
+		controller.pause();
+		expect(heard.onWaitEnded).toHaveBeenCalledTimes(1);
+		seek(300);
+		expect(heard.onWaitStarted).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not count a stall its listener excuses", () => {

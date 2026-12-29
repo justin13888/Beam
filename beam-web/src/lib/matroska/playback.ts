@@ -89,6 +89,8 @@ export interface MatroskaPlaybackEvents {
 	/** A read failed and will be tried again. `isVisible` says that nothing is
 	 * left to play meanwhile. */
 	onReadFailed(isVisible: boolean): void;
+	/** Reads that failed go through again. */
+	onReadsGoOn(): void;
 	/** Playback cannot go on, with `MediaError`'s code. Told once everything
 	 * read before the failure has been played. */
 	onError(mediaErrorCode: number): void;
@@ -142,6 +144,8 @@ export class MatroskaPlayback {
 	#isBusy = false;
 	readonly #recovery = new Recovery();
 	#retry: ReturnType<typeof setTimeout> | null = null;
+	/** The page was told of a failed read, and of none since that went through. */
+	#isReadFailing = false;
 	#failure: number | null = null;
 	#hasToldFailure = false;
 	#isDestroyed = false;
@@ -562,6 +566,10 @@ export class MatroskaPlayback {
 			return false;
 		}
 		this.#recovery.recovered();
+		if (this.#isReadFailing) {
+			this.#isReadFailing = false;
+			this.#events.onReadsGoOn();
+		}
 		if (this.#aheadOf(this.#now()) !== null) this.#awaited = null;
 		return true;
 	}
@@ -665,6 +673,7 @@ export class MatroskaPlayback {
 				status ? readFailureForStatus(status) : "no_answer",
 			);
 			if (step.kind === "retry") {
+				this.#isReadFailing = true;
 				this.#events.onReadFailed(step.isVisible);
 				this.#retry = setTimeout(() => {
 					this.#retry = null;

@@ -118,8 +118,10 @@ export interface RecoveryHost {
 export class PlaybackRecovery {
 	readonly #rule = new Recovery();
 	readonly #host: RecoveryHost;
-	/** What the stall under way is waiting for; null between stalls. */
+	/** What the wait under way is for; null while there is none. */
 	#stall: StallCause | null = null;
+	/** Whether it is one, and not the wait after a seek. */
+	#isStall = false;
 	/** Playback is being recovered: until it plays, a failure is one more. */
 	#isRecovering = false;
 	#timer: ReturnType<typeof setTimeout> | null = null;
@@ -138,14 +140,16 @@ export class PlaybackRecovery {
 
 	/** Whether playback waits, or is being recovered. */
 	get isStruggling(): boolean {
-		return this.#stall !== null || this.#isRecovering;
+		return (this.#stall !== null && this.#isStall) || this.#isRecovering;
 	}
 
 	get isRecovering(): boolean {
 		return this.#isRecovering;
 	}
 
-	stallStarted(): void {
+	/** The picture waits for data: in a stall, or after a seek. */
+	waitStarted(isStall: boolean): void {
+		this.#isStall = isStall;
 		this.#stall = stallCause(this.#host.bufferedMs(), null);
 		this.#askLater();
 	}
@@ -181,6 +185,12 @@ export class PlaybackRecovery {
 		if (!isVisible) return;
 		if (this.#stall) this.#stall = "outage";
 		this.#host.onReconnecting(true);
+	}
+
+	/** Reads behind the element go through again. A wait under way ends for
+	 * itself, once there is a picture. */
+	readsGoOnBehind(): void {
+		if (this.#stall === null) this.recovered();
 	}
 
 	/** The device has a network again. A wait that began on the old one would

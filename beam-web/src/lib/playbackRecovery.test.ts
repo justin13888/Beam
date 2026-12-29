@@ -194,7 +194,7 @@ describe("PlaybackRecovery", () => {
 	});
 
 	it("asks the server about a wait that nothing explains", async () => {
-		recovery.stallStarted();
+		recovery.waitStarted(true);
 		await elapse(ASK_SERVER_AFTER_MS - 1);
 		expect(heard.ask).not.toHaveBeenCalled();
 		await elapse(1);
@@ -208,7 +208,7 @@ describe("PlaybackRecovery", () => {
 
 	it("leaves a slow link to itself, and the element with it", async () => {
 		status = 200;
-		recovery.stallStarted();
+		recovery.waitStarted(true);
 		await elapse(20_000);
 		expect(heard.reload).not.toHaveBeenCalled();
 		expect(heard.onReconnecting).not.toHaveBeenCalledWith(true);
@@ -218,7 +218,7 @@ describe("PlaybackRecovery", () => {
 
 	it("knows a slow device by the film it has and does not show", async () => {
 		bufferedMs = 20_000;
-		recovery.stallStarted();
+		recovery.waitStarted(true);
 		expect(await recovery.causeOfStalls()).toBe("decoder");
 		expect(heard.ask).not.toHaveBeenCalled();
 		recovery.networkReturned();
@@ -229,7 +229,7 @@ describe("PlaybackRecovery", () => {
 
 	it("ignores an answer that comes after playback went on", async () => {
 		let answerNow = (_: StreamProbe) => {};
-		recovery.stallStarted();
+		recovery.waitStarted(true);
 		heard.ask.mockReturnValueOnce(
 			new Promise((resolve) => {
 				answerNow = resolve;
@@ -254,10 +254,33 @@ describe("PlaybackRecovery", () => {
 		expect(heard.ask).toHaveBeenCalledTimes(1);
 	});
 
+	it("looks after the wait that a seek begins, without calling it a stall", async () => {
+		recovery.waitStarted(false);
+		expect(recovery.isStruggling).toBe(false);
+		status = 200;
+		recovery.networkReturned();
+		await elapse(0);
+		expect(heard.reload).toHaveBeenCalledTimes(1);
+	});
+
+	it("says no more of reads behind the element once they go through", () => {
+		recovery.readFailedBehind(true);
+		recovery.readsGoOnBehind();
+		expect(heard.onReconnecting).toHaveBeenLastCalledWith(false);
+
+		recovery.waitStarted(false);
+		recovery.readFailedBehind(true);
+		recovery.readsGoOnBehind();
+		// There is no picture yet.
+		expect(heard.onReconnecting).toHaveBeenLastCalledWith(true);
+		recovery.recovered();
+		expect(heard.onReconnecting).toHaveBeenLastCalledWith(false);
+	});
+
 	it("speaks of a read the demuxer is trying again only when it shows", () => {
 		recovery.readFailedBehind(false);
 		expect(heard.onReconnecting).not.toHaveBeenCalled();
-		recovery.stallStarted();
+		recovery.waitStarted(true);
 		recovery.readFailedBehind(true);
 		expect(heard.onReconnecting).toHaveBeenLastCalledWith(true);
 		expect(recovery.retries).toBe(2);

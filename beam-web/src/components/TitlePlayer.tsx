@@ -1036,6 +1036,7 @@ export function TitlePlayer({
 					setAudioPlayed({ fileId: part.file_id, index })
 				}
 				onReadFailed={(isVisible) => recovery.readFailedBehind(isVisible)}
+				onReadsGoOn={() => recovery.readsGoOnBehind()}
 				onRefusedTracks={(refused) =>
 					setRefusedTracks({ ...refused, fileId: part.file_id })
 				}
@@ -1048,7 +1049,8 @@ export function TitlePlayer({
 				onPlayingChange={handlePlayingChange}
 				onPosition={handlePosition}
 				onEnded={handleEnded}
-				onStallStarted={() => !isCasting && recovery.stallStarted()}
+				onWaitStarted={(isStall) => !isCasting && recovery.waitStarted(isStall)}
+				onWaitEnded={() => recovery.recovered()}
 				onStall={handleStall}
 				onSustainedStall={handleSustainedStall}
 				onError={handleError}

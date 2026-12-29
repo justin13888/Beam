@@ -378,9 +378,22 @@ test("what is buffered does not grow with the film", async () => {
 		for (const [start, end] of buffered) widest = Math.max(widest, end - start);
 		expect(time).toBeGreaterThan(200);
 	}).toPass({ timeout: 90_000, intervals: [250] });
-	// Thirty seconds either way, and the seconds it is cut in.
+	// Thirty seconds behind and sixty ahead, and the seconds it is cut in.
 	expect(widest).toBeGreaterThan(20);
-	expect(widest).toBeLessThan(70);
+	expect(widest).toBeLessThan(100);
+});
+
+test("a seek made while offline is carried out once the network is back", async () => {
+	await page.locator("video").evaluate((el: HTMLVideoElement) => {
+		el.playbackRate = 1;
+	});
+	await page.context().setOffline(true);
+	await seekTo(400);
+	await expect(page.getByText("Reconnecting…")).toBeVisible();
+	await page.context().setOffline(false);
+	await expect(page.getByText("Reconnecting…")).toBeHidden();
+	await expectPlaying(400);
+	expect((await videoState()).time).toBeLessThan(420);
 });
 
 test("a film cut short plays what there is, then says it failed", async () => {

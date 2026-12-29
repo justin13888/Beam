@@ -97,6 +97,8 @@ export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
 	onAudioIndexChange?: (audioIndex: number | null) => void;
 	/** A read of a repackaged file failed and is being tried again. */
 	onReadFailed?: (isVisible: boolean) => void;
+	/** Its reads go through again. */
+	onReadsGoOn?: () => void;
 	/** The demuxer cannot read these tracks of a repackaged file. */
 	onRefusedTracks?: (refused: RefusedTracks) => void;
 	poster?: string | null;
@@ -151,6 +153,7 @@ export function VideoPlayer({
 	audioIndex = null,
 	onAudioIndexChange,
 	onReadFailed,
+	onReadsGoOn,
 	onRefusedTracks,
 	poster,
 	startKey,
@@ -235,9 +238,11 @@ export function VideoPlayer({
 	const showCaption = useRef<(caption: Caption) => void>(() => {});
 	const playedAudio = useRef<(audioIndex: number | null) => void>(() => {});
 	const readFailed = useRef<(isVisible: boolean) => void>(() => {});
+	const readsGoOn = useRef(() => {});
 	const refusedTracks = useRef<(refused: RefusedTracks) => void>(() => {});
 	useEffect(() => {
 		readFailed.current = (isVisible) => onReadFailed?.(isVisible);
+		readsGoOn.current = () => onReadsGoOn?.();
 		refusedTracks.current = (refused) => onRefusedTracks?.(refused);
 		playedAudio.current = (played) => {
 			if (played !== audioIndex) onAudioIndexChange?.(played);
@@ -283,6 +288,7 @@ export function VideoPlayer({
 				onAudioTrack: (played) => playedAudio.current(played),
 				onDrawnSubtitle: setDrawnIndex,
 				onReadFailed: (isVisible) => readFailed.current(isVisible),
+				onReadsGoOn: () => readsGoOn.current(),
 				onError: (code) => failed.current(code),
 			},
 			isMetered(),

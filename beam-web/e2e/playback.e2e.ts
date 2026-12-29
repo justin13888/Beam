@@ -303,37 +303,6 @@ test("a series opened from Continue Watching plays on to its next episode", asyn
 	await press("f");
 });
 
-test("a connection that drops is ridden out from the same moment", async () => {
-	const client = await page.context().newCDPSession(page);
-	const network = (offline: boolean, bytesPerSecond: number) =>
-		client.send("Network.emulateNetworkConditions", {
-			offline,
-			latency: 0,
-			downloadThroughput: bytesPerSecond,
-			uploadThroughput: -1,
-		});
-	await client.send("Network.enable");
-	await client.send("Network.setCacheDisabled", { cacheDisabled: true });
-	await openTitle(MOVIE);
-	// Slow enough that the film is not all here when the connection goes.
-	await network(false, 60_000);
-	await seekTo(0);
-	await press("k");
-	await expectPlaying();
-	const { file } = await videoState();
-
-	await network(true, 0);
-	await expect(page.getByText("Reconnecting…")).toBeVisible({
-		timeout: 40_000,
-	});
-	const { time } = await videoState();
-	await network(false, -1);
-	await expect(page.getByText("Reconnecting…")).toBeHidden({ timeout: 20_000 });
-	await expectPlaying(time - 1);
-	expect((await videoState()).file).toBe(file);
-	await client.detach();
-});
-
 test("with autoplay off, the next episode waits to be asked for", async () => {
 	await page.getByRole("button", { name: /^1\./ }).click();
 	await expect(page.getByText(/^Up next: 2\./)).toBeVisible();
@@ -376,5 +345,59 @@ test("a file that is gone says so, and another version plays instead", async () 
 	await notice.getByRole("button", { name: /instead$/ }).click();
 	await expectPlaying();
 	expect((await videoState()).file).not.toBe(gone);
+	await page.unroute(streams);
+});
+
+test("a connection that drops is ridden out from the same moment", async () => {
+	const PIECE = 1024 * 1024;
+	const streams = /\/v1\/files\/[^/]+\/stream/;
+	let isDown = false;
+	let isBack = false;
+	// The film comes a piece at a time, until the connection goes with most of it
+	// still to come. Nothing answers from then on, the player's own question
+	// whether the server is there included.
+	await page.route(streams, async (route) => {
+		const range = /bytes=(\d+)-/.exec(route.request().headers().range ?? "");
+		const start = Number(range?.[1] ?? 0);
+		if (start >= 3 * PIECE && !isBack) isDown = true;
+		if (isDown) return route.abort("connectionfailed");
+		if (!range) return route.continue();
+		const headers = {
+			...route.request().headers(),
+			range: `bytes=${start}-${start + PIECE - 1}`,
+		};
+		return route.fulfill({ response: await route.fetch({ headers }) });
+	});
+	// From the beginning, wherever the steps before left it.
+	await openTitle(MOVIE);
+	const id = new URL(page.url()).pathname.split("/").at(-1);
+	const forgotten = await page.request.delete(
+		`${SERVER}/v1/media/${id}/progress`,
+		{ headers: { origin: "http://localhost:8080" } },
+	);
+	expect(forgotten.ok()).toBe(true);
+	isDown = false;
+	isBack = false;
+	await page.reload();
+	await press("k");
+	await expectPlaying();
+	const { file } = await videoState();
+	await page.locator("video").evaluate((el: HTMLVideoElement) => {
+		el.playbackRate = 4;
+	});
+
+	await expect(page.getByText("Reconnecting…")).toBeVisible({
+		timeout: 40_000,
+	});
+	const { time } = await videoState();
+	expect(time).toBeGreaterThan(5);
+	isBack = true;
+	isDown = false;
+	await expect(page.getByText("Reconnecting…")).toBeHidden({ timeout: 20_000 });
+	await expectPlaying(time - 1);
+	expect((await videoState()).file).toBe(file);
+	await page.locator("video").evaluate((el: HTMLVideoElement) => {
+		el.playbackRate = 1;
+	});
 	await page.unroute(streams);
 });

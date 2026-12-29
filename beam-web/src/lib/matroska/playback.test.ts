@@ -290,6 +290,7 @@ const events = {
 	onAudioTrack: vi.fn<MatroskaPlaybackEvents["onAudioTrack"]>(),
 	onDrawnSubtitle: vi.fn<MatroskaPlaybackEvents["onDrawnSubtitle"]>(),
 	onReadFailed: vi.fn<MatroskaPlaybackEvents["onReadFailed"]>(),
+	onReadsGoOn: vi.fn(),
 	onError: vi.fn<MatroskaPlaybackEvents["onError"]>(),
 };
 
@@ -543,9 +544,11 @@ describe("MatroskaPlayback", () => {
 		expect(film.failures).toEqual([]);
 		expect(ranges()[0]).toEqual([[0, 60]]);
 
+		expect(events.onReadsGoOn).not.toHaveBeenCalled();
 		expect(playback.readAgain()).toBe(true);
 		await settle();
 		expect(ranges()[0]).toEqual([[0, 70]]);
+		expect(events.onReadsGoOn).toHaveBeenCalledTimes(1);
 	});
 
 	it("holds less of a film on a metered connection, and of one too big to hold", async () => {
