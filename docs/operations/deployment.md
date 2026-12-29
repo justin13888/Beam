@@ -277,6 +277,14 @@ Then `podman compose up -d`, and verify: `https://<your-domain>/v1/health` retur
 app loads, login round-trips through your IdP, and an admin user can create a library pointing at
 a path under `BEAM_VIDEO_DIR` and trigger a scan.
 
+### Reaching it from outside
+
+[The guide for operators](https://beam.justinchung.net/operate/remote-access/) compares a VPN, a public
+address and a self-hosted tunnel, with a recipe for each. `scripts/remote-check.sh URL` checks a server from
+where a viewer is, read-only: the certificate, client certificates, `/metrics`, the identity provider,
+byte ranges, buffering, and the address Beam sees. `mise run docs:remote-recipes` runs the guide's own
+configuration files in containers, and the check over each and over broken ones.
+
 ### Viewers far away
 
 What slows a stream to another continent, or over a poor link, is mostly how the machine that sends it

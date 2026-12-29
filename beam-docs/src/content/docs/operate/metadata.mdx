@@ -66,11 +66,10 @@ change how Beam groups files: later files of the title still join it by the name
 parses to, however the provider spells it. See
 [Managing libraries](/operate/libraries/#multiple-versions).
 
-The admin **Status** tab shows each title's enrichment state, so you can tell "not tried yet"
-apart from "tried and found nothing", and whether each provider is configured: TMDB shows as
-`not_configured` until `BEAM_TMDB_API_TOKEN` is set, and a provider that is set but whose client
-could not start shows as `unavailable` (the server log says why). `GET /v1/admin/status` lists
-every provider in `metadata_providers`.
+The admin **Metadata** tab lists titles by enrichment state, so you can tell "not tried yet"
+apart from "tried and found nothing". `GET /v1/admin/status` says in `metadata_providers` whether each
+provider is configured: TMDB shows as `not_configured` until `BEAM_TMDB_API_TOKEN` is set, and a provider
+that is set but whose client could not start shows as `unavailable` (the server log says why).
 
 `GET /v1/admin/enrichment?status=unmatched` (or `failed`) lists the titles to fix, newest first,
 each with the reason it was left that way.
@@ -99,7 +98,8 @@ editing a file in your library.
 
 ## Fixing a wrong match
 
-When search keeps picking the wrong title, fix the match rather than the filename:
+When search keeps picking the wrong title, fix the match rather than the filename. Open the title under
+**Metadata** in the admin area of the web app or the Android app, or use the API:
 
 1. `GET /v1/admin/media/{id}/match-candidates` lists what the configured providers offer, best
    first, scored as enrichment scores them. Pass `query` (and `year`) to search for something
@@ -120,6 +120,7 @@ already holds it, the two are probably the same title — fix the other one firs
 
 ## Locking fields
 
+The same page of the admin area locks fields. In the API,
 `PUT /v1/admin/media/{id}/enrichment/locks` with `{"locked_fields": ["title", "poster"]}` keeps
 those fields exactly as they are through every later enrichment; everything not listed is
 unlocked. Lockable: `title`, `original_title`, `description`, `year`, `release_date`, `runtime`,
@@ -131,7 +132,7 @@ ids are never locked: they are the match, which you change by fixing it.
 Failures retry automatically with a growing delay. So does a pinned title whose id the provider
 answers "not found" for; a title no pin holds whose match the provider no longer has is searched
 for again by its name instead, and a pinned one is fetched by its pin. You can also trigger a re-enrich for a title
-from the admin area — the right move after fixing a filename, or after adding a TMDB token to a
+with **Refresh metadata** on its page in the web app — the right move after fixing a filename, or after adding a TMDB token to a
 library that was indexed without one. `POST /v1/admin/libraries/{id}/refresh` re-enriches one
 library, and `POST /v1/admin/media/refresh` everything; each answers with how many titles it
 queued. A refresh keeps each title's match and fetches it afresh; add `?rematch=true` (to any of
@@ -140,7 +141,7 @@ one, else by its name. The outcome of every title arrives on the admin event str
 
 A show's rating is stored when the show is enriched. A show an older Beam enriched — before
 shows kept a rating — has none until it is enriched again, so it is left out of a minimum-rating filter and sorts with the unrated titles
-until then. Re-enriching everything from the admin area fills them in at once; otherwise they fill
+until then. Re-enriching everything with `POST /v1/admin/media/refresh` fills them in at once; otherwise they fill
 in as titles are refreshed.
 
 ## Tuning

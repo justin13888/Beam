@@ -11,7 +11,7 @@ export const site = {
 	/** Must match `site` in astro.config.mjs; used to absolutise URLs for crawlers. */
 	origin: "https://beam.justinchung.net",
 	description:
-		"Beam is a self-hosted media server for home labs and small teams. It streams your existing files to the browser without transcoding them.",
+		"Your video, anywhere, securely. Beam is a self-hosted media server that plays your files in original quality, with sign-in through your own identity provider.",
 	repo: "https://github.com/justin13888/beam",
 	/** Named as the contact on the privacy policy and the Play listing. */
 	maintainer: "Justin Chung",

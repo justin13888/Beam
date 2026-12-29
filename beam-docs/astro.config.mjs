@@ -148,6 +148,7 @@ export default defineConfig({
 						{ slug: "operate/problems", label: "Problems Beam reports" },
 						{ slug: "operate/telemetry", label: "Telemetry" },
 						{ slug: "operate/backup-and-upgrade" },
+						{ slug: "operate/remote-access", label: "Access from outside" },
 						{ slug: "operate/production" },
 						{ slug: "operate/kubernetes" },
 					],

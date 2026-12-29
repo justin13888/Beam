@@ -2,11 +2,15 @@
 
 ## Vision
 
-Beam is a self-hosted media server for home labs and small businesses — a leaner, more opinionated
-alternative to systems like Jellyfin or Plex. It indexes a read-only media library, enriches it with
-rich metadata, and serves it to clients over a small, clean domain API.
+**Your video, anywhere, securely.** Beam is a self-hosted media server for homes, home labs and small
+teams. It indexes a read-only media library, enriches it with rich metadata, and serves it to its own
+clients over a small, clean domain API, at home and away from it.
 
-Beam's defining architectural commitment is that **the server never transcodes media**. Format
+What Beam says about itself in public leads with what a reader can check: sign-in only through the
+operator's own identity provider, no session in any URL, a library that is never written to, and original
+quality. It makes no comparison with other products.
+
+**The server does not transcode media.** Format
 handling belongs to the client (the browser direct-plays the source format) and quality selection
 belongs to the library (operators index additional pre-encoded file versions of the same title).
 See [ADR-0004](../architecture/decisions/ADR-0004-never-transcode.md).
@@ -92,6 +96,10 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
 
 ## Out of scope (tracked in issues)
 
+- Transcoding and server-side remuxing. Neither is offered today
+  ([ADR-0004](../architecture/decisions/ADR-0004-never-transcode.md)). Transcoding may become an option,
+  off by default, for links that no existing version fits; no design is chosen
+  ([#704](https://github.com/justin13888/beam/issues/704)).
 - Remaining native client: the tvOS remainder of
   [#66](https://github.com/justin13888/beam/issues/66). Android mobile
   [#67](https://github.com/justin13888/beam/issues/67) and Apple iOS/macOS
@@ -110,9 +118,7 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
 
 ## Non-goals
 
-- Live transcoding or remuxing of any kind — a rejected philosophy, not a deferred feature
-  ([ADR-0004](../architecture/decisions/ADR-0004-never-transcode.md)).
-- Adaptive-bitrate streaming (HLS/DASH) — rejected on the same terms, since packaging Beam's
+- Adaptive-bitrate streaming (HLS/DASH) — rejected, since packaging Beam's
   containers into segments is remuxing and independently indexed encodes cannot switch seamlessly
   ([ADR-0014](../architecture/decisions/ADR-0014-adaptive-streaming-rejected.md)).
 - Non-Postgres storage backends.

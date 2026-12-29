@@ -1,26 +1,25 @@
 ---
 title: When a file won't play
-description: Beam never transcodes, so playback depends on what your browser can decode. Here is how to tell, and what to do.
+description: Beam does not transcode, so playback depends on what your device can decode. Here is how to tell, and what to do.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
-This is the one behaviour that most often surprises people coming from other media servers, so it
-is worth stating plainly.
-
-**Beam sends the file. Your browser decodes it.** There is no conversion step. If your browser
-cannot decode a file's container or codecs, that file will not play, and no setting will change
+**Beam sends the file. Your browser or app decodes it.** The server converts nothing. If your device
+cannot decode a file's picture or any of its sound, that file does not play there, and no setting changes
 that.
 
-Most media servers hide this by transcoding on the fly — re-encoding into something the client
-understands. Beam does not, and will not: it is a
-[settled architectural decision](https://github.com/justin13888/beam/blob/master/docs/architecture/decisions/ADR-0004-never-transcode.md),
-not a feature that has yet to be built. The trade is deliberate: no transcoding means no CPU
-melting under several viewers, no quality lost to re-encoding, and playback that starts as fast as
-the file can be read.
+[That was chosen on purpose](https://github.com/justin13888/beam/blob/master/docs/architecture/decisions/ADR-0004-never-transcode.md):
+several people can watch without a powerful server, nothing is lost to re-encoding, and a film starts as
+soon as its file can be read.
 
-The one thing Beam rewrites is subtitle text: a `.srt` file beside a video can also be fetched as
-WebVTT, the only subtitle format a browser reads. That is cue text, never your
+The players do more than the browser or device does by itself. In a browser, Beam opens Matroska (`.mkv`) files
+that the browser refuses, and decodes DTS and AC-3 (Dolby Digital) sound. It does not decode E-AC-3 (Dolby
+Digital Plus), TrueHD, or DTS-HD without a plain DTS core: those play only where the browser decodes them
+itself. The Apple app opens Matroska as well. This happens on your device, and the file is still sent as it is.
+
+The one thing the server rewrites is subtitle text: a `.srt` file beside a video can also be fetched as
+WebVTT, the subtitle format a browser reads by itself. That is cue text, never your
 video or audio.
 
 ## What it looks like when it fails
@@ -77,7 +76,8 @@ the title, how long it is, file names, your account and your server's address.
 
 ## What will not help
 
-- Waiting for a transcoding feature. There is not going to be one.
+- Waiting for transcoding. Beam does not have it, and though it
+  [may become an option](https://github.com/justin13888/beam/issues/704), there is no design or date.
 - Looking for a quality or format setting in the player. Beam only offers the files that exist.
 - Reporting it as a bug, unless a file that your browser *can* decode still fails — that is worth
   [reporting](/help/support/).

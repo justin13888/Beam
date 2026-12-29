@@ -28,7 +28,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" v
   </g>
   <circle cx="${96 + 8 * 3.4}" cy="${232 + 16 * 3.4}" r="${3 * 3.4}" fill="${ACCENT}"/>
   <text x="232" y="300" fill="#ffffff" font-family="${font}" font-size="92" font-weight="700" letter-spacing="-2">Beam</text>
-  <text x="96" y="404" fill="#cbd5e1" font-family="${font}" font-size="38" font-weight="500">Self-hosted media, streamed without transcoding.</text>
+  <text x="96" y="404" fill="#cbd5e1" font-family="${font}" font-size="38" font-weight="500">Your video, anywhere, securely.</text>
   <text x="96" y="470" fill="#64748b" font-family="${font}" font-size="28" font-weight="500">beam.justinchung.net</text>
   <rect x="96" y="520" width="88" height="6" rx="3" fill="${ACCENT}"/>
 </svg>`;

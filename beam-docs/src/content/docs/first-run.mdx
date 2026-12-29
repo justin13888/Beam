@@ -27,9 +27,9 @@ where your media is, and letting it scan.
 3. **Add a library.** Go to the Libraries page and choose **Add Library**. Give it a name and the
    path Beam should index.
 
-   The path is the path **inside the container**, not on the host. If you mounted your media with
-   `HOST_VIDEO_DIR=/srv/media` and left `BEAM_VIDEO_DIR` at its default, then `/srv/media/movies`
-   on the host is `/videos/movies` to Beam.
+   The path is the path **inside the container**, not on the host. With `BEAM_MEDIA_DIR=/srv/media` in a
+   release's `.env`, or `HOST_VIDEO_DIR=/srv/media` in a checkout's, `/srv/media/movies` on the host
+   is `/videos/movies` to Beam.
 
 4. **Scan it.** Use the scan action on the library. The badge tracks it: **Scanning…** while it
    runs, then how long ago it finished. **Not scanned** means it has never run.
@@ -57,6 +57,8 @@ where your media is, and letting it scan.
 [Troubleshooting](/help/troubleshooting/) has the longer list.
 
 ## Next
+
+To watch away from home, follow [Reaching Beam from outside your home](/operate/remote-access/).
 
 Ongoing library management — rescans, layout, and indexing several quality versions of the same
 title — is covered in [Managing libraries](/operate/libraries/).

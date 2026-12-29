@@ -3,9 +3,8 @@ title: Watching
 description: How playback works, what the player can do, and how to pick a different source file.
 ---
 
-Press play and Beam begins sending the file's bytes. Your browser does the decoding. Nothing is
-converted along the way, which is why playback starts quickly and why it depends entirely on what
-your browser can handle — see [When a file won't play](/using/playback-compatibility/).
+Press play and Beam begins sending the file's bytes. Your browser or app does the decoding. The server
+converts nothing, so what plays depends on what your device can handle — see [When a file won't play](/using/playback-compatibility/).
 
 ## The player
 
@@ -36,29 +35,28 @@ video* -- and a title with no source your browser plays says so, with a download
 A movie split across files (`CD1`, `CD2`) plays its parts one after another, and resumes in the
 part you stopped in.
 
-Switch to a smaller one when your connection cannot keep up: this is how Beam handles constrained
-bandwidth. It has no adaptive streaming and will never switch for you, because there is no
-transcoder generating alternatives on the fly. Every option in that list is a file that already
-exists on the server.
+When playback keeps stalling, the web player and the apps switch to a smaller version that your device can
+play, go on from the same moment, and say so. **Undo** goes back, and then the player stays with that version. It
+also stays with one you picked in the player. You can switch at any time yourself. Every version in that list is
+a file that already exists on the server: Beam makes none.
 
 If a movie or episode shows no picker, only one file is indexed for it. Adding another version is
 something an administrator does — see [Managing libraries](/operate/libraries/#multiple-versions).
 
 ## Subtitles
 
-Beam now knows every subtitle track of a title: the ones inside the video file, with their real
-format, language and flags (forced, SDH), and the subtitle files sitting next to it — `.srt`,
-`.vtt`, `.ass` and `.ssa`. The subtitle files are served to players as they are, and SubRip and
-WebVTT files also as WebVTT, the one format a browser can show.
+Choose a track in the player's subtitle menu. It lists the tracks inside the video file and the subtitle
+files beside it. Files called `.srt`, `.vtt`, `.ass` and `.ssa` are found.
 
-**The players do not show subtitles yet.** There is no track selector in the web player or the
-apps so far; that is player work still to come. Until then, download the file and play it in a
-desktop player, which picks up the subtitle files beside it if you download those too.
+| Player | Shows |
+|---|---|
+| Web, a Matroska file that Beam opens for the browser | Text, styled (ASS) and picture (PGS, VobSub) tracks inside the file |
+| Web, any file | `.srt` and `.vtt` files beside the video |
+| Android app | Text and styled tracks inside the file, and subtitle files beside it. Styling is simplified |
+| iPhone, iPad and Mac app | Text tracks inside the file, and `.srt` and `.vtt` files beside it |
 
-Some subtitles will stay out of a browser's reach even then: a track inside the video file is never
-extracted from it, and ASS, SSA and image subtitles (a Blu-ray's PGS, a DVD's VobSub) are never
-converted. A browser can only show a subtitle track that exists as a `.srt` or `.vtt` file beside
-the video.
+A track the player cannot show is named as such. If you need it, [download the
+file](/using/downloads/) and play it in a desktop player.
 
 ## Your position is saved
 

@@ -6,13 +6,13 @@ description: What Beam is, what it needs, and which path through this documentat
 import { Aside, Card, CardGrid } from "@astrojs/starlight/components";
 
 Beam is a self-hosted media server. It indexes a directory of video files you already have,
-enriches them with metadata and artwork, and streams them to a browser — sending the original
-file's bytes rather than re-encoding them.
+adds metadata and artwork, and plays them in a browser or [an app](#the-apps), at home or
+[away from it](/operate/remote-access/). It sends the original file and never re-encodes it.
 
 <Aside type="caution" title="Beam is pre-alpha">
-There is no tagged release yet. Breaking changes land regularly, including database migrations
-that discard data, and the web app is the only client. Point Beam at a copy of your library
-rather than your only copy.
+The [releases](https://github.com/justin13888/beam/releases) so far are candidates. Breaking changes land
+regularly, including database migrations that discard data. [Back up the database](/operate/backup-and-upgrade/)
+before every upgrade.
 </Aside>
 
 ## Which half of this is yours?
@@ -39,15 +39,45 @@ rather than your only copy.
   is opt-in behind the `dev-idp` Compose profile.
 - A directory of video files that Beam can read.
 
-## What Beam deliberately does not do
+## The apps
+
+| | Web | Android | iPhone, iPad and Mac |
+|---|---|---|---|
+| How to get it | Comes with the server | The `.apk` attached to each [release](https://github.com/justin13888/beam/releases). It is not on Google Play for everybody yet | Build it yourself with Xcode. There is no download yet |
+| Runs on | A current browser | Android 8.0 or later | iOS, iPadOS or macOS 26 or later |
+| Subtitles | Text, styled and picture tracks inside Matroska files; `.srt` and `.vtt` files beside a video | Inside the file, and beside it | Text tracks inside the file; `.srt` and `.vtt` files beside it |
+| Audio tracks | A choice in Matroska files Beam opens for the browser | A choice | A choice |
+| Switches to a smaller version when playback keeps stalling | Yes | Yes | Yes |
+| Offline | Saves the original file | Downloads in the app | Downloads in the app |
+| Casts to | Chromecast from Chrome and Edge, AirPlay from Safari | Chromecast | AirPlay |
+| Client certificates | Yes, through the browser | [Yes](/using/android-certificates/) | Not yet |
+| Administration: libraries | Add, scan and delete | Add, scan and delete | Add, scan and delete |
+| Administration: accounts | Block, and sign out everywhere | Block | Block |
+| Administration: metadata | Fix matches, lock fields, fetch again | Fix matches, lock fields | No |
+| Administration: what it shows | Status, events, logs, playback counts, the [library report](/operate/telemetry/), [problems](/operate/problems/), and who is playing, with a button to stop them | Status, events, logs, playback counts and the library report | Status, logs and playback counts |
+
+Which libraries and [content ratings](/reference/api/#library-access-and-content-ratings) each person may
+see, and upload limits that apply without a restart, are set through the [API](/reference/api/). No app has a
+page for them yet.
+
+**Not tried on real devices yet.** Automated tests cover all of this, but nobody has recorded trying:
+
+- casting to a real Chromecast or Apple TV;
+- the Android app on a television. It runs there with a remote, but releases leave out the entry that a
+  television needs to list it;
+- the iPhone, iPad and Mac app on real devices;
+- Matroska files in Safari and Firefox. They were tried in Chromium on Linux.
+
+There is no app for Windows, Linux or Apple TV. Use the web app there, where there is a browser.
+
+## What Beam does not do
 
 Knowing these up front saves evaluating Beam for a job it will not do:
 
-- **It never transcodes.** If your browser cannot decode a file, Beam will not convert it for
-  you. This is a settled design decision, not a missing feature — see
+- **It does not transcode today.** If your device cannot decode a file, Beam does not convert it. An
+  optional way to do so [may come later](https://github.com/justin13888/beam/issues/704). See
   [When a file won't play](/using/playback-compatibility/).
-- **No HLS or DASH**, and so no adaptive bitrate switching.
-- **No native mobile, TV or desktop apps.** The web app is the only client.
+- **No HLS or DASH.** Beam switches between the versions of a title that you have, and never makes one.
 - **No password login, sign-up, or password reset.** You bring an identity provider.
 - **One server, not a cluster.** Beam runs as a single server process, on one host with Compose or
   on [Kubernetes](/operate/kubernetes/) with the Helm chart. It does not scale out across replicas.

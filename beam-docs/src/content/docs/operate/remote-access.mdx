@@ -1,0 +1,417 @@
+---
+title: Reaching Beam from outside your home
+description: Choose between a VPN, a public address and a tunnel you run, set it up, and check that it is safe and fast.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Beam runs at home, and you want to watch somewhere else. There are three good ways to do that. Pick
+one, follow its recipe, then [check it from outside](#check-it-from-outside).
+
+## Which way fits
+
+| | VPN | Public address | Tunnel you run |
+|---|---|---|---|
+| Choose it when | Only you and your household watch | Friends and family watch, on any device | Your provider gives you no public address |
+| Works behind carrier-grade NAT | [Not by itself](#behind-carrier-grade-nat) | No | Yes |
+| What the internet can reach | One UDP port, which answers nobody without a key | Beam's sign-in and your identity provider's | The same, at a rented server's address |
+| Devices that work | Those that can run the VPN | Every browser and app, and casting | Every browser and app, and casting |
+| Who can see what you watch | Nobody on the way | Nobody on the way | Nobody on the way, if you [keep control of the name](#who-can-read-the-traffic) |
+| Speed | Your home upload | Your home upload | Your home upload or the rented server's, whichever is less, with a detour |
+
+A Chromecast, an Apple TV and other devices you cast to fetch the film themselves. They cannot use a VPN
+that runs on your phone, and cannot present a client certificate.
+
+Whichever you choose, your home connection's **upload** speed is the limit. Divide it by the bit rate of
+your films to see how many people can watch at once, and set
+[an upload limit](/operate/production/) so that a download cannot stop somebody's film.
+
+### Behind carrier-grade NAT
+
+Many providers put several homes behind one address. Then nobody outside can open a connection to
+yours, whatever you forward in your router. To find out, compare the internet address in your
+router's status page with the one a "what is my IP" site shows. If they differ, or your router's begins
+with `100.64` to `100.127`, you are behind it.
+
+You can ask your provider for a public address, use [the tunnel](#recipe-3-a-tunnel-you-run), or, if
+both your home and your devices have IPv6, use a public address over that. IPv6 was not tried here.
+
+### Hosted tunnels and VPN services
+
+A company can run the outside half for you. That is less work, and works behind carrier-grade NAT. Before
+you choose one, find out:
+
+- **Where TLS ends.** If the service holds the certificate for your address, it can read everything:
+  the films, the titles, and the session cookie that signs you in.
+- **Whether its terms allow video**, and how much of it.
+- **Whether it buffers or caches.** That makes seeking slow. The [check](#check-it-from-outside) tells you.
+- **What address Beam sees.** It should be the viewer's.
+
+A hosted VPN that only introduces your devices to each other, and carries traffic encrypted between them,
+does not have the first problem. There is no recipe for these services here, because none was tested.
+
+## Before you start
+
+Every recipe assumes the same machine at home:
+
+- Beam from [a release's Compose file](/install/#install-a-release), which answers on
+  `127.0.0.1:8080`, with `BEAM_URL=https://beam.example.com`.
+- An identity provider on the same machine, on `127.0.0.1:1411`, which is
+  [Pocket ID](/operate/providers/pocket-id/)'s port, with
+  `BEAM_OIDC_ISSUER=https://id.example.com`. If yours is elsewhere, leave its part out.
+- [Caddy](https://caddyserver.com/docs/install), installed on the machine itself. It ends TLS, renews
+  certificates, passes films on without buffering, and tells Beam the viewer's address.
+- Two names of your own in place of `beam.example.com` and `id.example.com`.
+
+<Aside type="caution" title="Both names must work for the viewer and for Beam">
+Signing in happens in the viewer's browser, which goes to your identity provider and back. So the
+provider must be reachable **from wherever the viewer is**, the same way Beam is. If it answers only
+at home, people who are away and signed out cannot sign in, though those already signed in go on watching.
+
+Beam's server fetches the provider's settings and keys itself, so it must reach the provider too, and it
+has no client certificate to show. Try it from its container:
+
+```bash
+docker compose exec server curl -sS https://id.example.com/.well-known/openid-configuration
+```
+</Aside>
+
+**`BEAM_TRUSTED_PROXIES`.** A release's Compose file needs nothing: it believes the last address in
+`X-Forwarded-For`, which is the one Caddy adds. If you run Beam from a checkout or in another way, set
+`BEAM_TRUSTED_PROXIES` to the address your proxy connects from. Without it everybody shares one sign-in
+limit, and your sessions list shows the proxy's address.
+
+<Aside type="note" title="Running Caddy in a container?">
+Give it the host's network (`network_mode: host`). Rootless Podman otherwise replaces every viewer's
+address with one of its own before Caddy sees it.
+</Aside>
+
+## Recipe 1: a public address
+
+<Steps>
+
+1. Point `beam.example.com` and `id.example.com` at your home's address in DNS. If the address changes,
+   your router or a small program can update the names (dynamic DNS).
+
+2. In your router, forward **TCP 80, TCP 443 and UDP 443** to the machine. Forward nothing else.
+   Not `8080`, not `1411`, and not PostgreSQL.
+
+3. Write Caddy's configuration, and reload Caddy. It fetches certificates by itself.
+
+   ```txt title="Caddyfile for a public address"
+   beam.example.com {
+       reverse_proxy 127.0.0.1:8080
+   }
+
+   id.example.com {
+       reverse_proxy 127.0.0.1:1411
+   }
+   ```
+
+4. [Check it from outside](#check-it-from-outside).
+
+</Steps>
+
+Beam's sign-in page is now public. Your identity provider is what keeps strangers out, so use passkeys or
+a second factor there, and let in only people you know. For more, demand
+[client certificates](#client-certificates).
+
+## Recipe 2: a VPN
+
+This one uses [WireGuard](https://www.wireguard.com/install/). Nothing of Beam is on the internet, and
+a scan of your address finds nothing.
+
+<Steps>
+
+1. Make a key pair for the machine at home, and one for each device: `wg genkey` prints a private
+   key, and `wg pubkey` reads one and prints its public key.
+
+2. At home, write `/etc/wireguard/wg0.conf`, with one `[Peer]` for each device, and start it with
+   `systemctl enable --now wg-quick@wg0`.
+
+   ```ini title="wg0.conf at home"
+   [Interface]
+   Address = 10.8.0.1/24
+   ListenPort = 51820
+   PrivateKey = HOME_PRIVATE_KEY
+
+   [Peer]
+   PublicKey = DEVICE_PUBLIC_KEY
+   AllowedIPs = 10.8.0.2/32
+   ```
+
+3. In your router, forward **UDP 51820** to the machine, and nothing else.
+
+4. On each device, import a configuration with an address of its own. Only traffic to Beam goes
+   through the VPN.
+
+   ```ini title="wg0.conf on a device"
+   [Interface]
+   Address = 10.8.0.2/32
+   PrivateKey = DEVICE_PRIVATE_KEY
+
+   [Peer]
+   PublicKey = HOME_PUBLIC_KEY
+   Endpoint = home.example.com:51820
+   AllowedIPs = 10.8.0.1/32
+   PersistentKeepalive = 25
+   ```
+
+5. Point `beam.example.com` and `id.example.com` at `10.8.0.1` in DNS. A few networks refuse public
+   names with private addresses. There, set `DNS =` in the device's configuration to a resolver that
+   does not.
+
+6. Beam still needs HTTPS. No public authority can reach a private address, so let Caddy sign
+   with an authority of its own:
+
+   ```txt title="Caddyfile for a VPN"
+   beam.example.com {
+       tls internal
+       reverse_proxy 127.0.0.1:8080
+   }
+
+   id.example.com {
+       tls internal
+       reverse_proxy 127.0.0.1:1411
+   }
+   ```
+
+7. Install that authority on every device: [Android](/using/android-certificates/),
+   [iPhone, iPad and Mac](/operate/identity-and-access/#sign-in-in-the-android-and-apple-apps). It is
+   `pki/authorities/local/root.crt` in
+   [Caddy's data directory](https://caddyserver.com/docs/conventions#data-directory).
+   Never copy `root.key`, which could sign for any site.
+
+8. Let Beam's server trust it as well. Copy `root.crt` into a directory `extra-ca` beside
+   `compose.yaml`, write this file there, and run `docker compose up -d` again.
+
+   ```yaml title="compose.override.yaml"
+   services:
+     server:
+       environment:
+         SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+         SSL_CERT_DIR: /etc/beam/extra-ca
+       volumes:
+         - ./extra-ca:/etc/beam/extra-ca:ro
+   ```
+
+   On Fedora or RHEL, label the directory first: `chcon -R -t container_file_t extra-ca`.
+
+9. [Check it from outside](#check-it-from-outside), with the VPN on.
+
+</Steps>
+
+To avoid steps 7 and 8, use a public certificate instead. Caddy can prove that a name is yours through
+[a DNS challenge](https://caddyserver.com/docs/automatic-https#dns-challenge), which needs a module for your
+DNS provider. That was not tested here.
+
+## Recipe 3: a tunnel you run
+
+You rent a small server with a public address. Your home connects **out** to it, so nothing has to be
+forwarded, and carrier-grade NAT does not matter. This recipe uses
+[frp](https://github.com/fatedier/frp), version 0.72.1. The rented server passes the encrypted connection
+on as it is, and Caddy ends TLS at home.
+
+<Steps>
+
+1. Point `beam.example.com`, `id.example.com` and `vps.example.com` at the rented server.
+
+2. On the rented server, open **TCP 443 and TCP 7000**. Run `frps -c frps.toml` as a service, with a token
+   that `openssl rand -hex 32` made:
+
+   ```toml title="frps.toml on the rented server"
+   bindPort = 7000
+   auth.token = "YOUR_TOKEN"
+   allowPorts = [{ single = 443 }]
+   ```
+
+3. At home, run `frpc -c frpc.toml` as a service. The last line passes on each viewer's address.
+
+   ```toml title="frpc.toml at home"
+   serverAddr = "vps.example.com"
+   serverPort = 7000
+   auth.token = "YOUR_TOKEN"
+
+   [[proxies]]
+   name = "https"
+   type = "tcp"
+   localIP = "127.0.0.1"
+   localPort = 443
+   remotePort = 443
+   transport.proxyProtocolVersion = "v2"
+   ```
+
+4. At home, tell Caddy to take the viewer's address from frp, and from nobody else. HTTP/3 is off
+   because this tunnel carries TCP alone.
+
+   ```txt title="Caddyfile for a tunnel"
+   {
+       servers {
+           listener_wrappers {
+               proxy_protocol {
+                   allow 127.0.0.1/32
+               }
+               tls
+           }
+           protocols h1 h2
+       }
+   }
+
+   beam.example.com {
+       reverse_proxy 127.0.0.1:8080
+   }
+
+   id.example.com {
+       reverse_proxy 127.0.0.1:1411
+   }
+   ```
+
+5. [Check it from outside](#check-it-from-outside).
+
+</Steps>
+
+### Who can read the traffic
+
+The rented server sees who connects, when, and how much they receive. It does not see
+titles, films or sessions, because it holds no key.
+
+But your names point at it. Whoever controls it could ask a public authority for a certificate of their own and
+then read everything. Rent from somebody you trust, keep the server updated, and consider a
+[CAA record](https://letsencrypt.org/docs/caa/) with `accounturi`, so that only your own account can get
+certificates for your names.
+
+## Client certificates
+
+A client certificate is a second lock. A device without one is refused before Beam sees the request, so a
+fault in Beam's sign-in cannot be reached by strangers.
+
+| Client | Can present one |
+|---|---|
+| Browsers | Yes, once it is installed on the device |
+| [Android app](/using/android-certificates/) | Yes |
+| iPhone, iPad and Mac app | **No**, not yet |
+| Chromecast, Apple TV, and other players you send a film to | No |
+
+<Steps>
+
+1. Make an authority for your devices, and a certificate for each. Keep `client-ca.key` off the server.
+
+   ```bash title="Make a client certificate"
+   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+       -subj "/CN=Beam devices" -keyout client-ca.key -out client-ca.crt
+   openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+       -subj "/CN=Kitchen tablet" -keyout device.key -out device.csr
+   openssl x509 -req -in device.csr -CA client-ca.crt -CAkey client-ca.key -CAcreateserial \
+       -days 730 -out device.crt
+   ```
+
+2. Pack it for the device, with a password, and install the `.p12` there:
+
+   ```bash
+   openssl pkcs12 -export -inkey device.key -in device.crt -out device.p12
+   ```
+
+3. In any of the three Caddyfiles, demand it for Beam. This is the block for a public address and for
+   a tunnel. For a VPN, write `tls internal {` in place of `tls {`.
+
+   ```txt title="Beam with client certificates"
+   beam.example.com {
+       tls {
+           client_auth {
+               mode require_and_verify
+               trust_pool file {
+                   pem_file /etc/caddy/client-ca.crt
+               }
+           }
+       }
+       reverse_proxy 127.0.0.1:8080
+   }
+   ```
+
+</Steps>
+
+**Leave the identity provider without this demand.** Beam's server has no certificate to show, and would
+not be able to reach it. [Back-channel logout](/operate/identity-and-access/#signing-out-at-your-provider)
+stops working, because the provider cannot present a certificate to Beam.
+
+## HTTP/2, HTTP/3 and buffering
+
+Beam sends plain byte ranges, which work over every version of HTTP. Caddy offers HTTP/1.1, HTTP/2 and
+HTTP/3 by itself.
+
+Measured in Chromium on one computer, over a simulated network, with a 3 Mbit/s film. The middle of
+three plays, in seconds:
+
+| Network | Version | First picture | After a seek |
+|---|---|---|---|
+| Same country (20 ms, 100 Mbit/s) | HTTP/1.1 | 0.29 | 0.18 |
+| Same country | HTTP/2 | 0.33 | 0.12 |
+| Another continent (200 ms, 25 Mbit/s) | HTTP/2 | 1.37 | 0.46 |
+
+Not measured: HTTP/3, HTTP/1.1 over the longer distance, and any real network. The proxy was Traefik.
+[The full figures](https://github.com/justin13888/beam/blob/master/docs/testing.md#what-was-measured) are in
+the repository, and [what to tune for viewers far away](https://github.com/justin13888/beam/blob/master/docs/operations/deployment.md#viewers-far-away)
+in the deployment guide.
+
+If films start late, stall, or take long to seek:
+
+1. **Turn off buffering first.** A proxy that collects a film before passing it on is the usual cause.
+   Caddy does not. nginx does unless you set `proxy_buffering off;`. The check below finds it.
+2. **Turn off HTTP/3** to see whether it is at fault. Some networks slow down UDP. In Caddy's global options,
+   at the top of the file:
+
+   ```txt
+   {
+       servers {
+           protocols h1 h2
+       }
+   }
+   ```
+3. **Compare a smaller version** of the same film. If it plays well, the connection is what limits you.
+
+## Check it from outside
+
+[`remote-check.sh`](https://github.com/justin13888/beam/blob/master/scripts/remote-check.sh) looks at your
+server as a viewer reaches it. It needs `curl` and `openssl`. Run it on a laptop that uses a phone's
+hotspot, not on your home network.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/justin13888/beam/master/scripts/remote-check.sh
+BEAM_ISSUER=https://id.example.com sh remote-check.sh https://beam.example.com
+```
+
+It only reads. It changes nothing, contacts only the two addresses you name, and never prints your
+session, a title or a file name. It exits with `1` if anything failed.
+
+For the rest, it needs `jq` and your session. In a browser that is signed in to Beam as an administrator, open the
+developer tools and copy the value of the cookie `__Host-beam_session`. Then run it with `--signed-in`,
+and paste the value when it asks:
+
+```bash
+BEAM_ISSUER=https://id.example.com sh remote-check.sh --signed-in https://beam.example.com
+```
+
+<Aside type="caution">
+That value signs in as you. Do not put it in a command or send it to anybody. When you are done, you can
+end the session on your profile page.
+</Aside>
+
+| It checks | When it fails |
+|---|---|
+| **certificate** | The name is wrong, the certificate ran out, or this device does not know who signed it. For an authority of your own, set `BEAM_CA` to its certificate file. |
+| **client certificate** (with `BEAM_CLIENT_CERT` and `BEAM_CLIENT_KEY`) | Beam also answers devices that have none. Look at the `client_auth` block. |
+| **/metrics** and **/openapi** | You forward the server's own port. Forward only the web app's, `127.0.0.1:8080`. |
+| **identity provider** (with `BEAM_ISSUER`) | People away from home cannot sign in. Make it reachable the same way as Beam. |
+| **your address** (signed in) | Beam sees a proxy in place of the viewer. Check `BEAM_TRUSTED_PROXIES`, and, in a tunnel, the `proxyProtocolVersion` line. |
+| **byte ranges** (signed in) | A proxy drops the `Range` header, so seeking does not work. |
+| **buffering** (administrator, a film of 256 MB or more, about a minute) | A proxy collects films before it passes them on. |
+
+## How this was tested
+
+`mise run docs:remote-recipes` reads the configuration files out of this page, runs them with Beam, and signs in and
+runs the check for each recipe, with and without client certificates. Then it breaks them in seven ways, and the check has
+to notice each.
+
+It runs in containers on one computer, so these were **not** tried: a real router, carrier-grade NAT, rented
+server, phone or television; certificates from Let's Encrypt, in whose place a private authority signed;
+and Pocket ID, in whose place Dex answered.

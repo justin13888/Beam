@@ -3,7 +3,7 @@ title: Getting help
 description: Where to ask, what to include, and what support channels exist.
 ---
 
-import { Aside, LinkCard } from "@astrojs/starlight/components";
+import { LinkCard } from "@astrojs/starlight/components";
 
 ## Where to ask
 
@@ -17,7 +17,7 @@ import { Aside, LinkCard } from "@astrojs/starlight/components";
 
 To save you looking: there is **no Discussions forum, no chat server, no mailing list, and no
 commercial support**. Beam is a small pre-alpha project maintained by one person, and there is no
-response-time commitment. Naming that is more useful than letting you hunt for a channel that does
+response-time commitment for issues. Naming that is more useful than letting you hunt for a channel that does
 not exist.
 
 ## What to include
@@ -26,8 +26,8 @@ An issue with these in it can usually be acted on immediately; one without them 
 round trip.
 
 - **The version**, from `GET /v1/health` on your server.
-- **How you deployed** — Compose from the repository, or built some other way.
-- **Your browser and OS**, for anything involving playback or the UI.
+- **How you deployed** — a release's Compose file, a checkout, or the Helm chart.
+- **Your browser or app, its version, and the OS**, for anything involving playback or the UI.
 - **Which OIDC provider** you use, for anything involving sign-in.
 - **The exact HTTP status and the response body, verbatim.** Beam's messages are free-form and
   the specific wording often identifies the code path — see
@@ -39,18 +39,20 @@ round trip.
 For a file that will not play, include the container and codecs — `ffprobe` output is ideal — and
 say whether another browser plays it. Read
 [When a file won't play](/using/playback-compatibility/) first; most such reports are the expected
-behaviour of a server that never transcodes.
+behaviour of a server that does not transcode.
 
 ## Security issues
 
-<Aside type="caution" title="There is no private reporting channel yet">
-This repository has no security policy and private vulnerability reporting is not enabled, so
-there is currently no way to report a vulnerability privately.
+**Do not open a public issue for a vulnerability.** Report it privately:
 
-If you find one, open an issue that describes **the class of problem and the affected area only** —
-no working exploit, and no step-by-step reproduction — and say that you have details to share
-privately. Do not post anything that would let someone else exploit it first.
-</Aside>
+<LinkCard
+	title="Report a vulnerability"
+	description="Opens a private form on GitHub, which only you and the maintainer can read. It needs a GitHub account."
+	href="https://github.com/justin13888/beam/security/advisories/new"
+/>
+
+The [security policy](https://github.com/justin13888/beam/blob/master/SECURITY.md) says what to include, which
+versions get fixes, when to expect a reply, and how fixes are announced.
 
 ## Contributing
 

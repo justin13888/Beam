@@ -1,31 +1,49 @@
-# beam
+# Beam
 
-> NOTE: Beam is pre-alpha. Expect breaking changes (including destructive database migrations)
-> on-and-off given time, ahead of a first alpha release for testing and feedback.
+**Your video, anywhere, securely.**
 
-Beam is a media server for streaming your own video library to a variety of devices -- built for
-home labs and small setups that want something modern, straightforward, and actively developed.
+Beam is a media server you run yourself. It turns a folder of films and shows into a library you can watch
+at home or away from it, in original quality, on the web, Android, iPhone, iPad and Mac.
 
-Beam deliberately **never transcodes on the fly**. Instead of live remuxing/transcoding, it
-serves pre-existing files directly (byte-range HTTP streaming) and, where a title has multiple
-encoded versions, lets the client pick among them for constrained-bandwidth playback. See
-[`docs/architecture/streaming.md`](docs/architecture/streaming.md) and
-[ADR-0004](docs/architecture/decisions/ADR-0004-never-transcode.md) for the rationale.
+[Website](https://beam.justinchung.net) · [Install](https://beam.justinchung.net/install/) ·
+[Watch from outside your home](https://beam.justinchung.net/operate/remote-access/) ·
+[Report a vulnerability](SECURITY.md)
 
-## Motivation
+> [!NOTE]
+> Beam is pre-alpha, and its [releases](https://github.com/justin13888/beam/releases) so far are candidates.
+> Expect breaking changes, including database migrations that discard data. Your media is not at risk: Beam
+> only reads it.
 
-Beam originally started as a project to surpass the limitations of Jellyfin, a popular open-source media server. Jellyfin is a great project, but we need a more modern, straightforward solution that is as easy to use but more feature-rich and actively developed.
+## Why Beam
+
+| | What backs it |
+|---|---|
+| **Original quality.** Beam sends the file you have, byte for byte. If you keep several versions of a title, players choose one that suits the device, and move to a smaller one when playback keeps stalling. | [Streaming](docs/architecture/streaming.md) |
+| **Your own sign-in, and no other.** People sign in through your identity provider, so its passkeys and second factors apply. Beam stores no passwords. | [OIDC flow](docs/architecture/security.md#oidc--bff-flow) |
+| **Your session is never in an address.** Browsers and apps hold it in a cookie. A television or another player gets a link to one file, for four hours at most. | [NFR-102](docs/requirements/non-functional.md), [media grants](docs/architecture/security.md#media-grants) |
+| **Ending access ends it.** Sign a device out or disable a user, and what they are playing stops within about five seconds. | [When access ends](docs/architecture/security.md#when-access-ends) |
+| **Your library is never written to.** Beam mounts it read-only. | [Read-only media](docs/architecture/security.md#read-only-media-filesystem-as-a-security-boundary) |
+| **Made to be reached from outside.** Tested recipes for a VPN, a public address and a tunnel you run, a check to run from outside, and measurements over simulated long-distance networks. | [Guide](https://beam.justinchung.net/operate/remote-access/), [measurements](docs/testing.md#what-was-measured) |
+
+**Choose something else if** your devices cannot play the files you have and you want the server to convert
+them. Beam does not transcode today, though it [may become an
+option](https://github.com/justin13888/beam/issues/704). The same goes if you do not want to run an identity provider, or need
+something finished today.
 
 ## Clients
 
-*Every client is native and uses the public API contracts as source-of-truth.*
+*Every client uses the public API contracts as its source of truth.*
 
-- [ ] Web
-- [x] Swift (iOS/macOS)
-- [x] Kotlin (Android)
-- [ ] GTK (Linux)
+- [x] Web, which comes with the server
+- [x] Android 8.0 and later (Kotlin): the `.apk` attached to each [release](https://github.com/justin13888/beam/releases)
+- [x] iOS, iPadOS and macOS 26 and later (Swift): built from source, with no download yet
+- [ ] Android TV: development builds only, until it has been tried on a real television
+- [ ] tvOS (see [#66](https://github.com/justin13888/beam/issues/66))
+- [ ] Linux (GTK)
 
-Not in scope currently: Native Windows client (see [#64](https://github.com/justin13888/Beam/issues/64))
+[What each one can do](https://beam.justinchung.net/getting-started/#the-apps), and what nobody has tried on real
+devices yet. A native Windows client is out of scope (see
+[#64](https://github.com/justin13888/beam/issues/64)).
 
 ## Architecture
 
@@ -48,10 +66,13 @@ its specific responsibilities:
 - [`beam-entity`](beam-entity/README.md): sea-orm entity definitions for the Postgres schema.
 - [`beam-migration`](beam-migration/README.md): sea-orm-migration schema migrations.
 
-Currently, there is one client app to interact with Beam:
+The clients:
 
 - [`beam-web`](beam-web/README.md): web frontend (TypeScript/React/TanStack Router) to browse,
   search, and play media, plus an admin area.
+- [`beam-android`](docs/architecture/components.md#android-client-beam-android) and
+  [`beam-apple`](docs/architecture/components.md#apple-client-beam-apple): the native apps, over the shared
+  Rust core in [`beam-client-core`](docs/architecture/components.md).
 
 ## Installation & Deployment
 
@@ -97,7 +118,8 @@ beside a `.env` with your address, media directory, database password and identi
 
 ### Production Deployment
 
-For production deployments, we recommend reviewing all configurations in `.env` but at least:
+To reach Beam from outside your home, follow
+[the remote access guide](https://beam.justinchung.net/operate/remote-access/) first. For production deployments, we recommend reviewing all configurations in `.env` but at least:
 
 1. **Security**:
    - Keep `POSTGRES_PASSWORD` out of version control

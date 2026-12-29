@@ -48,6 +48,7 @@ updates:
       - "/charts/beam/k8s-smoke"
       - "/scripts/netbench"
       - "/scripts/netbench/tcp"
+      - "/scripts/remote-access"
     schedule:
       interval: "weekly"
     groups:
@@ -64,6 +65,7 @@ updates:
       - "/beam-web/e2e-install"
       - "/scripts"
       - "/scripts/netbench"
+      - "/scripts/remote-access"
     schedule:
       interval: "weekly"
     # compose.release.yaml's own images, which release-please moves.

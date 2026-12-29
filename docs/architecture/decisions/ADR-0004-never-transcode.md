@@ -2,7 +2,13 @@
 
 ## Status
 
-Accepted.
+Accepted, for what Beam does today.
+
+Amended for [#719](https://github.com/justin13888/beam/issues/719): transcoding is not offered today, and
+it may become an option that an operator turns on. No design is chosen.
+[#704](https://github.com/justin13888/beam/issues/704) is where one would be, and it would need an ADR that replaces
+the affected parts of this one. Until then everything below holds, and direct play stays the default
+whatever is decided.
 
 ## Context
 
@@ -62,8 +68,8 @@ supposed to be a framework-agnostic domain layer — codecs are plain strings/en
   (some old codec choices, unusual container/subtitle combinations); the mitigation is "index a
   compatible version," not "server transcodes it for you," which is a real, user-visible limitation
   for libraries with exotic content.
-- This is a rejected philosophy, not a deferred feature — reversing it later is a significant
-  architectural undertaking, not a config flag.
+- Adding transcoding later is a significant architectural undertaking, not a config flag. (Amended:
+  this called it a rejected philosophy. It is an open option, see Status.)
 - Subtitle files are inside the line, and subtitle streams outside it:
   [ADR-0020](ADR-0020-text-subtitle-delivery.md) serves a subtitle file beside a video as stored and
   rewrites SubRip as WebVTT -- text, not media -- and never extracts a stream from a video.
