@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/justin13888/Beam/security/advisories/new
+    about: Report it privately here. Please do not open a public issue for it.
+  - name: Troubleshooting guide
+    url: https://beam.justinchung.net/help/troubleshooting/
+    about: Fixes for common problems with sign-in, scanning, metadata and playback.
