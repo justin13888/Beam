@@ -103,6 +103,9 @@ export interface RecoveryHost {
 	/** Load the stream again where playback stands. Answers whether that will
 	 * play, rather than wait for the viewer. */
 	reload(): boolean;
+	/** Whether the player is paused only until somebody else is ready, and is
+	 * then to go on. */
+	isHeld(): boolean;
 	stop(failure: PlaybackFailure): void;
 }
 
@@ -161,9 +164,12 @@ export class PlaybackRecovery {
 	}
 
 	/** The wait is over: `goesOn` where there is a picture, and not where the
-	 * viewer paused or went elsewhere. That ends no recovery under way. */
+	 * player was paused or went elsewhere. That ends no recovery while the
+	 * stream is yet to be loaded again, nor while the player is only held. */
 	waitEnded(goesOn: boolean): void {
-		if (!goesOn && this.#isReloadDue) this.#stall = null;
+		const isYetToPlay =
+			this.#isReloadDue || (this.#isRecovering && this.#host.isHeld());
+		if (!goesOn && isYetToPlay) this.#stall = null;
 		else this.recovered();
 	}
 

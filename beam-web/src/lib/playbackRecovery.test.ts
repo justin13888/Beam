@@ -96,10 +96,12 @@ describe("PlaybackRecovery", () => {
 	let bufferedMs: number;
 	let status: StreamProbe["status"];
 	let willPlay: boolean;
+	let isHeld: boolean;
 	const heard = {
 		ask: vi.fn(async () => answer(status)),
 		onReconnecting: vi.fn<RecoveryHost["onReconnecting"]>(),
 		reload: vi.fn(() => willPlay),
+		isHeld: () => isHeld,
 		stop: vi.fn<RecoveryHost["stop"]>(),
 	};
 	let recovery: PlaybackRecovery;
@@ -111,6 +113,7 @@ describe("PlaybackRecovery", () => {
 		bufferedMs = 0;
 		status = "unreachable";
 		willPlay = true;
+		isHeld = false;
 		recovery = new PlaybackRecovery({
 			nowMs: () => Date.now(),
 			bufferedMs: () => bufferedMs,
@@ -276,6 +279,20 @@ describe("PlaybackRecovery", () => {
 		expect(heard.reload).toHaveBeenCalledTimes(1);
 		recovery.waitEnded(true);
 		expect(heard.onReconnecting).toHaveBeenLastCalledWith(false);
+	});
+
+	it.each([
+		["goes on where the player is held for somebody", true],
+		["is over where the viewer pauses", false],
+	])("%s once the film is loaded again", async (_, held) => {
+		status = 200;
+		recovery.failed("network");
+		await elapse(1_000);
+		recovery.waitStarted(false);
+		isHeld = held;
+		recovery.waitEnded(false);
+		expect(recovery.isRecovering).toBe(held);
+		expect(heard.onReconnecting).toHaveBeenLastCalledWith(held);
 	});
 
 	it("asks nothing more of a wait the viewer paused, with nothing to load again", async () => {

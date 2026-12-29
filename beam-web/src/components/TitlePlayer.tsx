@@ -658,6 +658,7 @@ export function TitlePlayer({
 			jump(source, here(), { autoPlay, reloads: session.reloads + 1 });
 			return autoPlay;
 		},
+		isHeld: () => party?.isHeld ?? false,
 		stop: fail,
 	});
 

@@ -599,6 +599,47 @@ describe("/watch/$id", () => {
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
+		it("is ridden out again where the room begins to hold once the film is loaded again", async () => {
+			serveRoom();
+			answers(() => HttpResponse.error());
+			const { video } = await watchFrom(77);
+			await raise((p) => p.onError?.(2));
+			await screen.findByText("Reconnecting…");
+			await reconnect();
+			await raise((p) => p.onPlayingChange?.(true));
+			await raise((p) => p.onWaitStarted?.(false));
+
+			sendRoom({
+				revision: 3,
+				is_playing: true,
+				is_waiting: true,
+				position_secs: 77,
+			});
+			expect(video.paused).toBe(true);
+			await raise((p) => p.onWaitEnded?.(false));
+			await raise((p) => p.onPlayingChange?.(false));
+			expect(notice()).toBeInTheDocument();
+
+			await raise((p) => p.onError?.(2));
+			await waitFor(() => expect(stage.props?.src).toContain("#2"), {
+				timeout: 4_000,
+			});
+			expect(notice()).toBeInTheDocument();
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
+		it("is over where the viewer pauses once the film is loaded again, even before the room is told", async () => {
+			serveRoom();
+			answers(() => HttpResponse.error());
+			await watchFrom(77);
+			await raise((p) => p.onError?.(2));
+			await screen.findByText("Reconnecting…");
+			await reconnect();
+			await raise((p) => p.onWaitStarted?.(false));
+			await raise((p) => p.onWaitEnded?.(false));
+			expect(notice()).toBeNull();
+		});
+
 		it("is over once the film is loaded again for a guest who paused alone, though the room plays on", async () => {
 			serveRoom();
 			answers(() => HttpResponse.error());
