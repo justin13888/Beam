@@ -107,18 +107,15 @@ allTargets.append(
     )
 )
 
-// The UniFFI output, alone in its own target so it can be built in Swift 5
-// language mode. UniFFI 0.32's async scaffolding did not satisfy Swift 6's
-// `sending` closure rules, 0.33's has not been tried against them, and this is
-// generated code -- editing it would be
-// undone by the next `core:bindgen:swift`, and relaxing the mode package-wide
-// would give up strict concurrency on every line we actually wrote.
+// The UniFFI output, alone in its own target to keep generated code apart from
+// the code in `BeamFFI` that we write. It needs UniFFI 0.33 or later to build
+// in Swift 6 language mode, which it takes from the package like every other
+// target.
 allTargets.append(
     .target(
         name: "BeamCoreBindings",
         dependencies: [Target.Dependency.byName(name: "BeamClientCoreFFI")],
-        path: "Sources/BeamCoreBindings",
-        swiftSettings: [.swiftLanguageMode(.v5)]
+        path: "Sources/BeamCoreBindings"
     )
 )
 
