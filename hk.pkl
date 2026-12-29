@@ -182,9 +182,11 @@ hooks {
             // Cargo.lock is in the glob because the manifest string is a caret
             // requirement: the FFmpeg minor that ffmpeg-sys-next vendors is decided
             // by the resolved version, so a lockfile-only bump moves it without
-            // touching any of the other three files. See the task in mise.toml.
+            // touching any of the other files. The Containerfile and the action are
+            // there because the task checks that both run scripts/build-ffmpeg.sh.
+            // See the task in mise.toml.
             ["ffmpeg-version"] {
-                glob = List("Cargo.toml", "Cargo.lock", "scripts/build-ffmpeg.sh", "scripts/build-audio-wasm.sh")
+                glob = List("Cargo.toml", "Cargo.lock", "scripts/build-ffmpeg.sh", "scripts/build-audio-wasm.sh", "beam-server/Containerfile", ".github/actions/setup-ffmpeg/action.yml")
                 check = "mise run check:ffmpeg-version"
             }
             // The server's reader of the variable and every image build that

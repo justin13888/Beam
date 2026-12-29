@@ -170,12 +170,14 @@ jobs:
               - 'dex/**'
             # What web-e2e reads beyond the three filters above: its compose
             # override and seeder (beam-web/e2e/compose.e2e.yaml is not a
-            # root compose*.yaml), and the Containerfile `ts:e2e` builds the
-            # server image from. Without this a change to either alone would
+            # root compose*.yaml), the Caddyfile whose Content-Security-Policy
+            # it serves the app under, and the Containerfile `ts:e2e` builds
+            # the server image from. Without this a change to either alone would
             # skip the job, and ci-ok would count the skip as a pass.
             e2e:
               - *tooling
               - 'beam-web/e2e/**'
+              - 'beam-web/Caddyfile'
               - 'beam-server/Containerfile'
               - 'scripts/build-ffmpeg.sh'
             # check:chart-invariants also reads version.txt (the chart's
