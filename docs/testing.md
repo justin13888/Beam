@@ -630,6 +630,7 @@ Linux 7.3.11, whose load was under 5. Three plays each, in seconds: the median, 
 highest, which is how far one run is from the next.
 
 | Network | Protocol | Container | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|---|
 | nearby | h2 | mp4 | 0.33 (0.25-0.40) | 0.12 (0.11-0.12) | 0 (0-0) | 0.00 (0.00-0.00) |
 | nearby | h2 | mkv | 0.49 (0.48-0.56) | 0.26 (0.23-0.33) | 0 (0-0) | 0.00 (0.00-0.00) |
 | nearby | http/1.1 | mp4 | 0.29 (0.25-0.35) | 0.18 (0.11-0.36) | 0 (0-0) | 0.00 (0.00-0.00) |
