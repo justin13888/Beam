@@ -70,9 +70,11 @@
             service's list of places to send to. Without it the library finds
             nowhere to send, and drops each event before storing it
             (PlayListingTest; docs/android/data-safety.md, "Google Cast").
+            Lint cannot see the class, which only Cast's library depends on.
         -->
         <service
             android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:ignore="MissingClass"
             tools:node="remove" />
     </application>
 </manifest>
