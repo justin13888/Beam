@@ -52,6 +52,29 @@ MP4 container, which every current browser plays. See
 [Managing libraries](/operate/libraries/#multiple-versions).
 </Aside>
 
+## Stats for nerds
+
+Every player can show what it is doing while it plays: how the file is delivered, its codecs, how
+many frames were dropped, how much is buffered and how often playback stalled. It is off until you
+ask for it.
+
+| Where | How to open it |
+|---|---|
+| Browser | **Stats for nerds**, below the player. It stays open in fullscreen |
+| Android phone, tablet or TV | **Playback settings**, then **Stats for nerds** at the end of the list |
+| iPhone, iPad or Mac | The options menu in the player, then **Stats for nerds** |
+
+Many dropped frames point at the device: it cannot decode the file fast enough. A buffer that keeps
+running down to nothing, and stalls, point at the connection or the server.
+
+Each player shows only what its platform tells it. A browser that opens the file itself does not say
+how fast the connection is, and Apple's own player reports neither that nor dropped frames for a
+file. A line with nothing to say is left out.
+
+The numbers stay on your device: Beam does not send them to your server or anywhere else. **Copy
+stats** (**Copy** on Apple devices) puts them on the clipboard for a bug report. The copy leaves out
+the title, how long it is, file names, your account and your server's address.
+
 ## What will not help
 
 - Waiting for a transcoding feature. There is not going to be one.

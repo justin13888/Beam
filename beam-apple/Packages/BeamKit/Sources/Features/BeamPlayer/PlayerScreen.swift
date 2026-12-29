@@ -51,6 +51,11 @@ public struct PlayerScreen: View {
                 subtitleOverlay(text)
             }
 
+            // Under the controls, so that they stay in reach on a small screen.
+            if model.isStatsOpen {
+                StatsPanel(model: model)
+            }
+
             if case .failed(let reason) = model.snapshot.status {
                 failure(reason.message)
             } else if model.areControlsVisible {
@@ -361,6 +366,7 @@ public struct PlayerScreen: View {
                 Button("Open in another player") { model.openElsewhere() }
             }
             Section {
+                Toggle("Stats for nerds", isOn: $model.isStatsOpen)
                 Text("Playing with \(engineName)")
             }
         } label: {

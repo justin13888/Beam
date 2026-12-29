@@ -4,6 +4,7 @@ import BeamModel
 import CoreMedia
 import Foundation
 import SwiftUI
+import os
 
 /// The engine for containers AVFoundation cannot open.
 ///
@@ -49,6 +50,8 @@ public final class SampleBufferEngine: PlaybackEngine {
     private var subtitleCues: [SubtitleCue] = []
     private var ticker: Task<Void, Never>?
     private var activity = PlaybackActivity()
+    private var connection: MeteredByteSource?
+    private var frames: FrameCount?
     /// Counts loads and seeks, so work that finishes after a later one began
     /// can tell.
     private var generation = 0
@@ -61,6 +64,40 @@ public final class SampleBufferEngine: PlaybackEngine {
 
     deinit {
         ticker?.cancel()
+    }
+
+    public func stats() -> PlaybackStats {
+        countFrames()
+        var stats = PlaybackStats()
+        stats.videoCodec = videoTrack?.codecId
+        stats.audioCodec = audioTrack?.codecId
+        if let videoTrack, videoTrack.width > 0, videoTrack.height > 0 {
+            stats.width = Int(videoTrack.width)
+            stats.height = Int(videoTrack.height)
+        }
+        stats.droppedFrames = frames?.dropped
+        stats.totalFrames = frames?.total
+        stats.connectionBitsPerSecond = connection?.bitsPerSecond
+        return stats
+    }
+
+    /// Ask the renderer for its counts, which it answers in its own time: the
+    /// next reading has them.
+    private func countFrames() {
+        guard pump != nil else { return }
+        let opened = pump
+        // Not on the main actor, wherever the renderer calls it from.
+        videoRenderer.loadVideoPerformanceMetrics { @Sendable [weak self] metrics in
+            guard let metrics else { return }
+            let count = FrameCount(
+                dropped: metrics.numberOfDroppedFrames,
+                total: metrics.totalNumberOfFrames
+            )
+            Task { @MainActor [weak self] in
+                guard let self, self.pump === opened else { return }
+                self.frames = count
+            }
+        }
     }
 
     public func makeVideoView() -> AnyView {
@@ -110,6 +147,7 @@ public final class SampleBufferEngine: PlaybackEngine {
             if audioFormat != nil { replaceAudioRenderer() }
         }
         pump = opened.pump
+        connection = opened.connection
 
         activity.becameReady()
         update {
@@ -259,6 +297,8 @@ public final class SampleBufferEngine: PlaybackEngine {
         videoRenderer.flush()
         removeAudioRenderer()
         pump = nil
+        connection = nil
+        frames = nil
         tracks = []
         videoTrack = nil
         audioTrack = nil
@@ -633,9 +673,50 @@ private final class RendererBox<Renderer>: @unchecked Sendable {
     }
 }
 
+/// How many frames a renderer was given, and how many it could not show.
+private struct FrameCount: Sendable {
+    let dropped: Int
+    let total: Int
+}
+
+/// Times what another source fetches over the network.
+final class MeteredByteSource: ByteSource, @unchecked Sendable {
+    private let source: any ByteSource
+    private let now: @Sendable () -> Double
+    private let latest = OSAllocatedUnfairLock<Double?>(initialState: nil)
+
+    /// Time `source` by `now`, in seconds on a clock that only moves forwards.
+    init(
+        _ source: any ByteSource,
+        now: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.source = source
+        self.now = now
+    }
+
+    /// What the connection delivered over the latest read, its round trip
+    /// included; `nil` before the first.
+    var bitsPerSecond: Double? { latest.withLock { $0 } }
+
+    func len() -> UInt64 { source.len() }
+
+    func readAt(offset: UInt64, length: UInt32) throws -> Data {
+        let began = now()
+        let data = try source.readAt(offset: offset, length: length)
+        let seconds = now() - began
+        if seconds > 0, !data.isEmpty {
+            let speed = Double(data.count) * 8 / seconds
+            latest.withLock { $0 = speed }
+        }
+        return data
+    }
+}
+
 /// A file whose header has been read.
 private struct OpenedFile: Sendable {
     let pump: DemuxPump
+    /// What it is read over, unless it is on this device.
+    let connection: MeteredByteSource?
     let tracks: [ExtractorTrack]
     let duration: Double?
 
@@ -645,6 +726,7 @@ private struct OpenedFile: Sendable {
         let hasLostConnection: @Sendable () -> Bool
         if item.url.isFileURL {
             source = try FileByteSource(url: item.url)
+            connection = nil
             hasLostConnection = { false }
         } else {
             let http = try HTTPByteSource(
@@ -655,7 +737,9 @@ private struct OpenedFile: Sendable {
                     pinnedHost: item.pinnedHost
                 )
             )
-            source = http
+            let metered = MeteredByteSource(http)
+            source = metered
+            connection = metered
             hasLostConnection = { http.hasLostConnection }
         }
         let describe: @Sendable (any Error) -> PlaybackFailure = { _ in

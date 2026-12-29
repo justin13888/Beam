@@ -67,6 +67,23 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         for watcher in watchers { watcher.cancel() }
     }
 
+    /// The picture alone. AVFoundation counts dropped frames and measures the
+    /// connection for a streaming playlist, and Beam serves files.
+    public func stats() -> PlaybackStats {
+        var stats = PlaybackStats()
+        // A receiver shows the picture, and this device knows nothing of it.
+        guard let item, !player.isExternalPlaybackActive else { return stats }
+        let size = item.presentationSize
+        if size.width > 0, size.height > 0 {
+            stats.width = Int(size.width)
+            stats.height = Int(size.height)
+        }
+        var frameRate: Float = 0
+        for track in item.tracks { frameRate = max(frameRate, track.currentVideoFrameRate) }
+        if frameRate > 0 { stats.frameRate = Double(frameRate) }
+        return stats
+    }
+
     public func makeVideoView() -> AnyView {
         AnyView(SystemPlayerView(player: player, surface: surface))
     }
