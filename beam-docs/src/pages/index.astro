@@ -4,83 +4,114 @@ import SiteHeader from "../components/landing/SiteHeader.astro";
 import LandingLayout from "../layouts/LandingLayout.astro";
 import { site } from "../site";
 
-/** Drawn from the three delivery scenarios in docs/requirements/product.md. */
-const delivery = [
+const docs = `${site.repo}/blob/master/docs`;
+
+/** Every claim names what backs it, so that a reader can check it. */
+const reasons = [
 	{
-		title: "Direct play",
-		body: "Press play and Beam sends the file's bytes over HTTP range requests. Your browser decodes the original container and codec. Nothing is re-encoded, remuxed or repackaged on the way.",
+		title: "Original quality",
+		body: "Beam sends the file you have, byte for byte. The picture and the sound are as good as your copy, and the server does little work however many people watch.",
+		href: `${docs}/architecture/streaming.md`,
+		hrefLabel: "How streaming works",
 	},
 	{
-		title: "Download",
-		body: "Ask for a file and you get the file, byte for byte, as an attachment. Range requests are honoured, so an interrupted download resumes instead of starting over.",
+		title: "Your own sign-in, and no other",
+		body: "People sign in through your identity provider, with the passkeys and second factors you set up there. Beam stores no passwords, so there are none to steal.",
+		href: `${docs}/architecture/security.md#oidc--bff-flow`,
+		hrefLabel: "How sign-in works",
 	},
 	{
-		title: "Pick your source",
-		body: "Indexed a 1080p remux and a 480p re-encode of the same movie? Beam lists both with their real probed resolution and codec, and the player switches between them.",
+		title: "Your session is never in an address",
+		body: "It is not in a link, a log or a player's history. A television or another player gets a link to one file, for four hours at most.",
+		href: `${docs}/architecture/security.md#media-grants`,
+		hrefLabel: "What a player is given",
 	},
+	{
+		title: "Ending access ends it",
+		body: "Sign a device out or disable a user, and what they are playing stops within about five seconds.",
+		href: `${docs}/architecture/security.md#when-access-ends`,
+		hrefLabel: "When access ends",
+	},
+	{
+		title: "Your library is never written to",
+		body: "Beam mounts it read-only. It never renames, moves or deletes a file, and leaves nothing beside your media.",
+		href: `${docs}/architecture/security.md#read-only-media-filesystem-as-a-security-boundary`,
+		hrefLabel: "The read-only boundary",
+	},
+	{
+		title: "Made to be reached from outside",
+		body: "Choose a VPN, a public address or a tunnel you run. Each has a tested recipe, and a check that you run from outside tells you whether it is safe.",
+		href: "/operate/remote-access/",
+		hrefLabel: "Remote access guide",
+	},
+];
+
+/** The first two rows of the browser table in docs/testing.md, "What was measured". */
+const measured = [
+	{ network: "Same country (20 ms, 100 Mbit/s)", start: "0.33 s", seek: "0.12 s" },
+	{ network: "Another continent (200 ms, 25 Mbit/s)", start: "1.37 s", seek: "0.46 s" },
 ];
 
 /** Each claim maps to a numbered requirement in docs/requirements/functional.md. */
 const features = [
 	{
-		title: "Indexing that leaves your files alone",
-		body: "The indexer only reads: it never renames, moves, deletes or writes beside your media. A filesystem watcher picks up changes, and unchanged files are skipped on rescan.",
+		title: "A version for every connection",
+		body: "Keep a large and a small version of a film, and Beam lists both with their real resolution and codec. Players pick one that suits the device, and move to a smaller one when playback keeps stalling.",
 	},
 	{
-		title: "Metadata fetched in the background",
-		body: "Posters, backdrops, descriptions, ratings, genres and per-episode detail from TMDB and AniList. Enrichment runs after the scan, so indexing never waits on the internet.",
+		title: "Its own apps",
+		body: "The web app comes with the server. There are native apps for Android and for iPhone, iPad and Mac, with downloads for watching offline.",
 	},
 	{
-		title: "Sign-in through your own identity provider",
-		body: "OpenID Connect only — Keycloak, Authentik, Authelia or a hosted provider. Beam stores no passwords, has no sign-up form, and never hands a token to the browser.",
+		title: "Posters and details by themselves",
+		body: "Posters, descriptions, ratings, genres and episode names from TMDB, AniList and TheTVDB. Your server fetches them, so viewers' devices never contact those sites.",
 	},
 	{
-		title: "Search that stays on the server",
-		body: "Type-ahead search backed by a Postgres trigram query, with filters for type, genre, year and rating. The catalogue is never shipped to the browser to be filtered there.",
+		title: "Search and discovery",
+		body: "Search as you type, forgiving of small mistakes, with filters for type, genre, year and rating.",
 	},
 	{
 		title: "Resume where you left off",
-		body: "Playback position is reported as you watch and survives a refresh or a crash, backing a continue-watching row and a watch-history page.",
+		body: "Your place follows you from one device to another, and from one version of a film to another. Skip an intro, or jump to a chapter.",
 	},
 	{
 		title: "An admin area that shows the work",
-		body: "Libraries, live scan and enrichment progress, per-title enrichment status with a manual re-run, a user list, and a log viewer.",
+		body: "Live scans, who is watching now, a list of what is insecure or broken, and which libraries each person may see.",
 	},
 ];
 
 const notDoing = [
 	{
-		text: "No transcoding or remuxing, on the fly or otherwise. This is a rejected design, not a missing feature.",
-		href: `${site.repo}/blob/master/docs/architecture/decisions/ADR-0004-never-transcode.md`,
-		hrefLabel: "ADR-0004",
+		text: "No transcoding today. If your devices cannot play your files, and you want the server to convert them, choose something else for now. It may become an option.",
+		href: `${site.repo}/issues/704`,
+		hrefLabel: "#704",
 	},
 	{
-		text: "No HLS or DASH, and so no adaptive bitrate.",
-		href: `${site.repo}/issues/75`,
-		hrefLabel: "#75",
+		text: "No sign-in of its own. You need an identity provider, which can be a small one.",
+		href: "/operate/providers/pocket-id/",
+		hrefLabel: "Pocket ID",
 	},
 	{
-		text: "No native mobile, TV or desktop apps. The web app is the only client.",
-		href: `${site.repo}/issues/78`,
-		hrefLabel: "#78",
+		text: "Not finished. The Apple app has to be built from source, and television, casting and Apple devices have not been tried for real.",
+		href: "/getting-started/#the-apps",
+		hrefLabel: "What each app can do",
 	},
-	{ text: "No password login, registration or password reset. You bring an identity provider." },
 	{
-		text: "One server, not a cluster: Beam runs as a single process, under Compose or the Helm chart. It does not scale out across replicas.",
+		text: "One server, not a cluster: Beam runs as a single process, under Compose or the Helm chart.",
 	},
-	{ text: "No recommendations, no watch analytics, no plugin ecosystem." },
+	{ text: "No recommendations, no watch analytics, no plugins." },
 ];
 
 const next = [
 	{ title: "Install Beam", href: "/install/", body: "Bring the stack up with Compose." },
 	{ title: "Using Beam", href: "/using/signing-in/", body: "For people watching things." },
-	{ title: "Running Beam", href: "/operate/libraries/", body: "For people running the server." },
+	{ title: "Watch from anywhere", href: "/operate/remote-access/", body: "Three safe ways in, and a check." },
 	{ title: "Help & FAQ", href: "/help/faq/", body: "Short answers and fixes." },
 ];
 ---
 
 <LandingLayout
-	title="Beam — self-hosted media server without transcoding"
+	title="Beam — your video, anywhere, securely"
 	description={site.description}
 >
 	<SiteHeader />
@@ -92,12 +123,12 @@ const next = [
 				Pre-alpha · AGPL-3.0 · Self-hosted
 			</p>
 			<h1 class="mt-5 max-w-3xl text-4xl font-bold tracking-tight text-balance sm:text-6xl">
-				Your media library, served exactly as you encoded it.
+				Your video, anywhere, securely.
 			</h1>
 			<p class="mt-6 max-w-2xl text-lg text-white/70">
-				Beam is a self-hosted media server for home labs and small teams. It indexes the
-				files you already have, enriches them with real metadata, and streams the original
-				bytes straight to your browser. No live transcoding, ever.
+				Beam is a media server you run yourself, for your household, your friends or a small
+				team. It turns the films and shows you already have into a library you can watch at
+				home or away from it, in original quality.
 			</p>
 			<div class="mt-9 flex flex-wrap items-center gap-4">
 				<a
@@ -119,30 +150,63 @@ const next = [
 		<section class="mx-auto max-w-5xl px-6">
 			<div class="rounded-xl border border-amber-400/25 bg-amber-400/5 px-6 py-5">
 				<p class="text-sm text-white/80">
-					<strong class="font-semibold text-amber-300">Beam is pre-alpha.</strong> There is
-					no tagged release, breaking changes land regularly — including database migrations
-					that discard data — and the web app is the only client. Point it at a copy of your
-					library, not your only copy.
+					<strong class="font-semibold text-amber-300">Beam is pre-alpha.</strong> Its{" "}
+					<a class="underline" href={`${site.repo}/releases`}>releases</a> so far are candidates,
+					and breaking changes land regularly, including database migrations that discard data.
+					Your media is not at risk, because Beam only reads it.
 				</p>
 			</div>
 		</section>
 
-		{/* Delivery model */}
+		{/* Why Beam */}
 		<section class="mx-auto max-w-5xl px-6 pt-20">
-			<h2 class="text-2xl font-bold tracking-tight sm:text-3xl">How Beam delivers media</h2>
-			<div class="mt-10 grid gap-6 sm:grid-cols-3">
+			<h2 class="text-2xl font-bold tracking-tight sm:text-3xl">Why choose Beam</h2>
+			<div class="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
 				{
-					delivery.map((d) => (
+					reasons.map((r) => (
 						<div class="rounded-xl border border-white/10 bg-surface-raised/40 p-6">
-							<h3 class="font-semibold text-brand-bright">{d.title}</h3>
-							<p class="mt-3 text-sm leading-relaxed text-white/70">{d.body}</p>
+							<h3 class="font-semibold text-brand-bright">{r.title}</h3>
+							<p class="mt-3 text-sm leading-relaxed text-white/70">{r.body}</p>
+							<a class="mt-4 inline-block text-sm text-brand-bright underline" href={r.href}>
+								{r.hrefLabel}
+							</a>
 						</div>
 					))
 				}
 			</div>
-			<p class="mt-8 max-w-3xl text-white/60">
-				That is the entire delivery model. There is no transcoder to fall over, no HLS or
-				DASH manifests, and no segment cache filling your disk.
+		</section>
+
+		{/* Measurements */}
+		<section class="mx-auto max-w-5xl px-6 pt-20">
+			<h2 class="text-2xl font-bold tracking-tight sm:text-3xl">Measured from far away</h2>
+			<table class="mt-8 w-full max-w-3xl text-left text-sm text-white/70">
+				<thead class="text-white/50">
+					<tr class="border-b border-white/10">
+						<th class="py-2 pr-4 font-medium">Simulated network</th>
+						<th class="py-2 pr-4 font-medium">First picture</th>
+						<th class="py-2 font-medium">After a seek</th>
+					</tr>
+				</thead>
+				<tbody>
+					{
+						measured.map((m) => (
+							<tr class="border-b border-white/10">
+								<td class="py-2 pr-4">{m.network}</td>
+								<td class="py-2 pr-4">{m.start}</td>
+								<td class="py-2">{m.seek}</td>
+							</tr>
+						))
+					}
+				</tbody>
+			</table>
+			<p class="mt-4 max-w-3xl text-sm text-white/60">
+				A 3 Mbit/s MP4 film in Chromium over HTTP/2, the middle of three plays, on one computer in
+				December 2026. No real long-distance connection was used. Slower networks and other formats
+				are in{" "}
+				<a class="text-brand-bright underline" href={`${docs}/testing.md#what-was-measured`}>
+					the full measurements
+				</a>
+				.
 			</p>
 		</section>
 
@@ -163,9 +227,9 @@ const next = [
 
 		{/* Non-goals */}
 		<section class="mx-auto max-w-5xl px-6 pt-20">
-			<h2 class="text-2xl font-bold tracking-tight sm:text-3xl">What Beam is not</h2>
+			<h2 class="text-2xl font-bold tracking-tight sm:text-3xl">When to choose something else</h2>
 			<p class="mt-4 max-w-2xl text-white/60">
-				Worth knowing before you invest an evening in it.
+				Worth knowing before you spend an evening on it.
 			</p>
 			<ul class="mt-8 max-w-3xl space-y-3">
 				{
@@ -196,7 +260,7 @@ const next = [
 				<li>A Linux host running Docker or Podman with Compose.</li>
 				<li>PostgreSQL — bundled in the Compose file.</li>
 				<li>An OIDC identity provider. Beam cannot sign anyone in without one.</li>
-				<li>A directory of video files Beam can read.</li>
+				<li>A folder of video files that Beam can read.</li>
 			</ul>
 		</section>
 
