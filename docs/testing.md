@@ -841,6 +841,10 @@ everything up to the trait boundary hermetically, and validate the real round-tr
   light appearance regardless of the host's `overrideUserInterfaceStyle`. A recorded dark reference
   would be black text on a black ground -- a picture of a renderer limitation that would then pass
   forever whether or not dark mode worked. Dark mode is checked on a device.
+- **The collection and people pages in the native apps.** They are tested on the JVM, by
+  screen tests over the fakes, and by the Apple model tests on a simulator. No phone, tablet,
+  television, iPhone, iPad or Mac has been used to try them, so scrolling through a long cast,
+  portraits from a real provider and the remote's path between the rows are not verified.
 
 This is a deliberate, accepted boundary: the unit suite guarantees "business logic behaves
 correctly given any trait response"; only a real system can guarantee "the real external system

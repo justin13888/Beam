@@ -776,3 +776,8 @@ reused.
   (FR-504) and never the session. A player that casts MUST choose a version the receiver is
   documented to play, say so where there is none, go on reporting progress, and replace the grant
   before it expires. Progress in another player is not followed.
+- **FR-711**: The web, Android and Apple clients MUST show a title's cast and key crew (FR-408) on
+  its page, each leading to the person's own page, and MUST name a film's collection (FR-409) there,
+  leading to its films in release order. They MUST let a viewer browse the collections and search
+  the people. A page for one the server answers `404` for MUST say it is not available, and MUST NOT
+  say whether it exists.
