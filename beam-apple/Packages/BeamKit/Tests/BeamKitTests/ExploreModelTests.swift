@@ -79,6 +79,28 @@ struct ExploreModelTests {
         #expect(query?.first == BrowseQuery.pageSize)
     }
 
+    @Test("the language filters are the library's own and reach the query")
+    func languageFiltersReachTheWire() async throws {
+        let catalog = catalog()
+        let offered = MediaLanguages(audio: ["en", "ja"], subtitle: ["en"])
+        catalog.setLanguages(offered)
+        let model = ExploreModel(catalog: catalog, libraryId: "library-1")
+        await model.load()
+
+        #expect(catalog.languageLibraries() == ["library-1"])
+        #expect(model.languages == offered)
+        #expect(catalog.lastQuery()?.audioLanguage == nil)
+        #expect(catalog.lastQuery()?.subtitleLanguage == nil)
+
+        model.audioLanguage = "ja"
+        await model.pendingWork?.value
+        model.subtitleLanguage = "en"
+        await model.pendingWork?.value
+
+        #expect(catalog.lastQuery()?.audioLanguage == "ja")
+        #expect(catalog.lastQuery()?.subtitleLanguage == "en")
+    }
+
     @Test("a search narrows the results")
     func searchNarrowsResults() async throws {
         // Awaited rather than slept through. The sleep this replaced passed

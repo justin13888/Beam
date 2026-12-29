@@ -22,6 +22,8 @@ public final class ExploreModel {
     public private(set) var results: LoadState<[MediaSummary]> = .idle
     /// Every genre in the library, for the filter control.
     public private(set) var genres: [String] = []
+    /// The languages the two language filters offer.
+    public private(set) var languages = MediaLanguages(audio: [], subtitle: [])
     /// Whether another page exists.
     public private(set) var hasMore = false
     /// Whether a page request is in flight.
@@ -38,6 +40,10 @@ public final class ExploreModel {
     public var genre: String? { didSet { restart() } }
     /// The selected media type, or `nil` for all.
     public var mediaType: MediaTypeFilter? { didSet { restart() } }
+    /// The selected audio language as a language tag, or `nil` for any.
+    public var audioLanguage: String? { didSet { restart() } }
+    /// The selected subtitle language as a language tag, or `nil` for any.
+    public var subtitleLanguage: String? { didSet { restart() } }
     /// The sort field.
     public var sortBy: MediaSortField = .title { didSet { restart() } }
     /// The sort direction.
@@ -86,9 +92,12 @@ public final class ExploreModel {
         pageTask?.cancel()
     }
 
-    /// Load the genre list and the first page.
+    /// Load the genre and language lists and the first page.
     public func load() async {
         genres = (try? await catalog.genres()) ?? []
+        languages =
+            (try? await catalog.languages(libraryId: libraryId))
+            ?? MediaLanguages(audio: [], subtitle: [])
         await loadFirstPage()
     }
 
@@ -148,7 +157,9 @@ public final class ExploreModel {
                     mediaType: mediaType,
                     genre: genre,
                     query: searchText.trimmingCharacters(in: .whitespaces),
-                    libraryId: libraryId
+                    libraryId: libraryId,
+                    audioLanguage: audioLanguage,
+                    subtitleLanguage: subtitleLanguage
                 )
             )
             let existing = appending ? (results.value ?? []) : []

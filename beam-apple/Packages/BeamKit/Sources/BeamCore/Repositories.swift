@@ -75,6 +75,9 @@ public protocol CatalogRepository: Sendable {
     func person(id personId: String) async throws -> PersonDetail
     /// Every genre present in the library, for the filter control.
     func genres() async throws -> [String]
+    /// The languages the catalogue can be filtered by, or those of one library
+    /// alone.
+    func languages(libraryId: String?) async throws -> MediaLanguages
     /// The next episode worth playing after `currentEpisodeId`.
     func upNext(showId: String, currentEpisodeId: String) async throws -> EpisodeSummary?
     /// Every library.
