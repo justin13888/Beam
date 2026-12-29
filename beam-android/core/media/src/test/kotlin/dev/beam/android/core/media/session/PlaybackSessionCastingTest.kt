@@ -16,7 +16,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Which player the notification and the lock screen drive as a television is connected and let go. */
@@ -33,8 +32,10 @@ class PlaybackSessionCastingTest {
 
     @After
     fun tearDown() {
+        exoPlayer.clearMediaItems()
         connector.close()
-        shadowOf(application.mainLooper).idle()
+        // The process has one session, which the next test starts its own of.
+        runMainLooperUntil { host.service == null }
         exoPlayer.release()
     }
 
