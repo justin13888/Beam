@@ -58,7 +58,12 @@ check_secret() {
 
 echo "Checking Database Configuration:"
 check_var "POSTGRES_USER" true
-check_secret "POSTGRES_PASSWORD"
+if [ -z "${POSTGRES_PASSWORD:-}" ]; then
+    echo "❌ POSTGRES_PASSWORD is not set (CRITICAL): use the output of openssl rand -hex 24"
+    ERRORS=$((ERRORS + 1))
+else
+    check_secret "POSTGRES_PASSWORD"
+fi
 check_var "POSTGRES_DB" true
 check_secret "BEAM_DATABASE_URL"
 echo ""
@@ -173,9 +178,11 @@ echo ""
 
 # Security warnings
 echo "=== Security Checks ==="
-if [ "$POSTGRES_PASSWORD" = "password" ]; then
-    echo "⚠️  WARNING: Using default PostgreSQL password!"
-    echo "   Please change POSTGRES_PASSWORD in production!"
+# The common ones the server refuses; published_password.rs has them all.
+if [ "${POSTGRES_PASSWORD:-}" = "password" ] || [[ "${BEAM_DATABASE_URL:-}" == *:password@* ]]; then
+    echo "❌ The database password is one Beam's examples published -- the server refuses to start."
+    echo "   docs/operations/deployment.md, \"Changing the database password\", has the steps."
+    ERRORS=$((ERRORS + 1))
 fi
 
 if [[ "$BEAM_SERVER_URL" == *"localhost"* ]] || [[ "$C_STREAM_SERVER_URL" == *"localhost"* ]]; then

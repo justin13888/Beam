@@ -20,9 +20,11 @@ services:
       - BEAM_BIND_ADDRESS
       # BEAM_SERVER_URL (default http://localhost:8000)
       - BEAM_SERVER_URL
-      # BEAM_DATABASE_URL (default postgres://beam:password@postgres:5432/beam;
-      # the default below points at this compose file's `postgres` service)
-      - BEAM_DATABASE_URL=${BEAM_DATABASE_URL:-postgres://beam:password@postgres:5432/beam}
+      # The default is compose.dependencies.yaml's `postgres`, whose password
+      # the driver takes from PGPASSWORD, so that it needs no encoding for a
+      # URL. A database of your own has its password in the URL, which wins.
+      - BEAM_DATABASE_URL=${BEAM_DATABASE_URL:-postgres://${POSTGRES_USER:-beam}@postgres:5432/${POSTGRES_DB:-beam}}
+      - PGPASSWORD=${POSTGRES_PASSWORD:-}
       - BEAM_DB_MAX_CONNECTIONS=${BEAM_DB_MAX_CONNECTIONS:-20}
       - BEAM_DB_MIN_CONNECTIONS=${BEAM_DB_MIN_CONNECTIONS:-5}
       # How long a graceful shutdown waits for in-flight requests to drain.
@@ -165,6 +167,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # Beam writes to its data directory and nowhere else, needs no capability,
+    # and gains none by running another program. The limits keep a fault, or a
+    # hostile file, from taking the host with it; processes include threads.
+    # `check:compose-invariants` fails if any of it is dropped.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${BEAM_SERVER_MEMORY:-2g}
+    pids_limit: 1024
+    tmpfs: [/tmp]
     healthcheck:
       # The health route lives under the versioned API mount (see
       # beam-server/src/routes/mod.rs).
@@ -216,6 +228,13 @@ services:
       # interface this port would be a plain-HTTP path around the proxy.
       # `check:compose-invariants` fails if the address is dropped.
       - "127.0.0.1:${WEB_HOST_PORT:-8080}:8080"
+    # As the server's above. The two directories are what Caddy writes.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${BEAM_WEB_MEMORY:-256m}
+    pids_limit: 256
+    tmpfs: [/data, /config]
     depends_on:
       server:
         condition: service_healthy

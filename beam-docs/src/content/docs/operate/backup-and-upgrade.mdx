@@ -134,6 +134,19 @@ the upgrade is the only way back.
 Re-indexing is cheap, and your media is untouched. Treat the catalogue as reproducible and the
 database dump as the thing that protects the parts that are not.
 
+### To a new release
+
+With the dump taken, replace `compose.yaml` with the new release's and start it again. Your `.env`,
+database and data stay:
+
+```bash
+podman compose up -d
+```
+
+If the server then stops, saying that the database password is one Beam's examples have published,
+[change it](https://github.com/justin13888/beam/blob/master/docs/operations/deployment.md#changing-the-database-password).
+Older versions had one of those as their default.
+
 ### When the PostgreSQL version changes
 
 PostgreSQL cannot open the data of another major version. Beam's Compose stack moved from PostgreSQL

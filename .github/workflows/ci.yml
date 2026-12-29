@@ -49,8 +49,8 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
       apple: ${{ steps.filter.outputs.apple }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -65,6 +65,8 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'deny.toml'
+              # The FFmpeg the tests link, which is the one the image ships.
+              - 'scripts/build-ffmpeg.sh'
             ts:
               - *tooling
               - '**/*.ts'
@@ -139,19 +141,19 @@ jobs:
               # to run check:ffmpeg-version, which reads the resolved version.
               - 'Cargo.lock'
               - 'beam-server/Containerfile'
-              - '.github/actions/setup-ffmpeg/action.yml'
+              - 'scripts/build-ffmpeg.sh'
               - 'scripts/build-audio-wasm.sh'
             # Separate from `ffmpeg` above, and deliberately without *tooling:
             # this one gates ffmpeg-build, whose first act is resolving
             # `debian:trixie-slim` from Docker Hub, unauthenticated, from a
             # pooled runner IP. Under the shared filter every routine mise.toml
             # or ci.yml edit paid for that pull only to replay a cache hit and
-            # compile nothing. The Containerfile is the only file that decides
-            # the build -- the ffmpeg-builder stage copies nothing from the
-            # build context -- and it is also the cache key, so gating on it
-            # alone makes every run of the job a real compile.
+            # compile nothing. The Containerfile and the script it runs are all
+            # that decide the build, and they are also the cache key, so
+            # gating on them alone makes every run of the job a real compile.
             ffmpeg_image:
               - 'beam-server/Containerfile'
+              - 'scripts/build-ffmpeg.sh'
             # Everything check:build-commit reads (#485).
             build_commit:
               - *tooling
@@ -168,13 +170,16 @@ jobs:
               - 'dex/**'
             # What web-e2e reads beyond the three filters above: its compose
             # override and seeder (beam-web/e2e/compose.e2e.yaml is not a
-            # root compose*.yaml), and the Containerfile `ts:e2e` builds the
-            # server image from. Without this a change to either alone would
+            # root compose*.yaml), the Caddyfile whose Content-Security-Policy
+            # it serves the app under, and the Containerfile `ts:e2e` builds
+            # the server image from. Without this a change to either alone would
             # skip the job, and ci-ok would count the skip as a pass.
             e2e:
               - *tooling
               - 'beam-web/e2e/**'
+              - 'beam-web/Caddyfile'
               - 'beam-server/Containerfile'
+              - 'scripts/build-ffmpeg.sh'
             # check:chart-invariants also reads version.txt (the chart's
             # version and appVersion must equal it),
             # docs/operations/deployment.md (its FluxCD example must install a
@@ -203,7 +208,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-mise
@@ -227,7 +232,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-ffmpeg
 
   # Formatting, lints, the supply-chain audit, the lockfile, OpenAPI drift and
@@ -260,7 +265,7 @@ jobs:
       # and statically compiling one (which is the local-dev default).
       BEAM_CARGO_FEATURES: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # vibe-check compares vibe-check.toml with the merge base's.
           fetch-depth: 0
@@ -268,7 +273,7 @@ jobs:
       # Before vibe-check, whose parallel checks would otherwise each start
       # installing every tool in mise.toml.
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           # vibe-check's action caches the cargo registry and target/ itself.
           cache: false
@@ -279,17 +284,17 @@ jobs:
   # vibe-check's `repo.command.ffmpeg-version` only compares the pinned
   # strings; it never compiles.
   # A green run of this job asserts exactly one thing: that *the change to
-  # beam-server/Containerfile in this pull request* still builds the FFmpeg
-  # stage on `debian:trixie-slim`, a different distro and apt set from the
-  # ubuntu-latest build in setup-ffmpeg. Before it, the only job that built
+  # beam-server/Containerfile or scripts/build-ffmpeg.sh in this pull request*
+  # still builds the FFmpeg stage on `debian:trixie-slim`, a different distro
+  # and apt set from the ubuntu-latest build in setup-ffmpeg. Before it, the only job that built
   # that file was the release workflow's `images` -- gated on
   # `release_created == 'true'`, so a broken FFmpeg pin surfaced after the tag
   # and the GitHub Release already existed.
   #
   # It asserts no more than that, and the scope is deliberate. The layer cache
-  # below is keyed on the Containerfile with no restore-keys, so a run where
-  # that file is unchanged replays every layer and compiles nothing -- which is
-  # why the trigger is the `ffmpeg_image` filter (the Containerfile alone) and
+  # below is keyed on those two files with no restore-keys, so a run where
+  # both are unchanged replays every layer and compiles nothing -- which is
+  # why the trigger is the `ffmpeg_image` filter (those two files alone) and
   # not the broader `ffmpeg` one. In particular this job cannot catch apt-set
   # drift under an unchanged Containerfile: buildkit keys
   # `RUN apt-get update && apt-get install ...` on the command string, not on
@@ -306,23 +311,22 @@ jobs:
     env:
       BEAM_CONTAINER_CACHE_DIR: /tmp/ffmpeg-builder-cache
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
       # The default `docker` driver cannot export a cache; the container driver
       # this installs can. Same builder release-build.yml's images job uses.
-      - uses: docker/setup-buildx-action@v4
-
-      # Keyed on the Containerfile, matching the job's trigger: the commit that
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Keyed on the same two files, matching the job's trigger: the commit that
       # edits the FFmpeg stage misses the cache and genuinely rebuilds, which is
       # the whole point of the job, while a re-run or a later push that leaves
       # the file alone restores it. There are no restore-keys, so a near miss
       # never silently turns the build into a partial replay; an exact key hit
       # saves nothing back, so the entry does not grow across runs.
       - name: Cache the ffmpeg-builder layers
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.BEAM_CONTAINER_CACHE_DIR }}
-          key: ffmpeg-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('beam-server/Containerfile') }}
+          key: ffmpeg-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('beam-server/Containerfile', 'scripts/build-ffmpeg.sh') }}
 
       - run: mise run check:ffmpeg-build
 
@@ -334,7 +338,7 @@ jobs:
     if: needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
       - run: mise run helm:lint
       - run: mise run helm:template
@@ -346,7 +350,7 @@ jobs:
     name: File length within limit or baseline
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The base revision's baseline is read to refuse additions to it.
           fetch-depth: 0
@@ -359,12 +363,22 @@ jobs:
     name: Shipped migrations are unchanged
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The latest release tag says which migrations have shipped.
           fetch-depth: 0
       - uses: ./.github/actions/setup-mise
       - run: mise run check:migrations-immutable
+
+  # Not path-filtered, for the same reason: an action or image can be named in
+  # a file no filter anticipated.
+  pins:
+    name: Actions and images are pinned
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-mise
+      - run: mise run check:pins
 
   rust-test:
     name: Rust tests and coverage
@@ -374,9 +388,9 @@ jobs:
     env:
       BEAM_CARGO_FEATURES: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/install-rust-build-deps
@@ -390,7 +404,7 @@ jobs:
       - run: mise run rust:coverage
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-coverage
           path: lcov.info
@@ -403,33 +417,22 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BEAM_CARGO_FEATURES: ""
-      # Same engine and credentials as compose.dependencies.yaml, so the tier
-      # behaves identically locally and here.
-      BEAM_TEST_DATABASE_URL: postgres://beam:password@localhost:5432/beam
-    services:
-      postgres:
-        image: postgres:19.0
-        env:
-          POSTGRES_USER: beam
-          POSTGRES_PASSWORD: password
-          POSTGRES_DB: beam
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U beam"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+      # Guards nothing: the database lives as long as the job, on loopback.
+      POSTGRES_PASSWORD: ci
+      BEAM_TEST_DATABASE_URL: postgres://beam:ci@localhost:5432/beam
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: rust-integration
           cache-save-if: false
       - uses: ./.github/actions/install-rust-build-deps
       - uses: ./.github/actions/setup-ffmpeg
 
+      # The engine compose.dependencies.yaml pins, so the tier behaves
+      # identically locally and here.
+      - run: docker compose -f compose.dependencies.yaml up -d --wait postgres
       # Deliberately outside `mise run ci` and the pre-push hook: this is the one
       # tier that needs infrastructure, and NFR-201 says the default run must not.
       - run: mise run rust:test:pg
@@ -460,16 +463,18 @@ jobs:
       # pick podman; docker is the engine the runner's daemon serves.
       BEAM_COMPOSE: docker compose
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: rust-integration
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/install-rust-build-deps
-      # Also puts the FFmpeg CLI, with libx264, on PATH: the tier renders its
-      # fixture media with it.
+      # The FFmpeg CLI, with libx264, is what the tier renders its fixture
+      # media with.
       - uses: ./.github/actions/setup-ffmpeg
+        with:
+          cli: "true"
       - run: mise run e2e:server
 
   ts-typecheck:
@@ -482,7 +487,7 @@ jobs:
     if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
       - uses: ./.github/actions/bun-install
       - run: mise run ts:typecheck
@@ -496,13 +501,13 @@ jobs:
     if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
       - uses: ./.github/actions/bun-install
       - run: mise run ts:coverage
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-coverage
           path: "**/coverage"
@@ -517,9 +522,9 @@ jobs:
     if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: demux-wasm
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
@@ -534,10 +539,10 @@ jobs:
     if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
       # For the demuxer the bundle carries (`demux:wasm`).
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: demux-wasm
           cache-save-if: false
@@ -573,27 +578,26 @@ jobs:
       # Exporting the layers takes a minute, and only master saves them.
       BEAM_CONTAINER_CACHE_EXPORT: ${{ github.ref == 'refs/heads/master' && '1' || '0' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
       # For the demuxer the bundle carries (`demux:wasm`).
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: demux-wasm
           cache-save-if: false
       - uses: ./.github/actions/bun-install
       # The default `docker` driver cannot export a cache; the container driver
       # this installs can, and `ts:e2e` loads the image back into docker.
-      - uses: docker/setup-buildx-action@v4
-
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Keyed on what decides the expensive layers -- the FFmpeg stage and the
       # cargo-chef dependency cook -- with a prefix restore-key, so a change to
       # Rust sources alone replays both and recompiles only the workspace.
       - name: Restore the server image layers
         id: server-image
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.BEAM_CONTAINER_CACHE_DIR }}
-          key: e2e-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('beam-server/Containerfile', 'Cargo.lock') }}
+          key: e2e-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('beam-server/Containerfile', 'scripts/build-ffmpeg.sh', 'Cargo.lock') }}
           restore-keys: |
             e2e-server-${{ runner.os }}-${{ runner.arch }}-
 
@@ -601,14 +605,14 @@ jobs:
 
       - name: Save the server image layers
         if: github.ref == 'refs/heads/master' && steps.server-image.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.BEAM_CONTAINER_CACHE_DIR }}
           key: ${{ steps.server-image.outputs.cache-primary-key }}
 
       - name: Upload the Playwright report
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-e2e-report
           path: |
@@ -625,7 +629,7 @@ jobs:
     steps:
       # Starlight's lastUpdated reads git history; a shallow clone renders wrong
       # "Last updated" dates rather than failing, so the error would ship silently.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-mise
@@ -652,14 +656,14 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: android
           cache-save-if: false
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - run: mise run android:lint
@@ -670,19 +674,19 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: android
           cache-save-if: false
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - run: mise run android:test
 
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-test-reports
           path: beam-android/**/build/reports/tests
@@ -695,14 +699,14 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: android
           cache-save-if: false
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - run: mise run android:screenshot
@@ -711,7 +715,7 @@ jobs:
       # them a reviewer knows only that something moved, not what.
       - name: Upload screenshot diffs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-screenshot-diffs
           path: beam-android/**/build/outputs/roborazzi
@@ -724,14 +728,14 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: android
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - run: mise run android:build
@@ -747,14 +751,14 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-shared-key: android
           cache-save-if: false
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - run: mise run android:minify
@@ -782,12 +786,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
-      - uses: maxim-lobanov/setup-xcode@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: "26.5"
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
 
@@ -798,7 +802,7 @@ jobs:
       # a reviewer knows only that something moved, not what.
       - name: Upload snapshot diffs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apple-snapshot-diffs
           path: |
@@ -822,6 +826,7 @@ jobs:
       - helm-chart
       - file-size
       - migrations-immutable
+      - pins
       - rust-test
       - rust-test-pg
       - server-e2e

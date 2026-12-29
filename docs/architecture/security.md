@@ -558,6 +558,23 @@ candidates:
 - opening a file in VLC and another player on Android, iOS, macOS and a desktop browser;
 - skip buttons, chapters and scrub previews with a real TV remote, TalkBack, VoiceOver and a phone.
 
+### Added for issue #713
+
+| Threat | What stands against it | Evidence |
+|---|---|---|
+| An image, chart or download is not what this repository built | Each is signed with the release workflow's own GitHub identity, with no key to steal ([ADR-0009](decisions/ADR-0009-release-engineering.md)); [one command](../operations/deployment.md#verify-a-release) checks it | The release checks its own signatures before it moves `latest`; `scripts/rehearse-signing.sh` |
+| An action or a base image is replaced under its tag | Every one is pinned by digest, and the FFmpeg source by checksum | `check:pins`, `check:ffmpeg-version`, `scripts/build-ffmpeg.sh` |
+| A database left on the password of an example | There is no default, and the server refuses every published one | `beam-server/tests/startup.rs`, `published_password` |
+| A fault in a parser takes over the host | A read-only root, no capabilities, no new privileges, and memory and process limits; no container of the default stack has the engine's socket | `check:compose-invariants` |
+
+**What remains: FFmpeg parses untrusted files inside the server process.** A media file that exploits
+a flaw in it runs code as the server, which holds the database credentials, the identity provider's
+secret and the metadata keys, and can read every library. There is no sandbox around it (issue #693,
+decided against). What narrows it: the build has only the demuxers and decoders Beam uses, and no
+network protocol, device or program ([ADR-0007](decisions/ADR-0007-vendored-ffmpeg-local-dev.md));
+FFmpeg never opens a path itself; libraries are mounted read-only; and the container limits above.
+Take media only from sources you trust, and upgrade when a release updates FFmpeg.
+
 ### Added for issue #692
 
 | Threat | What stands against it | Evidence |

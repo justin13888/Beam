@@ -175,6 +175,8 @@ rm -rf "$work"
 mkdir -p "$work/tls" "$work/private/artwork"
 # Read by every compose command below, the first `down` among them.
 export POSTGRES_HOST_PORT="$pg_port"
+POSTGRES_PASSWORD=$(random_password)
+export POSTGRES_PASSWORD
 export BEAM_ANDROID_E2E_TLS_DIR="$work/tls"
 export BEAM_ANDROID_E2E_PRIVATE_DIR="$work/private"
 if [ "$mode" = hybrid ]; then
@@ -320,7 +322,7 @@ serve() {
         BEAM_BIND_ADDRESS="127.0.0.1:$2" \
         BEAM_SERVER_URL="$3" \
         BEAM_WEB_URL="$3" \
-        BEAM_DATABASE_URL="postgres://beam:password@127.0.0.1:$pg_port/$4" \
+        BEAM_DATABASE_URL="postgres://beam:$POSTGRES_PASSWORD@127.0.0.1:$pg_port/$4" \
         BEAM_DB_MIN_CONNECTIONS=1 \
         BEAM_DB_MAX_CONNECTIONS=5 \
         BEAM_VIDEO_DIR="$5" \

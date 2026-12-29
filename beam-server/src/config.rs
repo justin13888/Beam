@@ -64,9 +64,11 @@ pub struct ServerConfig {
     #[config(env = "BEAM_DATA_DIR", default = "./data")]
     pub data_dir: PathBuf,
 
+    /// Without a password, the driver takes it from `PGPASSWORD`. One of those
+    /// Beam's examples have published is refused (`published_password`).
     #[config(
         env = "BEAM_DATABASE_URL",
-        default = "postgres://beam:password@localhost:5432/beam"
+        default = "postgres://beam@localhost:5432/beam"
     )]
     pub database_url: String,
 
@@ -777,6 +779,9 @@ impl ServerConfig {
     /// parsing can't (ranges, mutually-consistent bounds). Pure and
     /// side-effect-free so it can be unit-tested against a constructed config.
     fn validate_values(&self) -> Result<(), ConfigError> {
+        crate::published_password::check(&self.database_url)
+            .map_err(|e| ConfigError::InvalidValue("BEAM_DATABASE_URL".to_string(), e))?;
+
         if self.enrich_batch_size == 0 {
             return Err(ConfigError::InvalidValue(
                 "BEAM_ENRICH_BATCH_SIZE".to_string(),

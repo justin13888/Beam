@@ -30,7 +30,7 @@ pub fn admin_url() -> String {
     std::env::var(DATABASE_URL_ENV).unwrap_or_else(|_| {
         panic!(
             "the e2e-server tier needs a real Postgres: set {DATABASE_URL_ENV}, e.g. \
-             postgres://beam:password@localhost:5432/beam, or run `mise run e2e:server`, \
+             postgres://beam:$POSTGRES_PASSWORD@localhost:5432/beam, or run `mise run e2e:server`, \
              which composes one. This tier is opt-in and never part of `cargo test --workspace`."
         )
     })

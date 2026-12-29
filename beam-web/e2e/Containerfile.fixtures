@@ -1,0 +1,7 @@
+# What `mise run ts:e2e` renders its fixture library with: an FFmpeg program and
+# its encoders, neither of which the server image has. Copies nothing from the
+# build context.
+FROM docker.io/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*

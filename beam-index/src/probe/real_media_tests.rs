@@ -7,23 +7,14 @@
 //! extraction) is covered end-to-end without any external service. See
 //! GitHub issue #92.
 //!
-//! Two fixture sources:
-//!
-//! 1. **Live-synthesised** at test time with the linked (vendored LGPL)
-//!    FFmpeg, for codecs that build can encode natively (`mpeg4`,
-//!    `mpeg2video`). Cached across tests in a per-build temp dir.
-//! 2. **Committed** tiny binaries under `tests/fixtures/` for the modern
-//!    codecs the LGPL/CI builds can *decode* but not *encode* (H.264, HEVC,
-//!    AV1, VP9, plus AAC/Opus audio). See that directory's `README.md`.
-//!
-//! Live synthesis is deliberately video-only: the probe is agnostic to how
-//! a file was produced, so audio-stream probing is covered just as well (and
-//! far more robustly) by the committed AAC/Opus fixtures than by hand-rolling
-//! a second native audio-encode + interleave pipeline here.
+//! Every fixture is a committed file under `tests/fixtures/`, because the
+//! FFmpeg the server image ships, which CI runs these tests against, can read
+//! media and not write it (`scripts/build-ffmpeg.sh`). See that directory's
+//! `README.md`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, Once};
 
 use ffmpeg_next as ffmpeg;
 
@@ -56,212 +47,6 @@ fn committed_fixture(name: &str) -> PathBuf {
         .join("tests")
         .join("fixtures")
         .join(name)
-}
-
-/// Cache directory for live-synthesised fixtures.
-///
-/// Under the build's `target/` rather than the system temp directory. The
-/// fixtures are build artifacts -- they are produced by the FFmpeg this build
-/// links -- so they belong with the other build artifacts: `cargo clean`
-/// removes them, they cannot outlive a toolchain change into a later run, and
-/// they do not consume a shared (often `tmpfs`, often small) `/tmp`.
-fn synth_dir() -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("target")
-        .join("probe-fixtures");
-    std::fs::create_dir_all(&dir).expect("create synth fixture dir");
-    dir
-}
-
-/// Serialises fixture synthesis so parallel tests generate each file once.
-///
-/// This and [`FFMPEG_INIT`] are deliberately process-global. `ffmpeg::init`
-/// mutates process-wide state and must run exactly once whatever the test
-/// order; encoding is expensive and produces a file whose content depends only
-/// on the codec, so doing it per test would buy nothing but wall-clock. The
-/// synthesised path is published by an atomic rename, so a test never observes
-/// a half-written fixture.
-static SYNTH_LOCK: Mutex<()> = Mutex::new(());
-
-/// Return the path to a live-synthesised fixture, generating it exactly once
-/// and caching it for the rest of this build. `name` carries the container
-/// extension (`.mp4`/`.mkv`) that the muxer is inferred from.
-fn synth_fixture(name: &str, codec_id: ffmpeg::codec::Id) -> PathBuf {
-    synth_fixture_with(name, codec_id, 25, &[])
-}
-
-/// [`synth_fixture`] for a file `nb_frames` long with `chapters`. `name`
-/// must be unique to its arguments: it is the cache key.
-fn synth_fixture_with(
-    name: &str,
-    codec_id: ffmpeg::codec::Id,
-    nb_frames: i64,
-    chapters: &[SynthChapter],
-) -> PathBuf {
-    synth_cached(name, |tmp| {
-        encode_video_with(tmp, codec_id, nb_frames, chapters)
-    })
-}
-
-/// The live-synthesised fixture `name`, made by `encode` -- which writes the
-/// path it is given -- once for the build. `name` is the cache key, and
-/// carries the container extension the muxer is inferred from.
-fn synth_cached(name: &str, encode: impl FnOnce(&Path) -> Result<(), ffmpeg::Error>) -> PathBuf {
-    init_ffmpeg();
-    let path = synth_dir().join(name);
-
-    let _guard = SYNTH_LOCK.lock().unwrap();
-    let cached = std::fs::metadata(&path)
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
-    if !cached {
-        // Write to a sibling temp path that keeps the container extension so
-        // muxer inference still works, then rename into place atomically.
-        let tmp = synth_dir().join(format!("partial-{name}"));
-        encode(&tmp).expect("synthesise fixture");
-        std::fs::rename(&tmp, &path).expect("publish synth fixture");
-    }
-    path
-}
-
-/// A chapter of a synthesised file: start and end in milliseconds, and its
-/// title.
-type SynthChapter = (i64, i64, &'static str);
-
-/// Encode a tiny (64x64) video-only file with a native FFmpeg encoder.
-///
-/// Verbose by design: an explicit send-frame / drain-packet loop mirrors
-/// ffmpeg-next's `transcode-x264` example rather than hiding the muxing
-/// bookkeeping behind clever abstractions.
-///
-/// `nb_frames` long at 25 frames a second (25 is about a second), with
-/// `chapters` written to the container.
-fn encode_video_with(
-    path: &Path,
-    codec_id: ffmpeg::codec::Id,
-    nb_frames: i64,
-    chapters: &[SynthChapter],
-) -> Result<(), ffmpeg::Error> {
-    encode_video_from(path, codec_id, nb_frames, chapters, 0, fill_frame)
-}
-
-/// [`encode_video_with`], its first frame stamped `first_pts` (in frames)
-/// rather than 0, and each frame `i` painted by `fill(frame, i)`.
-fn encode_video_from(
-    path: &Path,
-    codec_id: ffmpeg::codec::Id,
-    nb_frames: i64,
-    chapters: &[SynthChapter],
-    first_pts: i64,
-    fill: fn(&mut ffmpeg::frame::Video, i64),
-) -> Result<(), ffmpeg::Error> {
-    let no_options = ffmpeg::Dictionary::new();
-    encode_video_muxed(
-        path, codec_id, nb_frames, chapters, first_pts, fill, no_options,
-    )
-}
-
-/// [`encode_video_from`], its container written with `muxer_options`.
-fn encode_video_muxed(
-    path: &Path,
-    codec_id: ffmpeg::codec::Id,
-    nb_frames: i64,
-    chapters: &[SynthChapter],
-    first_pts: i64,
-    fill: fn(&mut ffmpeg::frame::Video, i64),
-    muxer_options: ffmpeg::Dictionary,
-) -> Result<(), ffmpeg::Error> {
-    use ffmpeg::{Packet, Rational, codec, encoder, format, frame};
-
-    const W: u32 = 64;
-    const H: u32 = 64;
-    const FPS: i32 = 25;
-    let enc_tb = Rational(1, FPS);
-
-    let mut octx = format::output(&path)?;
-    for (id, (start_ms, end_ms, title)) in chapters.iter().enumerate() {
-        octx.add_chapter(id as i64 + 1, Rational(1, 1000), *start_ms, *end_ms, title)?;
-    }
-    let global_header = octx.format().flags().contains(format::Flags::GLOBAL_HEADER);
-
-    let vcodec = encoder::find(codec_id).ok_or(ffmpeg::Error::EncoderNotFound)?;
-
-    let mut enc = codec::context::Context::new_with_codec(vcodec)
-        .encoder()
-        .video()?;
-    enc.set_width(W);
-    enc.set_height(H);
-    enc.set_format(format::Pixel::YUV420P);
-    enc.set_time_base(enc_tb);
-    enc.set_frame_rate(Some(Rational(FPS, 1)));
-    enc.set_bit_rate(64_000);
-    if global_header {
-        enc.set_flags(codec::Flags::GLOBAL_HEADER);
-    }
-    let mut enc = enc.open()?;
-
-    {
-        let mut ost = octx.add_stream(vcodec)?;
-        ost.set_parameters(&enc);
-        ost.set_time_base(enc_tb);
-    }
-
-    octx.write_header_with(muxer_options)?;
-    let ost_tb = octx.stream(0).expect("output video stream").time_base();
-
-    for i in 0..nb_frames {
-        let mut frame = frame::Video::new(format::Pixel::YUV420P, W, H);
-        fill(&mut frame, i);
-        frame.set_pts(Some(first_pts + i));
-        enc.send_frame(&frame)?;
-
-        let mut packet = Packet::empty();
-        while enc.receive_packet(&mut packet).is_ok() {
-            packet.set_stream(0);
-            packet.rescale_ts(enc_tb, ost_tb);
-            packet.write_interleaved(&mut octx)?;
-        }
-    }
-
-    // Flush the encoder.
-    enc.send_eof()?;
-    let mut packet = Packet::empty();
-    while enc.receive_packet(&mut packet).is_ok() {
-        packet.set_stream(0);
-        packet.rescale_ts(enc_tb, ost_tb);
-        packet.write_interleaved(&mut octx)?;
-    }
-
-    octx.write_trailer()?;
-    Ok(())
-}
-
-/// Fill a YUV420P frame with a moving gradient (valid content for any encoder).
-fn fill_frame(frame: &mut ffmpeg::frame::Video, i: i64) {
-    let w = frame.width() as usize;
-    let h = frame.height() as usize;
-    let shift = (i as usize) * 3;
-
-    // Luma plane: gradient that drifts per frame.
-    let ys = frame.stride(0);
-    let yd = frame.data_mut(0);
-    for y in 0..h {
-        for x in 0..w {
-            yd[y * ys + x] = (x + y + shift) as u8;
-        }
-    }
-
-    // Chroma planes (half resolution): neutral grey.
-    for plane in 1..3 {
-        let cs = frame.stride(plane);
-        let cd = frame.data_mut(plane);
-        for y in 0..h / 2 {
-            for x in 0..w / 2 {
-                cd[y * cs + x] = 128;
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,54 +96,112 @@ fn probe_committed(name: &str) -> VideoFileMetadata {
 }
 
 // ---------------------------------------------------------------------------
-// Live-synthesised fixtures (native encoders in the linked build)
+// Every format Beam indexes
 // ---------------------------------------------------------------------------
 
+/// The codecs of each committed `formats/sample.<extension>`, by the name FFmpeg
+/// gives them.
+const SAMPLES: &[(&str, &str, &str)] = &[
+    ("mp4", "h264", "aac"),
+    ("m4v", "mpeg4", "aac"),
+    ("f4v", "h264", "mp3"),
+    ("3gp", "h263", "aac"),
+    ("mov", "prores", "pcm_s16le"),
+    ("mkv", "hevc", "eac3"),
+    ("webm", "vp8", "vorbis"),
+    ("avi", "msmpeg4v3", "mp3"),
+    ("divx", "mpeg4", "ac3"),
+    ("ts", "h264", "ac3"),
+    ("m2ts", "hevc", "ac3"),
+    ("mts", "h264", "mp2"),
+    ("flv", "flv1", "mp3"),
+    ("wmv", "wmv2", "wmav2"),
+    ("asf", "wmv1", "wmav1"),
+    ("ogv", "theora", "vorbis"),
+    ("mpg", "mpeg2video", "mp2"),
+    ("mpeg", "mpeg1video", "mp2"),
+];
+
+/// A file of each extension the indexer takes is probed, has previews made of
+/// its picture, and has its sound listened to. An extension added without a
+/// sample fails here, as does an FFmpeg built without what one needs.
 #[test]
-fn synth_mpeg4_mp4() {
-    let path = synth_fixture("mpeg4.mp4", ffmpeg::codec::Id::MPEG4);
-    let meta = probe(&path).expect("probe synth mpeg4 mp4");
-    assert_video_fixture(&meta, CodecId::MPEG4);
-    assert!(meta.format_name.contains("mp4") || meta.format_name.contains("mov"));
+fn every_indexed_format_is_probed_previewed_and_heard() {
+    use crate::probe::fingerprint::FingerprintSpec;
+    use crate::probe::markers::fingerprint_file;
+    use crate::probe::trickplay::{TrickplaySpec, generate_sheets};
+    use beam_domain::utils::path_policy::VIDEO_EXTENSIONS;
+
+    // More than one tile: not every container can be sought back to its start
+    // once it has been probed.
+    let spec = TrickplaySpec {
+        interval_ms: 300,
+        ..TrickplaySpec::default()
+    };
+    for extension in VIDEO_EXTENSIONS {
+        let (_, video, audio) = SAMPLES
+            .iter()
+            .find(|(sampled, ..)| sampled == extension)
+            .unwrap_or_else(|| panic!("no sample of .{extension}"));
+        let name = format!("formats/sample.{extension}");
+        let meta = probe_committed(&name);
+
+        let best = |index: Option<usize>| {
+            let index = index.unwrap_or_else(|| panic!("{name} lacks a stream: {meta:?}"));
+            &meta.streams[index]
+        };
+        match (best(meta.best_video_stream), best(meta.best_audio_stream)) {
+            (StreamMetadata::Video(v), StreamMetadata::Audio(a)) => {
+                assert_eq!(v.video.codec_name, *video, "{name}");
+                assert_eq!((v.video.width, v.video.height), (128, 96), "{name}");
+                assert_eq!(a.audio.codec_name, *audio, "{name}");
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+        let seconds = meta.duration_seconds().expect("a duration");
+        assert!((1.3..=2.1).contains(&seconds), "{name}: {seconds}s");
+
+        let path = committed_fixture(&name);
+        let open = || LibraryFile::open(path.parent().unwrap(), &path).expect("open the sample");
+        let running = AtomicBool::new(false);
+        let out = tempfile::tempdir().expect("an output directory");
+        let layout = generate_sheets(open(), out.path(), &spec, &running)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(layout.is_some(), "{name}: no picture decoded");
+
+        let print = fingerprint_file(open(), &FingerprintSpec::default(), &running)
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .expect("a sample has sound");
+        assert!(
+            print.head.iter().any(Option::is_some),
+            "{name}: no sound decoded"
+        );
+    }
 }
 
-#[test]
-fn synth_mpeg2video_mkv() {
-    let path = synth_fixture("mpeg2video.mkv", ffmpeg::codec::Id::MPEG2VIDEO);
-    let meta = probe(&path).expect("probe synth mpeg2video mkv");
-    assert_video_fixture(&meta, CodecId::MPEG2VIDEO);
-    assert!(meta.format_name.contains("matroska"));
-}
-
-/// The chapters of the three-second fixture below, as written.
-const CHAPTERS: &[SynthChapter] = &[
+/// The chapters of the three-second fixture below, as written: start and end
+/// in milliseconds, and the title.
+const CHAPTERS: &[(u64, u64, &str)] = &[
     (0, 1_000, "Opening"),
     (1_000, 2_500, "Part A"),
     (2_500, 3_000, "Ending"),
 ];
 
 /// Three seconds of MPEG-2 in Matroska, with [`CHAPTERS`].
-fn chaptered_fixture() -> PathBuf {
-    synth_fixture_with(
-        "mpeg2video-3s-chapters.mkv",
-        ffmpeg::codec::Id::MPEG2VIDEO,
-        75,
-        CHAPTERS,
-    )
-}
+const CHAPTERED: &str = "mpeg2video_chapters.mkv";
 
 #[test]
 fn chapters_are_read_from_the_container_in_milliseconds() {
     use crate::probe::metadata::ChapterMetadata;
 
-    let meta = probe(&chaptered_fixture()).expect("probe the chaptered fixture");
+    let meta = probe_committed(CHAPTERED);
     assert_eq!(
         meta.chapters,
         CHAPTERS
             .iter()
             .map(|(start_ms, end_ms, title)| ChapterMetadata {
-                start_ms: *start_ms as u64,
-                end_ms: *end_ms as u64,
+                start_ms: *start_ms,
+                end_ms: *end_ms,
                 title: Some((*title).to_owned()),
             })
             .collect::<Vec<_>>()
@@ -367,8 +210,7 @@ fn chapters_are_read_from_the_container_in_milliseconds() {
 
 #[test]
 fn a_file_without_chapters_reads_none() {
-    let path = synth_fixture("mpeg2video.mkv", ffmpeg::codec::Id::MPEG2VIDEO);
-    assert!(probe(&path).expect("probe").chapters.is_empty());
+    assert!(probe_committed("h264.mkv").chapters.is_empty());
 }
 
 /// The sheets are written to their own folder and nowhere else: the
@@ -378,9 +220,10 @@ fn trickplay_sheets_tile_the_files_frames_into_jpegs() {
     use crate::library_file::test_support::snapshot;
     use crate::probe::trickplay::{TrickplaySpec, generate_sheets};
 
+    init_ffmpeg();
     let library = tempfile::tempdir().expect("a library");
     let path = library.path().join("Clip (2020).mkv");
-    std::fs::copy(chaptered_fixture(), &path).expect("copy the fixture into the library");
+    std::fs::copy(committed_fixture(CHAPTERED), &path).expect("copy the fixture into the library");
     let out = tempfile::tempdir().expect("an output directory");
     let file = LibraryFile::open(library.path(), &path).expect("open the fixture");
     // A tile every 1.2 seconds: the fixture's 75 frames at 25 fps last
@@ -413,15 +256,8 @@ fn trickplay_sheets_tile_the_files_frames_into_jpegs() {
 
     // Each sheet is a JPEG of the whole grid: two tiles across, one down.
     for name in &written {
-        let sheet = probe(&out.path().join(name)).expect("a sheet is an image FFmpeg reads");
-        let idx = sheet.best_video_stream.expect("a sheet is a picture");
-        match &sheet.streams[idx] {
-            StreamMetadata::Video(v) => {
-                assert_eq!(v.video.codec_name, "mjpeg", "{name}");
-                assert_eq!((v.video.width, v.video.height), (64, 32), "{name}");
-            }
-            other => panic!("{other:?}"),
-        }
+        let (width, height, _) = decode_luma(&out.path().join(name));
+        assert_eq!((width, height), (64, 32), "{name}");
     }
 }
 
@@ -452,7 +288,8 @@ fn trickplay_of_a_file_that_is_not_media_is_an_error_and_writes_nothing() {
 fn trickplay_cancelled_before_a_tile_stops_and_writes_nothing() {
     use crate::probe::trickplay::{TrickplayError, TrickplaySpec, generate_sheets};
 
-    let path = chaptered_fixture();
+    init_ffmpeg();
+    let path = committed_fixture(CHAPTERED);
     let out = tempfile::tempdir().expect("an output directory");
     let root = path.parent().expect("a file has a folder");
     let file = LibraryFile::open(root, &path).expect("open the fixture");
@@ -472,57 +309,25 @@ fn trickplay_cancelled_before_a_tile_stops_and_writes_nothing() {
 }
 
 /// Six seconds of MPEG-2 in MPEG-TS whose timestamps start at ten seconds,
-/// as a broadcast recording's do; frame `i` is a flat grey of luma `16 + i`,
-/// so a tile's brightness says which frame it shows.
-fn offset_start_fixture() -> PathBuf {
-    synth_cached("mpeg2video-6s-start10s-ramp.ts", |tmp| {
-        encode_video_from(
-            tmp,
-            ffmpeg::codec::Id::MPEG2VIDEO,
-            150,
-            &[],
-            250,
-            fill_flat_ramp,
-        )
-    })
-}
-
-/// Paint frame `i` a flat grey of limited-range luma `16 + i`.
-fn fill_flat_ramp(frame: &mut ffmpeg::frame::Video, i: i64) {
-    let luma = u8::try_from(16 + i).expect("a ramp within luma's range");
-    for (plane, value) in [(0, luma), (1, 128), (2, 128)] {
-        frame.data_mut(plane).fill(value);
-    }
-}
+/// as a broadcast recording's do; frame `i` is a flat grey of limited-range
+/// luma `16 + i`, so a tile's brightness says which frame it shows.
+const FROM_TEN_SECONDS: &str = "mpeg2video_from_10s.ts";
 
 /// The luma plane of the JPEG at `path`, decoded: its width, height and
 /// rows of `width` bytes.
 fn decode_luma(path: &Path) -> (usize, usize, Vec<u8>) {
-    let mut input = ffmpeg::format::input(path).expect("open the sheet");
-    let stream = input
-        .streams()
-        .best(ffmpeg::media::Type::Video)
-        .expect("a sheet is a picture");
-    let index = stream.index();
-    let mut decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-        .unwrap()
+    let jpeg = std::fs::read(path).expect("read the sheet");
+    let codec = ffmpeg::decoder::find(ffmpeg::codec::Id::MJPEG).expect("a JPEG decoder");
+    let mut decoder = ffmpeg::codec::context::Context::new_with_codec(codec)
         .decoder()
         .video()
         .unwrap();
     let mut frame = ffmpeg::frame::Video::empty();
-    for (stream, packet) in input.packets() {
-        if stream.index() != index {
-            continue;
-        }
-        decoder.send_packet(&packet).unwrap();
-        if decoder.receive_frame(&mut frame).is_ok() {
-            break;
-        }
-    }
-    let _ = decoder.send_eof();
-    if frame.width() == 0 {
-        decoder.receive_frame(&mut frame).expect("a sheet decodes");
-    }
+    decoder
+        .send_packet(&ffmpeg::Packet::copy(&jpeg))
+        .and_then(|()| decoder.send_eof())
+        .and_then(|()| decoder.receive_frame(&mut frame))
+        .expect("a sheet decodes");
     let (width, height) = (frame.width() as usize, frame.height() as usize);
     let stride = frame.stride(0);
     let plane = frame.data(0);
@@ -536,7 +341,8 @@ fn decode_luma(path: &Path) -> (usize, usize, Vec<u8>) {
 fn trickplay_tiles_are_timed_from_the_files_start_not_timestamp_zero() {
     use crate::probe::trickplay::{TrickplaySpec, generate_sheets};
 
-    let path = offset_start_fixture();
+    init_ffmpeg();
+    let path = committed_fixture(FROM_TEN_SECONDS);
     // The fixture really does start late: its video's first timestamp is
     // ten seconds in.
     let meta = probe(&path).expect("probe the offset fixture");
@@ -593,7 +399,7 @@ fn trickplay_tiles_are_timed_from_the_files_start_not_timestamp_zero() {
 }
 
 // ---------------------------------------------------------------------------
-// Committed fixtures (modern codecs the build can decode but not encode)
+// One file of each modern codec
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -831,13 +637,7 @@ fn a_container_indexed_at_its_end_is_probed_by_seeking_the_handle() {
 /// probe reports none rather than FFmpeg's stand-in for it (issue #629).
 #[test]
 fn a_matroska_file_that_states_no_duration_is_probed_without_one() {
-    let path = synth_cached("mpeg4-live.mkv", |tmp| {
-        let mut live = ffmpeg::Dictionary::new();
-        live.set("live", "1");
-        encode_video_muxed(tmp, ffmpeg::codec::Id::MPEG4, 25, &[], 0, fill_frame, live)
-    });
-
-    let meta = probe(&path).expect("probe a file with no duration");
+    let meta = probe_committed("mpeg4_live.mkv");
 
     assert_eq!(meta.duration_seconds(), None);
     assert_eq!(meta.format_name, "matroska,webm");
@@ -867,11 +667,9 @@ fn a_handle_read_to_its_end_is_probed_from_its_start() {
 /// probed directly has the stream, so its absence is the refusal.
 #[test]
 fn a_file_naming_another_by_url_is_probed_from_its_own_bytes_only() {
-    let segment = synth_fixture("mpeg2video.ts", ffmpeg::codec::Id::MPEG2VIDEO);
-    assert_video_fixture(
-        &probe(&segment).expect("probe the segment"),
-        CodecId::MPEG2VIDEO,
-    );
+    let name = "formats/sample.ts";
+    assert!(probe_committed(name).best_video_stream.is_some());
+    let segment = committed_fixture(name);
     let dir = tempfile::TempDir::new().unwrap();
     let playlist = dir.path().join("playlist.m3u8");
     std::fs::write(
