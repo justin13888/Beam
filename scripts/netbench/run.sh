@@ -152,7 +152,7 @@ done
 export NETBENCH_ENGINE="$engine" NETBENCH_ORIGIN="https://localhost:$NETBENCH_PORT"
 export NETBENCH_PUBLIC_ORIGIN="$origin" NETBENCH_WORK="$work"
 if [ "$mode" != android ]; then
-    [ "$mode" = verify ] || stack --profile netbench-web up -d browser
+    [ "$mode" = verify ] || stack --profile netbench-web up -d browser-h2 browser-h1
     node scripts/netbench/bench.mjs "$mode"
     exit
 fi

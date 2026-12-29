@@ -43,19 +43,28 @@ services:
     depends_on: [edge]
 
   # Chromium, on the proxy's own network: its connections are the ones shaped,
-  # with no port forwarder in between that reads ahead of it.
-  browser:
+  # with no port forwarder in between that reads ahead of it. The second speaks
+  # only HTTP/1.1.
+  browser-h2: &browser
     image: ${NETBENCH_BROWSER_IMAGE:?set by scripts/netbench/run.sh}
     profiles: [netbench-web]
     init: true
     ipc: host
-    command: ["npx", "-y", "playwright@${NETBENCH_PLAYWRIGHT}", "run-server", "--port", "3000", "--host", "0.0.0.0"]
+    command: ["npx", "-y", "playwright@${NETBENCH_PLAYWRIGHT}", "launch-server", "--browser", "chromium", "--config", "/browser.json"]
     environment:
       # Nothing on a desktop can pause the film (#581).
       DBUS_SESSION_BUS_ADDRESS: "disabled:"
+    volumes:
+      - ./scripts/netbench/browser-h2.json:/browser.json:ro,z
     ports:
       - "127.0.0.1:3000:3000"
     networks: [default]
+  browser-h1:
+    <<: *browser
+    volumes:
+      - ./scripts/netbench/browser-h1.json:/browser.json:ro,z
+    ports:
+      - "127.0.0.1:3001:3000"
 
   # Puts the film, a tar archive on stdin, into the library volume, for the
   # reason beam-web/e2e/compose.e2e.yaml gives.

@@ -70,13 +70,11 @@ function stalls(shown, since, until) {
     return gaps;
 }
 
-/** A Chromium of the server compose.yaml starts, once it has. */
-async function connect(args) {
+/** The Chromium compose.yaml publishes on `port`, once it is up. */
+async function connect(port) {
     for (let attempt = 0; ; attempt++) {
         try {
-            return await chromium.connect("ws://127.0.0.1:3000/", {
-                headers: { "x-playwright-launch-options": JSON.stringify({ args }) },
-            });
+            return await chromium.connect(`ws://127.0.0.1:${port}/`);
         } catch (error) {
             if (attempt === 60) throw error;
             await pause(1000);
@@ -193,7 +191,7 @@ if (process.argv[2] === "web") {
     console.log("|---|---|---|---|---|---|---|");
     for (const [name, profile] of Object.entries(PROFILES)) {
         for (const protocol of ["h2", "http/1.1"]) {
-            const browser = await connect(protocol === "h2" ? [] : ["--disable-http2"]);
+            const browser = await connect(protocol === "h2" ? 3000 : 3001);
             for (const [container, film] of Object.entries(catalogue)) {
                 const runs = [];
                 for (let run = 0; run < REPEATS; run++) {

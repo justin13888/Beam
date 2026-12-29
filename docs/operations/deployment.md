@@ -277,6 +277,58 @@ Then `podman compose up -d`, and verify: `https://<your-domain>/v1/health` retur
 app loads, login round-trips through your IdP, and an admin user can create a library pointing at
 a path under `BEAM_VIDEO_DIR` and trigger a scan.
 
+### Viewers far away
+
+What slows a stream to another continent, or over a poor link, is mostly how the machine that sends it
+behaves: the host of your reverse proxy, which ends the viewer's connection. These settings are that
+host's, not Beam's: Beam sets no socket option, since the connection it could set one on is the proxy's
+own, a few milliseconds long. [What each was measured to do](../testing.md#tcp-settings) is recorded
+with the bench that measured it.
+
+| Setting | Worth changing | Cost |
+|---|---|---|
+| `net.ipv4.tcp_congestion_control=bbr` | Yes, wherever viewers are remote. The default, `cubic`, takes every lost packet for a full link. | It takes more than its share of a full link from `cubic` senders, and sends again more of what is lost. |
+| `net.ipv4.tcp_notsent_lowat=131072` | Yes, with HTTP/2. The proxy then holds little that it has not sent, and a seek does not wait behind the film the viewer has left. | The proxy wakes more often, and a nearby viewer on a fast line may get a little less speed. |
+| `net.ipv4.tcp_wmem`, its third number | No, unless one viewer is to have more than about 80 Mbit/s at 200 ms, or as much more as they are nearer. The default is 4 MiB. | Memory for each connection, and without the setting above, slower seeks. |
+
+Look at them first, then set them, as root, on the proxy's host. They hold for connections opened
+afterwards.
+
+```sh
+sysctl net.ipv4.tcp_available_congestion_control net.ipv4.tcp_congestion_control \
+  net.ipv4.tcp_notsent_lowat net.ipv4.tcp_wmem
+
+echo tcp_bbr > /etc/modules-load.d/beam.conf
+printf '%s\n' net.ipv4.tcp_congestion_control=bbr net.ipv4.tcp_notsent_lowat=131072 \
+  > /etc/sysctl.d/90-beam.conf
+modprobe tcp_bbr && sysctl --system
+```
+
+To check what a viewer's connection uses, run `ss -tin state established '( sport = :443 )'` on that
+host while they watch: `bbr` or `cubic` begins the line, `rtt` is the distance in milliseconds, and
+`retrans` counts what was lost. **A proxy in a container** has network settings of its own: it is given
+the host's congestion control when it starts, but not the host's `tcp_notsent_lowat`. Give the proxy's
+service that one in Compose, which needs no added capability:
+
+```yaml
+services:
+  proxy:
+    sysctls:
+      net.ipv4.tcp_notsent_lowat: "131072"
+```
+
+**A proxy must not buffer.** One that collects a response before passing it on makes every seek fetch
+film nobody watches, delays the first picture, and hides from Beam that the viewer has gone. Traefik
+passes it on at once as `compose.beam.yaml` configures it (`flushInterval: -1`), unless its `buffering`
+middleware is used. Caddy does for this kind of response unless `response_buffers` is set. nginx
+buffers by default, on disk too: set `proxy_buffering off;` and
+`proxy_http_version 1.1;` for `/v1`. A content delivery network in front is a proxy too, and may cache or
+buffer whatever the one behind it does.
+
+**A limited upload.** If your connection's upload is slower than everybody's films together, set
+`BEAM_UPLOAD_LIMIT_KBPS` a little below it, so playback goes before downloads and users share it
+fairly: [how](../architecture/streaming.md#upload-limits).
+
 ## Kubernetes (Helm)
 
 `charts/beam` deploys Beam on Kubernetes 1.29 or later. The decisions behind its shape are in
