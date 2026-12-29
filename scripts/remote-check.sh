@@ -134,7 +134,7 @@ private() {
 if ! seen=$(beam --output "$work/health" \
     --write-out '%{http_code} %{http_version} %{remote_ip} %{local_ip}' \
     "$origin/v1/health" 2> "$work/error"); then
-    fail "certificate and connection: $(tail -n 1 "$work/error")"
+    fail "certificate and connection: $(head -n 1 "$work/error")"
     echo "Nothing else can be checked until this works."
     exit 1
 fi
@@ -203,7 +203,7 @@ if [ -n "${BEAM_ISSUER:-}" ]; then
     issuer=${BEAM_ISSUER%/}
     if ! get --output "$work/issuer" --fail \
         "$issuer/.well-known/openid-configuration" 2> "$work/error"; then
-        fail "identity provider: nobody can sign in from here: $(tail -n 1 "$work/error")"
+        fail "identity provider: nobody can sign in from here: $(head -n 1 "$work/error")"
     elif grep -q '"authorization_endpoint"' "$work/issuer"; then
         ok "identity provider: reachable from here, without a client certificate"
     else
