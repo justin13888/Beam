@@ -40,6 +40,9 @@ export default defineConfig({
 	// `src/layouts/LandingLayout.astro`; Starlight's pages never import that stylesheet, so its
 	// Preflight reset cannot reach them and no `@astrojs/starlight-tailwind` shim is needed.
 	vite: { plugins: [tailwindcss()] },
+	// Starlight parses HTML with `satteri` as each page is prerendered. Vite bundles a dependency
+	// that beam-docs cannot resolve itself, and bundled, satteri finds no native binding; so
+	// package.json names it, at the version Starlight resolves to.
 	integrations: [
 		immutableAssets(),
 		starlight({
