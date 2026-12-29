@@ -19,6 +19,8 @@ import uniffi.beam_client_core.PlaybackTelemetrySummary
 import uniffi.beam_client_core.RecentScan
 import uniffi.beam_client_core.ScanJob
 import uniffi.beam_client_core.ServerHealth
+import uniffi.beam_client_core.UploadLimits
+import uniffi.beam_client_core.UploadLimitsChange
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -176,4 +178,11 @@ internal class DemoAdminRepository
         ): MediaEnrichment = admin.change(mediaId) { it.copy(lockedFields = fields) }
 
         override suspend fun libraryTelemetryPreview(): LibraryTelemetryPreview = admin.libraryReport()
+
+        override suspend fun uploadLimits(): UploadLimits = admin.uploadLimits
+
+        override suspend fun setUploadLimits(limits: UploadLimits): UploadLimitsChange = admin.setUploadLimits(limits)
+
+        override suspend fun clearUploadLimits(): UploadLimits =
+            DemoAdmin.CONFIGURED_UPLOAD_LIMITS.also { admin.uploadLimits = it }
     }

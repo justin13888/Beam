@@ -30,7 +30,15 @@ class AdminNavigationTest {
 
     @Test
     fun `each page opens over the one it was opened from and closes back to it`() {
-        for (page in listOf(AdminPage.Logs, AdminPage.Events, AdminPage.Metadata, AdminPage.LibraryTelemetry)) {
+        val pages =
+            listOf(
+                AdminPage.Logs,
+                AdminPage.Events,
+                AdminPage.UploadLimits,
+                AdminPage.Metadata,
+                AdminPage.LibraryTelemetry,
+            )
+        for (page in pages) {
             navigation.open(page)
             assertEquals(listOf(AdminPage.Dashboard, page), backStack)
             navigation.back()

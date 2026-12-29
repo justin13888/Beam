@@ -1,5 +1,6 @@
 package dev.beam.android.feature.admin
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -231,25 +232,8 @@ private fun AdminContent(
         }
 
         item(key = "operations-header") { SectionHeader(title = stringResource(R.string.admin_section_operations)) }
-        item(key = "open-logs") {
-            OpenPageRow(
-                stringResource(R.string.admin_page_logs),
-                stringResource(R.string.admin_open_logs_summary),
-            ) { onOpen(AdminPage.Logs) }
-        }
-        item(key = "open-events") {
-            OpenPageRow(
-                stringResource(R.string.admin_page_events),
-                stringResource(R.string.admin_open_events_summary),
-            ) { onOpen(AdminPage.Events) }
-        }
-        item(key = "open-library-telemetry") {
-            OpenPageRow(
-                stringResource(R.string.admin_page_library_telemetry),
-                stringResource(R.string.admin_open_library_telemetry_summary),
-            ) {
-                onOpen(AdminPage.LibraryTelemetry)
-            }
+        items(OPERATION_PAGES, key = { "open-${it.title}" }) { row ->
+            OpenPageRow(stringResource(row.title), stringResource(row.summary)) { onOpen(row.page) }
         }
 
         item(key = "libraries-header") {
@@ -305,3 +289,22 @@ private fun AdminContent(
         )
     }
 }
+
+/** One of the dashboard's rows that opens a page. */
+private data class PageRow(
+    val page: AdminPage,
+    @param:StringRes val title: Int,
+    @param:StringRes val summary: Int,
+)
+
+private val OPERATION_PAGES =
+    listOf(
+        PageRow(AdminPage.Logs, R.string.admin_page_logs, R.string.admin_open_logs_summary),
+        PageRow(AdminPage.Events, R.string.admin_page_events, R.string.admin_open_events_summary),
+        PageRow(AdminPage.UploadLimits, R.string.admin_page_upload_limits, R.string.admin_open_upload_limits_summary),
+        PageRow(
+            AdminPage.LibraryTelemetry,
+            R.string.admin_page_library_telemetry,
+            R.string.admin_open_library_telemetry_summary,
+        ),
+    )

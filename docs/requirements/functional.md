@@ -748,6 +748,9 @@ reused.
   each with a severity, a plain explanation and a link to its fix. An entry MUST be there only while
   it is true, and MUST contain no secret, path or address. Whether a newer release exists MUST be
   checked only where the operator turned that on.
+- **FR-615**: The web and Android admin areas MUST show the upload limits in force (whole server,
+  each user) in Mbit/s, and let an administrator change them, remove either, and return to the
+  configured ones. A limit the server refuses MUST be reported at its own field.
 
 ## FR-7xx — Client Behavior (Resume, Search, Player)
 

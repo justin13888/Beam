@@ -19,6 +19,7 @@ import uniffi.beam_client_core.EnrichmentStatus
 import uniffi.beam_client_core.LogLevel
 import uniffi.beam_client_core.MetadataField
 import uniffi.beam_client_core.ScanJobState
+import uniffi.beam_client_core.UploadLimits
 
 /** Every page of the admin area, in every state it has, across the screenshot matrix (#532). */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -147,6 +148,42 @@ enum class AdminPageFixture(
                     },
                 onBack = {},
                 onRefresh = {},
+            )
+        }
+    },
+    UploadLimits("upload-limits", setOf(ScreenState.Loading, ScreenState.Error, ScreenState.Content)) {
+        @Composable
+        override fun Content(state: ScreenState) {
+            UploadLimitsScreen(
+                state =
+                    when (state) {
+                        ScreenState.Loading -> {
+                            UploadLimitsUiState()
+                        }
+
+                        ScreenState.Error -> {
+                            UploadLimitsUiState(isBusy = false, error = offlineFailure().message, isRetryable = true)
+                        }
+
+                        ScreenState.Content -> {
+                            UploadLimitsUiState(
+                                inForce = UploadLimits(serverKbps = 7_500u, perUserKbps = null),
+                                typed = mapOf(UploadLimit.PER_USER to "0.1"),
+                                refused = setOf(UploadLimit.PER_USER),
+                                isBusy = false,
+                            )
+                        }
+
+                        ScreenState.Empty -> {
+                            error("the upload limits have no $state state")
+                        }
+                    },
+                onBack = {},
+                onRefresh = {},
+                onType = { _, _ -> },
+                onSave = {},
+                onRemove = {},
+                onUseConfigured = {},
             )
         }
     },

@@ -49,6 +49,10 @@ internal sealed interface AdminPage : NavKey {
     @Serializable
     data object Events : AdminPage
 
+    /** How fast files may leave the server. */
+    @Serializable
+    data object UploadLimits : AdminPage
+
     /** Titles by enrichment status, the unmatched list first. */
     @Serializable
     data object Metadata : AdminPage
@@ -93,6 +97,7 @@ public fun AdminRoute(modifier: Modifier = Modifier) {
                 entry<AdminPage.Dashboard> { DashboardRoute(onOpen = open) }
                 entry<AdminPage.Logs> { LogsRoute(onBack = back) }
                 entry<AdminPage.Events> { EventsRoute(onBack = back) }
+                entry<AdminPage.UploadLimits> { UploadLimitsRoute(onBack = back) }
                 entry<AdminPage.Metadata> {
                     MetadataListRoute(
                         titlesClosed = titlesClosed,
@@ -210,6 +215,22 @@ private fun LibraryTelemetryRoute(onBack: () -> Unit) {
     val viewModel: LibraryTelemetryViewModel = hiltViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
     LibraryTelemetryScreen(state = state, onBack = onBack, onRefresh = viewModel::refresh)
+}
+
+@Composable
+private fun UploadLimitsRoute(onBack: () -> Unit) {
+    val viewModel: UploadLimitsViewModel = hiltViewModel()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    UploadLimitsScreen(
+        state = state,
+        onBack = onBack,
+        onRefresh = viewModel::refresh,
+        onType = viewModel::type,
+        onSave = viewModel::save,
+        onRemove = viewModel::remove,
+        onUseConfigured = viewModel::useConfigured,
+        onMessageShown = viewModel::clearMessage,
+    )
 }
 
 /** A page's heading: the way back, its title, and a refresh where it has one. */

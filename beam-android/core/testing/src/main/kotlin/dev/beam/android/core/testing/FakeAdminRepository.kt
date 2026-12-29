@@ -20,6 +20,8 @@ import uniffi.beam_client_core.PlaybackTelemetrySummary
 import uniffi.beam_client_core.ScanJob
 import uniffi.beam_client_core.ScanJobState
 import uniffi.beam_client_core.ServerHealth
+import uniffi.beam_client_core.UploadLimits
+import uniffi.beam_client_core.UploadLimitsChange
 
 /**
  * An administrative surface that answers from memory.
@@ -71,15 +73,9 @@ public class FakeAdminRepository(
     /** Every library id passed to [scanLibrary]. */
     public val scanCalls: MutableList<String> = mutableListOf()
 
-    override suspend fun status(): AdminStatus {
-        failWith?.let { throw it }
-        return statusValue
-    }
+    override suspend fun status(): AdminStatus = answer { statusValue }
 
-    override suspend fun health(): ServerHealth {
-        failWith?.let { throw it }
-        return ServerHealth("ok", "0.1.0", 86_400uL, "ok")
-    }
+    override suspend fun health(): ServerHealth = answer { ServerHealth("ok", "0.1.0", 86_400uL, "ok") }
 
     override suspend fun users(
         first: UInt?,
@@ -255,9 +251,35 @@ public class FakeAdminRepository(
         fields: List<MetadataField>,
     ): MediaEnrichment = change(mediaId) { it.copy(lockedFields = fields) }
 
-    override suspend fun libraryTelemetryPreview(): LibraryTelemetryPreview {
+    override suspend fun libraryTelemetryPreview(): LibraryTelemetryPreview = answer { libraryPreview }
+
+    /** What the server was configured with, which [clearUploadLimits] returns to. */
+    public val configuredUploadLimits: UploadLimits = UploadLimits(serverKbps = 20_000u, perUserKbps = 4_000u)
+
+    /** The upload limits in force. */
+    public var uploadLimitsInForce: UploadLimits = configuredUploadLimits
+
+    /** Every pair of limits [setUploadLimits] was asked for, refused ones too. */
+    public val uploadLimitCalls: MutableList<UploadLimits> = mutableListOf()
+
+    override suspend fun uploadLimits(): UploadLimits = answer { uploadLimitsInForce }
+
+    // As the server does: a rate out of its bounds is refused by name, and nothing changes.
+    override suspend fun setUploadLimits(limits: UploadLimits): UploadLimitsChange {
+        uploadLimitCalls += limits
         failWith?.let { throw it }
-        return libraryPreview
+        val (server, perUser) = listOf(limits.serverKbps, limits.perUserKbps).map { it != null && it !in UPLOAD_KBPS }
+        if (server || perUser) return UploadLimitsChange.Refused(server, perUser)
+        return UploadLimitsChange.Made(limits.also { uploadLimitsInForce = it })
+    }
+
+    override suspend fun clearUploadLimits(): UploadLimits =
+        answer { configuredUploadLimits.also { uploadLimitsInForce = it } }
+
+    /** What [value] gives, unless every call is to fail. */
+    private fun <T> answer(value: () -> T): T {
+        failWith?.let { throw it }
+        return value()
     }
 
     /** Replace one title's row with [transform] of it, as a matching call does. */
@@ -284,3 +306,5 @@ public class FakeAdminRepository(
         return Triple(items, end.toString().takeIf { items.isNotEmpty() }, end < all.size)
     }
 }
+
+private val UPLOAD_KBPS = 500u..100_000_000u

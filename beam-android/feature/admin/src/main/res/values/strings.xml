@@ -34,6 +34,8 @@
     <string name="admin_open_logs_summary">The server\'s operational log</string>
     <string name="admin_page_events">Events</string>
     <string name="admin_open_events_summary">Scans, enrichment and system events</string>
+    <string name="admin_page_upload_limits">Upload limits</string>
+    <string name="admin_open_upload_limits_summary">How fast streams and downloads may leave the server</string>
     <string name="admin_page_library_telemetry">Library telemetry</string>
     <string name="admin_open_library_telemetry_summary">The anonymous report this server would send</string>
     <string name="admin_section_libraries">Libraries</string>
@@ -282,4 +284,26 @@
     <string name="admin_locks_save_failed">The locks could not be saved.</string>
     <string name="admin_search_no_provider">No metadata provider is configured on the server, so there is nothing to search.</string>
     <string name="admin_search_provider_unavailable">The metadata provider did not answer. Try again shortly.</string>
+
+    <!-- Upload limits -->
+    <string name="admin_upload_limits_about">How fast streams and downloads may leave the server. Networks the server\'s configuration exempts are not limited. A change reaches running streams at once.</string>
+    <string name="admin_upload_limit_server">Whole server (Mbit/s)</string>
+    <string name="admin_upload_limit_server_help">Every stream and download together.</string>
+    <string name="admin_upload_limit_per_user">Each user (Mbit/s)</string>
+    <string name="admin_upload_limit_per_user_help">One person\'s streams and downloads together. A video whose bitrate is higher does not play without stopping.</string>
+    <!-- The limit now applied, under its field. %1$s is a number, e.g. "7.5". -->
+    <string name="admin_upload_limit_in_force">In force: %1$s Mbit/s.</string>
+    <string name="admin_upload_limit_none_in_force">In force: no limit.</string>
+    <!-- Under a field whose value is refused, in place of its help. %1$s and %2$s are the least and most it takes, written as the field reads them, e.g. "0.5" and "100000". -->
+    <string name="admin_upload_limit_refused">Enter %1$s to %2$s, or leave it blank for no limit.</string>
+    <string name="admin_upload_limits_save">Save limits</string>
+    <string name="admin_upload_limit_server_remove">Remove the whole-server limit</string>
+    <string name="admin_upload_limit_per_user_remove">Remove the per-user limit</string>
+    <string name="admin_upload_limits_use_configured">Use the configured limits</string>
+    <string name="admin_upload_limits_configured_help">Limits saved here replace the ones in the server\'s configuration, across restarts too, until you return to those.</string>
+    <string name="admin_upload_limits_saved">Upload limits saved.</string>
+    <string name="admin_upload_limit_server_removed">Removed the whole-server limit.</string>
+    <string name="admin_upload_limit_per_user_removed">Removed the per-user limit.</string>
+    <string name="admin_upload_limits_configured">The configured upload limits are in force.</string>
+    <string name="admin_upload_limits_save_failed">The upload limits could not be changed.</string>
 </resources>
