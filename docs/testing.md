@@ -622,6 +622,9 @@ a second without a new picture; in the app it is the player running out of film.
 
 ### What was measured
 
+These are first figures, not a clean baseline: the host was shared, ran short of memory at times that
+evening, and its memory was not sampled while the films played. Repeat them before comparing against them.
+
 On 2026-12-28, in the Chromium of Playwright 1.66.1, on a host with 14 CPUs (AMD Ryzen 7 7800X3D) and
 Linux 7.3.11, whose load was under 5. Three plays each, in seconds: the median, then the lowest and
 highest, which is how far one run is from the next.
@@ -639,7 +642,8 @@ networks were checked with `verify` and compared in the table below, but no film
 `mise run perf:network` without arguments fills the gaps, in about an hour.
 
 In the debug app on the `medium_phone` emulator (Android 17, software decoding), on the same host at a
-load of 10, one play each, so with no spread:
+load of 10, one play each, so with no spread. The host was out of memory about ten minutes earlier,
+during a run that was thrown away; it had 17 GB available a few minutes before this one:
 
 | Network | Container | First picture | After a seek | Stalls | Stalled |
 |---|---|---|---|---|---|
@@ -650,7 +654,7 @@ load of 10, one play each, so with no spread:
 
 ### TCP settings
 
-`mise run perf:network tcp`, on that host, Linux 7.3.11 in the virtual machine, five connections each:
+`mise run perf:network tcp`, on that host the same evening and also without its memory sampled, Linux 7.3.11 in the virtual machine, five connections each:
 the Mbit/s that arrived in the first eight seconds, and the seconds from a seek on the same connection to
 its first byte. The median, and then the lowest and highest. *Unsent* is `tcp_notsent_lowat` and *buffer*
 the third number of `tcp_wmem`, 4 MiB unless given. `fast` is 300 Mbit/s at 200 ms, without loss.
