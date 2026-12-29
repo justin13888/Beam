@@ -153,6 +153,41 @@ public final class AppModel {
         )
     }
 
+    /// Present the player again with the `episode` that follows what
+    /// `presentation` shows.
+    ///
+    /// - Parameter isStatsOpen: whether the stats are open now, and so stay
+    ///   open.
+    func playNext(
+        _ episode: EpisodeSummary,
+        after presentation: PlayerPresentation,
+        isStatsOpen: Bool
+    ) {
+        guard let fileId = episode.fileId else { return }
+        play(
+            PlaybackRequest(
+                fileId: fileId,
+                mediaId: presentation.request.mediaId,
+                episodeId: episode.id,
+                title: presentation.request.title,
+                subtitle: "Episode \(episode.episodeNumber) - \(episode.title)"
+            ),
+            isStatsOpen: isStatsOpen
+        )
+    }
+
+    /// The session that plays what `presentation` shows.
+    func playerModel(for presentation: PlayerPresentation) -> PlayerModel {
+        PlayerModel(
+            request: presentation.request,
+            services: playerServices,
+            isSourcePinned: presentation.isSourcePicked,
+            isStatsOpen: presentation.isStatsOpen,
+            autoplayNextEpisode: services.currentPreferences.autoplayNextEpisode,
+            skips: services.currentPreferences.skips
+        )
+    }
+
     /// Note that a player has reported where it ended, so what a page says
     /// about it can be read again.
     public func finishedPlaying() {
