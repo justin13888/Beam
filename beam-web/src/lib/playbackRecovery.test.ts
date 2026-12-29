@@ -203,7 +203,7 @@ describe("PlaybackRecovery", () => {
 		status = 200;
 		await elapse(1_000);
 		expect(heard.reload).toHaveBeenCalledTimes(1);
-		expect(recovery.stallEnded()).toBe("outage");
+		expect(recovery.stallEnded(true)).toBe("outage");
 	});
 
 	it("leaves a slow link to itself, and the element with it", async () => {
@@ -213,7 +213,7 @@ describe("PlaybackRecovery", () => {
 		expect(heard.reload).not.toHaveBeenCalled();
 		expect(heard.onReconnecting).not.toHaveBeenCalledWith(true);
 		expect(await recovery.causeOfStalls()).toBe("slow_link");
-		expect(recovery.stallEnded()).toBe("slow_link");
+		expect(recovery.stallEnded(true)).toBe("slow_link");
 	});
 
 	it("knows a slow device by the film it has and does not show", async () => {
@@ -224,7 +224,7 @@ describe("PlaybackRecovery", () => {
 		recovery.networkReturned();
 		await elapse(0);
 		expect(heard.reload).not.toHaveBeenCalled();
-		expect(recovery.stallEnded()).toBe("decoder");
+		expect(recovery.stallEnded(true)).toBe("decoder");
 	});
 
 	it("ignores an answer that comes after playback went on", async () => {
@@ -236,7 +236,7 @@ describe("PlaybackRecovery", () => {
 			}),
 		);
 		await elapse(ASK_SERVER_AFTER_MS);
-		recovery.stallEnded();
+		recovery.stallEnded(true);
 		answerNow(answer("unreachable"));
 		await elapse(GIVE_UP_MS);
 		expect(heard.onReconnecting).not.toHaveBeenCalledWith(true);
@@ -263,6 +263,28 @@ describe("PlaybackRecovery", () => {
 		expect(heard.reload).toHaveBeenCalledTimes(1);
 	});
 
+	it("goes on through a pause, and through whatever is waited for next", async () => {
+		recovery.waitStarted(false);
+		recovery.failed("network");
+		recovery.waitEnded(false);
+		expect(recovery.isRecovering).toBe(true);
+		expect(heard.onReconnecting).toHaveBeenLastCalledWith(true);
+
+		status = 200;
+		recovery.waitStarted(false);
+		await elapse(1_000);
+		expect(heard.reload).toHaveBeenCalledTimes(1);
+		recovery.waitEnded(true);
+		expect(heard.onReconnecting).toHaveBeenLastCalledWith(false);
+	});
+
+	it("asks nothing more of a wait the viewer paused, with nothing to load again", async () => {
+		recovery.waitStarted(false);
+		recovery.waitEnded(false);
+		await elapse(GIVE_UP_MS);
+		expect(heard.ask).not.toHaveBeenCalled();
+	});
+
 	it("says no more of reads behind the element once they go through", () => {
 		recovery.readFailedBehind(true);
 		recovery.readsGoOnBehind();
@@ -284,6 +306,6 @@ describe("PlaybackRecovery", () => {
 		recovery.readFailedBehind(true);
 		expect(heard.onReconnecting).toHaveBeenLastCalledWith(true);
 		expect(recovery.retries).toBe(2);
-		expect(recovery.stallEnded()).toBe("outage");
+		expect(recovery.stallEnded(true)).toBe("outage");
 	});
 });

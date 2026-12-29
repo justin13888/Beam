@@ -772,8 +772,8 @@ export function TitlePlayer({
 		void telemetry.flush();
 	}
 
-	function handleStall(durationMs: number) {
-		const cause = recovery.stallEnded();
+	function handleStall(durationMs: number, goesOn: boolean) {
+		const cause = recovery.stallEnded(goesOn);
 		telemetry.stalled(durationMs);
 		setStalls(({ count, totalMs, causes }) => ({
 			count: count + 1,
@@ -1050,7 +1050,7 @@ export function TitlePlayer({
 				onPosition={handlePosition}
 				onEnded={handleEnded}
 				onWaitStarted={(isStall) => !isCasting && recovery.waitStarted(isStall)}
-				onWaitEnded={() => recovery.recovered()}
+				onWaitEnded={(goesOn) => recovery.waitEnded(goesOn)}
 				onStall={handleStall}
 				onSustainedStall={handleSustainedStall}
 				onError={handleError}

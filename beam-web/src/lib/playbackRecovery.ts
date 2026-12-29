@@ -124,6 +124,9 @@ export class PlaybackRecovery {
 	#isStall = false;
 	/** Playback is being recovered: until it plays, a failure is one more. */
 	#isRecovering = false;
+	/** The stream is to be loaded again once the server answers. What the
+	 * viewer does meanwhile does not mend it. */
+	#isReloadDue = false;
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	/** Raised by whatever makes an answer still to come of no use. */
 	#turn = 0;
@@ -150,14 +153,24 @@ export class PlaybackRecovery {
 	/** The picture waits for data: in a stall, or after a seek. */
 	waitStarted(isStall: boolean): void {
 		this.#isStall = isStall;
-		this.#stall = stallCause(this.#host.bufferedMs(), null);
-		this.#askLater();
+		this.#stall = this.#isReloadDue
+			? "outage"
+			: stallCause(this.#host.bufferedMs(), null);
+		// The next attempt asks the server for itself.
+		if (!this.#isReloadDue) this.#askLater();
 	}
 
-	/** Playback went on by itself. Answers what the stall had waited for. */
-	stallEnded(): StallCause {
+	/** The wait is over: `goesOn` where there is a picture, and not where the
+	 * viewer paused or went elsewhere. That ends no recovery under way. */
+	waitEnded(goesOn: boolean): void {
+		if (!goesOn && this.#isReloadDue) this.#stall = null;
+		else this.recovered();
+	}
+
+	/** `waitEnded`, for a stall. Answers what it had waited for. */
+	stallEnded(goesOn: boolean): StallCause {
 		const cause = this.#stall ?? "slow_link";
-		this.recovered();
+		this.waitEnded(goesOn);
 		return cause;
 	}
 
@@ -208,6 +221,7 @@ export class PlaybackRecovery {
 		this.#rule.recovered();
 		this.#stall = null;
 		this.#isRecovering = false;
+		this.#isReloadDue = false;
 		this.#host.onReconnecting(false);
 	}
 
@@ -234,6 +248,7 @@ export class PlaybackRecovery {
 	#readFailed(kind: "network" | "server"): void {
 		this.#turn += 1;
 		this.#isRecovering = true;
+		this.#isReloadDue = true;
 		if (this.#stall && kind === "network") this.#stall = "outage";
 		const step = this.#rule.readFailed(
 			this.#host.nowMs(),
@@ -262,6 +277,7 @@ export class PlaybackRecovery {
 		if (turn !== this.#turn) return;
 		if (typeof probe.status === "number" && probe.status < 400) {
 			this.#isRecovering = true;
+			this.#isReloadDue = false;
 			if (this.#host.reload()) this.#askLater();
 			else this.recovered();
 			return;

@@ -688,6 +688,36 @@ describe("a connection that drops", () => {
 		expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
 	});
 
+	it.each([
+		["stays paused", false],
+		["plays if it is played again", true],
+	])(
+		"comes back after a pause during the wait a seek began, and %s",
+		async (_, playsAgain) => {
+			serveMovie([source("hd", 1080)]);
+			answers(() => HttpResponse.error());
+			renderRoute("/media/movie-1");
+			await starts("hd", 0);
+			await elementPlaysTo(77);
+			await element((controller) => {
+				stage.element.currentTime = 500;
+				controller.seeking();
+				controller.stop();
+			});
+			await raise((p) => p.onError?.(2));
+			await screen.findByText("Reconnecting…");
+			await element((controller) => controller.pause());
+			expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+			if (playsAgain) await element((controller) => controller.play());
+
+			answers(() => new HttpResponse(null, { status: 200 }));
+			window.dispatchEvent(new Event("online"));
+			await waitFor(() => expect(player().src).toContain("#1"));
+			expect(player().startTime).toBe(500);
+			expect(player().autoPlay).toBe(playsAgain);
+		},
+	);
+
 	it("ends at once where the server refuses the viewer or the file", async () => {
 		await dropAt(77, () => problem(403, "Forbidden"));
 		expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -727,7 +757,7 @@ describe("a connection that drops", () => {
 		await starts("hd", 0);
 		await playTo(77);
 		await raise((p) => p.onWaitStarted?.(true));
-		await raise((p) => p.onStall?.(1_500));
+		await raise((p) => p.onStall?.(1_500, true));
 		await loseConnection();
 		await user.click(screen.getByRole("button", { name: "Copy report" }));
 		await screen.findByText(/^Stats copied/);
@@ -929,7 +959,7 @@ describe("sustained stalls", () => {
 		renderRoute("/media/movie-1");
 		await starts("hd", 0);
 		await playTo(20);
-		await raise((p) => p.onStall?.(1_250));
+		await raise((p) => p.onStall?.(1_250, true));
 		await raise((p) => p.onPlayingChange?.(false));
 		await waitFor(() =>
 			expect(telemetry().rebuffers).toEqual([
@@ -951,8 +981,8 @@ describe("sustained stalls", () => {
 		expect(row()).toHaveTextContent(/^0$/);
 
 		await playTo(20);
-		await raise((p) => p.onStall?.(1_250));
-		await raise((p) => p.onStall?.(2_150));
+		await raise((p) => p.onStall?.(1_250, true));
+		await raise((p) => p.onStall?.(2_150, true));
 		expect(row()).toHaveTextContent("2 (3.4 s)");
 
 		// The same file, loaded again.
