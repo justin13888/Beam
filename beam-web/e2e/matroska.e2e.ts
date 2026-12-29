@@ -276,6 +276,16 @@ test("an H.264 and AAC film plays through the page's own demuxer", async () => {
 		[],
 	);
 	expect(Math.abs((await pitch()) - 440)).toBeLessThan(30);
+
+	const toggle = page.getByRole("button", {
+		name: "Stats for nerds",
+		exact: true,
+	});
+	await toggle.click();
+	const stats = page.getByRole("region", { name: "Stats for nerds" });
+	await expect(stats).toContainText("repackaged in this page");
+	await expect(stats).toContainText(/Connection\d+/);
+	await toggle.click();
 });
 
 test("a seek goes forward past what is buffered, and back again", async () => {

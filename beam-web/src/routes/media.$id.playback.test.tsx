@@ -677,6 +677,34 @@ describe("sustained stalls", () => {
 			]),
 		);
 	});
+
+	it("adds up a file's stalls in the stats, until another file plays", async () => {
+		serveMovie([source("hd", 1080), source("sd", 480)]);
+		const user = userEvent.setup();
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await user.click(screen.getByRole("button", { name: "Stats for nerds" }));
+		const row = () =>
+			within(screen.getByRole("region", { name: "Stats for nerds" })).getByText(
+				"Stalls",
+			).nextElementSibling;
+		expect(row()).toHaveTextContent(/^0$/);
+
+		await playTo(20);
+		await raise((p) => p.onStall?.(1_250));
+		await raise((p) => p.onStall?.(2_150));
+		expect(row()).toHaveTextContent("2 (3.4 s)");
+
+		// The same file, loaded again.
+		await raise((p) => p.onError?.(2));
+		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await starts("hd", 20);
+		expect(row()).toHaveTextContent("2 (3.4 s)");
+
+		await user.selectOptions(screen.getByRole("combobox"), "sd");
+		await starts("sd", 20);
+		expect(row()).toHaveTextContent(/^0$/);
+	});
 });
 
 describe("failures", () => {

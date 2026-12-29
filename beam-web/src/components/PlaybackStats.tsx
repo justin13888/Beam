@@ -18,11 +18,14 @@ const BUTTON =
  * long as it is open. */
 export function PlaybackStats({
 	playing,
+	readAudioIndex,
 	video,
 	matroska,
 	onClose,
 }: {
-	playing: PlaybackStatsInput;
+	playing: Omit<PlaybackStatsInput, "audioIndex">;
+	/** Which of the source's audio tracks plays now, where that is known. */
+	readAudioIndex: () => number | null;
 	video: StatsElement | null;
 	/** What feeds the element, where the browser does not open the file. */
 	matroska: Pick<MatroskaPlayback, "transfer"> | null;
@@ -37,7 +40,7 @@ export function PlaybackStats({
 
 	const read = () =>
 		playbackStats(
-			playing,
+			{ ...playing, audioIndex: readAudioIndex() },
 			video,
 			matroska?.transfer ?? null,
 			window.devicePixelRatio,

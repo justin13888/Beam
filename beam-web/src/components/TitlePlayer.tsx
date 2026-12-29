@@ -309,8 +309,8 @@ export function TitlePlayer({
 	/** Off until asked for, and kept from one episode to the next. */
 	const [isStatsOpen, setIsStatsOpen] = useState(false);
 	const [matroska, setMatroska] = useState<MatroskaPlayback | null>(null);
-	/** The stalls so far, and the load they happened in. */
-	const [stalled, setStalled] = useState({ load: "", ...NO_STALLS });
+	const [stalls, setStalls] = useState<Stalls>(NO_STALLS);
+	const [stallsFileId, setStallsFileId] = useState<string | null>(null);
 	// A television gets the file as it is, so one the browser opens only
 	// repackaged is no use to it.
 	const castSource = useMemo(
@@ -344,6 +344,11 @@ export function TitlePlayer({
 	const sourceId = source?.file_id ?? null;
 	const fileId = part?.file_id ?? null;
 	const streamUrl = part ? absoluteUrl(part.stream_url) : null;
+	// Counted per file, and so kept when the same one is loaded again.
+	if (stallsFileId !== fileId) {
+		setStallsFileId(fileId);
+		setStalls(NO_STALLS);
+	}
 	const previews = useMemo(
 		() => (part?.trickplay ? previewImages(part.trickplay, absoluteUrl) : null),
 		[part?.trickplay],
@@ -658,10 +663,10 @@ export function TitlePlayer({
 
 	function handleStall(durationMs: number) {
 		telemetry.stalled(durationMs);
-		setStalled((before) => {
-			const { count, totalMs } = before.load === load ? before : NO_STALLS;
-			return { load, count: count + 1, totalMs: totalMs + durationMs };
-		});
+		setStalls(({ count, totalMs }) => ({
+			count: count + 1,
+			totalMs: totalMs + durationMs,
+		}));
 	}
 
 	function handleSustainedStall() {
@@ -765,11 +770,14 @@ export function TitlePlayer({
 		audioPlayed?.fileId === part.file_id
 			? audioPlayed.index
 			: startAudio(audio, source.default_audio_track_index, audioPick);
-	const playingAudioIndex = isRepackaged
-		? audioIndex
-		: (enabledAudioTrack(
-				(element as { audioTracks?: AudioTrackListLike } | null)?.audioTracks,
-			) ?? (source.audio_tracks.length === 1 ? 0 : null));
+	/** Asked for as the stats are read: the browser's own controls can change
+	 * the track without this rendering again. */
+	const readAudioIndex = () =>
+		isRepackaged
+			? audioIndex
+			: (enabledAudioTrack(
+					(element as { audioTracks?: AudioTrackListLike } | null)?.audioTracks,
+				) ?? (source.audio_tracks.length === 1 ? 0 : null));
 	const isDecodedHere = audio[audioIndex ?? -1]?.isDecodedHere ?? false;
 	// Only a repackaged file's own streams reach the page to be drawn.
 	const canDraw = isRepackaged && canDrawSubtitles();
@@ -883,10 +891,10 @@ export function TitlePlayer({
 							source,
 							partIndex,
 							part,
-							audioIndex: playingAudioIndex,
 							isAudioDecodedHere: isDecodedHere,
-							stalls: stalled.load === load ? stalled : NO_STALLS,
+							stalls,
 						}}
+						readAudioIndex={readAudioIndex}
 						video={element}
 						matroska={matroska}
 						onClose={() => setIsStatsOpen(false)}
