@@ -7,7 +7,7 @@
  * for as long as reading goes straight on, up to what the connection delivers
  * in about half a second.
  *
- * While it goes straight on, longer requests run ahead of the demuxer, which is
+ * While it goes straight on, such requests run ahead of the demuxer, which is
  * given their bytes as they arrive. The next is made before the last has ended,
  * so the link is never idle for a round trip (ADR-0025). They are only ever a
  * head start. What did not arrive that way is asked for again by the read that
@@ -19,9 +19,6 @@ const SMALLEST_REQUEST = 128 * 1024;
 const LARGEST_REQUEST = 4 * 1024 * 1024;
 const REQUEST_SECONDS = 0.5;
 
-/** How long a request ahead of the demuxer is. One that is not wanted after all
- * is called off, so its length costs nothing. */
-const REQUEST_AHEAD = 4 * 1024 * 1024;
 /** The most held ahead of the demuxer, arrived or asked for. */
 export const MOST_BYTES_AHEAD = 8 * 1024 * 1024;
 
@@ -208,9 +205,11 @@ export class RangeReader {
 		// Only on from bytes that are here: the demuxer may be about to jump.
 		if (!first || first.start > this.#position || !this.#requestAhead) return;
 		const start = this.#end();
-		// While there is much of the last to come, another would only slow it.
-		if (start - this.#arrivedTo() > this.#requestSize) return;
-		const length = Math.min(REQUEST_AHEAD, this.#size - start);
+		// Half a request is a quarter of a second: longer than most round trips. A
+		// longer lead would hold up a seek, since what a proxy has already sent
+		// still arrives after it is called off.
+		if (start - this.#arrivedTo() > this.#requestSize / 2) return;
+		const length = Math.min(this.#requestSize, this.#size - start);
 		const isTooFar = start + length > this.#position + MOST_BYTES_AHEAD;
 		if (length <= 0 || isTooFar) return;
 		this.#ask(start, length, this.#requestAhead);

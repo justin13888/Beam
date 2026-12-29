@@ -2,10 +2,11 @@
 //!
 //! In seconds, for what the wait is about; and in bytes, because a minute of a
 //! 4K remux is hundreds of megabytes and a player that runs out of memory plays
-//! nothing. The figures were chosen on the long-distance bench
-//! (`docs/testing.md`, "Player buffers").
+//! nothing. What the long-distance bench said of them is in `docs/testing.md`,
+//! "Player buffers".
 
-/// How far ahead to read, in milliseconds.
+/// How far ahead to read, in milliseconds: how long the picture goes on after
+/// the connection drops.
 pub const AHEAD_MS: u64 = 60_000;
 
 /// How far ahead to read on a connection somebody pays for by the byte. What a

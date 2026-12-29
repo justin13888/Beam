@@ -193,9 +193,9 @@ describe("RangeReader reading ahead", () => {
 	it("asks for more just before an answer ends, and not while much of it is to come", async () => {
 		const { reader, asked } = slowServer();
 		await stepper(reader)();
-		await asked[0].send(asked[0].length / 2);
-		expect(asked).toHaveLength(1);
 		await asked[0].send(asked[0].length / 2 - 10);
+		expect(asked).toHaveLength(1);
+		await asked[0].send(20);
 		expect(asked).toHaveLength(2);
 		expect(asked[1].offset).toBe(asked[0].offset + asked[0].length);
 	});
@@ -207,7 +207,8 @@ describe("RangeReader reading ahead", () => {
 		await asked[0].send(asked[0].length - 10);
 		await asked[1].send(asked[1].length);
 		await asked[0].send(10);
-		const steps = Math.floor((asked[0].length + MIB) / STEP);
+		// Over the end of the one and into the other.
+		const steps = Math.ceil((asked[0].length + 1) / STEP);
 		for (let i = 0; i < steps; i++) await step();
 		expect(waited).toEqual([0]);
 	});
@@ -241,9 +242,9 @@ describe("RangeReader reading ahead", () => {
 		const step = stepper(reader);
 		await step();
 		lose();
-		const stepped = step();
+		const reported = expect(step()).rejects.toThrow("gone");
 		await asked[0].fail();
-		await expect(stepped).rejects.toThrow("gone");
+		await reported;
 	});
 
 	it("answers at once when the viewer goes elsewhere, and calls off what is on its way", async () => {
