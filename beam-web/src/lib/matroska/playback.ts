@@ -29,6 +29,7 @@ import {
 	startDemuxer,
 	type WorkerLike,
 } from "./protocol";
+import type { Transfer } from "./rangeReader";
 import { cueText } from "./subtitles";
 
 /** `MediaError`'s codes, which is how the player hears of a failure. */
@@ -167,6 +168,11 @@ export class MatroskaPlayback {
 		this.#mediaSource.addEventListener("sourceopen", () => this.#attached(), {
 			once: true,
 		});
+	}
+
+	/** How the file is arriving; null until some of it has. */
+	get transfer(): Transfer | null {
+		return this.#demuxer.transfer;
 	}
 
 	/** Play another of the file's audio tracks from here on. */

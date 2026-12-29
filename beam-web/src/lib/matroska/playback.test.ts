@@ -144,6 +144,7 @@ class FakeFilm {
 	#queue: MatroskaOutput[] = [];
 
 	demuxer = (): RemoteDemuxer => ({
+		transfer: null,
 		open: async () => {
 			this.#mayFail();
 			return { duration: this.lengthSecs, tracks: this.tracks };

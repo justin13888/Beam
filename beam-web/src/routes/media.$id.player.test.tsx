@@ -92,6 +92,61 @@ describe("/media/$id (player element)", () => {
 		});
 	});
 
+	it("shows the stats only once asked, and copies them without naming the title, the file or the server", async () => {
+		const user = userEvent.setup();
+		const copied = vi.spyOn(navigator.clipboard, "writeText");
+		serveMovie({
+			edition: "Director's Cut",
+			audio_tracks: [
+				{
+					index: 1,
+					codec: "aac",
+					language: "eng",
+					title: "Commentary",
+					channels: 2,
+					channel_layout: "stereo",
+					sample_rate: 48_000,
+					bit_rate: null,
+					is_default: true,
+					is_forced: false,
+				},
+			],
+		});
+		renderRoute("/media/movie-1");
+		const toggle = await screen.findByRole("button", {
+			name: "Stats for nerds",
+		});
+		expect(
+			screen.queryByRole("region", { name: "Stats for nerds" }),
+		).toBeNull();
+
+		await user.click(toggle);
+		const stats = screen.getByRole("region", { name: "Stats for nerds" });
+		expect(stats).toHaveTextContent("H264 · 1920x1080 · 24 fps");
+		expect(stats).toHaveTextContent("AAC · stereo · 48 kHz");
+
+		await user.click(screen.getByRole("button", { name: "Copy stats" }));
+		await screen.findByText(/^Stats copied/);
+		const report = copied.mock.calls[0][0];
+		expect(report).toContain("Video: H264 · 1920x1080 · 24 fps");
+		const title = screen.getByRole("heading", { level: 1 }).textContent;
+		for (const secret of [
+			title,
+			"Director's Cut",
+			"Commentary",
+			"movie-1",
+			"file-hd",
+			new URL(BASE_URL).host,
+		]) {
+			expect(report).not.toContain(secret);
+		}
+
+		await user.click(screen.getByRole("button", { name: "Close stats" }));
+		expect(
+			screen.queryByRole("region", { name: "Stats for nerds" }),
+		).toBeNull();
+	});
+
 	describe("with a Matroska file the browser cannot open", () => {
 		/** What the page sent the demuxer's worker, which jsdom cannot run. */
 		let sent: { id: number; call: string; args: unknown[] }[];

@@ -62,6 +62,13 @@ describe("RangeReader", () => {
 		expect(longest).toBeLessThanOrEqual(512 * KIB);
 	});
 
+	it("measures the connection by what its requests bring", () => {
+		const { reader } = server(MIB, 5 * MIB);
+		expect(reader.transfer).toBeNull();
+		reader.read(0, 10);
+		expect(reader.transfer?.bitsPerSecond).toBeCloseTo(5 * MIB * 8);
+	});
+
 	it("never asks for more than the file has", () => {
 		const { reader, requests } = server(1000);
 		expectBytes(reader.read(990, 10), 990, 10);

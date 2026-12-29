@@ -122,6 +122,8 @@ export interface VideoPlayerProps extends Omit<PlaybackListener, "onStarted"> {
 	previews?: PreviewImage[] | null;
 	/** Told of the media element, for what its events do not cover. */
 	onVideo?: (video: HTMLVideoElement | null) => void;
+	/** Told of what feeds the element a repackaged file, and of its end. */
+	onMatroskaPlayback?: (playback: MatroskaPlayback | null) => void;
 	className?: string;
 	/** Drawn over the picture, and so seen in fullscreen too. */
 	children?: ReactNode;
@@ -158,6 +160,7 @@ export function VideoPlayer({
 	chapters,
 	previews,
 	onVideo,
+	onMatroskaPlayback,
 	className,
 	children,
 	...listener
@@ -247,6 +250,9 @@ export function VideoPlayer({
 			player.current?.textTracks.getById(track.id)?.addCue(cue);
 		};
 	});
+	useEffect(() => {
+		onMatroskaPlayback?.(playback);
+	}, [playback, onMatroskaPlayback]);
 	const isRepackaged = matroska !== null;
 	const sizeBytes = matroska?.sizeBytes ?? 0;
 	const durationSecs = matroska?.durationSecs ?? null;

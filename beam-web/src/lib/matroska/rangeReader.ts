@@ -21,7 +21,16 @@ export type RangeResponse =
 /** Fetches `length` bytes from `offset`, waiting for them. */
 export type RequestRange = (offset: number, length: number) => RangeResponse;
 
+/** How the file is arriving. */
+export interface Transfer {
+	/** What the connection delivered over the latest request, its round trip
+	 * included. */
+	bitsPerSecond: number;
+}
+
 export class RangeReader {
+	/** Null until something has arrived. */
+	transfer: Transfer | null = null;
 	readonly #size: number;
 	readonly #request: RequestRange;
 	readonly #nowMs: () => number;
@@ -74,6 +83,7 @@ export class RangeReader {
 			throw new DemuxError("source", "the server sent a different range");
 		}
 		const seconds = Math.max(this.#nowMs() - since, 1) / 1000;
+		this.transfer = { bitsPerSecond: (length * 8) / seconds };
 		this.#requestSize = Math.min(
 			Math.max((length / seconds) * REQUEST_SECONDS, SMALLEST_REQUEST),
 			this.#requestSize * 2,
