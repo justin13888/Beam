@@ -1375,6 +1375,7 @@ run = [
     "bun run --filter beam-docs typecheck",
     "bun run --filter beam-docs build",
     "mise run docs:check-live:test",
+    "mise run docs:remote-check:test",
 ]
 
 [tasks."docs:check-live"]
@@ -2212,6 +2213,12 @@ arg "<compose>" help="The release's Compose file"
 arg "[previous]" help="The previous release's, to upgrade from"
 '''
 run = 'scripts/install-test.sh "$usage_compose" ${usage_previous:+"$usage_previous"}'
+
+[tasks."docs:remote-check:test"]
+description = "Assert that the remote access guide's self-check notices what is wrong, and tells no secret"
+# Runs inside docs:build, whose CI filter names both files.
+hide = true
+run = "bun scripts/remote-check.test.mjs"
 
 [tasks."docs:remote-recipes"]
 description = "Try the remote access guide's recipes as they are printed, and its self-check on each (needs a container runtime)"

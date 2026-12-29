@@ -99,6 +99,10 @@ jobs:
             docs:
               - *tooling
               - 'beam-docs/**'
+              # docs:build also tries the self-check the remote access guide
+              # hands out.
+              - 'scripts/remote-check.sh'
+              - 'scripts/remote-check.test.mjs'
               # beam-docs resolves its dependencies through the root lockfile, so a change
               # there can alter what the site builds against even when beam-docs/ is
               # untouched. Without this, the first sign of a break would be release-build.yml's

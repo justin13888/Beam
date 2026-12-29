@@ -102,10 +102,11 @@ skip() { printf 'skip  %s\n' "$1"; }
 note() { printf 'note  %s\n' "$1"; }
 
 # get ARGUMENT...: curl, as this check always runs it. A redirect is not
-# followed, so nothing follows one to a server nobody named.
+# followed, so nothing goes to a server nobody named, and the settings in the
+# user's own .curlrc, `insecure` among them, do not count.
 get() {
     [ -z "${BEAM_CA:-}" ] || set -- --cacert "$BEAM_CA" "$@"
-    curl --silent --show-error --max-time 20 --proto =https "$@"
+    curl -q --silent --show-error --max-time 20 --proto =https "$@"
 }
 # beam ARGUMENT...: the same with the client certificate, for Beam alone.
 beam() {
@@ -172,20 +173,22 @@ if [ -n "${BEAM_CLIENT_CERT:-}" ]; then
     fi
 fi
 
-# answers_as PATH TYPE...: whether PATH answers with one of these content types,
-# which are Beam's own. The web app's page, a refusal or nothing at all is right.
+# answers_as PATH TYPE...: whether PATH answers as Beam does, with one of these
+# content types or a problem document. The web app's page, a proxy's own refusal
+# or nothing at all is right.
 answers_as() {
     path=$1
     shift
-    type=$(beam --output /dev/null --write-out '%{content_type}' "$origin$path" 2> /dev/null) || true
+    seen=$(beam --output /dev/null --write-out '%{http_code} %{content_type}' "$origin$path" 2> /dev/null) || true
+    case "$seen" in *" application/problem+json"*) return 0 ;; esac
     for wanted in "$@"; do
-        case "$type" in "$wanted"*) return 0 ;; esac
+        case "$seen" in "200 $wanted"*) return 0 ;; esac
     done
     return 1
 }
 # With metrics turned off Beam's answer is a problem document, and the route is
 # still open.
-if answers_as /metrics text/plain application/openmetrics-text application/problem+json; then
+if answers_as /metrics text/plain application/openmetrics-text; then
     fail "/metrics: anybody can reach it. Forward only the web app's port, or only /v1"
 else
     ok "/metrics: not reachable"
