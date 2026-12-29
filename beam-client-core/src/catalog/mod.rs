@@ -32,7 +32,9 @@ pub use admin::{
     DeviceSession, EnrichmentCounts, EventCategory, LogLevel, RecentScan, ServerHealth,
     UploadLimits, UploadLimitsChange,
 };
-pub use browse::{BrowseQuery, MediaSortField, MediaTypeFilter, SortOrder, browse_params};
+pub use browse::{
+    BrowseQuery, MediaLanguages, MediaSortField, MediaTypeFilter, SortOrder, browse_params,
+};
 pub use collection::{CollectionDetail, CollectionPage, CollectionRef, CollectionSummary};
 pub use enrichment::{
     EnrichmentStatus, MatchCandidate, MediaEnrichment, MediaEnrichmentPage, MetadataField,

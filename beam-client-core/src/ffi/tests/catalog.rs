@@ -245,6 +245,30 @@ async fn genres_are_the_servers_list() {
     assert_eq!(request.url.path(), "/v1/genres");
 }
 
+/// The languages are the server's two lists, each its own: of every title, or
+/// of the library named.
+#[tokio::test]
+async fn media_languages_are_the_servers_lists() {
+    const LIBRARY_ID: &str = "00000000-0000-0000-0000-00000000000a";
+    let body = r#"{"audio_languages":["en","ja"],"subtitle_languages":["de"]}"#;
+    for library_id in [None, Some(LIBRARY_ID)] {
+        let (client, backend) = one_answer(200, body).await;
+
+        let languages = client
+            .media_languages(library_id.map(str::to_owned))
+            .await
+            .expect("answered");
+
+        assert_eq!(languages.audio, ["en", "ja"]);
+        assert_eq!(languages.subtitle, ["de"]);
+        let request = the_request(&backend);
+        assert_eq!(request.method, reqwest::Method::GET);
+        assert_eq!(request.url.path(), "/v1/languages");
+        let query = query_of(&request);
+        assert_eq!(query.get("library_id").map(String::as_str), library_id);
+    }
+}
+
 /// A browse sends the query it was given, and hands back the page with its
 /// cursor and its titles' artwork resolved against the server.
 #[tokio::test]
