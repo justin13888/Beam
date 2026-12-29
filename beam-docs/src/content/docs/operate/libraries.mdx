@@ -61,9 +61,18 @@ rescan covers it.
 A file is indexed only once it has gone `BEAM_SCAN_SETTLE_SECS` (30 seconds by default) without
 being written to. A film being copied onto the share is written for as long as the copy runs, so
 it is left alone until the copy has finished: Beam does not read a half-copied file, and does not
-probe a container whose index is written last. It appears about half a minute after the copy
-finishes — the watcher comes back to it — and a scan that meets it mid-copy counts it as
-*deferred*, not failed or missing. Set `BEAM_SCAN_SETTLE_SECS=0` to index files on sight.
+probe a container whose index is written last. It is indexed about half a minute after the copy
+finishes, when the watcher comes back to it. A scan that meets it mid-copy counts it as
+*deferred*, not failed or missing, and lists it as [Queued](#queued-files) until then. Set
+`BEAM_SCAN_SETTLE_SECS=0` to index files on sight.
+
+### Queued files
+
+A scan lists the new files it finds on the library's page before it reads any of them, with the
+status **Queued**, and then indexes them one by one. A queued file is known to be there and nothing
+more: it belongs to no movie or show and cannot be played yet. A new file that may be one you moved
+or renamed is listed a little later, once the scan has checked. A file that is deferred or
+[fails](#when-a-scan-reports-failures) stays Queued until a later scan, or the watcher, indexes it.
 
 ## Where a library can live
 
@@ -663,7 +672,10 @@ Two limits to know:
 
 A file is recorded as failed when Beam cannot read its size, cannot hash it, or cannot store the
 result — a permissions problem or unreadable storage. The rest of the scan continues regardless;
-one bad file never aborts it.
+one bad file never aborts it. A new file that fails stays on the library's page as
+[Queued](#queued-files), unless Beam cannot even read its size, in which case it is not listed.
+Every later scan tries it again. A file that is still Queued after a scan has finished, and is not
+being copied in, is most likely one that failed.
 
 A file Beam *can* read but cannot probe is **not** a failure. It is indexed with unknown status and
 counted as added, so a corrupt or truncated video shows up as an unplayable unknown file rather
