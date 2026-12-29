@@ -9,6 +9,8 @@ use uuid::Uuid;
 use beam_domain::models::applied_nfo::{AppliedNfo, RecordAppliedNfo};
 use beam_domain::repositories::AppliedNfoRepository;
 
+use super::file::ROW_BATCH;
+
 /// SQL implementation of [`AppliedNfoRepository`] over the `applied_nfos`
 /// table.
 #[derive(Debug, Clone)]
@@ -110,14 +112,15 @@ impl AppliedNfoRepository for SqlAppliedNfoRepository {
         use beam_entity::applied_nfo;
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-        if ids.is_empty() {
-            return Ok(0);
+        let mut deleted = 0;
+        for batch in ids.chunks(ROW_BATCH) {
+            deleted += applied_nfo::Entity::delete_many()
+                .filter(applied_nfo::Column::Id.is_in(batch.iter().copied()))
+                .exec(self.db.as_ref())
+                .await?
+                .rows_affected;
         }
-        let result = applied_nfo::Entity::delete_many()
-            .filter(applied_nfo::Column::Id.is_in(ids))
-            .exec(self.db.as_ref())
-            .await?;
-        Ok(result.rows_affected)
+        Ok(deleted)
     }
 
     async fn delete_beneath(&self, library_id: Uuid, dir: &Path) -> Result<u64, DbErr> {

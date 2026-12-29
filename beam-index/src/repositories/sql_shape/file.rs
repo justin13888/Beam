@@ -416,6 +416,48 @@ async fn purge_missing_deletes_only_listed_rows_that_are_missing() {
     assert_bound(&sql[0], &b.to_string());
 }
 
+/// However many files a scan finds gone, no statement names more than a
+/// thousand: Postgres refuses one that binds over 65,535 parameters (issue
+/// #778). Every batch keeps the guard on `missing_since`, and the count
+/// returned is all of theirs.
+#[tokio::test]
+async fn marking_and_purging_split_a_long_list_and_sum_the_rows() {
+    let affected = |rows_affected| sea_orm::MockExecResult {
+        last_insert_id: 0,
+        rows_affected,
+    };
+    let db = connection(MockDatabase::new(DbBackend::Postgres).append_exec_results([
+        affected(700),
+        affected(1),
+        affected(40),
+        affected(2),
+    ]));
+    let repo = SqlFileRepository::new(db.clone());
+    let ids: Vec<Uuid> = (0..1_001).map(Uuid::from_u128).collect();
+    let marked = repo
+        .mark_missing(ids.clone(), chrono::DateTime::UNIX_EPOCH)
+        .await
+        .unwrap();
+    let purged = repo.purge_missing(ids.clone()).await.unwrap();
+    drop(repo);
+
+    assert_eq!((marked, purged), (701, 42));
+    let sql = statements(db);
+    assert_eq!(sql.len(), 4);
+    for (statements, verb, guard, stamps) in [
+        (&sql[..2], "UPDATE", "IS NULL", 1),
+        (&sql[2..], "DELETE", "IS NOT NULL", 0),
+    ] {
+        for (statement, batch) in statements.iter().zip(ids.chunks(1_000)) {
+            assert!(statement.sql.starts_with(verb), "{}", statement.sql);
+            assert_filters(statement, "files", "missing_since", guard);
+            assert_eq!(bound_values(statement).len(), stamps + batch.len());
+            assert_bound(statement, &batch[0].to_string());
+            assert_bound(statement, &batch[batch.len() - 1].to_string());
+        }
+    }
+}
+
 #[tokio::test]
 async fn empty_id_lists_issue_no_statement() {
     let db = connection(empty_mock());
