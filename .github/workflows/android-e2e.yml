@@ -46,17 +46,19 @@ jobs:
       # pick podman; docker is the engine the runner's daemon serves.
       BEAM_COMPOSE: docker compose
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-mise
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-save-if: false
       - uses: ./.github/actions/install-rust-build-deps
       # Also puts the FFmpeg CLI, with libx264, on PATH: the task renders its
       # fixture media with it.
       - uses: ./.github/actions/setup-ffmpeg
+        with:
+          cli: "true"
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
 
@@ -77,7 +79,7 @@ jobs:
       # asks for ACCESS_LOCAL_NETWORK (#552), so this run keeps the path where
       # nothing is asked covered.
       - name: Run the journeys
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 36
           target: google_apis
@@ -91,7 +93,7 @@ jobs:
 
       - name: Upload the screenshots
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-e2e-screens
           path: beam-android/app/build/outputs/e2e-screens/
@@ -99,7 +101,7 @@ jobs:
 
       - name: Upload the test reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-e2e-reports
           path: |

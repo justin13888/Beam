@@ -10,6 +10,10 @@ compose_cmd=${BEAM_COMPOSE:-}
 [ -n "$compose_cmd" ] || compose_cmd=$(command -v podman >/dev/null 2>&1 && echo "podman compose" || echo "docker compose")
 compose() { $compose_cmd "$@"; }
 
+# random_password: one for a stack that lives as long as the task. The compose
+# files have no default, and the server refuses any that an example published.
+random_password() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
+
 # host_url: one line of `compose port` output on stdin, an http:// URL on
 # localhost on stdout. The two providers print the host side differently --
 # Docker Compose `0.0.0.0:8000` (or `[::]:8000`), podman-compose the bare

@@ -52,7 +52,7 @@ Until then, changing an existing migration makes that test fail, and the file ha
 With an empty database `release` in a PostgreSQL 18 whose superuser is `beam`, and `pg_dump` 18:
 
 ```sh
-export DATABASE_URL=postgres://beam:password@localhost:5432/release
+export DATABASE_URL=postgres://beam:$POSTGRES_PASSWORD@localhost:5432/release
 cargo run -p beam-migration -- up
 f=beam-migration/tests/fixtures/v0.2.0-rc.1.sql
 { head -n 2 $f

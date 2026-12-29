@@ -6,7 +6,7 @@ description: A checklist for exposing Beam beyond your LAN.
 import { Aside, LinkCard } from "@astrojs/starlight/components";
 
 <Aside type="caution">
-Beam is pre-alpha with no released version. Read [Backups and upgrades](/operate/backup-and-upgrade/)
+Beam is pre-alpha, and its releases so far are candidates. Read [Backups and upgrades](/operate/backup-and-upgrade/)
 before you depend on an instance.
 </Aside>
 
@@ -14,14 +14,17 @@ before you depend on an instance.
 
 **Secrets**
 
-- Change `POSTGRES_PASSWORD` from the default.
+- Make `POSTGRES_PASSWORD` the output of `openssl rand -hex 24`. The server refuses to start on a
+  password that an example of Beam's has published, and says
+  [how to change it](https://github.com/justin13888/beam/blob/master/docs/operations/deployment.md#changing-the-database-password).
 - Keep `BEAM_OIDC_CLIENT_SECRET` out of version control.
 
 **TLS and URLs**
 
 - Terminate TLS at a reverse proxy — nginx, Caddy or Traefik. Do not expose `beam-server`
   directly.
-- Set `BEAM_SERVER_URL` and `BEAM_WEB_URL` to the real public HTTPS origins. They drive the OIDC
+- Set `BEAM_URL` to the real public HTTPS origin, or, in a checkout, `BEAM_SERVER_URL` and
+  `BEAM_WEB_URL`. They drive the OIDC
   redirect URI and the same-origin checks, so a wrong value breaks sign-in. Each is an origin with
   no path. With both on one hostname, leave `BEAM_WEB_URL` equal to `BEAM_SERVER_URL`.
 - Make sure `BEAM_COOKIE_SECURE` matches your scheme. A mismatch means the browser silently
@@ -46,12 +49,20 @@ before you depend on an instance.
 - Leave `/metrics` off the proxy. It is unauthenticated. Better still, leave
   `BEAM_ENABLE_METRICS` off unless something scrapes it.
 - Keep rate limiting on. It defends `/v1/auth/login`, `/v1/auth/callback` and `/v1/media`.
-- Behind a proxy, name it in `BEAM_TRUSTED_PROXIES` as CIDR (for example `172.18.0.0/16` for a
+- A release's Compose file needs nothing here: have your proxy append to `X-Forwarded-For`. In a
+  checkout behind a proxy, name it in `BEAM_TRUSTED_PROXIES` as CIDR (for example `172.18.0.0/16` for a
   Compose network). Otherwise every request is attributed to the proxy: every user shares one
   rate-limit bucket, and every session records the proxy's address. Beam believes only the
   `X-Forwarded-For` entry a listed proxy **appended**, so an entry a client wrote itself is never
   used. Set `BEAM_RATE_LIMIT_TRUST_FORWARDED_FOR=true` instead only when the proxy's address is not
   known in advance and nothing but that proxy can reach the server.
+
+**Software supply**
+
+- [Verify](https://github.com/justin13888/beam/blob/master/docs/operations/deployment.md#verify-a-release)
+  a release before you install it.
+- Upgrade when a release updates FFmpeg. It reads your media files inside the server, so take media only
+  from sources you trust.
 
 **Storage**
 

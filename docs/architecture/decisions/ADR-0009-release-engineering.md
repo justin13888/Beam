@@ -101,7 +101,7 @@ per-crate versions would carry no information.
 **release-please runs the release train.** It keeps a `chore: release vX.Y.Z` pull request open on
 `master`, and merging it tags the commit and creates the Release. That Release publishes multi-arch
 `linux/amd64` + `linux/arm64` images to `ghcr.io/justin13888/beam-server` and
-`ghcr.io/justin13888/beam-web` (tagged `vX.Y.Z`, `X.Y`, and `latest`), attaches `openapi.json`,
+`ghcr.io/justin13888/beam-web` (tagged `vX.Y.Z`, `X.Y`, and `latest`), attaches `compose.yaml`, `openapi.json`,
 `beam-web-dist.tar.gz`, and `SHA256SUMS`, and deploys the docs site.
 
 **Releases are candidates until the series is left.** (Amended — issue #564.) The `"."` package in
@@ -141,7 +141,37 @@ what runs.
   when this release was still the newest, and so can move those four back to it. The repair decides
   again.
 
-What a rehearsal cannot show is the registry, Play or Cloudflare accepting an upload.
+What a rehearsal cannot show is the registry, Play or Cloudflare accepting an upload, or Sigstore
+accepting the keyless signature (below).
+
+**A release is signed with the workflow's own identity.** (Added — issue #713.) `release-build.yml`
+attests both images, the Helm chart and every release asset with `actions/attest`: GitHub vouches to
+Sigstore for the workflow that is running, and the signature records it in a public log. There is no
+signing key to hold, rotate or lose, and what a user checks is which workflow of which repository made
+the file ([how](../../operations/deployment.md#verify-a-release)), and that it ran from `master`: the
+workflow's name alone would also match a branch that had edited it. Only the three jobs that sign hold
+the identity. The others, the one that builds the images among them, hand on files and can only read.
+The images also carry the SBOM and the
+build record buildx makes, and the chart an SBOM naming the images it installs. The release verifies
+its own signatures, by the command users are given, before `X.Y` and `latest` move to the images.
+Reproducible builds are not claimed.
+
+A rehearsal must not have that identity, or unmerged code could sign as Beam. It joins its images in a
+registry on the runner, signs them with a key it makes and throws away, and checks that they verify
+against that key and no other. The first use of the keyless path is therefore a release's own, and a
+failure there leaves `latest` where it was.
+
+**What a release is made from is pinned.** (Added — issue #713.) Every action is pinned to a commit and
+every image to a digest, with its version in a comment or tag beside it, and `check:pins` refuses one
+that is not. Dependabot proposes newer ones. FFmpeg's source is held to a committed checksum, which
+the build checks.
+
+**A release is installed before it is trusted.** (Added — issue #713.) Each release attaches
+`compose.yaml`, made from `compose.release.yaml` and naming that release's images by digest. The
+`install` job installs it in an empty directory as an operator would, with Pocket ID as the identity
+provider, signs in, plays a film, and upgrades to it from the previous release. A rehearsal does the
+same with its own images. It runs after publishing, so its failure means a release to replace, not one
+that was held back.
 
 **Beam stays on `0.x` until leaving it is decided.** (Amended — issue #427.) Beam is pre-alpha and
 its migrations may be destructive, so a `1.0.0` would promise a stability it does not have. The

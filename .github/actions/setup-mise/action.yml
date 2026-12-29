@@ -20,7 +20,7 @@ runs:
         [ -n "$tools" ] || { echo "::error::mise.toml has no [tools] table"; exit 1; }
         echo "hash=$(printf '%s\n' "$tools" | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-    - uses: jdx/mise-action@v5
+    - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
       with:
         cache_key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.hash }}
         # A pull request's cache is invisible to every other one: ADR-0009.

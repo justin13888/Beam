@@ -1,0 +1,57 @@
+# What the web image serves (Containerfile): the web app, and the API beside it.
+{
+    auto_https off
+    admin off
+}
+
+:8080 {
+    # The API on the address of the web app, so that one address is all a
+    # deployment publishes. The server's other routes, /metrics among them, stay
+    # inside. BEAM_SERVER_ADDRESS is where the server is.
+    handle /v1/* {
+        reverse_proxy {$BEAM_SERVER_ADDRESS:server:8000} {
+            # As the TLS proxy in front wrote it. The server believes the last
+            # address of it alone, which is the one that proxy added; Caddy's
+            # own addition would put that proxy there instead of the client.
+            header_up X-Forwarded-For {header.X-Forwarded-For}
+            # Media and events go out as they come.
+            flush_interval -1
+        }
+    }
+
+    handle {
+        root * /srv
+        encode gzip zstd
+        try_files {path} /index.html
+        file_server
+
+        header {
+            # Security headers
+            X-Content-Type-Options "nosniff"
+            X-Frame-Options "DENY"
+            Referrer-Policy "strict-origin-when-cross-origin"
+            # Defense in depth against XSS. @API_ORIGIN@ is replaced at build
+            # time with the origin of C_STREAM_SERVER_URL, or nothing (see below).
+            # - script-src 'self': the Vite build emits no inline script.
+            #   'wasm-unsafe-eval' lets the Matroska demuxer (ADR-0025), and the audio
+            #   decoders and the subtitle renderer (ADR-0027), compile. It
+            #   admits WebAssembly alone: eval and inline script stay refused.
+            # - style-src 'unsafe-inline': React, Radix and the player set
+            #   inline style attributes.
+            # - connect-src: the API, including the admin EventSource.
+            # - img-src: artwork is served by the API (/v1/artwork/...).
+            # - media-src: direct-play <video> streams from the API. blob: is a
+            #   Media Source the page feeds, which is how a repackaged file plays;
+            #   only a script of the page can make one.
+            # `mise run ts:e2e` serves the app under this very line, which
+            # beam-web/vite.config.ts reads from here.
+            Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'@API_ORIGIN@; media-src 'self' blob:@API_ORIGIN@; connect-src 'self'@API_ORIGIN@; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        }
+
+        # Cache static assets
+        @static {
+            path *.js *.css *.woff *.woff2 *.ttf *.eot *.ico *.png *.jpg *.jpeg *.gif *.svg *.webp
+        }
+        header @static Cache-Control "public, max-age=31536000, immutable"
+    }
+}

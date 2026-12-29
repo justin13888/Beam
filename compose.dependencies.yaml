@@ -2,10 +2,12 @@ services:
   postgres:
     # A new major refuses to start on the old one's data: the steps are in
     # docs/operations/backup-restore.md, "Moving to a new PostgreSQL major".
-    image: docker.io/postgres:19.0
+    image: docker.io/postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-beam}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      # No default: one that everybody knows is no password. `mise run dev:up`
+      # writes one to `.env`; for a deployment, see .env.example.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env, for example to the output of openssl rand -hex 24}
       POSTGRES_DB: ${POSTGRES_DB:-beam}
     volumes:
       - postgres:/var/lib/postgresql
@@ -13,8 +15,8 @@ services:
       # Loopback only. The server reaches Postgres over the compose network as
       # `postgres:5432`; the host mapping exists for local tooling (psql,
       # migrations, `rust:test:pg`), which connects on the loopback. On every
-      # interface it would hand the database -- with the default
-      # `POSTGRES_PASSWORD` -- to anything that can reach the host.
+      # interface it would hand the database to anything that can reach the
+      # host and has the password.
       # `check:compose-invariants` fails if the address is dropped.
       - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     healthcheck:
@@ -48,7 +50,7 @@ services:
   # Rebasing it on Alpine, or onto a base with a newer resolver, breaks dev
   # login; `mise run dev:verify-oidc` is what catches it.
   dex:
-    image: ghcr.io/dexidp/dex:v2.46.1
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     profiles: [dev-idp]
     volumes:
@@ -79,8 +81,13 @@ services:
       retries: 10
       start_period: 5s
 
+  # A TLS proxy that finds the services by asking the container engine, behind
+  # the `traefik` profile: whoever has the engine's socket has the host, so the
+  # default stack mounts it nowhere. `mise run dev:up` enables the profile. A
+  # deployment is better served by a proxy of its own.
   traefik:
-    image: docker.io/traefik:v3.8.3
+    profiles: [traefik]
+    image: docker.io/traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     command:
       # Dashboard (bound to loopback only)
       - --api.dashboard=true

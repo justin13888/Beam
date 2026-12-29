@@ -6,9 +6,10 @@ name: Release build
 #   - release-rehearsal.yml, with `publish: false`, which runs the same jobs and
 #     stops each short of the step that would publish.
 #
-# No `permissions` here on purpose: every job gets what its caller grants. The
-# rehearsal grants read access alone, so its token could not publish even if a
-# condition below were wrong.
+# A job that publishes or signs has no `permissions` on purpose: it gets what its
+# caller grants, and the rehearsal grants read access alone, so its token could
+# not publish even if a condition below were wrong. The others can only read, so
+# that nothing they run can sign as Beam.
 #
 # A release keeps the artifacts its jobs hand to each other for 7 days, which is
 # how long re-running its failed jobs works; after that, repair it (release.yml).
@@ -53,16 +54,18 @@ jobs:
   plan:
     name: Plan the release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
       image_tags: ${{ steps.plan.outputs.image_tags }}
       newest: ${{ steps.plan.outputs.newest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
 
@@ -99,7 +102,7 @@ jobs:
           echo "$plan"
           echo "$plan" >> "$GITHUB_OUTPUT"
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         if: ${{ !inputs.publish }}
         with:
           build-warnings: warn
@@ -115,7 +118,7 @@ jobs:
           git diff --stat
           git diff --binary > "$RUNNER_TEMP/release-version.patch"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.publish }}
         with:
           name: release-version
@@ -128,14 +131,16 @@ jobs:
     name: Export OpenAPI spec
     needs: [plan]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       BEAM_CARGO_FEATURES: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - &fetch-version
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ !inputs.publish }}
         with:
           name: release-version
@@ -145,10 +150,10 @@ jobs:
         name: Apply the rehearsed version
         if: ${{ !inputs.publish }}
         run: git apply --allow-empty "$RUNNER_TEMP/release-version.patch"
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           # The toolchain floats on the latest stable, so a warning a new Rust
           # adds must not stop a release: ci.yml is where warnings are denied.
@@ -160,20 +165,22 @@ jobs:
 
       - run: mise run codegen:openapi
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openapi-spec
           path: beam-web/openapi.json
           retention-days: ${{ inputs.publish && 7 || 1 }}
 
   # Built on native runners rather than under QEMU: beam-server compiles FFmpeg
-  # from source, and emulated arm64 would take hours. Each build pushes by
-  # digest; image-manifest then joins the digests under the human-facing tags.
-  # A rehearsal builds the same images and pushes nothing.
+  # from source, and emulated arm64 would take hours. Each build is handed on as
+  # a file, which image-manifest pushes and joins under the human-facing tags, so
+  # that nothing run here could publish or sign.
   images:
     name: Build ${{ matrix.image }} (${{ matrix.platform.arch }})
     needs: [plan, openapi]
     runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -184,26 +191,19 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
 
       # beam-web/Containerfile expects the spec in the build context.
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openapi-spec
           path: beam-web
 
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        if: inputs.publish
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The commit the release tag checked out, not github.sha: the image's
       # beam_build_info{commit} must name the source it was built from.
@@ -211,90 +211,147 @@ jobs:
         id: commit
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Build by digest
-        id: build
-        uses: docker/build-push-action@v7
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.image }}/Containerfile
           platforms: linux/${{ matrix.platform.arch }}
-          provenance: false
+          # What went into the image, and how it was built, travel with it.
+          sbom: true
+          provenance: mode=max
           # Only beam-server's Containerfile declares BEAM_GIT_COMMIT.
           build-args: ${{ matrix.image == 'beam-server' && format('BEAM_GIT_COMMIT={0}', steps.commit.outputs.sha) || '' }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }},push-by-digest=${{ inputs.publish }},name-canonical=true,push=${{ inputs.publish }}
+          outputs: type=oci,dest=${{ runner.temp }}/${{ matrix.image }}_${{ matrix.platform.arch }}.tar
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
           # Never from a rehearsal: 4.5 GB that only its own pull request could
           # read, evicting the caches every other run reads (ADR-0009).
           cache-to: ${{ inputs.publish && format('type=gha,mode=max,ignore-error=true,scope={0}-{1}', matrix.image, matrix.platform.arch) || '' }}
 
-      # The file is named for the digest's hex alone: an artifact may hold no
-      # file with a `:` in its name.
-      - name: Export the digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          case "$DIGEST" in
-            sha256:*) ;;
-            *) echo "the build reported no digest: '$DIGEST'" >&2; exit 1 ;;
-          esac
-          mkdir -p "$RUNNER_TEMP/digests"
-          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
-
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
-          path: ${{ runner.temp }}/digests/*
+          name: image-${{ matrix.image }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/${{ matrix.image }}_${{ matrix.platform.arch }}.tar
+          compression-level: 0
           if-no-files-found: error
           retention-days: ${{ inputs.publish && 7 || 1 }}
 
+  # Pushes each image's two builds, joins them under the release's own tag, signs
+  # the result, checks the signature as a user would, and only then moves the
+  # tags that people follow (X.Y and latest) to it.
+  #
+  # Signing is keyless (ADR-0009): GitHub vouches to Sigstore that this workflow
+  # of this repository made the image, so there is no key to hold or to lose. A
+  # rehearsal has no such identity, on purpose, so it signs with a key it throws
+  # away, over a registry on its own runner.
   image-manifest:
-    name: ${{ inputs.publish && 'Publish' || 'Check' }} the ${{ matrix.image }} manifest
+    name: ${{ inputs.publish && 'Publish and sign' || 'Join and sign' }} the images
     needs: [plan, images]
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        image: [beam-server, beam-web]
+    outputs:
+      server: ${{ steps.index.outputs.server }}
+      web: ${{ steps.index.outputs.web }}
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      PUBLISH: ${{ inputs.publish }}
+      NAMESPACE: ${{ inputs.publish && format('ghcr.io/{0}', github.repository_owner) || 'localhost:5000' }}
     steps:
-      - uses: actions/download-artifact@v8
+      # The caller's commit, for the scripts below: a repair of a release cut
+      # before they existed still signs it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          pattern: digests-${{ matrix.image }}-*
-          path: ${{ runner.temp }}/digests
-          merge-multiple: true
+          # For the registry a rehearsal has on the runner's own loopback.
+          driver-opts: network=host
 
-      - uses: docker/setup-buildx-action@v4
-        if: inputs.publish
-
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.publish
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # A rehearsal prints the command: there is nothing in the registry for it
-      # to join.
-      - name: Create the multi-arch manifest
-        env:
-          IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
-          IMAGE_TAGS: ${{ needs.plan.outputs.image_tags }}
-          PUBLISH: ${{ inputs.publish }}
-        run: |
-          cd "$RUNNER_TEMP/digests"
-          args=()
-          for tag in $IMAGE_TAGS; do args+=(-t "$IMAGE:$tag"); done
-          count=0
-          for digest in *; do
-            [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "not a digest: $digest" >&2; exit 1; }
-            args+=("$IMAGE@sha256:$digest")
-            count=$((count + 1))
-          done
-          [ "$count" -eq 2 ] || { echo "expected amd64 and arm64, got $count digests" >&2; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+      - &rehearsal-registry
+        name: Start a registry on this runner
+        if: ${{ !inputs.publish }}
+        run: docker compose --file scripts/compose.rehearsal.yaml up --detach
+      - name: Push the builds
+        run: scripts/push-builds.sh "$RUNNER_TEMP/images" "$NAMESPACE" > "$RUNNER_TEMP/builds"
 
-          echo "docker buildx imagetools create ${args[*]}"
-          if [ "$PUBLISH" = true ]; then
-            docker buildx imagetools create "${args[@]}"
-            for tag in $IMAGE_TAGS; do docker buildx imagetools inspect "$IMAGE:$tag"; done
-          fi
+      - name: Create the multi-arch images
+        id: index
+        run: |
+          for image in server web; do
+            name="$NAMESPACE/beam-$image"
+            mapfile -t builds < <(grep "^$name@sha256:" "$RUNNER_TEMP/builds")
+            [ "${#builds[@]}" -eq 2 ] || { echo "expected amd64 and arm64 of $name, got ${#builds[@]}" >&2; exit 1; }
+            docker buildx imagetools create -t "$name:$TAG" "${builds[@]}"
+            digest=$(docker buildx imagetools inspect "$name:$TAG" --format '{{json .Manifest}}' | jq -er .digest)
+            echo "$name:$TAG is $digest"
+            echo "$image=$digest" >> "$GITHUB_OUTPUT"
+            # What buildx attached to each platform's build, and the join kept.
+            for part in SBOM Provenance; do
+              docker buildx imagetools inspect "$name@$digest" --format "{{json .$part}}" |
+                jq -e '.["linux/amd64"] and .["linux/arm64"]' > /dev/null ||
+                { echo "$name carries no $part for both platforms" >&2; exit 1; }
+            done
+          done
+
+      - name: Sign beam-server
+        if: inputs.publish
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.NAMESPACE }}/beam-server
+          subject-digest: ${{ steps.index.outputs.server }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Sign beam-web
+        if: inputs.publish
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.NAMESPACE }}/beam-web
+          subject-digest: ${{ steps.index.outputs.web }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # The command docs/operations/deployment.md gives to a user.
+      - name: Verify what a user will
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for image in server web; do
+            scripts/verify-release.sh "oci://$NAMESPACE/beam-$image:$TAG"
+          done
+
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        if: ${{ !inputs.publish }}
+        with:
+          cache_save: false
+      - name: Rehearse signing and verifying
+        if: ${{ !inputs.publish }}
+        env:
+          SERVER: ${{ steps.index.outputs.server }}
+          WEB: ${{ steps.index.outputs.web }}
+        run: scripts/rehearse-signing.sh "$NAMESPACE/beam-server@$SERVER" "$NAMESPACE/beam-web@$WEB"
+
+      - name: Move the other tags
+        env:
+          IMAGE_TAGS: ${{ needs.plan.outputs.image_tags }}
+          SERVER: ${{ steps.index.outputs.server }}
+          WEB: ${{ steps.index.outputs.web }}
+        run: |
+          for tag in $IMAGE_TAGS; do
+            [ "$tag" != "$TAG" ] || continue
+            docker buildx imagetools create -t "$NAMESPACE/beam-server:$tag" "$NAMESPACE/beam-server@$SERVER"
+            docker buildx imagetools create -t "$NAMESPACE/beam-web:$tag" "$NAMESPACE/beam-web@$WEB"
+          done
 
   # The chart as an OCI artifact, for FluxCD's `HelmRepository` of `type: oci`
   # (docs/operations/deployment.md). It waits for image-manifest so a chart is
@@ -309,12 +366,12 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
 
@@ -331,7 +388,27 @@ jobs:
           helm package charts/beam --destination dist
           test -f "dist/beam-$VERSION.tgz"
 
+      # A chart is made of nothing but the images it installs, so those are its
+      # bill of materials. A tag from before the script has none to attach.
+      - name: List what the chart installs
+        id: sbom
+        env:
+          SERVER: ${{ needs.image-manifest.outputs.server }}
+          WEB: ${{ needs.image-manifest.outputs.web }}
+        run: |
+          [ -f scripts/chart-sbom.mjs ] || exit 0
+          bun scripts/chart-sbom.mjs "$SERVER" "$WEB" > "$RUNNER_TEMP/chart.spdx.json"
+          echo "path=$RUNNER_TEMP/chart.spdx.json" >> "$GITHUB_OUTPUT"
+
+      # For the signature, which is pushed beside the chart.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.publish
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Push to the registry
+        id: push
         if: inputs.publish
         env:
           OWNER: ${{ github.repository_owner }}
@@ -340,7 +417,35 @@ jobs:
         run: |
           printf '%s' "$GH_TOKEN" | helm registry login "$REGISTRY" -u "$GH_ACTOR" --password-stdin
           # OCI repository names must be lowercase; the owner may not be.
-          helm push "dist/beam-$VERSION.tgz" "oci://$REGISTRY/${OWNER,,}/charts"
+          helm push "dist/beam-$VERSION.tgz" "oci://$REGISTRY/${OWNER,,}/charts" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' push.log)
+          [ -n "$digest" ] || { echo "helm push reported no digest" >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "name=$REGISTRY/${OWNER,,}/charts/beam" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the chart
+        if: inputs.publish
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attach its bill of materials
+        if: inputs.publish && steps.sbom.outputs.path != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ steps.sbom.outputs.path }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Verify what a user will
+        if: inputs.publish && steps.sbom.outputs.path != ''
+        env:
+          CHART: ${{ steps.push.outputs.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/verify-release.sh "oci://$CHART:$VERSION"
 
   # The Android build has its own job rather than living inside release-assets:
   # it needs the Android SDK, the NDK and a Rust cross-compile toolchain, none of
@@ -356,6 +461,8 @@ jobs:
     name: Build the Android APK and App Bundle
     needs: [plan]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     # Whether each secret exists, never the secret itself. The keystore and its
     # three passwords are handed only to the steps that decode, sign and
     # upload, and the Play key only to the upload, so the third-party setup
@@ -364,21 +471,20 @@ jobs:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
       HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           build-warnings: warn
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/setup-android
-      - uses: gradle/actions/setup-gradle@v6
-
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # Gradle takes the keystore as a path, never inline, so the secret is
       # decoded into the runner's temporary directory, which the runner
       # discards with the job. The path is an output, handed to the steps that
@@ -437,7 +543,7 @@ jobs:
           cp beam-android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip \
             dist/beam-android-native-debug-symbols.zip
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-release
           path: dist/*
@@ -479,44 +585,56 @@ jobs:
   # `!cancelled()` rather than `always()`: a cancelled run attaches nothing.
   release-assets:
     name: ${{ inputs.publish && 'Attach' || 'Package' }} the release assets
-    needs: [plan, openapi, android-apk]
+    needs: [plan, openapi, android-apk, image-manifest]
     if: >-
       !cancelled()
       && needs.openapi.result == 'success'
+      && needs.image-manifest.result == 'success'
       && (needs.android-apk.result == 'success' || needs.android-apk.result == 'failure')
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
       # For the demuxer the bundle carries (`demux:wasm`).
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           build-warnings: warn
           cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: ./.github/actions/bun-install
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openapi-spec
           path: beam-web
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-release
 
       - run: mise run ts:build:web
 
-      - name: Package the assets
+      # A tag from before compose.release.yaml has none to attach.
+      - name: Write the Compose file of this release
+        env:
+          NAMESPACE: ${{ inputs.publish && format('ghcr.io/{0}', github.repository_owner) || 'localhost:5000' }}
+          SERVER: ${{ needs.image-manifest.outputs.server }}
+          WEB: ${{ needs.image-manifest.outputs.web }}
         run: |
           mkdir -p assets
+          [ -f compose.release.yaml ] || exit 0
+          bun scripts/release-compose.mjs "$NAMESPACE/beam-server:$TAG@$SERVER" "$NAMESPACE/beam-web:$TAG@$WEB" \
+            < compose.release.yaml > assets/compose.yaml
+
+      - name: Package the assets
+        run: |
           tar -czf assets/beam-web-dist.tar.gz -C beam-web dist
           cp beam-web/openapi.json assets/openapi.json
           mv beam-android.apk "assets/beam-$TAG.apk"
@@ -528,11 +646,105 @@ jobs:
           mv "$RUNNER_TEMP/SHA256SUMS" .
           cat SHA256SUMS
 
+      - name: Sign the assets
+        if: inputs.publish
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: assets/*
       - name: Upload to the GitHub Release
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" assets/* --clobber
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-compose
+          path: assets/compose.yaml
+          if-no-files-found: ignore
+          retention-days: ${{ inputs.publish && 7 || 1 }}
+
+  # The release as an operator gets it: its Compose file, and its images from
+  # where that file says they are. A rehearsal's are on the runner instead.
+  install:
+    name: Install the release, and upgrade to it
+    needs: [plan, image-manifest, release-assets]
+    # `!cancelled()` because a failed Play upload fails android-apk, which
+    # release-assets runs without.
+    if: ${{ !cancelled() && needs.release-assets.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      # The runner has podman as well, which scripts/compose.sh would pick.
+      BEAM_COMPOSE: docker compose
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
+      - name: See whether this release has a Compose file
+        id: file
+        run: echo "exists=$([ -f compose.release.yaml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        if: steps.file.outputs.exists == 'true'
+        with:
+          cache_save: false
+      - uses: ./.github/actions/bun-install
+        if: steps.file.outputs.exists == 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.file.outputs.exists == 'true'
+        with:
+          name: release-compose
+          path: ${{ runner.temp }}/release
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: ${{ !inputs.publish }}
+        with:
+          driver-opts: network=host
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !inputs.publish }}
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+      - *rehearsal-registry
+      - name: Push and join the rehearsed images again
+        if: ${{ !inputs.publish }}
+        run: |
+          scripts/push-builds.sh "$RUNNER_TEMP/images" localhost:5000 > "$RUNNER_TEMP/builds"
+          for image in beam-server beam-web; do
+            mapfile -t builds < <(grep "/$image@sha256:" "$RUNNER_TEMP/builds")
+            docker buildx imagetools create -t "localhost:5000/$image:$TAG" "${builds[@]}"
+          done
+
+      # The release before this one. Those up to v0.2.0-rc.2 attached no Compose
+      # file, and their web image does not serve the API: the server is theirs,
+      # and what it stores is what an upgrade has to keep.
+      - name: Get the previous release
+        if: steps.file.outputs.exists == 'true' && needs.plan.outputs.newest == 'true'
+        run: |
+          previous=$(gh release list --exclude-drafts --limit 5 --json tagName \
+            --jq "map(.tagName | select(. != \"$TAG\"))[0] // \"\"")
+          [ -n "$previous" ] || exit 0
+          cd "$RUNNER_TEMP/release"
+          echo "previous release: $previous"
+          if ! gh release download "$previous" --pattern compose.yaml --output previous.yaml; then
+            web=$(sed -n 's/^ *image: \(.*beam-web:.*\)$/\1/p' compose.yaml)
+            (cd "$GITHUB_WORKSPACE" && bun scripts/release-compose.mjs \
+              "ghcr.io/$GITHUB_REPOSITORY_OWNER/beam-server:$previous" "$web" < compose.release.yaml) > previous.yaml
+          fi
+
+      - name: Install, sign in, play a film and upgrade
+        if: steps.file.outputs.exists == 'true'
+        run: |
+          files=("$RUNNER_TEMP/release/compose.yaml")
+          [ ! -s "$RUNNER_TEMP/release/previous.yaml" ] || files+=("$RUNNER_TEMP/release/previous.yaml")
+          mise run release:install-test "${files[@]}"
 
   # Cloudflare Pages' Git integration only triggers on branch pushes, never on
   # tags or releases, so the released docs must be pushed with wrangler. A
@@ -542,10 +754,12 @@ jobs:
     needs: [plan]
     if: needs.plan.outputs.newest == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       deployed: ${{ steps.deploy.outcome == 'success' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || '' }}
           # Starlight's lastUpdated reads git history; a shallow clone renders wrong
@@ -553,7 +767,7 @@ jobs:
           fetch-depth: 0
       - *fetch-version
       - *apply-version
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
       - uses: ./.github/actions/bun-install
@@ -610,9 +824,11 @@ jobs:
     needs: [docs-deploy]
     if: needs.docs-deploy.outputs.deployed == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache_save: false
       - run: mise run docs:check-live
