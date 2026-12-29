@@ -240,7 +240,9 @@ public struct PlayerScreen: View {
                 Spacer()
                 Button(skipLabel(offer)) {
                     Task {
-                        if let next = await model.skipAhead() { onPlayNext(next, model.isStatsOpen) }
+                        if let next = await model.skipAhead() {
+                            onPlayNext(next, model.isStatsOpen)
+                        }
                     }
                 }
                 .buttonStyle(.glassProminent)
