@@ -22,7 +22,6 @@ mod show_rehome;
 pub mod sidecar_subtitle;
 pub mod stream;
 pub mod trickplay;
-pub mod user_list;
 pub mod watch_state;
 
 // SQL implementations
@@ -46,7 +45,6 @@ pub use show::SqlShowRepository;
 pub use sidecar_subtitle::SqlSidecarSubtitleRepository;
 pub use stream::SqlMediaStreamRepository;
 pub use trickplay::SqlTrickplayRepository;
-pub use user_list::SqlUserListRepository;
 pub use watch_state::SqlWatchStateRepository;
 
 /// Whether `err` is a unique-index violation.

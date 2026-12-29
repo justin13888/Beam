@@ -681,7 +681,7 @@ fn map_show(record: &WireRecord) -> ShowEnrichment {
         year: year_of(record.year.as_deref()).or_else(|| year_of(record.first_aired.as_deref())),
         poster_url: non_blank(record.image.as_deref()),
         backdrop_url: best_artwork(record, SERIES_BACKGROUND),
-        // TheTVDB's `score` counts its users' favourites, not a 0-10 rating.
+        // TheTVDB's `score` is a popularity count, not a 0-10 rating.
         rating: None,
         content_rating: certification(record),
         genres: genres(record),

@@ -62,7 +62,6 @@ pub(crate) fn entity_table_names() -> Vec<&'static str> {
         UserAccessPolicy.table_name(),
         UserLanguagePreference.table_name(),
         UserLibraryAccess.table_name(),
-        UserListEntry.table_name(),
         WatchState.table_name(),
     ]
 }
@@ -163,7 +162,6 @@ async fn every_entity_reads_and_writes_against_the_migrated_schema() {
     selects(db, UserAccessPolicy).await;
     selects(db, UserLanguagePreference).await;
     selects(db, UserLibraryAccess).await;
-    selects(db, UserListEntry).await;
     selects(db, WatchState).await;
 
     // admin_logs: every value of both Postgres enum columns binds and decodes.
@@ -485,19 +483,6 @@ async fn every_entity_reads_and_writes_against_the_migrated_schema() {
             play_count: 2,
             last_played_at: at(1_700_000_000),
             dismissed_at: Some(at(1_700_000_005)),
-        },
-    )
-    .await;
-    round_trips(
-        db,
-        UserListEntry,
-        user_list_entry::Model {
-            id: id(14),
-            user_id: id(1),
-            list: "favourites".to_string(),
-            movie_id: Some(id(3)),
-            show_id: None,
-            added_at: at(1_700_000_000),
         },
     )
     .await;

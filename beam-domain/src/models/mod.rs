@@ -18,7 +18,6 @@ pub mod show;
 pub mod sidecar;
 pub mod stream;
 pub mod trickplay;
-pub mod user_list;
 pub mod watch_state;
 
 pub use access::*;
@@ -45,5 +44,4 @@ pub use show::*;
 pub use sidecar::*;
 pub use stream::*;
 pub use trickplay::*;
-pub use user_list::*;
 pub use watch_state::*;

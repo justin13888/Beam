@@ -1,6 +1,6 @@
 //! An [`AccessPolicy`] (issue #263) as SQL conditions on a title, shared by
-//! every store that lists titles or what hangs off them: the catalogue, the
-//! watchlist and favourites, collections, people and genres (issue #328).
+//! every store that lists titles or what hangs off them: the catalogue,
+//! collections, people and genres (issue #328).
 //!
 //! A caller restricted to some libraries sees a title only when
 //! `library_movies` / `library_shows` associates it with one of them, and a

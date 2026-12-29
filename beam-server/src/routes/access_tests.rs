@@ -8,7 +8,7 @@
 //! Each hidden case is paired with the same request for a title the viewer
 //! may see, so a route that answered everything with 404 would fail.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,8 +22,6 @@ use beam_domain::models::movie::{CreateMovie, CreateMovieEntry};
 use beam_domain::models::show::{CreateEpisode, CreateShow};
 use beam_domain::models::sidecar::{SidecarInfo, SubtitleFormat, UpsertSidecarSubtitle};
 use beam_domain::models::trickplay::{TrickplayLayout, TrickplayRecord};
-use beam_domain::models::user_list::UserList;
-use beam_domain::models::watch_state::TitleRef;
 use beam_domain::providers::artwork::ImageFormat;
 use beam_domain::providers::artwork::test_utils::InMemoryArtworkFetcher;
 use beam_domain::providers::enrichment::{
@@ -42,11 +40,9 @@ use beam_domain::repositories::show::in_memory::InMemoryShowRepository;
 use beam_domain::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository;
 use beam_domain::repositories::stream::in_memory::InMemoryMediaStreamRepository;
 use beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository;
-use beam_domain::repositories::user_list::InMemoryUserListRepository;
 use beam_domain::repositories::{
     CollectionRepository, FileRepository, GenreRepository, LibraryRepository, MovieRepository,
     PersonRepository, ShowRepository, SidecarSubtitleRepository, TrickplayRepository,
-    UserListRepository,
 };
 use beam_domain::services::{RealClock, TestClock};
 use beam_domain::test_utils::create_media_file;
@@ -61,15 +57,11 @@ use crate::models::playback::{
 };
 use crate::models::{
     CollectionConnection, CollectionDetail, MediaConnection, MediaMetadata, PersonConnection,
-    PersonDetail, UserListConnection,
+    PersonDetail,
 };
 use crate::routes::artwork::{get_artwork, head_artwork};
 use crate::routes::collections::{get_collection, list_collections};
 use crate::routes::genres::{GenreConnection, list_genres};
-use crate::routes::lists::{
-    add_to_favourites, add_to_watchlist, get_favourites, get_watchlist, remove_from_favourites,
-    remove_from_watchlist,
-};
 use crate::routes::media::{
     browse_media, get_episode_detail, get_media_detail, get_media_sources, get_season_detail,
 };
@@ -86,7 +78,6 @@ use crate::routes::test_support::{WithSession, access_over, make_app_state};
 use crate::services::artwork::{ArtworkCache, ArtworkCacheConfig};
 use crate::services::collections::CollectionService;
 use crate::services::library::{LibraryError, LibraryService, LocatedFile};
-use crate::services::lists::{ListDependencies, ListService};
 use crate::services::metadata::{DbMetadataService, MetadataRepositories};
 use crate::services::people::PeopleService;
 use crate::services::playback::{DbPlaybackService, PlaybackRepositories};
@@ -192,7 +183,6 @@ struct Fixture {
     genres: Arc<InMemoryGenreRepository>,
     people: Arc<InMemoryPersonRepository>,
     collections: Arc<InMemoryCollectionRepository>,
-    lists: Arc<InMemoryUserListRepository>,
     clock: Arc<TestClock>,
     sidecars: Arc<InMemorySidecarSubtitleRepository>,
     trickplay_records: Arc<InMemoryTrickplayRepository>,
@@ -214,10 +204,6 @@ fn fixture() -> Fixture {
     let collections = Arc::new(InMemoryCollectionRepository::with_titles(titles.clone()));
     let libraries = Arc::new(InMemoryLibraryRepository::default());
     let clock = Arc::new(TestClock::new());
-    let lists = Arc::new(InMemoryUserListRepository::with_titles(
-        clock.clone(),
-        titles,
-    ));
     let sidecars = Arc::new(InMemorySidecarSubtitleRepository::default());
     // One trickplay store behind both the sources a title lists and the
     // service that delivers the sheets, so a sheet a source offers is one
@@ -310,13 +296,6 @@ fn fixture() -> Fixture {
             movies.clone(),
             shows.clone(),
         )),
-        lists: Arc::new(ListService::new(ListDependencies {
-            lists: lists.clone(),
-            movies: movies.clone(),
-            shows: shows.clone(),
-            metadata: metadata.clone(),
-            playback: playback.clone(),
-        })),
         collections: Arc::new(CollectionService::new(
             collections.clone(),
             metadata.clone(),
@@ -338,7 +317,6 @@ fn fixture() -> Fixture {
         genres,
         people,
         collections,
-        lists,
         clock,
         sidecars,
         trickplay_records,
@@ -383,14 +361,6 @@ fn client(fixture: &Fixture) -> TestClient<AppState> {
                     get_continue_watching,
                     dismiss_continue_watching,
                     get_history,
-                ])
-                .mount(kynos::routes![
-                    get_watchlist,
-                    add_to_watchlist,
-                    remove_from_watchlist,
-                    get_favourites,
-                    add_to_favourites,
-                    remove_from_favourites,
                 ])
                 .mount(kynos::routes![
                     list_collections,
@@ -1485,106 +1455,6 @@ async fn an_unknown_id_is_not_found_whatever_the_viewers_access() {
 const COLLECTION_NOT_FOUND: &str =
     "https://beam.justinchung.net/reference/errors/#collection-not-found";
 const PERSON_NOT_FOUND: &str = "https://beam.justinchung.net/reference/errors/#person-not-found";
-
-/// The ids of a page of a list, newest first.
-fn listed_ids(page: &UserListConnection) -> Vec<Uuid> {
-    page.items
-        .iter()
-        .map(|item| match &item.media {
-            MediaMetadata::Movie(movie) => movie.id,
-            MediaMetadata::Show(show) => show.id,
-        })
-        .collect()
-}
-
-/// A watchlist and favourites list a hidden title as one that is not there:
-/// pages and totals leave it out, and adding or removing it answers as an
-/// unknown id does -- while its entry stays, for when the policy admits it
-/// again (issue #328).
-#[tokio::test]
-async fn a_hidden_title_is_off_the_viewers_lists_and_cannot_be_put_on_or_taken_off() {
-    let fixture = fixture();
-    let (kids, titles) = fixture.catalogue().await;
-    let (client, user_id) = fixture.viewer().await;
-
-    for id in [titles.kids_movie, titles.grown_movie, titles.show] {
-        for list in ["watchlist", "favourites"] {
-            client
-                .put(&format!("/v1/{list}/{id}"))
-                .send()
-                .await
-                .assert_status(StatusCode::NO_CONTENT);
-        }
-        fixture.clock.advance(Duration::from_secs(1));
-    }
-    fixture.restrict(user_id, kids).await;
-
-    for list in ["watchlist", "favourites"] {
-        let page: UserListConnection = client
-            .get(&format!("/v1/{list}?first=1"))
-            .send()
-            .await
-            .assert_status(StatusCode::OK)
-            .json();
-        assert_eq!(listed_ids(&page), [titles.kids_movie], "{list}");
-        assert_eq!(page.total, 1, "{list}");
-        assert!(
-            !page.page_info.has_next_page,
-            "a hidden entry does not hold a place on a page: {list}"
-        );
-    }
-
-    for id in [
-        titles.grown_movie,
-        titles.show,
-        titles.season,
-        titles.episode,
-    ] {
-        for request in [
-            client.put(&format!("/v1/watchlist/{id}")),
-            client.delete(&format!("/v1/watchlist/{id}")),
-            client.put(&format!("/v1/favourites/{id}")),
-            client.delete(&format!("/v1/favourites/{id}")),
-        ] {
-            request
-                .send()
-                .await
-                .assert_status(StatusCode::NOT_FOUND)
-                .assert_problem_type(MEDIA_NOT_FOUND);
-        }
-    }
-    client
-        .delete(&format!("/v1/watchlist/{}", titles.kids_movie))
-        .send()
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-
-    let open = AccessPolicy::unrestricted();
-    let kept: HashSet<TitleRef> = fixture
-        .lists
-        .find_page(user_id, UserList::Watchlist, &open, None, 10)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|entry| entry.title)
-        .collect();
-    assert_eq!(
-        kept,
-        HashSet::from([
-            TitleRef::Movie(titles.grown_movie),
-            TitleRef::Show(titles.show)
-        ]),
-        "the refused removals removed nothing; the visible one did"
-    );
-    assert_eq!(
-        fixture
-            .lists
-            .count(user_id, UserList::Favourites, &open)
-            .await
-            .unwrap(),
-        3
-    );
-}
 
 /// The collection listing, a collection's movies and its art follow the
 /// movies a viewer may see: one whose every movie is hidden is not there

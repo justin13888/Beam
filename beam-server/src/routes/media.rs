@@ -198,9 +198,7 @@ fn narrowed_to_library(access: AccessPolicy, library_id: Option<Uuid>) -> Access
 }
 
 /// Fetch a single media item's full metadata by id, with the caller's state
-/// for the movie, or for the show and each of its seasons and episodes --
-/// whether the movie or show is on their watchlist and among their
-/// favourites included.
+/// for the movie, or for the show and each of its seasons and episodes.
 #[kynos::get("/media/{id}", tag = Media, operation_id = "getMediaDetail")]
 pub async fn get_media_detail(
     auth: SessionAuth,
@@ -222,13 +220,6 @@ pub async fn get_media_detail(
             state
                 .services
                 .playback
-                .overlay_media(user_id, &mut metadata)
-                .await
-                .map_err(|err| MediaLookupError::Internal(ServerFault::new(err)))?;
-            // After the watched state, which replaces a movie's state whole.
-            state
-                .services
-                .lists
                 .overlay_media(user_id, &mut metadata)
                 .await
                 .map_err(|err| MediaLookupError::Internal(ServerFault::new(err)))?;
