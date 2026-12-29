@@ -216,7 +216,8 @@ class OfflinePlaybackTest {
         }
 
     /** The core's plan for [FILE_ID], streamed from [uri] under a session. */
-    private fun planAt(uri: String) = Fixtures.plan(listOf(Fixtures.part(FILE_ID).copy(url = uri)))
+    private fun planAt(uri: String) =
+        Fixtures.plan(listOf(Fixtures.part(FILE_ID, sizeBytes = WAV.size.toULong()).copy(url = uri)))
 
     private fun mediaUrl(): String = server.url("/v1/files/$FILE_ID/stream").toString()
 

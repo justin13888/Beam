@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -86,8 +87,10 @@ internal class Openings(
             .setCache(cache)
             // Nothing is kept under a bare URL, so what is no part of these is not found.
             .setCacheKeyFactory { spec -> spec.uri.toString().let { keys[it] ?: it } }
-            .setUpstreamDataSourceFactory(upstream)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            // The key goes with the request otherwise, and downloads are found by their URL.
+            .setUpstreamDataSourceFactory(
+                ResolvingDataSource.Factory(upstream) { it.buildUpon().setKey(null).build() },
+            ).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
     internal companion object {
