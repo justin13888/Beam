@@ -38,7 +38,9 @@ one per title, chosen in this order:
 3. No rating.
 
 A title with no rating, or with a label Beam does not recognise, is **hidden from every user who has
-a maximum content rating**. AniList reports no ratings, so anime matched there has none.
+a maximum content rating**. That includes a label countries use too differently, such as `A` or `S`.
+An `R` from Canada or New Zealand is stored as `R (CA)` or `R (NZ)`, because it is stricter than the US
+`R`. AniList reports no ratings, so anime matched there has none.
 
 Ratings are stored when a title is enriched. After an upgrade, or after you change the country,
 refresh the titles you already have with `POST /v1/admin/media/refresh`.
