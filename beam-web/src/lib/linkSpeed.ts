@@ -11,8 +11,14 @@ import { apiClient } from "@/lib/apiClient";
 
 type MediaSource = components["schemas"]["MediaSource"];
 
-/** How many bytes a measurement asks for: the most the server sends. */
-const PROBE_BYTES = 4 * 1024 * 1024;
+/** How many bytes a measurement asks for, one request after another until one
+ * has taken `ENOUGH_MS`. All of it at once would cost a slow link all of it: a
+ * proxy has sent most of an answer on before the page can call it off, and the
+ * film's first bytes wait behind it. */
+const PROBE_STEPS = [256 * 1024, 1024 * 1024, 2560 * 1024];
+
+/** How long an answer has to have been arriving for its speed to be the link's. */
+const ENOUGH_MS = 400;
 
 /** When a measurement stops, whatever has arrived by then. */
 export const PROBE_MS = 2_500;
@@ -113,21 +119,38 @@ export async function linkSpeed(mayMeasure: boolean): Promise<number | null> {
 	const network = connection()?.type ?? "";
 	const remembered = speeds.find(network);
 	if (remembered !== null || !mayMeasure) return remembered;
-	const bps = measuredBps(await timeProbe());
+	const bps = await probeLinkSpeed();
 	if (bps !== null) speeds.remember(network, bps);
 	return bps;
 }
 
+/** The speed of the link, by link probes that grow until one can be timed. */
+async function probeLinkSpeed(): Promise<number | null> {
+	const signal = AbortSignal.timeout(PROBE_MS);
+	let bps: number | null = null;
+	for (const bytes of PROBE_STEPS) {
+		const arrivals = await timeProbe(bytes, signal);
+		bps = measuredBps(arrivals) ?? bps;
+		const [first, last] = [arrivals[0], arrivals.at(-1)];
+		if (!first || !last || signal.aborted) break;
+		if (last.atMs - first.atMs >= ENOUGH_MS) break;
+	}
+	return bps;
+}
+
 /** When the bytes of a link probe arrived. Empty where it was refused. */
-async function timeProbe(): Promise<Arrival[]> {
+async function timeProbe(
+	size: number,
+	signal: AbortSignal,
+): Promise<Arrival[]> {
 	const arrivals: Arrival[] = [];
 	try {
 		const { data } = await apiClient.GET("/v1/link-probe", {
-			params: { query: { bytes: PROBE_BYTES } },
+			params: { query: { bytes: size } },
 			credentials: "include",
 			cache: "no-store",
 			parseAs: "stream",
-			signal: AbortSignal.timeout(PROBE_MS),
+			signal,
 		});
 		const reader = data?.getReader();
 		let bytes = 0;

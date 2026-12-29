@@ -153,8 +153,10 @@ a client also times the link before the first film, so that it need not
 (`capability/link_speed.rs`, `select_source`), mirrored in `beam-web/src/lib/linkSpeed.ts`:
 
 - **Timing it.** `GET /v1/link-probe` sends random bytes, which nothing on the way can compress. A
-  client asks for up to 4 MiB and stops after two and a half seconds, and leaves out the first quarter of the
-  time, in which a connection is still getting up to speed. The answer is kept in memory for ten
+  client asks for 256 KiB, then 1 MiB, then 2.5 MiB, until one answer has taken 0.4 seconds to arrive,
+  and stops after two and a half seconds in any case. So a slow link is asked for little: bytes a proxy
+  has already sent cannot be called back, and the film waits behind them. The first half of the time is
+  left out, in which a connection is still getting up to speed. The answer is kept in memory for ten
   minutes, for that server and that network.
 - **Using it.** A version needs its average rate and a quarter more. The best one that the link carries
   is started, and where it carries none, the lightest. A version whose needs are not known is taken to

@@ -11,10 +11,17 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// How many bytes a measurement asks for: the most the server sends. A distant
-/// link takes most of a second to reach its speed, so a short answer would
-/// measure how TCP starts.
-pub const PROBE_BYTES: u32 = 4 * 1024 * 1024;
+/// How many bytes a measurement asks for, one request after another until one
+/// has taken [`ENOUGH_MS`]. Just under 4 MiB, if it takes them all.
+///
+/// Asking for that at once would cost a slow link all of it: a proxy has sent
+/// most of an answer on before the client can call it off, and the film's first
+/// bytes wait behind it.
+pub const PROBE_STEPS: [u32; 3] = [256 * 1024, 1024 * 1024, 2560 * 1024];
+
+/// How long an answer has to have been arriving, in milliseconds, for its speed
+/// to be the link's.
+const ENOUGH_MS: u64 = 400;
 
 /// When a measurement stops, in milliseconds, whatever has arrived by then. It
 /// holds up the first play, so it is short; a slow link has shown its speed
@@ -63,6 +70,15 @@ pub struct Arrival {
     pub at_ms: u64,
     /// Everything that had arrived by then.
     pub bytes: u64,
+}
+
+/// Whether an answer that arrived like this took long enough to go by.
+#[must_use]
+pub fn is_timed(arrivals: &[Arrival]) -> bool {
+    match (arrivals.first(), arrivals.last()) {
+        (Some(first), Some(last)) => last.at_ms.saturating_sub(first.at_ms) >= ENOUGH_MS,
+        _ => false,
+    }
 }
 
 /// The speed `arrivals` show, in bits per second.

@@ -13,6 +13,8 @@ struct ProbeBackend {
     /// Whether it says nothing more, rather than ending, after the last.
     hangs: bool,
     asked: std::sync::atomic::AtomicUsize,
+    /// How many bytes each request was for.
+    sizes: std::sync::Mutex<Vec<usize>>,
 }
 
 /// The body of a [`ProbeBackend`]'s answer.
@@ -50,6 +52,12 @@ impl crate::api::HttpBackend for ProbeBackend {
     ) -> crate::api::ExecuteFuture<'_> {
         assert_eq!(request.uri().path(), "/v1/link-probe");
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let query = request.uri().query().unwrap_or_default();
+        let size = query.strip_prefix("bytes=").expect("a size").parse();
+        self.sizes
+            .lock()
+            .expect("sizes")
+            .push(size.expect("a number"));
         let body = Pieces {
             clock: Arc::clone(&self.clock),
             left: self.pieces.iter().copied().collect(),
@@ -76,6 +84,7 @@ async fn client_probing(
         pieces,
         hangs,
         asked: std::sync::atomic::AtomicUsize::new(0),
+        sizes: std::sync::Mutex::default(),
     });
     client
         .use_transport(
@@ -108,6 +117,28 @@ async fn the_link_is_measured_once_for_each_network_and_again_when_that_is_old()
     clock.advance_secs(600);
     assert_eq!(client.link_speed("wifi".to_owned(), true).await, ten);
     assert_eq!(asked(), 3);
+}
+
+/// A slow link is timed by the least, which is all that is then in the film's
+/// way. On a fast one that is over too soon to tell.
+#[tokio::test]
+async fn a_probe_grows_until_it_takes_long_enough_to_time() {
+    let (client, _, backend) = client_probing(vec![(1, 100_000), (399, 100_000)], false).await;
+    assert_eq!(
+        client.link_speed("wifi".to_owned(), true).await,
+        Some(2_005_012)
+    );
+    let sizes = backend.sizes.lock().expect("sizes").clone();
+    assert!(sizes.is_sorted_by(|one, next| one < next), "{sizes:?}");
+    assert_eq!(sizes.len(), 3);
+    assert!(sizes.iter().sum::<usize>() <= 4 * 1024 * 1024);
+
+    let (client, _, backend) = client_probing(vec![(1, 100_000), (400, 100_000)], false).await;
+    assert_eq!(
+        client.link_speed("wifi".to_owned(), true).await,
+        Some(2_000_000)
+    );
+    assert_eq!(*backend.sizes.lock().expect("sizes"), [sizes[0]]);
 }
 
 /// Waiting for the last byte would hold up the first play by as long as the

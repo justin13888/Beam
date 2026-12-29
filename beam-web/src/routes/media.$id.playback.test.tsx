@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import {
@@ -755,14 +755,15 @@ describe("a connection that drops", () => {
 describe("the speed of the link", () => {
 	/** The server's probe arrives at about `mbps`, by the page's own clock. */
 	function linkAt(mbps: number) {
-		const PIECE = 64 * 1024;
+		const PIECE = 16 * 1024;
 		const asked = vi.fn();
 		let now = performance.now();
 		vi.spyOn(performance, "now").mockImplementation(() => now);
 		server.use(
-			http.get(`${BASE_URL}/v1/link-probe`, () => {
-				asked();
-				let left = 20;
+			http.get(`${BASE_URL}/v1/link-probe`, ({ request }) => {
+				const bytes = Number(new URL(request.url).searchParams.get("bytes"));
+				asked(bytes);
+				let left = bytes / PIECE;
 				const body = new ReadableStream({
 					pull(controller) {
 						if (left === 0) return controller.close();
@@ -850,7 +851,24 @@ describe("the speed of the link", () => {
 			await screen.findByRole("button", { name: /^Measure connection speed/ }),
 		);
 		await starts("hd", 0);
-		expect(asked).toHaveBeenCalledTimes(1);
+		expect(asked).toHaveBeenCalled();
+	});
+
+	it("asks a slow link for little, and a fast one for more", async () => {
+		const slow = linkAt(1);
+		serveMovie(VERSIONS);
+		renderRoute("/media/movie-1");
+		await starts("sd", 0);
+		expect(slow.mock.calls).toEqual([[256 * 1024]]);
+
+		forgetLinkSpeeds();
+		cleanup();
+		const fast = linkAt(200);
+		renderRoute("/media/movie-1");
+		await starts("uhd", 0);
+		const sizes = fast.mock.calls.map(([bytes]) => bytes);
+		expect(sizes).toHaveLength(3);
+		expect(sizes.reduce((sum, bytes) => sum + bytes)).toBeLessThan(4_000_000);
 	});
 });
 

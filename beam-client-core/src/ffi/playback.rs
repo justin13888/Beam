@@ -3,7 +3,7 @@
 //! with.
 
 use super::{BeamClient, parse_uuid};
-use crate::capability::link_speed::{Arrival, PROBE_BYTES, PROBE_MS, measured_bps};
+use crate::capability::link_speed::{Arrival, PROBE_MS, PROBE_STEPS, is_timed, measured_bps};
 use crate::capability::recovery::{ASK_SERVER_MS, ReadFailure, Recovery, RecoveryStep};
 use crate::capability::select::{PlaybackPart, plan_parts};
 use crate::capability::{
@@ -347,7 +347,7 @@ impl BeamClient {
         if !may_measure {
             return None;
         }
-        let bps = measured_bps(&self.time_probe(&server_id).await)?;
+        let bps = self.probe_link_speed(&server_id).await?;
         let now = self.clock.now_unix();
         self.link_speeds.remember(&server_id, &network, bps, now);
         Some(bps)
@@ -643,39 +643,42 @@ fn plan_over(
 }
 
 impl BeamClient {
-    /// When the bytes of a link probe arrived, for as long as one may take.
-    /// Empty where it could not be asked for.
-    async fn time_probe(&self, server_id: &str) -> Vec<Arrival> {
+    /// The speed of the link, by link probes that grow until one can be timed.
+    async fn probe_link_speed(&self, server_id: &str) -> Option<u64> {
+        let client = self.client_for(server_id).ok()?;
+        let mut speed = None;
         let mut arrivals = Vec::new();
-        let Ok(client) = self.client_for(server_id) else {
-            return arrivals;
-        };
         let read = async {
-            let params = crate::api::ProbeLinkParams {
-                bytes: Some(PROBE_BYTES),
-            };
-            let answer = self.send(server_id, client.probe_link_stream(params)).await;
-            let mut body = match answer {
-                Ok(answer) => answer.into_inner(),
-                Err(error) => {
-                    tracing::info!(%error, "the link could not be measured");
+            for bytes in PROBE_STEPS {
+                arrivals.clear();
+                let params = crate::api::ProbeLinkParams { bytes: Some(bytes) };
+                let answer = self.send(server_id, client.probe_link_stream(params)).await;
+                let mut body = match answer {
+                    Ok(answer) => answer.into_inner(),
+                    Err(error) => {
+                        tracing::info!(%error, "the link could not be measured");
+                        return;
+                    }
+                };
+                let mut bytes = 0;
+                // A link that breaks has shown its speed up to there.
+                while let Some(Ok(piece)) = body.next().await {
+                    bytes += piece.len() as u64;
+                    arrivals.push(Arrival {
+                        at_ms: self.clock.monotonic_ms(),
+                        bytes,
+                    });
+                }
+                if is_timed(&arrivals) {
                     return;
                 }
-            };
-            let mut bytes = 0;
-            // A link that breaks has shown its speed up to there.
-            while let Some(Ok(piece)) = body.next().await {
-                bytes += piece.len() as u64;
-                arrivals.push(Arrival {
-                    at_ms: self.clock.monotonic_ms(),
-                    bytes,
-                });
+                speed = measured_bps(&arrivals).or(speed);
             }
         };
         let limit = std::time::Duration::from_millis(PROBE_MS);
         // Running out of time is how a slow link is measured.
         let _ = tokio::time::timeout(limit, read).await;
-        arrivals
+        measured_bps(&arrivals).or(speed)
     }
 
     /// The download with `file_id` among its parts, from whichever server:
