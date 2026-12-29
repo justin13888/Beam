@@ -1,17 +1,16 @@
 package dev.beam.android.e2e
 
+import android.content.ComponentName
 import android.os.Bundle
 import android.os.SystemClock
-import androidx.annotation.OptIn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dagger.hilt.android.EntryPointAccessors
 import dev.beam.android.MainActivity
-import dev.beam.android.core.media.session.PlayerProvider
+import dev.beam.android.core.media.session.PlaybackService
 import dev.beam.android.testing.dex.ADMIN
 import dev.beam.android.testing.dex.DexBrowser
 import org.junit.Assume.assumeNotNull
@@ -52,9 +51,7 @@ class NetworkBench {
         app.openTitle(title!!)
 
         val timings = Timings()
-        val player =
-            EntryPointAccessors.fromApplication(instrumentation.targetContext, PlayerProvider::class.java).exoPlayer()
-        instrumentation.runOnMainSync { player.addListener(timings) }
+        val player = controller(timings)
 
         val pressed = SystemClock.elapsedRealtime()
         app.click(app.playAction())
@@ -77,8 +74,20 @@ class NetworkBench {
         )
     }
 
+    /** The app's own player, by the session it publishes for its notification. */
+    private fun controller(timings: Timings): MediaController {
+        val context = instrumentation.targetContext
+        val service = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val connecting =
+            MediaController
+                .Builder(context, service)
+                .setApplicationLooper(context.mainLooper)
+                .buildAsync()
+        return connecting.get().also { instrumentation.runOnMainSync { it.addListener(timings) } }
+    }
+
     private fun seek(
-        player: ExoPlayer,
+        player: MediaController,
         timings: Timings,
     ): Long {
         instrumentation.runOnMainSync {
@@ -89,7 +98,6 @@ class NetworkBench {
     }
 
     /** When the player showed a picture, and when it ran out of film. */
-    @OptIn(UnstableApi::class)
     private class Timings : Player.Listener {
         @Volatile private var pictureAt: Long? = null
 

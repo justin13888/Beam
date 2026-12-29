@@ -7,7 +7,7 @@ import {
     films,
     forget,
     host,
-    ORIGIN,
+    PUBLIC_ORIGIN,
     PROFILES,
     pause,
     REPEATS,
@@ -70,12 +70,26 @@ function stalls(shown, since, until) {
     return gaps;
 }
 
+/** A Chromium of the server compose.yaml starts, once it has. */
+async function connect(args) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await chromium.connect("ws://127.0.0.1:3000/", {
+                headers: { "x-playwright-launch-options": JSON.stringify({ args }) },
+            });
+        } catch (error) {
+            if (attempt === 60) throw error;
+            await pause(1000);
+        }
+    }
+}
+
 /** Open a title, watch it, seek and watch again. Seconds, throughout. */
 async function play(browser, session, film, title, protocol) {
-    const context = await browser.newContext({ baseURL: ORIGIN, ignoreHTTPSErrors: true });
+    const context = await browser.newContext({ baseURL: PUBLIC_ORIGIN, ignoreHTTPSErrors: true });
     try {
         await context.addCookies([
-            { name: "__Host-beam_session", value: session, url: ORIGIN, secure: true },
+            { name: "__Host-beam_session", value: session, url: PUBLIC_ORIGIN, secure: true },
         ]);
         await context.addInitScript(observe);
         const page = await context.newPage();
@@ -179,11 +193,7 @@ if (process.argv[2] === "web") {
     console.log("|---|---|---|---|---|---|---|");
     for (const [name, profile] of Object.entries(PROFILES)) {
         for (const protocol of ["h2", "http/1.1"]) {
-            const browser = await chromium.launch({
-                args: protocol === "h2" ? [] : ["--disable-http2"],
-                // Nothing on the desktop can pause the film (#581).
-                env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
-            });
+            const browser = await connect(protocol === "h2" ? [] : ["--disable-http2"]);
             for (const [container, film] of Object.entries(catalogue)) {
                 const runs = [];
                 for (let run = 0; run < REPEATS; run++) {

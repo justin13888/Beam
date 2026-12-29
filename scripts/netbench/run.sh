@@ -53,10 +53,16 @@ work=$root/target/netbench
 mkdir -p "$work/tls"
 export NETBENCH_TLS_DIR="$work/tls"
 export NETBENCH_PORT="${BEAM_NETBENCH_PORT:-8443}"
-host=localhost
+# The browser is in a container beside the proxy, whose name this is.
+host=edge
 # How an emulator reaches the host's loopback.
 [ "$mode" != android ] || host=10.0.2.2
 origin="https://$host:$NETBENCH_PORT"
+
+# Of the release beam-web's own tests run, which is what can drive it.
+NETBENCH_PLAYWRIGHT=$(node -p 'require("./beam-web/node_modules/@playwright/test/package.json").version')
+export NETBENCH_PLAYWRIGHT
+export NETBENCH_BROWSER_IMAGE="mcr.microsoft.com/playwright:v$NETBENCH_PLAYWRIGHT-noble"
 
 # --- The images and the film -------------------------------------------------
 
@@ -86,7 +92,7 @@ if [ ! -f "$work/media/done" ]; then
 fi
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Beam netbench" \
-    -addext "subjectAltName=DNS:localhost,IP:10.0.2.2" \
+    -addext "subjectAltName=DNS:localhost,DNS:edge,IP:10.0.2.2" \
     -keyout "$work/tls/key.pem" -out "$work/tls/cert.pem" 2>/dev/null
 chmod a+r "$work/tls/key.pem" "$work/tls/cert.pem"
 
@@ -126,7 +132,7 @@ teardown() {
         stack logs server edge 2>&1 | tail -n 60 >&2 || true
     fi
     [ -z "$booted" ] || "$ANDROID_SDK_ROOT/platform-tools/adb" -s "$booted" emu kill >/dev/null 2>&1 || true
-    stack down -v --remove-orphans >/dev/null 2>&1 || true
+    stack --profile netbench-web down -v --remove-orphans >/dev/null 2>&1 || true
     exit "$status"
 }
 stack down -v --remove-orphans >/dev/null 2>&1 || true
@@ -146,7 +152,7 @@ done
 export NETBENCH_ENGINE="$engine" NETBENCH_ORIGIN="https://localhost:$NETBENCH_PORT"
 export NETBENCH_PUBLIC_ORIGIN="$origin" NETBENCH_WORK="$work"
 if [ "$mode" != android ]; then
-    [ "$mode" = verify ] || (cd beam-web && bun x playwright install chromium)
+    [ "$mode" = verify ] || stack --profile netbench-web up -d browser
     node scripts/netbench/bench.mjs "$mode"
     exit
 fi

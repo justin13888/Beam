@@ -7,8 +7,9 @@ import { request } from "node:https";
 import { cpus, loadavg, release } from "node:os";
 
 export const ORIGIN = process.env.NETBENCH_ORIGIN;
-/** The origin the server knows itself by, which a write has to come from. */
-const PUBLIC_ORIGIN = process.env.NETBENCH_PUBLIC_ORIGIN;
+/** The origin the server knows itself by, as a client's address bar and a write's
+ * origin have it. */
+export const PUBLIC_ORIGIN = process.env.NETBENCH_PUBLIC_ORIGIN;
 export const REPEATS = Number(process.env.BEAM_NETBENCH_REPEATS || 3);
 export const TITLES = { mp4: "Netbench MP4", mkv: "Netbench Matroska" };
 
