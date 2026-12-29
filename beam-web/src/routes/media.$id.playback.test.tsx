@@ -452,6 +452,30 @@ describe("resuming", () => {
 		},
 	);
 
+	it.each([
+		["plays", true],
+		["stays paused", false],
+	])(
+		"%s in another part if so asked before the first picture",
+		async (_, plays) => {
+			serveMovie(
+				[source("cd1", 480, { parts: parts({ cd1: 600, cd2: 600 }) })],
+				stoppedAt(300, "cd2"),
+			);
+			const { queryClient, answer } = holdStoredPosition(20);
+			renderRoute("/media/movie-1", { queryClient });
+			await waitFor(() => expect(player().src).toContain("/cd1/"));
+			await element((controller) => {
+				controller.canPlay();
+				controller.play();
+				if (!plays) controller.pause();
+			});
+			answer();
+			await starts("cd2", 300);
+			expect(player().autoPlay).toBe(plays);
+		},
+	);
+
 	it("starts over from the first part, without reporting where it was", async () => {
 		const positions = recordPositions();
 		serveMovie(
@@ -717,6 +741,76 @@ describe("a connection that drops", () => {
 			expect(player().autoPlay).toBe(playsAgain);
 		},
 	);
+
+	describe.each([
+		["stays paused", false],
+		["plays if it is played again", true],
+	])("paused before the first picture, %s", (_, playsAgain) => {
+		/** The film just loaded plays by itself, no picture comes, and the
+		 * viewer pauses it. It is loaded again once the server answers. */
+		async function pauseBeforePicture(reloadedAs: string) {
+			expect(player().autoPlay).toBe(true);
+			answers(() => HttpResponse.error());
+			await element((controller) => {
+				controller.canPlay();
+				controller.play();
+			});
+			// Asks the server at once, and not in a few seconds.
+			window.dispatchEvent(new Event("online"));
+			await screen.findByText("Reconnecting…");
+			await element((controller) => controller.pause());
+			if (playsAgain) await element((controller) => controller.play());
+
+			await serverReturns();
+			await waitFor(() => expect(player().src).toContain(reloadedAs));
+			expect(player().autoPlay).toBe(playsAgain);
+		}
+
+		async function serverReturns() {
+			answers(() => new HttpResponse(null, { status: 200 }));
+			window.dispatchEvent(new Event("online"));
+		}
+
+		it("after a second failure", async () => {
+			serveMovie([source("hd", 1080)]);
+			answers(() => HttpResponse.error());
+			renderRoute("/media/movie-1");
+			await starts("hd", 0);
+			await elementPlaysTo(77);
+			await raise((p) => p.onError?.(2));
+			await screen.findByText("Reconnecting…");
+			await serverReturns();
+			await waitFor(() => expect(player().src).toContain("#1"));
+
+			await pauseBeforePicture("/hd/stream#2");
+			expect(player().startTime).toBe(77);
+		});
+
+		it("after a version switch", async () => {
+			serveMovie([source("hd", 1080), source("sd", 480)]);
+			renderRoute("/media/movie-1");
+			await starts("hd", 0);
+			await elementPlaysTo(77);
+			await userEvent.selectOptions(screen.getByRole("combobox"), "sd");
+			await starts("sd", 77);
+
+			await pauseBeforePicture("/sd/stream#1");
+			expect(player().startTime).toBe(77);
+		});
+
+		it("in the next episode", async () => {
+			serveShow();
+			renderRoute("/media/show-1?episodeId=ep-1");
+			await starts("file-ep-1", 0);
+			await elementPlaysTo(1_000);
+			await element((controller) => controller.ended());
+			await starts("file-ep-2", 0);
+			// An element given another file is back at its beginning.
+			stage.element.currentTime = 0;
+
+			await pauseBeforePicture("/file-ep-2/stream#1");
+		});
+	});
 
 	it("ends at once where the server refuses the viewer or the file", async () => {
 		await dropAt(77, () => problem(403, "Forbidden"));

@@ -53,6 +53,9 @@ export interface PlaybackListener {
 	onSustainedStall?(excuse: () => void): void;
 	/** Whether the viewer wants it playing: stalled still counts. */
 	onPlayingChange?(isPlaying: boolean): void;
+	/** The viewer paused it. A source that is replaced, or has played to its
+	 * end, stops without this. */
+	onPaused?(): void;
 }
 
 export interface PlaybackStart {
@@ -182,7 +185,9 @@ export class PlayerController {
 			player !== null &&
 			player.duration > 0 &&
 			player.currentTime >= player.duration - END_MARGIN_SECS;
-		if (!isAtEnd) this.#offerPosition(true);
+		if (isAtEnd) return;
+		this.listener().onPaused?.();
+		this.#offerPosition(true);
 	}
 
 	seeking(): void {
