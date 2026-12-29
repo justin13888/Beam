@@ -139,12 +139,19 @@ does, so revalidate with `If-None-Match` rather than download again.
 
 ## Real-time updates
 
-Administrative events — scan progress, enrichment outcomes — are delivered over **Server-Sent
-Events** at `/v1/admin/events/stream`, authenticated by the same session cookie. There are no
-WebSockets.
+Two streams are delivered over **Server-Sent Events**, authenticated by the same session cookie. There
+are no WebSockets.
 
-Missed events are not replayed. A client that reconnects should re-fetch current state rather than
-assume continuity.
+**Administrative events** — scan progress, enrichment outcomes — are at `/v1/admin/events/stream`, for
+administrators. Missed events are not replayed. A client that reconnects should re-fetch current state
+rather than assume continuity.
+
+**A watch-together room** is at `/v1/watch-rooms/{id}/participants/{participant_id}/events`, for the
+participant it names. Every event is the whole `WatchRoom`, sent on connecting and at each change, so a
+missed one needs nothing fetched again: of two, keep the one with the higher `revision`. An open stream
+is also what holds the participant's place, for 30 seconds after it closes. If the server refuses to open it
+again, join the room again with the same `participant_id`. If that answers `404`, the room has ended, or
+its title is no longer one the user may see.
 
 ## Errors
 
