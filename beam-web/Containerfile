@@ -5,7 +5,7 @@
 # gitignored: a fresh clone has none, and `compose up` has to work on one with
 # only a container runtime installed.
 # ----------------------------------------------------
-FROM docker.io/rust:1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS demuxer
+FROM docker.io/rust:1-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS demuxer
 # The image's own toolchain, not the one rust-toolchain.toml names, which would
 # download a second compiler and every Android and Apple target. See
 # beam-server/Containerfile.
