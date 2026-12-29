@@ -1,3 +1,6 @@
+// Cast is @UnstableApi, like the button it readies.
+@file:UnstableApi
+
 package dev.beam.android.feature.player
 
 import androidx.activity.ComponentActivity
@@ -5,6 +8,8 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
+import androidx.media3.cast.Cast
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.window.layout.FoldingFeature.Orientation
 import androidx.window.layout.FoldingFeature.State
@@ -16,6 +21,7 @@ import dev.beam.android.core.testing.setScreen
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +53,11 @@ class PlayerRoutePostureTest {
     // The route composes the video surface, which asks for the decoder. A real
     // one: Robolectric hosts an ExoPlayer, it just never decodes.
     private val exoPlayer: ExoPlayer = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+
+    // The app's player does this as it is made, before this screen draws the
+    // button that chooses a television.
+    @Before
+    fun setUp() = Cast.getSingletonInstance(RuntimeEnvironment.getApplication()).initialize()
 
     @After
     fun tearDown() = exoPlayer.release()

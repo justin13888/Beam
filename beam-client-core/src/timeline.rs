@@ -101,6 +101,9 @@ mod tests {
                 duration_secs: *duration_secs,
                 sidecar_subtitles: Vec::new(),
                 start_tracks: None,
+                chapters: Vec::new(),
+                markers: Vec::new(),
+                trickplay: None,
             })
             .collect()
     }

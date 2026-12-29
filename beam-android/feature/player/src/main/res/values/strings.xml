@@ -18,6 +18,15 @@
     <string name="player_position">Playback position</string>
     <!-- The seek bar's position, read aloud: "20:34 of 1:45:00". -->
     <string name="player_position_of">%1$s of %2$s</string>
+    <!-- The button over the picture while a stretch most viewers skip plays. -->
+    <string name="player_skip_recap">Skip recap</string>
+    <string name="player_skip_intro">Skip intro</string>
+    <string name="player_skip_credits">Skip credits</string>
+    <string name="player_skip_preview">Skip preview</string>
+    <!-- The same button once nothing but the next episode follows. -->
+    <string name="player_next_episode">Next episode</string>
+    <!-- While a television plays the title: "Playing on Living Room TV". -->
+    <string name="player_casting_to">Playing on %1$s</string>
 
     <!-- The playback settings sheet. -->
     <string name="player_subtitles">Subtitles</string>
@@ -29,6 +38,12 @@
     <!-- A playback speed multiplier, such as 1.5x. -->
     <string name="player_speed_multiplier">%1$sx</string>
     <string name="player_track_unsupported">Not supported on this device</string>
+    <string name="player_chapters">Chapters</string>
+    <!-- A chapter the file gives no title, numbered from one. -->
+    <string name="player_chapter_numbered">Chapter %d</string>
+    <!-- Hands what is playing to another video app on this device. -->
+    <string name="player_open_elsewhere">Open in another player</string>
+    <string name="player_open_elsewhere_description">Gives the other app a link to this file that works for a few hours. Beam does not see how far you get there.</string>
     <plurals name="player_source_parts">
         <item quantity="one">%d part</item>
         <item quantity="other">%d parts</item>

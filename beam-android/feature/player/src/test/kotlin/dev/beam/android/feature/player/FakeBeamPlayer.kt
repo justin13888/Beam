@@ -7,6 +7,7 @@ import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.offlineFailure
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import uniffi.beam_client_core.PlaybackPart
 import uniffi.beam_client_core.SwitchTrigger
 
 /**
@@ -97,6 +98,26 @@ internal class FakeBeamPlayer : BeamPlayer {
     /** Drive the player to the core's verdict that the current file keeps stalling. */
     fun rebufferPersistently() {
         mutableState.value = mutableState.value.copy(isRebufferingSustained = true, isBuffering = true)
+    }
+
+    /** Give the current item its parts, as the player learns them from the core's plan. */
+    fun load(
+        parts: List<PlaybackPart>,
+        durationMs: Long,
+        partIndex: Int = 0,
+    ) {
+        mutableState.value =
+            mutableState.value.copy(
+                parts = parts,
+                partCount = parts.size,
+                partIndex = partIndex,
+                durationMs = durationMs,
+            )
+    }
+
+    /** Play on to [positionMs]. */
+    fun reach(positionMs: Long) {
+        mutableState.value = mutableState.value.copy(positionMs = positionMs)
     }
 
     /** Drive the player to the end of the current item. */

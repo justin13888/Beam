@@ -16,7 +16,7 @@ What you can do
 • If you are an administrator, see the server's dashboard, events, logs and library statistics
 
 Private by design
-The app sends nothing to the developers of Beam. It has no analytics, no advertising, no crash reporting service and no update check. It talks only to the servers you add, and the data it keeps on your device stays out of backups.
+The app sends nothing to the developers of Beam. It has no analytics of its own, no advertising, no crash reporting service and no update check. It talks to the servers you add. Casting to a television uses Google Cast, which can log its own use to Google; the privacy policy says what that covers. The data it keeps on your device stays out of backups.
 
 Free software
 Beam is free software, licensed under the GNU AGPL 3.0. The source code, the issue tracker and the documentation are on GitHub at github.com/justin13888/beam.

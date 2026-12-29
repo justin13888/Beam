@@ -10,6 +10,7 @@ import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.HistoryPage
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
+import uniffi.beam_client_core.MediaGrant
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.PlaybackHttpConfig
@@ -120,6 +121,8 @@ internal class SwitchedPlaybackRepository
 
         override suspend fun localStartPositionSecs(fileId: String): Double =
             sideOf(fileId).localStartPositionSecs(fileId)
+
+        override suspend fun mediaGrant(fileId: String): MediaGrant = sideOf(fileId).mediaGrant(fileId)
     }
 
 /**

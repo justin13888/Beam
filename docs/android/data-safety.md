@@ -19,16 +19,47 @@ describes sends nothing anywhere, so it changes no answer here.
 
 | Question | Answer |
 |---|---|
-| Does your app collect or share any of the required user data types? | **No** |
-| Is all of the user data collected by your app encrypted in transit? | Not asked once the answer above is No |
-| Do you provide a way for users to request that their data is deleted? | Not asked once the answer above is No |
+| Does your app collect or share any of the required user data types? | **Yes**, for [Google Cast](#google-cast) alone |
+| Is all of the user data collected by your app encrypted in transit? | **Yes** |
+| Do you provide a way for users to request that their data is deleted? | **No**: Google offers none for this data |
 
-The store listing then reads "No data collected" and "No data shared with third parties".
+One data type is declared, and no other:
 
-### Why the answer is No
+| Play data type | Collected | Shared | Processed ephemerally | Required or optional | Purpose |
+|---|---|---|---|---|---|
+| App activity → App interactions | Yes | No | No | Required | Analytics |
+
+The store listing then reads that the app may collect app activity, and "No data shared with third
+parties".
+
+### Google Cast
+
+The app casts to a television through Google's Cast library (`play-services-cast-framework`, which
+`media3-cast` brings in). It is loaded when the player is first opened on a phone or tablet with
+Google Play services, whether or not the viewer casts, and never on a television.
+
+* **What Google says.** Its [disclosure for the
+  library](https://developers.google.com/cast/docs/android_sender/data_disclosure) says that it logs
+  discovery and session events and information about the device, with no identifier that leads back
+  to a person, that Google files this under app activity and does not share it, and that neither an
+  app nor its users can opt out or have it deleted. The answers above are that disclosure's.
+* **What Beam turns off.** The library sends its log through Google's `transport-backend-cct`, which
+  it finds by a service in the manifest. The app removes that service, so the library finds nowhere
+  to send and drops each event before storing it. `PlayListingTest` holds the release manifest to
+  that. This was read in the library's code (22.3.1), and has not been checked by watching a
+  device's traffic.
+* **What remains, and why the answer stays Yes.** Google Play services, which is not part of the
+  app, finds televisions and runs the session, and may keep its own log of that. The library also
+  loads code from it that Beam cannot inspect. Google offers no supported way to turn its logging
+  off, so Beam does not claim it is off.
+* **What a television is given.** Only when the viewer picks one: a link to the one file, its title
+  and the position, over the local network. Google's own receiver page plays it there, and fetches
+  the file from the user's server.
+
+### Why nothing else is declared
 
 Play counts data as collected when it is transmitted off the device, and as shared when it is
-transferred to a third party. What the app transmits, and where:
+transferred to a third party. What else the app transmits, and where:
 
 * **To the Beam servers the user adds, and to nothing else the project runs.** The app calls only
   the server addresses the user enters: the API, streams, subtitles and artwork (served by the
@@ -41,16 +72,16 @@ transferred to a third party. What the app transmits, and where:
 * **To that server's identity provider, at the user's request.** Signing in opens the identity
   provider the server names, in the sign-in view or the browser, or shows a device code to approve
   there. What the user types goes to that provider, never through the app's own code.
-* **Nothing else.** The app contains no analytics, advertising, attribution or crash-reporting SDK
-  and has no update check (ADR-0019). Crash reports reach the developer only through Play's own
+* **Nothing else.** Beam adds no analytics of its own, the app contains no advertising, attribution or
+  crash-reporting SDK, and it has no update check (ADR-0019). Crash reports reach the developer only through Play's own
   Android vitals, which Google discloses itself and an app does not declare.
 
 On the device, the server list, session secret, trusted certificate fingerprints, downloads and
 their artwork are excluded from cloud backup and device transfer (`BackupRulesTest`), so a backup
 does not carry them off the device either.
 
-**If Play review reads a user-chosen server as collection**, the fallback is to declare, for each
-type below: *collected*, *not shared*, *processed ephemerally: no*, *required*, purpose *App
+**If Play review reads a user-chosen server as collection**, the fallback is to declare as well, for
+each type below: *collected*, *not shared*, *processed ephemerally: no*, *required*, purpose *App
 functionality*, *encrypted in transit: yes* (the manifest does not opt into cleartext traffic, so
 the platform refuses plain HTTP), and *deletion: users can ask the server's operator* -- the
 project cannot delete data it never holds.

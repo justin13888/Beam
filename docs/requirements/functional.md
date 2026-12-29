@@ -768,3 +768,19 @@ strength. Each requirement is independently testable. See `product.md` for narra
   area over sample data and openly licensed clips the app carries. It MUST stay marked as the demo,
   MUST leave the viewer's servers, sessions, downloads and queued progress as they were, and MUST
   drop what was changed in it when it is left. See [demo-mode.md](../android/demo-mode.md).
+- **FR-708**: The web, Android and Apple players MUST offer to skip a span (FR-518) while it plays,
+  by a button that a keyboard, a TV remote and a screen reader can reach, and MUST let the viewer
+  choose for each kind between the button (the default), skipping without asking, and nothing.
+  Spans that touch and are treated alike MUST be one skip. Skipping MUST land at the span's end and
+  report that position. A span the viewer moved into MUST be offered rather than skipped, and
+  credits that run to the end of an episode MUST offer the next one. A kind of span a player does
+  not know MUST be left out, and the file MUST still play. Chapters MUST be marked on the seek bar
+  and listed.
+- **FR-709**: While the viewer looks for a moment on the seek bar, the players MUST show its time
+  and, where the server has made sheets (FR-517), its picture, from the part of the film that holds
+  it. No sheet may be fetched before then, nor any twice in one viewing.
+- **FR-710**: The players MUST let a viewer send a file to a television (Google Cast on Android and
+  in browsers that offer it, AirPlay on Apple platforms) and to another player, by a media grant
+  (FR-504) and never the session. A player that casts MUST choose a version the receiver is
+  documented to play, say so where there is none, go on reporting progress, and replace the grant
+  before it expires. Progress in another player is not followed.

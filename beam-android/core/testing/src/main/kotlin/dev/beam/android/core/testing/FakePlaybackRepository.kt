@@ -6,6 +6,7 @@ import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.DeviceProfile
 import uniffi.beam_client_core.HistoryPage
+import uniffi.beam_client_core.MediaGrant
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.PlaybackHttpConfig
 import uniffi.beam_client_core.PlaybackPlan
@@ -252,6 +253,27 @@ public class FakePlaybackRepository : PlaybackRepository {
     override suspend fun localStartPositionSecs(fileId: String): Double {
         localStartFailure?.let { throw it }
         return localStartPositions[fileId] ?: 0.0
+    }
+
+    /** Every file [mediaGrant] was asked for a link to, in order. */
+    public val grantRequests: MutableList<String> = mutableListOf()
+
+    /** When each grant [mediaGrant] answers expires. */
+    public var grantExpiresAtUnix: Long = 14_400L
+
+    /** Set to make [mediaGrant] alone throw. */
+    public var grantFailure: BeamException? = null
+
+    /** Each grant is numbered, as the server never answers the same one twice. */
+    override suspend fun mediaGrant(fileId: String): MediaGrant {
+        grantRequests += fileId
+        (failWith ?: grantFailure)?.let { throw it }
+        val grant = "grant-${grantRequests.size}"
+        return MediaGrant(
+            streamUrl = "https://beam.test/v1/files/$fileId/stream?grant=$grant",
+            downloadUrl = "https://beam.test/v1/files/$fileId/download?grant=$grant",
+            expiresAtUnix = grantExpiresAtUnix,
+        )
     }
 }
 

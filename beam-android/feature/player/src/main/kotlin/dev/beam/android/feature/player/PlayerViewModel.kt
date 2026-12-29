@@ -8,6 +8,7 @@ import dev.beam.android.core.ffi.asUiText
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
+import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.session.PlayerProvider
@@ -20,8 +21,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.Chapter
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.MediaSourceView
+import uniffi.beam_client_core.SkipOffer
 import uniffi.beam_client_core.SwitchTrigger
 import javax.inject.Inject
 
@@ -55,6 +59,12 @@ public data class PlayerScreenState(
      * draws its own play and close controls over it.
      */
     val isInPictureInPicture: Boolean = false,
+    /** The skip to offer a button for, while there is one. */
+    val skip: SkipOffer? = null,
+    /** What to open in another app, until it has been. */
+    val elsewhere: ExternalPlayback? = null,
+    /** Why it could not be, once it has been tried. */
+    val elsewhereFailure: UiText? = null,
 )
 
 /**
@@ -108,6 +118,15 @@ public class PlayerViewModel
         /** The file a downgrade was last attempted from, so one verdict asks once. */
         private var downgradeAttemptedFrom: String? = null
 
+        private val skips = SkipFollower()
+
+        /**
+         * What was playing when the next episode was asked for. It goes on
+         * being what the player holds until that one is loaded, and its end
+         * must not then move on a second time.
+         */
+        private var leaving: PlaybackRequest? = null
+
         /**
          * The instance the video surface renders from.
          *
@@ -121,13 +140,18 @@ public class PlayerViewModel
 
         init {
             viewModelScope.launch {
-                val autoPlay = preferences.preferences.first().autoPlayNext
-                mutableState.update { it.copy(autoPlayNext = autoPlay) }
+                val chosen = preferences.preferences.first()
+                skips.setChoices(chosen.skips)
+                mutableState.update { it.copy(autoPlayNext = chosen.autoPlayNext) }
             }
             viewModelScope.launch {
                 player.state.collect { playbackState ->
-                    mutableState.update { it.copy(playback = playbackState) }
-                    if (playbackState.hasEnded) onEnded()
+                    val offer = skips.offer(playbackState)
+                    mutableState.update {
+                        it.copy(playback = playbackState, skip = offer?.takeUnless { found -> found.isAutomatic })
+                    }
+                    if (offer?.isAutomatic == true) seekPast(offer)
+                    if (playbackState.hasEnded && playbackState.request !== leaving) onEnded()
                     if (playbackState.isRebufferingSustained) onSustainedRebuffering(playbackState)
                 }
             }
@@ -253,6 +277,7 @@ public class PlayerViewModel
             // which file of the next one the viewer wants.
             mutableState.update { it.copy(isOfferingNext = false, isSourcePinned = false, downgrade = null) }
             episodeId = next.id
+            leaving = player.state.value.request
             downgradeAttemptedFrom = null
             // Asked again for the episode now playing, so the end of this one
             // advances to the one after it rather than replaying it.
@@ -272,9 +297,69 @@ public class PlayerViewModel
             }
         }
 
+        /** Take the skip on offer, into the next episode where nothing else follows. */
+        public fun skip() {
+            val current = mutableState.value
+            val offer = current.skip ?: return
+            // To the end first, so the server counts this one as watched.
+            seekPast(offer)
+            if (current.skipPlaysNext()) playNext()
+        }
+
+        /**
+         * The end of [offer]'s span. One that all but reaches the end of the
+         * file goes the whole way, so the next part or the end follows at once
+         * and not after a few seconds of black.
+         */
+        private fun seekPast(offer: SkipOffer) {
+            player.seekTo(if (offer.reachesEnd) player.state.value.durationMs else offer.endMs)
+        }
+
+        /** Go to the start of a chapter. */
+        public fun seekToChapter(chapter: Chapter) {
+            mutableState.update { it.copy(isSettingsOpen = false) }
+            player.seekTo(chapter.startMs)
+        }
+
+        /**
+         * Give another app what is playing, by a link that opens this file
+         * alone and carries no session (ADR-0022). Playback here pauses: the
+         * viewer has gone to watch it there.
+         */
+        public fun openElsewhere() {
+            val playing = player.state.value
+            val request = playing.request ?: return
+            viewModelScope.launch {
+                try {
+                    val grant = playback.mediaGrant(playing.part?.fileId ?: request.fileId)
+                    player.pause()
+                    mutableState.update {
+                        it.copy(
+                            isSettingsOpen = false,
+                            elsewhere = ExternalPlayback(grant.streamUrl, request.title, playing.positionMs),
+                            elsewhereFailure = null,
+                        )
+                    }
+                } catch (failure: BeamException) {
+                    mutableState.update { it.copy(elsewhereFailure = failure.toFailure().message) }
+                }
+            }
+        }
+
+        /** The other app has been asked for. */
+        public fun onOpenedElsewhere() {
+            mutableState.update { it.copy(elsewhere = null) }
+        }
+
         /** Open or close the playback settings sheet. */
         public fun setSettingsOpen(open: Boolean) {
-            mutableState.update { it.copy(isSettingsOpen = open, areControlsVisible = it.areControlsVisible || open) }
+            mutableState.update {
+                it.copy(
+                    isSettingsOpen = open,
+                    areControlsVisible = it.areControlsVisible || open,
+                    elsewhereFailure = null,
+                )
+            }
         }
 
         /**

@@ -99,6 +99,26 @@ handed a URL and fetches it itself, with no cookie. For it, a signed-in session 
 - A request carrying both the session cookie and a grant is the session's: the cookie is tried
   first.
 
+What each player hands over (issue #705):
+
+- **Only a grant, to one file.** Whatever a television or another app is given carries a grant URL
+  and at most the title and position to show. The session cookie is never in it, and neither are
+  artwork, subtitles or scrub previews, which need the session.
+- **Web** casts with the browser's own picker (the Remote Playback API, or AirPlay in Safari). No
+  Google script is loaded and the content security policy is unchanged.
+- **Android** sends Google's default media receiver a grant URL. "Open in another player" sends one
+  in a `VIEW` intent, to the app the viewer picks.
+- **Apple** opens every streamed file AVPlayer plays with a grant, because AirPlay hands a receiver
+  the item's cookies along with its address. Where no grant can be had, the file plays with the
+  session and `allowsExternalPlayback` is off.
+- **Renewal.** A player that casts replaces the grant ten minutes before it expires, and goes on from
+  where the film is. A television whose app has gone stops when its grant runs out, and so may one
+  whose Android phone sleeps deeply past that moment (untried, below).
+- **What a grant given to another app is worth.** Whoever holds the link can fetch that file for four
+  hours, or until the session ends. The players say so where they offer it.
+- **A certificate only the viewer accepted** is not known to a receiver, nor is a client certificate
+  held by one. A server that needs either cannot be cast from.
+
 ## Device authorization grant
 
 For a client with no browser (a TV), the server runs RFC 8628 against the IdP on the client's
@@ -521,6 +541,22 @@ What issue #692 added is covered by automated tests only. To try during the rele
 - a sign-out at each provider that the
   [provider table](https://beam.justinchung.net/operate/identity-and-access/#signing-out-at-your-provider)
   lists as supporting it.
+
+### Not yet tried for issue #705
+
+Casting is covered by automated tests with stand-in receivers only. To try during the release
+candidates:
+
+- casting to a real Chromecast from Android, Chrome and Edge, and AirPlay to a real Apple TV from
+  iOS, macOS and Safari: starting, seeking, a film in parts, a version the television cannot play,
+  and disconnecting;
+- a film that runs past the four hours of a grant, on each;
+- the same from Android with the phone's screen off throughout: the timer that replaces the grant, and
+  the one that reports progress, stand still while the phone sleeps deeply and nothing keeps it awake,
+  so the film may stop at four hours;
+- disabling the user while a television plays;
+- opening a file in VLC and another player on Android, iOS, macOS and a desktop browser;
+- skip buttons, chapters and scrub previews with a real TV remote, TalkBack, VoiceOver and a phone.
 
 ### Added for issue #713
 

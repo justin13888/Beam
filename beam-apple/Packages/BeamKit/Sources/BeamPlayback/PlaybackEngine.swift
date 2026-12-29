@@ -114,6 +114,8 @@ public struct PlaybackSnapshot: Equatable, Sendable {
     public var isSeekable: Bool = true
     /// Whether a frame of this item has been on screen while it played.
     public var hasRenderedFirstFrame: Bool = false
+    /// Whether an AirPlay receiver is fetching and showing the item itself.
+    public var isExternal: Bool = false
 
     /// An empty snapshot.
     public init() {}
@@ -123,8 +125,10 @@ public struct PlaybackSnapshot: Equatable, Sendable {
 public struct PlaybackItem: Equatable, Sendable {
     /// Absolute URL, or a `file://` URL for a completed download.
     public let url: URL
-    /// Headers to attach, including the session cookie. Never a query token
-    /// (FR-504).
+    /// Headers to attach, including the session cookie. The session is never
+    /// in the URL (FR-504); an item whose URL carries a media grant has no
+    /// headers, and is the only remote kind an AirPlay receiver may be handed
+    /// (ADR-0022).
     public let headers: [String: String]
     /// Certificates the user has accepted for this host, as whole-certificate
     /// SHA-256 digests.

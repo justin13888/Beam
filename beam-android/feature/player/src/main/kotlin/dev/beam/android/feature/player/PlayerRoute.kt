@@ -1,8 +1,10 @@
 package dev.beam.android.feature.player
 
 import android.app.Activity
+import android.content.Intent
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,14 +20,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.cast.MediaRouteButton
+import androidx.media3.cast.rememberMediaRouteButtonState
+import androidx.media3.common.util.UnstableApi
 import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.model.PlaybackRequest
 import kotlinx.coroutines.delay
 
 /** The player, wired to its view model. */
+@OptIn(UnstableApi::class)
 @Composable
 public fun PlayerRoute(
     request: PlaybackRequest,
@@ -35,17 +42,19 @@ public fun PlayerRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val activity = LocalActivity.current
+    val context = LocalContext.current
 
     LaunchedEffect(request.fileId) {
         viewModel.start(request)
     }
 
     // The screen must not dim during a film. Held only while this screen is
-    // composed and while something is actually playing, so a paused player
-    // does not keep the display awake indefinitely.
-    DisposableEffect(activity, state.playback.isPlaying) {
+    // composed and while something is actually playing on it, so neither a
+    // paused player nor a television keeps the display awake indefinitely.
+    val isPlayingHere = state.playback.isPlaying && state.playback.castingTo == null
+    DisposableEffect(activity, isPlayingHere) {
         val window = (activity as? Activity)?.window
-        if (state.playback.isPlaying) {
+        if (isPlayingHere) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -62,7 +71,7 @@ public fun PlayerRoute(
     // still on screen, so nothing would stop it.
     if (!isTelevision) {
         PictureInPicture(
-            isPlaying = state.playback.isPlaying,
+            isPlaying = isPlayingHere,
             sourceRectHint = videoBounds,
             onModeChanged = viewModel::setInPictureInPicture,
             onDismissed = viewModel::onPictureInPictureDismissed,
@@ -73,10 +82,14 @@ public fun PlayerRoute(
 
     // Controls fade out on their own while playing, and stay put while paused
     // -- a viewer who paused is usually looking at the frame, not waiting for
-    // the chrome to disappear. Never while the settings sheet is open over them,
-    // and on a television not while the remote is moving among them.
-    LaunchedEffect(state.areControlsVisible, state.playback.isPlaying, state.isSettingsOpen, focus.presses) {
-        if (state.areControlsVisible && state.playback.isPlaying && !state.isSettingsOpen) {
+    // the chrome to disappear. Never while the settings sheet or the list of
+    // televisions is open over them, and on a television not while the remote is
+    // moving among them.
+    // Media3's own button, which it marks @UnstableApi like the player.
+    val castButton = rememberMediaRouteButtonState()
+    val isDialogOpen = state.isSettingsOpen || castButton.isPickerVisible
+    LaunchedEffect(state.areControlsVisible, state.playback.isPlaying, isDialogOpen, focus.presses) {
+        if (state.areControlsVisible && state.playback.isPlaying && !isDialogOpen) {
             delay(CONTROLS_TIMEOUT_MS)
             viewModel.setControlsVisible(false)
         }
@@ -143,9 +156,17 @@ public fun PlayerRoute(
                 modifier = controlsModifier,
                 posture = posture,
                 focus = focus,
+                onSkip = viewModel::skip,
+                castButton = { if (!isTelevision) MediaRouteButton(state = castButton) },
             )
         },
     )
+
+    LaunchedEffect(state.elsewhere) {
+        val elsewhere = state.elsewhere ?: return@LaunchedEffect
+        context.startActivity(Intent.createChooser(elsewhere.intent(), null))
+        viewModel.onOpenedElsewhere()
+    }
 
     if (state.isSettingsOpen && !state.isInPictureInPicture) {
         PlayerSettingsSheet(
@@ -155,6 +176,10 @@ public fun PlayerRoute(
             onAudio = viewModel::selectAudioTrack,
             onSource = viewModel::switchSource,
             onSpeed = viewModel::setSpeed,
+            onChapter = viewModel::seekToChapter,
+            // The television has it already.
+            onOpenElsewhere = (viewModel::openElsewhere).takeIf { state.playback.castingTo == null },
+            elsewhereFailure = state.elsewhereFailure,
             onDismiss = { viewModel.setSettingsOpen(false) },
         )
     }

@@ -11,16 +11,19 @@ package dev.beam.android.feature.player
  * viewer listening needs is where they are, then what is playing, then how to
  * control it: a failure first, since nothing else works until it is dealt
  * with; then the way out and the part they are in; any notice about a switch
- * of file; the transport controls; the seek bar; the up-next offer; and the
- * settings last, as the least often wanted.
+ * of file; the way past what is playing, which is not there for long; the
+ * transport controls; the seek bar; the up-next offer; and the television to
+ * cast to and the settings last, as the least often wanted.
  */
 internal object PlayerTraversal {
     const val ERROR: Float = 0f
     const val CLOSE: Float = 1f
     const val PART: Float = 2f
     const val DOWNGRADE: Float = 3f
-    const val TRANSPORT: Float = 4f
-    const val SCRUBBER: Float = 5f
-    const val UP_NEXT: Float = 6f
-    const val SETTINGS: Float = 7f
+    const val SKIP: Float = 4f
+    const val TRANSPORT: Float = 5f
+    const val SCRUBBER: Float = 6f
+    const val UP_NEXT: Float = 7f
+    const val CAST: Float = 8f
+    const val SETTINGS: Float = 9f
 }

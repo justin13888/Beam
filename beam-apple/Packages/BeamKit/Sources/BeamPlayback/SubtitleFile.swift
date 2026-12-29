@@ -28,27 +28,7 @@ public enum SubtitleFile {
             return cues
         }
 
-        var request = URLRequest(url: url)
-        for (name, value) in plan.headers {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        configuration.httpShouldSetCookies = false
-        let session = URLSession(
-            configuration: configuration,
-            delegate: TrustingSessionDelegate(
-                evaluator: CertificateTrustEvaluator(
-                    trustedFingerprints: plan.trustedFingerprints,
-                    pinnedHost: plan.pinnedHost
-                )
-            ),
-            delegateQueue: nil
-        )
-        defer { session.finishTasksAndInvalidate() }
-
-        let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
+        let data = try await ServerFile.data(at: url, for: plan, over: configuration)
         return SubtitleCue.cues(inFile: String(decoding: data, as: UTF8.self))
     }
 

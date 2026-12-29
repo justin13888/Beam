@@ -17,11 +17,12 @@ import SwiftUI
 /// Two things here are Beam-specific and are the reason this is not simply
 /// `VideoPlayer(player:)`:
 ///
-/// - **The credential.** `beam-server` authenticates the stream endpoint with
-///   the session cookie and refuses tokens in the URL (FR-504).
-///   `AVURLAssetHTTPCookiesKey` is how a cookie reaches AVFoundation's own
-///   loader, which does its own range requests and never goes through
-///   `URLSession`.
+/// - **The credential.** An AirPlay receiver is handed the item's address and
+///   its cookies, so an item is normally opened with a media grant, which
+///   opens that one file for four hours (ADR-0022). Where none could be had,
+///   `AVURLAssetHTTPCookiesKey` is how the session cookie reaches
+///   AVFoundation's own loader, which does its own range requests and never
+///   goes through `URLSession` -- and that item is kept off every receiver.
 /// - **The trust decision.** AVFoundation exposes no `URLSession` delegate, so
 ///   a user-accepted certificate would be rejected before a byte was fetched.
 ///   `AVAssetResourceLoaderDelegate`'s authentication-challenge callback is the
@@ -37,6 +38,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     private var statusObservation: NSKeyValueObservation?
     private var bufferObservation: NSKeyValueObservation?
     private var clockObservation: NSKeyValueObservation?
+    private var receiverObservation: NSKeyValueObservation?
     private var watchers: [Task<Void, Never>] = []
     private var activity = PlaybackActivity()
     /// Whether the tracks of the item are known, or known not to be.
@@ -73,7 +75,14 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         detach()
         snapshot = PlaybackSnapshot()
         activity.load(at: item.startPositionSeconds)
-        update { $0.position = item.startPositionSeconds }
+        // A receiver is sent whatever the player holds, its cookies included:
+        // forbidden before such an item is held, and allowed once it is not.
+        let mayLeave = Self.mayLeaveThisDevice(item)
+        if !mayLeave { player.allowsExternalPlayback = false }
+        update {
+            $0.position = item.startPositionSeconds
+            $0.isExternal = player.isExternalPlaybackActive
+        }
 
         let asset = AVURLAsset(
             url: item.url,
@@ -99,6 +108,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         // Replaced rather than removed first, so the next part of a film can
         // take over in Picture in Picture instead of closing it.
         player.replaceCurrentItem(with: playerItem)
+        player.allowsExternalPlayback = mayLeave
         observe(playerItem)
 
         if item.startPositionSeconds > 0 {
@@ -172,12 +182,22 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         statusObservation = nil
         bufferObservation = nil
         clockObservation = nil
+        receiverObservation = nil
         resourceLoaderDelegate = nil
         audibleGroup = nil
         legibleGroup = nil
         hasLoadedTracks = false
         item = nil
     }
+
+    /// Whether an AirPlay receiver may be handed `item`: only where doing so
+    /// gives away no credential of the viewer's (ADR-0022).
+    static func mayLeaveThisDevice(_ item: PlaybackItem) -> Bool {
+        item.headers.isEmpty
+    }
+
+    /// Whether the player would hand what it holds to a receiver.
+    var allowsExternalPlayback: Bool { player.allowsExternalPlayback }
 
     /// What AVFoundation's own loader needs to be let in.
     ///
@@ -283,6 +303,15 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         clockObservation = player.observe(\.timeControlStatus, options: [.new]) {
             [weak self] _, _ in
             Task { @MainActor [weak self] in self?.clockChanged() }
+        }
+
+        receiverObservation = player.observe(\.isExternalPlaybackActive, options: [.new]) {
+            [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let isExternal = self.player.isExternalPlaybackActive
+                self.update { $0.isExternal = isExternal }
+            }
         }
 
         timeObserver = player.addPeriodicTimeObserver(

@@ -8,6 +8,7 @@
 package dev.beam.android.core.media.di
 
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -26,6 +27,10 @@ import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
 import dev.beam.android.core.ffi.tls.DeviceCertificates
+import dev.beam.android.core.media.cast.CastReceivers
+import dev.beam.android.core.media.cast.CastingBeamPlayer
+import dev.beam.android.core.media.cast.GoogleCastReceivers
+import dev.beam.android.core.media.cast.NoCastReceivers
 import dev.beam.android.core.media.download.BeamDownloadManager
 import dev.beam.android.core.media.download.CompletedDownloads
 import dev.beam.android.core.media.download.DownloadArtwork
@@ -43,6 +48,7 @@ import dev.beam.android.core.media.session.PlayerProvider
 import dev.beam.android.core.media.session.ServicePlaybackSessionConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import uniffi.beam_client_core.BeamClient
 import uniffi.beam_client_core.BeamException
@@ -133,9 +139,26 @@ internal object MediaModule {
 
     @Provides
     @Singleton
-    fun playerProvider(player: ExoPlayer): PlayerProvider =
+    fun playerProvider(
+        player: ExoPlayer,
+        receivers: CastReceivers,
+    ): PlayerProvider =
         object : PlayerProvider {
             override fun exoPlayer(): ExoPlayer = player
+
+            override val remotePlayer = receivers.connected.map { it?.player }
+        }
+
+    /** A television is what others cast to, and casts to nothing itself. */
+    @Provides
+    @Singleton
+    fun castReceivers(
+        @ApplicationContext context: Context,
+    ): CastReceivers =
+        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
+            NoCastReceivers
+        } else {
+            GoogleCastReceivers(context)
         }
 
     @Provides
@@ -160,17 +183,27 @@ internal object MediaModule {
         completedDownloads: CompletedDownloads,
         scope: CoroutineScope,
         sessions: PlaybackSessionConnector,
+        receivers: CastReceivers,
     ): BeamPlayer =
-        ExoBeamPlayer(
-            context = context,
-            exoPlayer = player,
+        CastingBeamPlayer(
+            local =
+                ExoBeamPlayer(
+                    context = context,
+                    exoPlayer = player,
+                    repository = repository,
+                    telemetry = telemetry,
+                    clients = clients,
+                    downloadCache = downloadCache,
+                    completedDownloads = completedDownloads,
+                    scope = scope,
+                    sessions = sessions,
+                ),
+            receivers = receivers,
             repository = repository,
-            telemetry = telemetry,
-            clients = clients,
-            downloadCache = downloadCache,
-            completedDownloads = completedDownloads,
+            resources = context.resources,
             scope = scope,
             sessions = sessions,
+            nowUnix = { System.currentTimeMillis() / 1_000L },
         )
 
     @Provides

@@ -18,4 +18,10 @@
 
     <!-- The lock screen's subtitle for a title split across files: "Part 2 of 3". -->
     <string name="media_part_of">Part %1$d of %2$d</string>
+
+    <!-- A television that gives no name, wherever its name would stand. -->
+    <string name="media_cast_unnamed">the television</string>
+    <!-- Named for the television: "Living Room TV cannot play…". -->
+    <string name="media_cast_unplayable">%1$s cannot play any version of this title. Disconnect to watch it here.</string>
+    <string name="media_cast_stopped">%1$s stopped playing. Disconnect to carry on here.</string>
 </resources>

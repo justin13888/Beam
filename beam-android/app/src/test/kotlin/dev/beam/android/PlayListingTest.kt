@@ -33,6 +33,17 @@ class PlayListingTest {
         )
     }
 
+    /**
+     * Google's logging library finds where to send in `backend:` metadata, and
+     * drops what it is given when there is none.
+     */
+    @Test
+    fun `the Cast library's usage log has nowhere to go`() {
+        val names = androidNames(releaseManifest, "meta-data")
+        assertTrue("the release manifest has no metadata at all, so it was not read", names.isNotEmpty())
+        assertEquals(emptyList<String>(), names.filter { it.startsWith("backend:") })
+    }
+
     @Test
     fun `every listing field is present and within Play's length limit`() {
         val locales = metadata.listFiles { file -> file.isDirectory }.orEmpty()
@@ -84,7 +95,14 @@ class PlayListingTest {
                 "$name is not set; see app/build.gradle.kts"
             }
 
-        fun requestedPermissions(manifest: File): List<String> {
+        fun requestedPermissions(manifest: File): List<String> =
+            androidNames(manifest, "uses-permission", "uses-permission-sdk-23")
+
+        /** The `android:name` of every element with one of [tags]. */
+        fun androidNames(
+            manifest: File,
+            vararg tags: String,
+        ): List<String> {
             val document =
                 DocumentBuilderFactory
                     .newInstance()
@@ -92,7 +110,7 @@ class PlayListingTest {
                         isNamespaceAware = true
                     }.newDocumentBuilder()
                     .parse(manifest)
-            return listOf("uses-permission", "uses-permission-sdk-23").flatMap { tag ->
+            return tags.flatMap { tag ->
                 val nodes = document.getElementsByTagName(tag)
                 (0 until nodes.length).map { index ->
                     (nodes.item(index) as Element).getAttributeNS(ANDROID_NAMESPACE, "name")
