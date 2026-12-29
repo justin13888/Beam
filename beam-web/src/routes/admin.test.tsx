@@ -10,6 +10,7 @@ import { renderRoute, waitForRouter } from "@/test/harness";
 import { problem } from "@/test/problem";
 import { recordRequests } from "@/test/requests";
 import { server } from "@/test/server";
+import openapi from "../../openapi.json";
 
 stubEventSource();
 
@@ -1233,5 +1234,224 @@ describe("/admin library report tab", () => {
 		expect(
 			await screen.findByText("Failed to load the library report"),
 		).toBeInTheDocument();
+	});
+});
+
+describe("/admin upload limits tab", () => {
+	const PATH = "/v1/admin/upload-limits";
+	const configured = { server_kbps: 20_000, per_user_kbps: 4_000 };
+	/** The bounds the API declares, which this server refuses outside of. */
+	const { minimum, maximum } = openapi.components.schemas.UploadLimitKbps;
+
+	/** A server that holds its limits, refusing what the real one refuses. */
+	function serveLimits(
+		inForce: components["schemas"]["UploadLimitSettings"] = configured,
+	) {
+		let limits = inForce;
+		server.use(
+			http.get(`${BASE_URL}${PATH}`, () => HttpResponse.json(limits)),
+			http.put(`${BASE_URL}${PATH}`, async ({ request }) => {
+				const asked = (await request.json()) as typeof limits;
+				const errors = Object.entries(asked)
+					.filter(
+						([, kbps]) => kbps !== null && (kbps < minimum || kbps > maximum),
+					)
+					.map(([limit]) => ({ pointer: `/${limit}`, detail: "out of range" }));
+				if (errors.length > 0) {
+					return HttpResponse.json(
+						{ type: "about:blank", status: 422, errors },
+						{ status: 422 },
+					);
+				}
+				limits = asked;
+				return HttpResponse.json(limits);
+			}),
+			http.delete(`${BASE_URL}${PATH}`, () => {
+				limits = configured;
+				return HttpResponse.json(limits);
+			}),
+		);
+	}
+
+	const wholeServer = () => screen.findByLabelText("Whole server (Mbit/s)");
+	const eachUser = () => screen.findByLabelText("Each user (Mbit/s)");
+	const saveButton = () => screen.getByRole("button", { name: "Save limits" });
+
+	it("shows the limits in force and says a change reaches running streams", async () => {
+		serveAdmin();
+		serveLimits({ server_kbps: 7_500, per_user_kbps: null });
+		renderRoute("/admin?tab=uploads");
+
+		expect(await wholeServer()).toHaveValue("7.5");
+		expect(await wholeServer()).toHaveAccessibleDescription(
+			/In force: 7\.5 Mbit\/s/,
+		);
+		expect(await eachUser()).toHaveValue("");
+		expect(await eachUser()).toHaveAccessibleDescription(/In force: no limit/);
+		expect(
+			screen.getByText(/A change reaches running streams at once/),
+		).toBeInTheDocument();
+		// There is nothing to remove, and nothing typed to save.
+		expect(
+			screen.queryByRole("button", { name: "Remove the per-user limit" }),
+		).not.toBeInTheDocument();
+		expect(saveButton()).toBeDisabled();
+	});
+
+	it("saves the limit typed beside the one left alone", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveLimits();
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.clear(await wholeServer());
+		await user.type(await wholeServer(), "32.5");
+		await user.click(saveButton());
+
+		expect(await screen.findByText("Upload limits saved")).toBeInTheDocument();
+		expect(requests.matching("PUT", PATH).map((r) => r.body)).toEqual([
+			{ server_kbps: 32_500, per_user_kbps: 4_000 },
+		]);
+		expect(await wholeServer()).toHaveAccessibleDescription(
+			/In force: 32\.5 Mbit\/s/,
+		);
+		expect(saveButton()).toBeDisabled();
+	});
+
+	it("saves a field left blank as no limit", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveLimits();
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.clear(await eachUser());
+		await user.click(saveButton());
+
+		expect(await screen.findByText("Upload limits saved")).toBeInTheDocument();
+		expect(requests.matching("PUT", PATH).map((r) => r.body)).toEqual([
+			{ server_kbps: 20_000, per_user_kbps: null },
+		]);
+	});
+
+	it("removes one limit, keeping the other and what is typed in its field", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveLimits();
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.clear(await eachUser());
+		await user.type(await eachUser(), "9");
+		await user.click(
+			screen.getByRole("button", { name: "Remove the whole-server limit" }),
+		);
+
+		expect(
+			await screen.findByText("Removed the whole-server limit"),
+		).toBeInTheDocument();
+		expect(requests.matching("PUT", PATH).map((r) => r.body)).toEqual([
+			{ server_kbps: null, per_user_kbps: 4_000 },
+		]);
+		expect(await wholeServer()).toHaveValue("");
+		expect(await eachUser()).toHaveValue("9");
+	});
+
+	it("returns to the configured limits", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveLimits({ server_kbps: null, per_user_kbps: 8_000 });
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.type(await wholeServer(), "3");
+		await user.click(
+			screen.getByRole("button", { name: "Use the configured limits" }),
+		);
+
+		await waitFor(async () => expect(await wholeServer()).toHaveValue("20"));
+		expect(await eachUser()).toHaveValue("4");
+		expect(requests.matching("DELETE", PATH)).toHaveLength(1);
+		expect(requests.matching("PUT", PATH)).toHaveLength(0);
+	});
+
+	it("shows a refused limit at its own field, until it is changed", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveLimits();
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.clear(await eachUser());
+		await user.type(await eachUser(), String(minimum / 1000 - 0.1));
+		await user.click(saveButton());
+
+		await waitFor(async () => expect(await eachUser()).toBeInvalid());
+		// The range it names is the one the API declares.
+		expect(await eachUser()).toHaveAccessibleDescription(
+			new RegExp(
+				`Enter ${minimum / 1000} to ${(maximum / 1000).toLocaleString("en-US")}`,
+			),
+		);
+		expect(await wholeServer()).toBeValid();
+		expect(requests.matching("PUT", PATH)).toHaveLength(1);
+		expect(await eachUser()).toHaveValue("0.4");
+
+		await user.type(await eachUser(), "5");
+		expect(await eachUser()).toBeValid();
+	});
+
+	it.each(["fast", "-5", "1,000", "1e3", "9".repeat(400)])(
+		"sends nothing for %s, and says so at its field",
+		async (text) => {
+			const requests = recordRequests();
+			serveAdmin();
+			serveLimits();
+			const user = userEvent.setup();
+			renderRoute("/admin?tab=uploads");
+
+			await user.clear(await wholeServer());
+			await user.paste(text);
+			await user.click(saveButton());
+
+			expect(await wholeServer()).toBeInvalid();
+			expect(await eachUser()).toBeValid();
+			expect(requests.matching("PUT", PATH)).toHaveLength(0);
+		},
+	);
+
+	it("keeps what was typed when the server cannot save it", async () => {
+		serveAdmin();
+		serveLimits();
+		server.use(
+			http.put(`${BASE_URL}${PATH}`, () => problem(500, "boom", "#internal")),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.clear(await wholeServer());
+		await user.type(await wholeServer(), "9");
+		await user.click(saveButton());
+
+		expect(
+			await screen.findByText(/The upload limits could not be saved/),
+		).toBeInTheDocument();
+		expect(await wholeServer()).toHaveValue("9");
+		expect(await wholeServer()).toBeValid();
+		expect(saveButton()).toBeEnabled();
+	});
+
+	it("says so when the limits cannot be loaded", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}${PATH}`, () => problem(500, "boom", "#internal")),
+		);
+		renderRoute("/admin?tab=uploads");
+
+		expect(
+			await screen.findByText("Failed to load the upload limits"),
+		).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 	});
 });
