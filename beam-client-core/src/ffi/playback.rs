@@ -3,7 +3,10 @@
 //! with.
 
 use super::{BeamClient, parse_uuid};
-use crate::capability::link_speed::{Arrival, PROBE_MS, PROBE_STEPS, is_timed, measured_bps};
+use crate::capability::link_speed::{
+    Arrival, PROBE_MS, PROBE_STEPS, REMEMBERED_PLAYING_SECS, REMEMBERED_SECS, is_timed,
+    measured_bps,
+};
 use crate::capability::recovery::{ASK_SERVER_MS, ReadFailure, Recovery, RecoveryStep};
 use crate::capability::select::{PlaybackPart, plan_parts};
 use crate::capability::{
@@ -341,7 +344,10 @@ impl BeamClient {
     pub async fn link_speed(&self, network: String, may_measure: bool) -> Option<u64> {
         let server_id = self.require_active().ok()?;
         let now = self.clock.now_unix();
-        if let Some(bps) = self.link_speeds.find(&server_id, &network, now) {
+        let recent = self
+            .link_speeds
+            .find(&server_id, &network, now, REMEMBERED_SECS);
+        if let Some(bps) = recent {
             return Some(bps);
         }
         if !may_measure {
@@ -351,6 +357,19 @@ impl BeamClient {
         let now = self.clock.now_unix();
         self.link_speeds.remember(&server_id, &network, bps, now);
         Some(bps)
+    }
+
+    /// The speed to choose the next episode by while one plays: the last one
+    /// [`Self::link_speed`] measured on `network`, up to twelve hours ago.
+    ///
+    /// Measures nothing, which would take from the film playing. `None` where
+    /// that network was not measured.
+    #[must_use]
+    pub fn link_speed_while_playing(&self, network: String) -> Option<u64> {
+        let server_id = self.require_active().ok()?;
+        let now = self.clock.now_unix();
+        self.link_speeds
+            .find(&server_id, &network, now, REMEMBERED_PLAYING_SECS)
     }
 
     /// Whether the active server answers at all, whatever it answers: asked

@@ -788,6 +788,9 @@ describe("the speed of the link", () => {
 		const PIECE = 16 * 1024;
 		const asked = vi.fn();
 		let now = performance.now();
+		const wait = (ms: number) => {
+			now += ms;
+		};
 		vi.spyOn(performance, "now").mockImplementation(() => now);
 		server.use(
 			http.get(`${BASE_URL}/v1/link-probe`, ({ request }) => {
@@ -807,7 +810,7 @@ describe("the speed of the link", () => {
 				});
 			}),
 		);
-		return asked;
+		return Object.assign(asked, { wait });
 	}
 
 	/** An hour of `mbps`: it needs a quarter more. */
@@ -831,6 +834,30 @@ describe("the speed of the link", () => {
 		expect(
 			screen.getByRole("option", { name: /^4K .* Needs 50\.0 Mbps$/ }),
 		).toBeEnabled();
+	});
+
+	it("still counts for the next episode after a long one, unmeasured", async () => {
+		const link = linkAt(20);
+		serveShow();
+		server.use(
+			http.get(`${BASE_URL}/v1/media/:id/sources`, ({ params }) =>
+				HttpResponse.json(
+					factory.connection([
+						rated(`${params.id}-uhd`, 2160, 40),
+						rated(`${params.id}-hd`, 1080, 8),
+					]),
+				),
+			),
+		);
+		renderRoute("/media/show-1?episodeId=ep-1");
+		await starts("ep-1-hd", 0);
+		await playTo(900);
+		const asked = link.mock.calls.length;
+
+		link.wait(45 * 60_000);
+		await raise((p) => p.onEnded?.(1_000));
+		await starts("ep-2-hd", 0);
+		expect(link).toHaveBeenCalledTimes(asked);
 	});
 
 	it("starts the lightest and says so when it carries none", async () => {

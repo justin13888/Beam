@@ -31,10 +31,16 @@ pub const PROBE_MS: u64 = 2_500;
 /// The least that has to arrive for a speed to be read from it.
 const LEAST_BYTES: u64 = 16 * 1024;
 
-/// How long a measured speed is believed, in seconds. Long enough for an
-/// episode to be chosen after the last, short enough that a train journey does
-/// not play at the station's speed.
+/// How long a measured speed is believed before a first play, in seconds. The
+/// link can be measured again then, so it is short: a train journey should not
+/// begin at the station's speed.
 pub const REMEMBERED_SECS: i64 = 600;
+
+/// How long it is believed while films play, in seconds. Nothing is measured
+/// then, as that would take from the film, so the next episode goes by the last
+/// speed its network showed. An evening of episodes fits, and yesterday's
+/// speed does not.
+pub const REMEMBERED_PLAYING_SECS: i64 = 12 * 60 * 60;
 
 /// What a version needs of a link, for each four bits a second it averages.
 ///
@@ -113,20 +119,27 @@ pub struct LinkSpeeds {
 
 impl LinkSpeeds {
     /// The speed of the link from `network` to `server_id`, if it was measured
-    /// within [`REMEMBERED_SECS`].
+    /// within `believed_secs`: [`REMEMBERED_SECS`] or
+    /// [`REMEMBERED_PLAYING_SECS`].
     #[must_use]
-    pub fn find(&self, server_id: &str, network: &str, now_unix: i64) -> Option<u64> {
+    pub fn find(
+        &self,
+        server_id: &str,
+        network: &str,
+        now_unix: i64,
+        believed_secs: i64,
+    ) -> Option<u64> {
         let by_link = self.by_link.lock().expect("link speeds lock");
         by_link
             .get(&(server_id.to_owned(), network.to_owned()))
-            .filter(|(_, at)| (0..REMEMBERED_SECS).contains(&(now_unix - at)))
+            .filter(|(_, at)| (0..believed_secs).contains(&(now_unix - at)))
             .map(|(bps, _)| *bps)
     }
 
     /// Remember a measurement, and forget those too old to be believed.
     pub fn remember(&self, server_id: &str, network: &str, bps: u64, now_unix: i64) {
         let mut by_link = self.by_link.lock().expect("link speeds lock");
-        by_link.retain(|_, (_, at)| (0..REMEMBERED_SECS).contains(&(now_unix - *at)));
+        by_link.retain(|_, (_, at)| (0..REMEMBERED_PLAYING_SECS).contains(&(now_unix - *at)));
         by_link.insert((server_id.to_owned(), network.to_owned()), (bps, now_unix));
     }
 }
@@ -209,20 +222,23 @@ mod tests {
     fn a_speed_is_remembered_for_its_server_and_network_and_for_a_while() {
         let speeds = LinkSpeeds::default();
         speeds.remember("home", "wifi", 5_000_000, 1_000);
-        assert_eq!(speeds.find("home", "wifi", 1_000), Some(5_000_000));
-        assert_eq!(
-            speeds.find("home", "wifi", 1_000 + REMEMBERED_SECS - 1),
-            Some(5_000_000)
-        );
-        assert_eq!(speeds.find("home", "wifi", 1_000 + REMEMBERED_SECS), None);
-        assert_eq!(speeds.find("home", "mobile", 1_000), None);
-        assert_eq!(speeds.find("cabin", "wifi", 1_000), None);
-        // A clock set back must not make a speed last for ever.
-        assert_eq!(speeds.find("home", "wifi", 999), None);
+        for believed in [REMEMBERED_SECS, REMEMBERED_PLAYING_SECS] {
+            let find = |server, network, now| speeds.find(server, network, now, believed);
+            assert_eq!(find("home", "wifi", 1_000), Some(5_000_000));
+            assert_eq!(find("home", "wifi", 1_000 + believed - 1), Some(5_000_000));
+            assert_eq!(find("home", "wifi", 1_000 + believed), None);
+            assert_eq!(find("home", "mobile", 1_000), None);
+            assert_eq!(find("cabin", "wifi", 1_000), None);
+            // A clock set back must not make a speed last for ever.
+            assert_eq!(find("home", "wifi", 999), None);
+        }
 
+        let playing = |server, now| speeds.find(server, "wifi", now, REMEMBERED_PLAYING_SECS);
         speeds.remember("home", "wifi", 9_000_000, 1_010);
-        assert_eq!(speeds.find("home", "wifi", 1_010), Some(9_000_000));
+        assert_eq!(playing("home", 1_010), Some(9_000_000));
         speeds.remember("cabin", "wifi", 1, 1_010 + REMEMBERED_SECS);
+        assert_eq!(playing("home", 1_010 + REMEMBERED_SECS), Some(9_000_000));
+        speeds.remember("cabin", "wifi", 1, 1_010 + REMEMBERED_PLAYING_SECS);
         assert_eq!(
             speeds.by_link.lock().unwrap().len(),
             1,

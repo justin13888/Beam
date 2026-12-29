@@ -831,7 +831,7 @@ public final class PlayerModel {
             var speed: UInt64?
             if let network {
                 // Never measured now: that would take from what is playing.
-                speed = await playback.linkSpeed(network: network.id, mayMeasure: false)
+                speed = await playback.linkSpeedWhilePlaying(network: network.id)
             }
             let selection = try? await playback.selectSource(
                 mediaId: episode.id,
@@ -1384,7 +1384,7 @@ public final class PlayerModel {
         }
         if before?.id != new.id {
             Task { [weak self, playback = services.playback] in
-                let speed = await playback.linkSpeed(network: new.id, mayMeasure: false)
+                let speed = await playback.linkSpeedWhilePlaying(network: new.id)
                 if self?.network?.id == new.id { self?.linkBps = speed }
             }
         }

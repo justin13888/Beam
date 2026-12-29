@@ -252,7 +252,7 @@ public class PlayerViewModel
                 mutableState.value.report(
                     history = player.history(),
                     client = client,
-                    linkBps = over?.let { playback.linkSpeed(it.id, mayMeasure = false) },
+                    linkBps = over?.let { playback.linkSpeedWhilePlaying(it.id) },
                     isMetered = over?.isMetered == true,
                 ),
             )

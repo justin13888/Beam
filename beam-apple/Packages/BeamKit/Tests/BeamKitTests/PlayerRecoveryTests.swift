@@ -295,6 +295,8 @@ struct PlayerRecoveryTests {
 
     @Test("near the end the next version is chosen, and once this one is here it is opened")
     func nextEpisodeIsGotReady() async throws {
+        // Measured a whole episode ago.
+        playback.setLinkSpeed(measurable: nil, old: 24_000_000)
         let model = await playing()
         reach(2_700, bufferedTo: 3_000)
         await settle()
@@ -303,6 +305,7 @@ struct PlayerRecoveryTests {
         reach(2_900, bufferedTo: 2_950)
         await eventually { model.nextEpisode?.fileId == "file-2-hd" }
         #expect(playback.selectionsAsked().map(\.mediaId) == ["episode-2"])
+        #expect(playback.selectionsAsked().map(\.linkBps) == [24_000_000])
         await settle()
         #expect(nextFile.held == nil)
 

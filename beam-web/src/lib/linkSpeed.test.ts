@@ -4,6 +4,7 @@ import {
 	LinkSpeeds,
 	measuredBps,
 	REMEMBERED_MS,
+	REMEMBERED_PLAYING_MS,
 	requiredBps,
 } from "./linkSpeed";
 
@@ -57,15 +58,21 @@ describe("measuredBps", () => {
 });
 
 describe("LinkSpeeds", () => {
-	it("believes a measurement for a while, and for its own network", () => {
-		let now = 1_000;
-		const speeds = new LinkSpeeds(() => now);
-		speeds.remember("wifi", 5);
-		expect(speeds.find("wifi")).toBe(5);
-		expect(speeds.find("cellular")).toBeNull();
-		now += REMEMBERED_MS - 1;
-		expect(speeds.find("wifi")).toBe(5);
-		now += 1;
-		expect(speeds.find("wifi")).toBeNull();
-	});
+	it.each([
+		["before a first play", REMEMBERED_MS],
+		["while films play", REMEMBERED_PLAYING_MS],
+	])(
+		"believes a measurement for a while %s, and for its own network",
+		(_, believedMs) => {
+			let now = 1_000;
+			const speeds = new LinkSpeeds(() => now);
+			speeds.remember("wifi", 5);
+			expect(speeds.find("wifi", believedMs)).toBe(5);
+			expect(speeds.find("cellular", believedMs)).toBeNull();
+			now += believedMs - 1;
+			expect(speeds.find("wifi", believedMs)).toBe(5);
+			now += 1;
+			expect(speeds.find("wifi", believedMs)).toBeNull();
+		},
+	);
 });

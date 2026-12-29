@@ -115,6 +115,11 @@ async fn the_link_is_measured_once_for_each_network_and_again_when_that_is_old()
     assert_eq!(asked(), 2, "another network is another link");
 
     clock.advance_secs(600);
+    assert_eq!(client.link_speed("wifi".to_owned(), false).await, None);
+    let playing = |network: &str| client.link_speed_while_playing(network.to_owned());
+    assert_eq!(playing("wifi"), ten, "the film it was measured for goes on");
+    assert_eq!(playing("hotel"), None);
+    assert_eq!(asked(), 2, "and nothing is measured during it");
     assert_eq!(client.link_speed("wifi".to_owned(), true).await, ten);
     assert_eq!(asked(), 3);
 }

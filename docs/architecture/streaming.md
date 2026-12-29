@@ -156,8 +156,9 @@ a client also times the link before the first film, so that it need not
   client asks for 256 KiB, then 1 MiB, then 2.5 MiB, until one answer has taken 0.4 seconds to arrive,
   and stops after two and a half seconds in any case. So a slow link is asked for little: bytes a proxy
   has already sent cannot be called back, and the film waits behind them. The first half of the time is
-  left out, in which a connection is still getting up to speed. The answer is kept in memory for ten
-  minutes, for that server and that network.
+  left out, in which a connection is still getting up to speed. The answer is kept in memory,
+  for that server and that network. A first play goes by it for ten minutes and then times the link
+  again; the next episode, during which nothing is timed, goes by it for twelve hours.
 - **Using it.** A version needs its average rate and a quarter more. The best one that the link carries
   is started, and where it carries none, the lightest. A version whose needs are not known is taken to
   fit. A version the viewer picked is never replaced.
@@ -166,6 +167,8 @@ a client also times the link before the first film, so that it need not
 - **Not at the viewer's cost.** Nothing is measured on a metered connection until the viewer presses the
   button that says what it uses, and nothing is measured during a film. A browser that does not say
   whether its connection is metered (Firefox and Safari) is measured like any other.
+- **What it misses.** A link that slows down during an evening of episodes is not timed again: the next
+  one starts by the old speed, and the switch above is what corrects it.
 
 ### When the connection drops
 
@@ -194,6 +197,8 @@ Two minutes from the end the player asks for the next episode's sources and choo
 episode is wholly read, it reads the first 4 MiB of that one (`capability/preload.rs`, web: `lib/preload.ts`). It does nothing on a metered
 connection, with autoplay off, or while this episode is struggling, and drops what it began when the
 viewer goes back or dismisses the offer. Preparing an episode reports no progress and starts nothing.
+Android keeps those bytes on disk under the file's URL and size, so that a file replaced at the same
+path, which keeps its URL, does not start with the old one's.
 
 ### What the server counts
 

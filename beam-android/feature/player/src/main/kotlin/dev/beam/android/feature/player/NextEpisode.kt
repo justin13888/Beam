@@ -72,8 +72,8 @@ internal class NextEpisode(
     }
 
     /**
-     * By the viewer's stated quality and the link's speed where it is
-     * remembered: measuring it would take from the film playing. The server's
+     * By the viewer's stated quality and the link's speed where it was
+     * measured before: doing so now it would take from the film playing. The server's
      * own choice stands in where the versions cannot be listed in time, and
      * where it is on this device already.
      */
@@ -82,7 +82,7 @@ internal class NextEpisode(
         if (player.isOnDevice(fallback)) return fallback
         return withTimeoutOrNull(CHOOSE_TIMEOUT_MS) {
             try {
-                val linkBps = network.network.first()?.let { playback.linkSpeed(it.id, mayMeasure = false) }
+                val linkBps = network.network.first()?.let { playback.linkSpeedWhilePlaying(it.id) }
                 val policy =
                     preferences.preferences
                         .first()

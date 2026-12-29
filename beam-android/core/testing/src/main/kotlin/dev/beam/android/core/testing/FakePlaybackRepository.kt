@@ -16,7 +16,9 @@ import uniffi.beam_client_core.QualityPolicy
 import uniffi.beam_client_core.SourceSelection
 
 /** A playback surface that records what it was told. */
-public class FakePlaybackRepository : PlaybackRepository {
+public class FakePlaybackRepository :
+    FakeLink(),
+    PlaybackRepository {
     /** Set to make every call throw. */
     public var failWith: BeamException? = null
 
@@ -112,29 +114,6 @@ public class FakePlaybackRepository : PlaybackRepository {
         failWith?.let { throw it }
         if (linkBps != null) measuredSelection?.let { return it }
         return selection ?: throw BeamException.NotFound("This title has no playable files", "about:blank")
-    }
-
-    /** The speed of each network's link, once measured. */
-    public val linkSpeeds: MutableMap<String, ULong> = mutableMapOf()
-
-    /** What measuring a link finds; null where it finds nothing. */
-    public var measuredBps: ULong? = null
-
-    /** Every network measured, in order. */
-    public val measurements: MutableList<String> = mutableListOf()
-
-    /** When set, a measurement holds its answer until this completes. */
-    public var measureHold: CompletableDeferred<Unit>? = null
-
-    override suspend fun linkSpeed(
-        network: String,
-        mayMeasure: Boolean,
-    ): ULong? {
-        linkSpeeds[network]?.let { return it }
-        if (!mayMeasure) return null
-        measurements += network
-        measureHold?.await()
-        return measuredBps?.also { linkSpeeds[network] = it }
     }
 
     override suspend fun isServerReachable(): Boolean = unreachableBecause == null

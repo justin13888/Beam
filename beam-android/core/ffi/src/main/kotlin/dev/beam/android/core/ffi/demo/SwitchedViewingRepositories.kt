@@ -105,6 +105,8 @@ internal class SwitchedPlaybackRepository
             mayMeasure: Boolean,
         ): ULong? = shown.linkSpeed(network, mayMeasure)
 
+        override suspend fun linkSpeedWhilePlaying(network: String): ULong? = shown.linkSpeedWhilePlaying(network)
+
         override suspend fun isServerReachable(): Boolean = shown.isServerReachable()
 
         override suspend fun downgradeSource(

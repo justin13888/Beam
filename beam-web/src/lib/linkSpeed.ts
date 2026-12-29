@@ -26,8 +26,11 @@ export const PROBE_MS = 2_500;
 /** The least that has to arrive for a speed to be read from it. */
 const LEAST_BYTES = 16 * 1024;
 
-/** How long a measured speed is believed. */
+/** How long a measured speed is believed before a first play. */
 export const REMEMBERED_MS = 600_000;
+
+/** How long it is believed while films play, when nothing is measured. */
+export const REMEMBERED_PLAYING_MS = 12 * 3_600_000;
 
 /** The speed a link needs to play a version without waiting, in bits per
  * second: its average rate and a quarter more. Null where neither its length
@@ -85,11 +88,10 @@ export class LinkSpeeds {
 
 	constructor(private readonly nowMs: () => number) {}
 
-	find(network: string): number | null {
+	/** The speed of `network`, if it was measured within `believedMs`. */
+	find(network: string, believedMs: number): number | null {
 		const found = this.#byNetwork.get(network);
-		return found && this.nowMs() - found.atMs < REMEMBERED_MS
-			? found.bps
-			: null;
+		return found && this.nowMs() - found.atMs < believedMs ? found.bps : null;
 	}
 
 	remember(network: string, bps: number): void {
@@ -117,11 +119,17 @@ window.addEventListener("offline", forgetLinkSpeeds);
  */
 export async function linkSpeed(mayMeasure: boolean): Promise<number | null> {
 	const network = connection()?.type ?? "";
-	const remembered = speeds.find(network);
+	const remembered = speeds.find(network, REMEMBERED_MS);
 	if (remembered !== null || !mayMeasure) return remembered;
 	const bps = await probeLinkSpeed();
 	if (bps !== null) speeds.remember(network, bps);
 	return bps;
+}
+
+/** The speed to choose the next episode by: the last one measured, since
+ * measuring now would take from the film playing. */
+export function linkSpeedWhilePlaying(): number | null {
+	return speeds.find(connection()?.type ?? "", REMEMBERED_PLAYING_MS);
 }
 
 /** The speed of the link, by link probes that grow until one can be timed. */

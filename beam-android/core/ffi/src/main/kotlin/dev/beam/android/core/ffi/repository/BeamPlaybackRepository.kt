@@ -38,6 +38,8 @@ internal class BeamPlaybackRepository
             mayMeasure: Boolean,
         ): ULong? = client.linkSpeed(network, mayMeasure)
 
+        override suspend fun linkSpeedWhilePlaying(network: String): ULong? = client.linkSpeedWhilePlaying(network)
+
         override suspend fun isServerReachable(): Boolean = client.isServerReachable()
 
         override suspend fun downgradeSource(

@@ -33,7 +33,8 @@ class NextEpisodeTest {
     private val network = FakeNetwork()
     private val playback =
         FakePlaybackRepository().apply {
-            linkSpeeds[FakeNetwork.WIFI.id] = 24_000_000uL
+            // A whole episode ago.
+            oldLinkSpeeds[FakeNetwork.WIFI.id] = 24_000_000uL
             selection =
                 SourceSelection(
                     source = Fixtures.source(fileId = BEST),

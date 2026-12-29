@@ -167,6 +167,10 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         await client.linkSpeed(network: network, mayMeasure: mayMeasure)
     }
 
+    public func linkSpeedWhilePlaying(network: String) async -> UInt64? {
+        client.linkSpeedWhilePlaying(network: network)
+    }
+
     public func isServerReachable() async -> Bool {
         await client.isServerReachable()
     }

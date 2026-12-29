@@ -41,6 +41,13 @@ public interface PlaybackRepository {
         mayMeasure: Boolean,
     ): ULong?
 
+    /**
+     * The speed to choose the next episode by while one plays: the last one
+     * measured on [network], as measuring now would take from the film. Null
+     * where it was not measured.
+     */
+    public suspend fun linkSpeedWhilePlaying(network: String): ULong?
+
     /** Whether the active server answers at all, asked when a player has waited long enough to wonder. */
     public suspend fun isServerReachable(): Boolean
 

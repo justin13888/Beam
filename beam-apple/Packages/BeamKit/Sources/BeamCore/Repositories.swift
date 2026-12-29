@@ -96,6 +96,9 @@ public protocol PlaybackRepository: Sendable {
     /// the one lately measured or, where `mayMeasure` allows it, one measured
     /// now, which takes seconds and megabytes. `nil` where there is none.
     func linkSpeed(network: String, mayMeasure: Bool) async -> UInt64?
+    /// The speed to choose the next episode by while one plays: the last one
+    /// measured on `network`, as measuring now would take from the film.
+    func linkSpeedWhilePlaying(network: String) async -> UInt64?
     /// Whether the server answers at all, which it is given seconds to do.
     func isServerReachable() async -> Bool
     /// The core's pick among them, with the reasons the rest were rejected:

@@ -563,6 +563,7 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var linkSelection: SourceSelection?
         var selectionsAsked: [(mediaId: String, linkBps: UInt64?)] = []
         var rememberedSpeed: UInt64?
+        var oldSpeed: UInt64?
         var measurableSpeed: UInt64?
         var speedsAsked: [(network: String, mayMeasure: Bool)] = []
         var whileTimingLink: (@MainActor @Sendable () async -> Void)?
@@ -658,12 +659,17 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         }
     }
 
-    /// The speed of the link: what a measurement would find, and what one
-    /// found lately.
-    public func setLinkSpeed(measurable: UInt64?, remembered: UInt64? = nil) {
+    /// The speed of the link: what a measurement would find, what one found
+    /// lately, and what one found too long ago for a first play to go by.
+    public func setLinkSpeed(
+        measurable: UInt64?,
+        remembered: UInt64? = nil,
+        old: UInt64? = nil
+    ) {
         state.withLock {
             $0.measurableSpeed = measurable
             $0.rememberedSpeed = remembered
+            $0.oldSpeed = old
         }
     }
 
@@ -685,6 +691,13 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
                 state.rememberedSpeed = state.measurableSpeed
             }
             return state.rememberedSpeed
+        }
+    }
+
+    public func linkSpeedWhilePlaying(network: String) async -> UInt64? {
+        state.withLock { state in
+            state.speedsAsked.append((network, false))
+            return state.rememberedSpeed ?? state.oldSpeed
         }
     }
 

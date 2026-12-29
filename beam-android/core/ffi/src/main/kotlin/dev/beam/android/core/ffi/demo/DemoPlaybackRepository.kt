@@ -66,6 +66,8 @@ internal class DemoPlaybackRepository
             mayMeasure: Boolean,
         ): ULong? = null
 
+        override suspend fun linkSpeedWhilePlaying(network: String): ULong? = null
+
         override suspend fun isServerReachable(): Boolean = true
 
         /** Each title has one file, so there is nothing smaller to fall back to. */

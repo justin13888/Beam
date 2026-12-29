@@ -13,7 +13,7 @@ import { useNativeCaptions } from "@/hooks/useNativeCaptions";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { usePlaybackRecovery } from "@/hooks/usePlaybackRecovery";
 import { apiClient } from "@/lib/apiClient";
-import { isMetered, linkSpeed } from "@/lib/linkSpeed";
+import { isMetered, linkSpeed, linkSpeedWhilePlaying } from "@/lib/linkSpeed";
 import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
 import type { MatroskaPlayback, RefusedTracks } from "@/lib/matroska/playback";
 import {
@@ -303,7 +303,9 @@ export function TitlePlayer({
 	const link = useQuery({
 		queryKey: ["link-speed", titleId, allowsMeasuring],
 		queryFn: () =>
-			linkSpeed(allowsMeasuring || (titleId === firstTitleId && !isMetered())),
+			titleId === firstTitleId || allowsMeasuring
+				? linkSpeed(allowsMeasuring || !isMetered())
+				: linkSpeedWhilePlaying(),
 		// With one version there is nothing to choose.
 		enabled: playable.length > 1,
 		staleTime: Number.POSITIVE_INFINITY,
@@ -461,7 +463,7 @@ export function TitlePlayer({
 					canPlay,
 					position_secs > 0 ? (last_file_id ?? null) : null,
 					await decodingQualities(sources, verdicts),
-					await linkSpeed(false),
+					linkSpeedWhilePlaying(),
 				);
 				return chosen && absoluteUrl(partsOf(chosen)[0].stream_url);
 			}),
