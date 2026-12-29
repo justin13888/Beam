@@ -103,6 +103,7 @@ pub struct MediaEnrichment {
     pub updated_at_unix: Option<i64>,
     /// The files the title came from, by library name, then path. A page gives
     /// the first of each title's; a title read by itself gives every one.
+    /// Empty, as `file_count` is 0, from a server that does not send them.
     pub files: Vec<TitleFile>,
     /// How many files the title came from in all.
     pub file_count: u64,
@@ -254,6 +255,7 @@ impl MediaEnrichment {
             enriched_at_unix: enriched_at.into_option().map(|at| at.0.unix_timestamp()),
             updated_at_unix: updated_at.into_option().map(|at| at.0.unix_timestamp()),
             files: files
+                .unwrap_or_default()
                 .into_iter()
                 .map(
                     |wire::TitleFile {
@@ -264,7 +266,7 @@ impl MediaEnrichment {
                      }| TitleFile { library_name, path },
                 )
                 .collect(),
-            file_count,
+            file_count: file_count.unwrap_or_default(),
         })
     }
 }

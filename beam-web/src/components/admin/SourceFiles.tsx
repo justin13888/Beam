@@ -5,13 +5,15 @@ type MediaEnrichment = components["schemas"]["MediaEnrichment"];
 /** The library and path of each file a title came from. Two titles of one name
  * are told apart by nothing else. */
 export function SourceFiles({
-	title: { files, file_count },
+	title: { files = [], file_count },
 	limit = files.length,
 }: {
 	title: MediaEnrichment;
 	/** The most files to name; the rest are counted. */
 	limit?: number;
 }) {
+	// A server from before the field does not say.
+	if (file_count === undefined) return null;
 	const shown = files.slice(0, limit);
 	const more = file_count - shown.length;
 	// Spans, since the list shows this inside a button.

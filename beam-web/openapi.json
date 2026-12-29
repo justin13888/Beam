@@ -32494,9 +32494,7 @@
           "title",
           "status",
           "attempt_count",
-          "locked_fields",
-          "files",
-          "file_count"
+          "locked_fields"
         ],
         "description": "Where one title's enrichment stands, with the title it is for."
       },

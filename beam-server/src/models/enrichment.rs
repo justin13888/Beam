@@ -201,8 +201,14 @@ pub struct MediaEnrichment {
     pub updated_at: Option<Timestamp>,
     /// The files the title came from, by library name, then path. The list
     /// gives at most 20 of each title's; a single title carries every one.
+    //
+    // `default`, as `file_count` is, so both are optional on the wire: a
+    // client generated from this document still reads a server from before
+    // them.
+    #[serde(default)]
     pub files: Vec<TitleFile>,
     /// How many files the title came from in all.
+    #[serde(default)]
     pub file_count: u64,
 }
 
