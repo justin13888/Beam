@@ -13,6 +13,7 @@ pub mod enrichment;
 pub mod genres;
 pub mod health;
 pub mod library_changes;
+pub mod link_probe;
 pub mod lists;
 pub mod markers;
 pub mod me;
@@ -87,6 +88,13 @@ pub type SameOriginOnWrites = When<UnsafeMethods, middleware::EnforceSameOrigin>
 /// return type that silently widens. The last group mounted comes first, and
 /// within a group its last interceptor does.
 pub type RestScopes = Cons<
+    // The link probe.
+    BeamLimiter,
+    Cons<SameOriginOnWrites, SignInScopes>,
+>;
+
+/// [`RestScopes`] beneath its last group.
+type SignInScopes = Cons<
     // The identity provider's logouts.
     BeamLimiter,
     Cons<
@@ -194,6 +202,12 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
             v1_group()
                 .mount(kynos::routes![backchannel_logout::backchannel_logout])
                 .intercept(BeamRateLimit::interceptor(Class::BackchannelLogout)),
+        )
+        // Megabytes for each request, unlike anything else here but a file.
+        .group(
+            v1_group()
+                .mount(kynos::routes![link_probe::probe_link])
+                .intercept(BeamRateLimit::interceptor(Class::LinkProbe)),
         )
 }
 

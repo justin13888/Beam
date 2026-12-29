@@ -474,7 +474,7 @@ longer than an honest file of the same size.
 - Rate limiting: in-process token buckets (see `beam-server/src/routes/rate_limit.rs`) guard the auth
   endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`, `/v1/auth/app/confirm`,
   `/v1/auth/app/token`), device-login polls
-  (`/v1/auth/device/token`, their own class) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
+  (`/v1/auth/device/token`, their own class), the link probe (`GET /v1/link-probe`, 30 a minute and not a setting) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
   keyed per client IP, returning `429` with a `Retry-After` header when exceeded. Streaming/download
   paths are excluded on purpose. Enforced since [#69](https://github.com/justin13888/beam/issues/69);
   tunable via `BEAM_RATE_LIMIT_*` (see [configuration](../operations/configuration.md)).

@@ -3,7 +3,7 @@
 //!
 //! # Scope (deliberate)
 //!
-//! Four limiter *classes*, each keyed per client:
+//! Five limiter *classes*, each keyed per client:
 //!
 //! * **auth** — `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`,
 //!   `/v1/auth/app/confirm` and `/v1/auth/app/token`. These carry a sign-in and are the classic credential-stuffing /
@@ -21,6 +21,9 @@
 //!   and seldom tries again, so it must not share the budget people sign in on.
 //!   What it caps is how fast anybody else can have tokens checked. Not a
 //!   setting: no deployment's own provider comes near it.
+//! * **link_probe** — `GET /v1/link-probe`. Each answer is megabytes the server
+//!   makes for the asking. Not a setting: a client measures once for each
+//!   network it is on, and one refused plays as if it had never asked.
 //!
 //! Everything else is intentionally *not* limited:
 //!
@@ -97,10 +100,15 @@ pub enum Class {
     DevicePoll,
     /// `POST /v1/auth/backchannel-logout`.
     BackchannelLogout,
+    /// `GET /v1/link-probe`.
+    LinkProbe,
 }
 
 /// [`Class::BackchannelLogout`]'s requests per minute.
 pub(crate) const BACKCHANNEL_LOGOUTS_PER_MINUTE: u32 = 300;
+
+/// [`Class::LinkProbe`]'s requests per minute, for everybody at one address.
+pub(crate) const LINK_PROBES_PER_MINUTE: u32 = 30;
 
 impl Class {
     /// The name this class reports in `X-RateLimit-*`.
@@ -110,6 +118,7 @@ impl Class {
             Self::Search => "search",
             Self::DevicePoll => "device_poll",
             Self::BackchannelLogout => "backchannel_logout",
+            Self::LinkProbe => "link_probe",
         }
     }
 
@@ -120,6 +129,7 @@ impl Class {
             Self::Search => config.rate_limit_search_per_minute,
             Self::DevicePoll => config.rate_limit_device_poll_per_minute,
             Self::BackchannelLogout => BACKCHANNEL_LOGOUTS_PER_MINUTE,
+            Self::LinkProbe => LINK_PROBES_PER_MINUTE,
         }
         .max(1)
     }
