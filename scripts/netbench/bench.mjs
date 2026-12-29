@@ -150,7 +150,8 @@ async function verify(session, film) {
         const speeds = [];
         // Eight seconds of the link.
         const bytes = Math.min(film.size, rate * 1000);
-        for (let run = 0; run < REPEATS; run++) {
+        // One slow answer is the host's, not the network's.
+        for (let run = 0; run < Math.max(REPEATS, 3); run++) {
             const small = await call("GET", `/v1/files/${film.file}/stream`, {
                 session,
                 headers: { range: "bytes=0-0" },
@@ -186,11 +187,12 @@ const catalogue = await films(session);
 console.log(host());
 await verify(session, catalogue.mp4);
 if (process.argv[2] === "web") {
+    const protocols = (process.env.BEAM_NETBENCH_PROTOCOLS || "h2,http/1.1").split(",");
     console.log(`\nChromium, ${REPEATS} plays each: median (lowest-highest), in seconds\n`);
     console.log("| Network | Protocol | Container | First picture | After a seek | Stalls | Stalled |");
     console.log("|---|---|---|---|---|---|---|");
     for (const [name, profile] of Object.entries(PROFILES)) {
-        for (const protocol of ["h2", "http/1.1"]) {
+        for (const protocol of protocols) {
             const browser = await connect(protocol === "h2" ? 3000 : 3001);
             for (const [container, film] of Object.entries(catalogue)) {
                 const runs = [];

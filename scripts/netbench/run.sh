@@ -19,6 +19,7 @@
 #
 # Environment:
 #   BEAM_NETBENCH_PROFILES   the profiles to run (default: all, by commas)
+#   BEAM_NETBENCH_PROTOCOLS  h2, http/1.1 or both (default), for `web`
 #   BEAM_NETBENCH_REPEATS    how many times each case is played (default 3)
 #   BEAM_NETBENCH_PORT       the proxy's port (default 8443)
 #   BEAM_NETBENCH_SYSCTLS    settings for the proxy's own network, one
