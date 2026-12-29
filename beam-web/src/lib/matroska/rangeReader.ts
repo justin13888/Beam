@@ -7,11 +7,11 @@
  * for as long as reading goes straight on, up to what the connection delivers
  * in about half a second.
  *
- * While it goes straight on, a few such requests are under way at once, ahead
- * of the demuxer: the link is then never idle for a round trip, and over
- * HTTP/1.1 they are as many connections, of which a loss slows down one
- * (ADR-0025). They are only ever a head start. What did not arrive that way is
- * asked for again by the read that needs it, whose failure is the one reported.
+ * While it goes straight on, longer requests run ahead of the demuxer, which is
+ * given their bytes as they arrive. The next is made before the last has ended,
+ * so the link is never idle for a round trip (ADR-0025). They are only ever a
+ * head start. What did not arrive that way is asked for again by the read that
+ * needs it, whose failure is the one reported.
  */
 import { DemuxError } from "./demuxer";
 
@@ -19,8 +19,9 @@ const SMALLEST_REQUEST = 128 * 1024;
 const LARGEST_REQUEST = 4 * 1024 * 1024;
 const REQUEST_SECONDS = 0.5;
 
-/** How many requests are under way at once, ahead of the demuxer. */
-const REQUESTS_AHEAD = 3;
+/** How long a request ahead of the demuxer is. One that is not wanted after all
+ * is called off, so its length costs nothing. */
+const REQUEST_AHEAD = 4 * 1024 * 1024;
 /** The most held ahead of the demuxer, arrived or asked for. */
 export const MOST_BYTES_AHEAD = 8 * 1024 * 1024;
 
@@ -31,12 +32,14 @@ export type RangeResponse =
 /** Fetches `length` bytes from `offset`, waiting for them. */
 export type RequestRange = (offset: number, length: number) => RangeResponse;
 
-/** The same without waiting. Answers at once when called off. */
+/** The same without waiting: `onBytes` is given what arrives, as it does. Answers
+ * with why there was no more, or null at the end, and at once when called off. */
 export type RequestRangeAhead = (
 	offset: number,
 	length: number,
 	signal: AbortSignal,
-) => Promise<RangeResponse>;
+	onBytes: (bytes: Uint8Array) => void,
+) => Promise<{ status: number } | { problem: string } | null>;
 
 /** How the file is arriving. */
 export interface Transfer {
@@ -47,11 +50,9 @@ export interface Transfer {
 /** A stretch of the file, here or on its way. */
 interface Piece {
 	start: number;
-	length: number;
-	/** Null until it has arrived. */
-	bytes: Uint8Array | null;
-	/** Settles once it has arrived, or will not. Never rejects. */
-	arrival: Promise<void>;
+	bytes: Uint8Array;
+	/** How many of them have arrived. */
+	arrived: number;
 }
 
 export class RangeReader {
@@ -64,6 +65,10 @@ export class RangeReader {
 	/** One after the other, without a gap. */
 	#pieces: Piece[] = [];
 	#calledOff = new AbortController();
+	/** Has whoever waits for bytes look again. */
+	#wake = () => {};
+	/** What arrived since when, for the speed. Null while nothing is under way. */
+	#window: { sinceMs: number; bytes: number } | null = null;
 	/** Raised by `interrupt`. */
 	#turn = 0;
 	#requestSize = SMALLEST_REQUEST;
@@ -126,16 +131,30 @@ export class RangeReader {
 	#dropRequests(): void {
 		this.#calledOff.abort();
 		this.#calledOff = new AbortController();
-		const missing = this.#pieces.findIndex(({ bytes }) => bytes === null);
-		if (missing >= 0) this.#pieces.length = missing;
+		this.#window = null;
+		const last = this.#pieces.findIndex(isUnderWay);
+		if (last >= 0) {
+			const { start, bytes, arrived } = this.#pieces[last];
+			this.#pieces.length = last;
+			if (arrived > 0) {
+				this.#pieces.push({
+					start,
+					bytes: bytes.subarray(0, arrived),
+					arrived,
+				});
+			}
+		}
+		this.#wake();
 	}
 
 	/** What is held from `position` on. */
 	#held(position: number): Uint8Array | null {
 		const piece = this.#pieces.find(
-			({ start, length }) => position >= start && position < start + length,
+			({ start, arrived }) => position >= start && position < start + arrived,
 		);
-		return piece?.bytes?.subarray(position - piece.start) ?? null;
+		return piece
+			? piece.bytes.subarray(position - piece.start, piece.arrived)
+			: null;
 	}
 
 	/** Get bytes the demuxer is waiting for, and answer them. */
@@ -149,21 +168,21 @@ export class RangeReader {
 		);
 		const since = this.#nowMs();
 		const bytes = checked(this.#request(offset, length), length);
-		this.#measured(length, since, 1);
-		this.#pieces = [
-			{ start: offset, length, bytes, arrival: Promise.resolve() },
-		];
+		this.#measured(length, since);
+		this.#pieces = [{ start: offset, bytes, arrived: length }];
 		return bytes;
 	}
 
 	/** Where the last piece ends. */
 	#end(): number {
 		const last = this.#pieces.at(-1);
-		return last ? last.start + last.length : 0;
+		return last ? last.start + last.bytes.length : 0;
 	}
 
-	#isUnderWay(): Piece[] {
-		return this.#pieces.filter(({ bytes }) => bytes === null);
+	/** Up to where everything held has arrived. */
+	#arrivedTo(): number {
+		const piece = this.#pieces.find(isUnderWay) ?? this.#pieces.at(-1);
+		return piece ? piece.start + piece.arrived : 0;
 	}
 
 	/** Wait until the next step has what it will probably read, or it will not
@@ -173,59 +192,68 @@ export class RangeReader {
 		const needed = Math.min(this.#position + this.#stride * 1.25, this.#size);
 		while (!signal.aborted) {
 			if (this.#stride > 0) this.#readAhead();
-			const missing = this.#pieces.find(
-				({ start, bytes }) => bytes === null && start < needed,
-			);
-			if (!missing) return;
-			await missing.arrival;
+			if (!this.#pieces.some(isUnderWay) || this.#arrivedTo() >= needed) return;
+			await new Promise<void>((resolve) => {
+				this.#wake = resolve;
+			});
 		}
 	}
 
 	/** Ask for what follows, as far as that is allowed. */
 	#readAhead(): void {
 		this.#pieces = this.#pieces.filter(
-			({ start, length }) => start + length >= this.#position,
+			({ start, bytes }) => start + bytes.length >= this.#position,
 		);
 		const first = this.#pieces[0];
 		// Only on from bytes that are here: the demuxer may be about to jump.
 		if (!first || first.start > this.#position || !this.#requestAhead) return;
-		while (this.#isUnderWay().length < REQUESTS_AHEAD) {
-			const start = this.#end();
-			const length = Math.min(this.#requestSize, this.#size - start);
-			const isTooFar = start + length > this.#position + MOST_BYTES_AHEAD;
-			if (length <= 0 || isTooFar) return;
-			this.#ask(start, length, this.#requestAhead);
-			this.#requestSize = Math.min(this.#requestSize * 2, LARGEST_REQUEST);
-		}
+		const start = this.#end();
+		// While there is much of the last to come, another would only slow it.
+		if (start - this.#arrivedTo() > this.#requestSize) return;
+		const length = Math.min(REQUEST_AHEAD, this.#size - start);
+		const isTooFar = start + length > this.#position + MOST_BYTES_AHEAD;
+		if (length <= 0 || isTooFar) return;
+		this.#ask(start, length, this.#requestAhead);
 	}
 
-	#ask(start: number, length: number, request: RequestRangeAhead): void {
+	async #ask(
+		start: number,
+		length: number,
+		request: RequestRangeAhead,
+	): Promise<void> {
 		const { signal } = this.#calledOff;
-		const since = this.#nowMs();
-		const piece: Piece = {
-			start,
-			length,
-			bytes: null,
-			arrival: Promise.resolve(),
-		};
-		piece.arrival = request(start, length, signal).then((response) => {
-			if (signal.aborted) return;
-			try {
-				const bytes = checked(response, length);
-				this.#measured(length, since, this.#isUnderWay().length);
-				piece.bytes = bytes;
-			} catch {
-				// Those after it are of no use without it.
-				this.#dropRequests();
-			}
-		});
+		const piece = { start, bytes: new Uint8Array(length), arrived: 0 };
 		this.#pieces.push(piece);
+		this.#window ??= { sinceMs: this.#nowMs(), bytes: 0 };
+		await request(start, length, signal, (bytes) => {
+			if (signal.aborted) return;
+			// More than was asked for is not the range that was.
+			const wanted = bytes.subarray(0, length - piece.arrived);
+			piece.bytes.set(wanted, piece.arrived);
+			piece.arrived += wanted.length;
+			this.#delivered(wanted.length);
+			// The next before this one ends, whether or not anybody waits.
+			this.#readAhead();
+			this.#wake();
+		});
+		// Those after it are of no use without the rest of it.
+		if (!signal.aborted && isUnderWay(piece)) this.#dropRequests();
 	}
 
-	/** `atOnce` requests shared the connection. */
-	#measured(length: number, since: number, atOnce: number): void {
+	/** Time what requests ahead bring, however many share the connection. */
+	#delivered(length: number): void {
+		if (!this.#window) return;
+		const { sinceMs } = this.#window;
+		this.#window.bytes += length;
+		const isOver = this.#nowMs() - sinceMs >= REQUEST_SECONDS * 1000;
+		if (isOver) this.#measured(this.#window.bytes, sinceMs);
+		if (!this.#pieces.some(isUnderWay)) this.#window = null;
+		else if (isOver) this.#window = { sinceMs: this.#nowMs(), bytes: 0 };
+	}
+
+	#measured(length: number, since: number): void {
 		const seconds = Math.max(this.#nowMs() - since, 1) / 1000;
-		this.transfer = { bitsPerSecond: (length * 8 * atOnce) / seconds };
+		this.transfer = { bitsPerSecond: (length * 8) / seconds };
 		this.#requestSize = Math.round(
 			Math.min(
 				Math.max((length / seconds) * REQUEST_SECONDS, SMALLEST_REQUEST),
@@ -235,6 +263,8 @@ export class RangeReader {
 		);
 	}
 }
+
+const isUnderWay = ({ bytes, arrived }: Piece) => arrived < bytes.length;
 
 function checked(response: RangeResponse, length: number): Uint8Array {
 	if ("problem" in response) throw new DemuxError("source", response.problem);
@@ -251,8 +281,9 @@ function checked(response: RangeResponse, length: number): Uint8Array {
 	return response.bytes;
 }
 
-/** How long a request may take. A connection that delivers less than the
- * smallest request in this time could not play the file either. */
+/** How long a request may take, or one ahead may bring nothing. A connection that
+ * delivers less than the smallest request in this time could not play the file
+ * either. */
 const TIMEOUT_MS = 15_000;
 
 const rangeOf = (offset: number, length: number) =>
@@ -283,20 +314,35 @@ export function requestRangesOf(url: string): RequestRange {
 
 /** The same without waiting. */
 export function requestRangesAheadOf(url: string): RequestRangeAhead {
-	return async (offset, length, signal) => {
+	return async (offset, length, signal, onBytes) => {
+		const tooSlow = new AbortController();
+		let timer = 0;
+		const expectBytes = () => {
+			clearTimeout(timer);
+			timer = self.setTimeout(() => tooSlow.abort(), TIMEOUT_MS);
+		};
+		expectBytes();
 		try {
 			const response = await fetch(url, {
 				credentials: "include",
 				headers: { Range: rangeOf(offset, length) },
-				signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+				signal: AbortSignal.any([signal, tooSlow.signal]),
 			});
-			if (response.status !== 206) {
+			if (response.status !== 206 || !response.body) {
 				await response.body?.cancel();
 				return { status: response.status };
 			}
-			return { bytes: new Uint8Array(await response.arrayBuffer()) };
+			const body = response.body.getReader();
+			for (;;) {
+				const { done, value } = await body.read();
+				if (done) return null;
+				expectBytes();
+				onBytes(value);
+			}
 		} catch (error) {
 			return { problem: `the request failed: ${error}` };
+		} finally {
+			clearTimeout(timer);
 		}
 	};
 }
