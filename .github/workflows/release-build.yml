@@ -172,13 +172,15 @@ jobs:
           retention-days: ${{ inputs.publish && 7 || 1 }}
 
   # Built on native runners rather than under QEMU: beam-server compiles FFmpeg
-  # from source, and emulated arm64 would take hours. Each build pushes by
-  # digest; image-manifest then joins the digests under the human-facing tags.
-  # A rehearsal builds the same images and hands them on as files.
+  # from source, and emulated arm64 would take hours. Each build is handed on as
+  # a file, which image-manifest pushes and joins under the human-facing tags, so
+  # that nothing run here could publish or sign.
   images:
     name: Build ${{ matrix.image }} (${{ matrix.platform.arch }})
     needs: [plan, openapi]
     runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -202,12 +204,6 @@ jobs:
           path: beam-web
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: inputs.publish
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
 
       # The commit the release tag checked out, not github.sha: the image's
       # beam_build_info{commit} must name the source it was built from.
@@ -215,8 +211,7 @@ jobs:
         id: commit
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Build by digest
-        id: build
+      - name: Build the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -227,44 +222,23 @@ jobs:
           provenance: mode=max
           # Only beam-server's Containerfile declares BEAM_GIT_COMMIT.
           build-args: ${{ matrix.image == 'beam-server' && format('BEAM_GIT_COMMIT={0}', steps.commit.outputs.sha) || '' }}
-          outputs: ${{ inputs.publish && format('type=image,name={0}/{1}/{2},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, github.repository_owner, matrix.image) || format('type=oci,dest={0}/{1}_{2}.tar', runner.temp, matrix.image, matrix.platform.arch) }}
+          outputs: type=oci,dest=${{ runner.temp }}/${{ matrix.image }}_${{ matrix.platform.arch }}.tar
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
           # Never from a rehearsal: 4.5 GB that only its own pull request could
           # read, evicting the caches every other run reads (ADR-0009).
           cache-to: ${{ inputs.publish && format('type=gha,mode=max,ignore-error=true,scope={0}-{1}', matrix.image, matrix.platform.arch) || '' }}
 
-      # The file is named for the digest's hex alone: an artifact may hold no
-      # file with a `:` in its name.
-      - name: Export the digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          case "$DIGEST" in
-            sha256:*) ;;
-            *) echo "the build reported no digest: '$DIGEST'" >&2; exit 1 ;;
-          esac
-          mkdir -p "$RUNNER_TEMP/digests"
-          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
-          path: ${{ runner.temp }}/digests/*
-          if-no-files-found: error
-          retention-days: ${{ inputs.publish && 7 || 1 }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !inputs.publish }}
         with:
           name: image-${{ matrix.image }}-${{ matrix.platform.arch }}
           path: ${{ runner.temp }}/${{ matrix.image }}_${{ matrix.platform.arch }}.tar
           compression-level: 0
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ inputs.publish && 7 || 1 }}
 
-  # Joins each image's two builds under the release's own tag, signs the result,
-  # checks the signature as a user would, and only then moves the tags that
-  # people follow (X.Y and latest) to it.
+  # Pushes each image's two builds, joins them under the release's own tag, signs
+  # the result, checks the signature as a user would, and only then moves the
+  # tags that people follow (X.Y and latest) to it.
   #
   # Signing is keyless (ADR-0009): GitHub vouches to Sigstore that this workflow
   # of this repository made the image, so there is no key to hold or to lose. A
@@ -300,32 +274,22 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: digests-*
-          path: ${{ runner.temp }}/digests
-
-      - &rehearsed-images
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ !inputs.publish }}
-        with:
           pattern: image-*
           path: ${{ runner.temp }}/images
           merge-multiple: true
       - &rehearsal-registry
-        name: Serve the rehearsed images on this runner
+        name: Start a registry on this runner
         if: ${{ !inputs.publish }}
-        run: scripts/rehearsal-registry.sh "$RUNNER_TEMP/images"
+        run: docker compose --file scripts/compose.rehearsal.yaml up --detach
+      - name: Push the builds
+        run: scripts/push-builds.sh "$RUNNER_TEMP/images" "$NAMESPACE" > "$RUNNER_TEMP/builds"
 
       - name: Create the multi-arch images
         id: index
         run: |
           for image in server web; do
             name="$NAMESPACE/beam-$image"
-            builds=()
-            for file in "$RUNNER_TEMP/digests/digests-beam-$image-"*/*; do
-              digest=${file##*/}
-              [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "not a digest: $digest" >&2; exit 1; }
-              builds+=("$name@sha256:$digest")
-            done
+            mapfile -t builds < <(grep "^$name@sha256:" "$RUNNER_TEMP/builds")
             [ "${#builds[@]}" -eq 2 ] || { echo "expected amd64 and arm64 of $name, got ${#builds[@]}" >&2; exit 1; }
             docker buildx imagetools create -t "$name:$TAG" "${builds[@]}"
             digest=$(docker buildx imagetools inspect "$name:$TAG" --format '{{json .Manifest}}' | jq -er .digest)
@@ -742,14 +706,20 @@ jobs:
         if: ${{ !inputs.publish }}
         with:
           driver-opts: network=host
-      - *rehearsed-images
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !inputs.publish }}
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
       - *rehearsal-registry
-      - name: Join the rehearsed images again
+      - name: Push and join the rehearsed images again
         if: ${{ !inputs.publish }}
         run: |
+          scripts/push-builds.sh "$RUNNER_TEMP/images" localhost:5000 > "$RUNNER_TEMP/builds"
           for image in beam-server beam-web; do
-            docker buildx imagetools create -t "localhost:5000/$image:$TAG" \
-              "localhost:5000/$image:amd64" "localhost:5000/$image:arm64"
+            mapfile -t builds < <(grep "/$image@sha256:" "$RUNNER_TEMP/builds")
+            docker buildx imagetools create -t "localhost:5000/$image:$TAG" "${builds[@]}"
           done
 
       # The release before this one. Those up to v0.2.0-rc.2 attached no Compose

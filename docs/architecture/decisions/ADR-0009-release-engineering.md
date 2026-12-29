@@ -148,7 +148,10 @@ accepting the keyless signature (below).
 attests both images, the Helm chart and every release asset with `actions/attest`: GitHub vouches to
 Sigstore for the workflow that is running, and the signature records it in a public log. There is no
 signing key to hold, rotate or lose, and what a user checks is which workflow of which repository made
-the file ([how](../../operations/deployment.md#verify-a-release)). The images also carry the SBOM and the
+the file ([how](../../operations/deployment.md#verify-a-release)), and that it ran from `master`: the
+workflow's name alone would also match a branch that had edited it. Only the three jobs that sign hold
+the identity. The others, the one that builds the images among them, hand on files and can only read.
+The images also carry the SBOM and the
 build record buildx makes, and the chart an SBOM naming the images it installs. The release verifies
 its own signatures, by the command users are given, before `X.Y` and `latest` move to the images.
 Reproducible builds are not claimed.

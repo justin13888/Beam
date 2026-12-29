@@ -59,6 +59,8 @@ updates:
     directories:
       - "/"
       - "/beam-android/e2e"
+      - "/beam-web/e2e-install"
+      - "/scripts"
     schedule:
       interval: "weekly"
     # compose.release.yaml's own images, which release-please moves.
