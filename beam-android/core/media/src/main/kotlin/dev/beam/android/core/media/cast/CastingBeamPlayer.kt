@@ -7,6 +7,7 @@ import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.R
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.PlaybackFailure
+import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.player.asPlaybackFailure
 import dev.beam.android.core.media.session.PlaybackSessionConnector
@@ -64,6 +65,8 @@ internal class CastingBeamPlayer(
             receivers.connected.collect { now -> if (now == null) onDisconnected() else onConnected(now) }
         }
     }
+
+    override fun stats(): PlaybackStats? = if (receiver == null) local.stats() else null
 
     override suspend fun play(request: PlaybackRequest) {
         val receiver = receiver ?: return local.play(request)

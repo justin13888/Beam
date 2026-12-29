@@ -229,26 +229,11 @@ public struct BeamRootView: View {
 
     private func player(for presentation: PlayerPresentation) -> some View {
         PlayerScreen(
-            model: PlayerModel(
-                request: presentation.request,
-                services: model.playerServices,
-                isSourcePinned: presentation.isSourcePicked,
-                autoplayNextEpisode: model.services.currentPreferences.autoplayNextEpisode,
-                skips: model.services.currentPreferences.skips
-            ),
+            model: model.playerModel(for: presentation),
             onClose: { model.player = nil },
             onFinished: { model.finishedPlaying() },
-            onPlayNext: { episode in
-                guard let fileId = episode.fileId else { return }
-                model.play(
-                    PlaybackRequest(
-                        fileId: fileId,
-                        mediaId: presentation.request.mediaId,
-                        episodeId: episode.id,
-                        title: presentation.request.title,
-                        subtitle: "Episode \(episode.episodeNumber) - \(episode.title)"
-                    )
-                )
+            onPlayNext: { episode, isStatsOpen in
+                model.playNext(episode, after: presentation, isStatsOpen: isStatsOpen)
             }
         )
         // One session each: the next episode is another player, not this one

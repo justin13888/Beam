@@ -1,8 +1,9 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { Cast, Download, RefreshCw } from "lucide-react";
+import { Activity, Cast, Download, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "@/api.gen";
 import { OpenElsewhere } from "@/components/OpenElsewhere";
+import { PlaybackStats } from "@/components/PlaybackStats";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
@@ -10,7 +11,7 @@ import { canCast, useCasting } from "@/hooks/useCasting";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
 import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
-import type { RefusedTracks } from "@/lib/matroska/playback";
+import type { MatroskaPlayback, RefusedTracks } from "@/lib/matroska/playback";
 import { sourceDetails, sourceLabel } from "@/lib/mediaLabels";
 import {
 	type AudioChoice,
@@ -38,6 +39,7 @@ import {
 	type ResumeState,
 	resumePoint,
 } from "@/lib/playbackResume";
+import type { Stalls } from "@/lib/playbackStats";
 import {
 	createTelemetryRecorder,
 	type SwitchTrigger,
@@ -55,7 +57,9 @@ import { browserReceiver, receiverSource } from "@/lib/receiver";
 import { previewImages } from "@/lib/scrubPreviews";
 import { SkipMonitor, type SkipOffer } from "@/lib/skipMarkers";
 import {
+	type AudioTrackListLike,
 	embeddedTextTracks,
+	enabledAudioTrack,
 	imageSubtitles,
 	languageName,
 	refusedSubtitles,
@@ -156,6 +160,8 @@ function openSession(
 
 /** An automatic skip this close to where it lands has been made already. */
 const SKIP_MARGIN_SECS = 1;
+
+const NO_STALLS: Stalls = { count: 0, totalMs: 0 };
 
 const NONE_REFUSED: RefusedTracks = { audio: new Map(), subtitles: new Map() };
 
@@ -300,6 +306,11 @@ export function TitlePlayer({
 	);
 	const [element, setElement] = useState<HTMLVideoElement | null>(null);
 	const [isCasting, setIsCasting] = useState(false);
+	/** Off until asked for, and kept from one episode to the next. */
+	const [isStatsOpen, setIsStatsOpen] = useState(false);
+	const [matroska, setMatroska] = useState<MatroskaPlayback | null>(null);
+	const [stalls, setStalls] = useState<Stalls>(NO_STALLS);
+	const [stallsFileId, setStallsFileId] = useState<string | null>(null);
 	// A television gets the file as it is, so one the browser opens only
 	// repackaged is no use to it.
 	const castSource = useMemo(
@@ -333,6 +344,11 @@ export function TitlePlayer({
 	const sourceId = source?.file_id ?? null;
 	const fileId = part?.file_id ?? null;
 	const streamUrl = part ? absoluteUrl(part.stream_url) : null;
+	// Counted per file, and so kept when the same one is loaded again.
+	if (stallsFileId !== fileId) {
+		setStallsFileId(fileId);
+		setStalls(NO_STALLS);
+	}
 	const previews = useMemo(
 		() => (part?.trickplay ? previewImages(part.trickplay, absoluteUrl) : null),
 		[part?.trickplay],
@@ -645,6 +661,14 @@ export function TitlePlayer({
 		void telemetry.flush();
 	}
 
+	function handleStall(durationMs: number) {
+		telemetry.stalled(durationMs);
+		setStalls(({ count, totalMs }) => ({
+			count: count + 1,
+			totalMs: totalMs + durationMs,
+		}));
+	}
+
 	function handleSustainedStall() {
 		if (!sources || !source || session.isPinned || isCasting) return;
 		if (session.downgradedFrom.includes(source.file_id)) return;
@@ -746,6 +770,14 @@ export function TitlePlayer({
 		audioPlayed?.fileId === part.file_id
 			? audioPlayed.index
 			: startAudio(audio, source.default_audio_track_index, audioPick);
+	/** Asked for as the stats are read: the browser's own controls can change
+	 * the track without this rendering again. */
+	const readAudioIndex = () =>
+		isRepackaged
+			? audioIndex
+			: (enabledAudioTrack(
+					(element as { audioTracks?: AudioTrackListLike } | null)?.audioTracks,
+				) ?? (source.audio_tracks.length === 1 ? 0 : null));
 	const isDecodedHere = audio[audioIndex ?? -1]?.isDecodedHere ?? false;
 	// Only a repackaged file's own streams reach the page to be drawn.
 	const canDraw = isRepackaged && canDrawSubtitles();
@@ -839,14 +871,35 @@ export function TitlePlayer({
 				onPlayingChange={handlePlayingChange}
 				onPosition={handlePosition}
 				onEnded={handleEnded}
-				onStall={(durationMs) => telemetry.stalled(durationMs)}
+				onStall={handleStall}
 				onSustainedStall={handleSustainedStall}
 				onError={handleError}
 				chapters={part.chapters}
 				previews={previews}
 				onVideo={setElement}
+				onMatroskaPlayback={setMatroska}
 				className="mb-4 w-full max-w-4xl"
 			>
+				{isStatsOpen && (
+					<PlaybackStats
+						playing={{
+							delivery: casting.isConnected
+								? "cast"
+								: isRepackaged
+									? "repackaged"
+									: "browser",
+							source,
+							partIndex,
+							part,
+							isAudioDecodedHere: isDecodedHere,
+							stalls,
+						}}
+						readAudioIndex={readAudioIndex}
+						video={element}
+						matroska={matroska}
+						onClose={() => setIsStatsOpen(false)}
+					/>
+				)}
 				<div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col items-center gap-2 p-4">
 					{failure && (
 						<Notice role="alert" message={failure.message}>
@@ -1032,6 +1085,15 @@ export function TitlePlayer({
 						{casting.problem}
 					</span>
 				)}
+				<button
+					type="button"
+					aria-pressed={isStatsOpen}
+					onClick={() => setIsStatsOpen(!isStatsOpen)}
+					className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground"
+				>
+					<Activity size={16} />
+					Stats for nerds
+				</button>
 				<OpenElsewhere title={title} source={source} fileId={part.file_id} />
 				<a
 					href={absoluteUrl(part.download_url)}

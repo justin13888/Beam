@@ -33,6 +33,7 @@ import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.designsystem.TelevisionOverscan
+import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.ui.asString
 
 /**
@@ -59,6 +60,8 @@ internal fun PlayerControls(
     focus: PlayerFocus = remember { PlayerFocus() },
     onSkip: () -> Unit = {},
     castButton: @Composable () -> Unit = {},
+    readStats: () -> PlaybackStats? = { null },
+    onCloseStats: () -> Unit = {},
 ) {
     val isTelevision = LocalIsTelevision.current
     // A picture-in-picture window shows the picture and nothing else: it is
@@ -103,6 +106,8 @@ internal fun PlayerControls(
                 onUndoDowngrade = onUndoDowngrade,
                 onSkip = onSkip,
                 castButton = castButton,
+                readStats = readStats,
+                onCloseStats = onCloseStats,
             )
         }
     }
@@ -124,8 +129,12 @@ private fun BoxScope.PlayerOverlay(
     onUndoDowngrade: () -> Unit,
     onSkip: () -> Unit,
     castButton: @Composable () -> Unit,
+    readStats: () -> PlaybackStats?,
+    onCloseStats: () -> Unit,
 ) {
     val playback = state.playback
+    // Before the controls, so that they lie over it where the screen is small.
+    if (state.isStatsOpen) StatsPanel(state, readStats, areControlsVisible, onCloseStats)
     if (playback.isBuffering) {
         CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
     }

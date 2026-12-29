@@ -158,6 +158,8 @@ public fun PlayerRoute(
                 focus = focus,
                 onSkip = viewModel::skip,
                 castButton = { if (!isTelevision) MediaRouteButton(state = castButton) },
+                readStats = viewModel::stats,
+                onCloseStats = { viewModel.setStatsOpen(false) },
             )
         },
     )
@@ -180,6 +182,8 @@ public fun PlayerRoute(
             // The television has it already.
             onOpenElsewhere = (viewModel::openElsewhere).takeIf { state.playback.castingTo == null },
             elsewhereFailure = state.elsewhereFailure,
+            isStatsOpen = state.isStatsOpen,
+            onStats = viewModel::setStatsOpen,
             onDismiss = { viewModel.setSettingsOpen(false) },
         )
     }

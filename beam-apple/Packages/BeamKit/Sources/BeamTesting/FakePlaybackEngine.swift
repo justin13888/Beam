@@ -24,6 +24,9 @@ public final class FakePlaybackEngine: PlaybackEngine {
     /// Whether ``stop()`` has been called.
     public private(set) var didStop = false
 
+    /// What ``stats()`` answers.
+    public var measured = PlaybackStats()
+
     /// What ``load(_:)`` should throw, if anything.
     public var loadFailure: Error?
     /// Runs once, while the next ``load(_:)`` is under way, for what happens
@@ -39,6 +42,8 @@ public final class FakePlaybackEngine: PlaybackEngine {
 
     /// An engine with nothing loaded.
     public init() {}
+
+    public func stats() -> PlaybackStats { measured }
 
     public func makeVideoView() -> AnyView {
         AnyView(Color.black)

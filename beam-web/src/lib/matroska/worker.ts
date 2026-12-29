@@ -22,16 +22,18 @@ const scope = self as unknown as {
 };
 
 let demuxer: Demuxer | null = null;
+let reader: RangeReader | null = null;
 
 async function open(file: MatroskaFile) {
 	const module = await loadModule(moduleUrl);
-	const reader = new RangeReader(
+	const ranges = new RangeReader(
 		file.sizeBytes,
 		requestRangesOf(file.url),
 		() => performance.now(),
 	);
+	reader = ranges;
 	demuxer = new Demuxer(module, (offset, length) =>
-		reader.read(offset, length),
+		ranges.read(offset, length),
 	);
 	return demuxer.open(file.sizeBytes, file.durationSecs);
 }
@@ -74,7 +76,7 @@ scope.onmessage = async ({ data }) => {
 				? result
 				: (result as { bytes?: Uint8Array } | undefined)?.bytes;
 		scope.postMessage(
-			{ id: data.id, result },
+			{ id: data.id, transfer: reader?.transfer, result },
 			bytes ? [bytes.buffer as ArrayBuffer] : [],
 		);
 	} catch (error) {
@@ -83,7 +85,11 @@ scope.onmessage = async ({ data }) => {
 				? error
 				: new DemuxError("malformed", String(error));
 		scope.postMessage(
-			{ id: data.id, error: { kind, detail: message, status } },
+			{
+				id: data.id,
+				transfer: reader?.transfer,
+				error: { kind, detail: message, status },
+			},
 			[],
 		);
 	}

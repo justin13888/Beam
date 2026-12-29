@@ -10,6 +10,7 @@ import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.toFailure
 import dev.beam.android.core.media.player.BeamPlayer
+import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.media.session.PlayerProvider
 import dev.beam.android.core.model.PlaybackRequest
@@ -53,6 +54,8 @@ public data class PlayerScreenState(
     val isSourcePinned: Boolean = false,
     /** Whether the playback settings sheet -- subtitles, audio, version, speed -- is open. */
     val isSettingsOpen: Boolean = false,
+    /** Whether the stats are over the picture: not until asked for, and then until closed. */
+    val isStatsOpen: Boolean = false,
     /**
      * Whether the screen is a picture-in-picture window. Nothing but the
      * picture is drawn then: the window is too small to touch, and the system
@@ -361,6 +364,14 @@ public class PlayerViewModel
                 )
             }
         }
+
+        /** Show or hide the stats, and the picture they are over. */
+        public fun setStatsOpen(open: Boolean) {
+            mutableState.update { it.copy(isStatsOpen = open, isSettingsOpen = false) }
+        }
+
+        /** What this device measures of the file it plays, as of now. */
+        public fun stats(): PlaybackStats? = player.stats()
 
         /**
          * The screen became, or stopped being, a picture-in-picture window.

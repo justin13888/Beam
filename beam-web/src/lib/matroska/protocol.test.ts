@@ -48,6 +48,16 @@ describe("remoteDemuxer", () => {
 		});
 	});
 
+	it("knows how the file is arriving from whichever answer came last", async () => {
+		const { asked, reply, demuxer } = setUp();
+		expect(demuxer.transfer).toBeNull();
+		const seek = demuxer.seek(12);
+		const transfer = { bitsPerSecond: 8_000_000 };
+		reply({ id: asked[0].id, transfer, result: 10 });
+		await seek;
+		expect(demuxer.transfer).toEqual(transfer);
+	});
+
 	const file = { url: "/film", sizeBytes: 1, durationSecs: null };
 
 	it("tries again in a new worker after one that did not start", async () => {

@@ -2,6 +2,7 @@ import BeamCore
 import BeamFFI
 import BeamModel
 import BeamPlayback
+import BeamPlayer
 import BeamTesting
 import Foundation
 import Testing
@@ -127,5 +128,39 @@ struct AppModelTests {
 
         await eventually { app.isSignedIn }
         #expect(app.player == nil)
+    }
+
+    @Test("stats left open over one episode are open over the next, and closed ones stay closed")
+    func statsFollowTheViewer() throws {
+        let app = makeApp()
+        app.play(PlaybackRequest(fileId: "file-1", mediaId: "show-1", title: "Pole to Pole"))
+        let first = try #require(app.player)
+        let watching = app.playerModel(for: first)
+        #expect(!watching.isStatsOpen)
+
+        watching.isStatsOpen = true
+        app.playNext(
+            Fixtures.episode(id: "episode-2", number: 2, fileId: "file-2"),
+            after: first,
+            isStatsOpen: watching.isStatsOpen
+        )
+
+        let second = try #require(app.player)
+        #expect(second.request.fileId == "file-2")
+        #expect(second.request.episodeId == "episode-2")
+        #expect(second.request.mediaId == "show-1")
+        let next = app.playerModel(for: second)
+        #expect(next.isStatsOpen)
+
+        next.isStatsOpen = false
+        app.playNext(
+            Fixtures.episode(id: "episode-3", number: 3, fileId: "file-3"),
+            after: second,
+            isStatsOpen: next.isStatsOpen
+        )
+
+        let third = try #require(app.player)
+        #expect(third.request.fileId == "file-3")
+        #expect(!app.playerModel(for: third).isStatsOpen)
     }
 }

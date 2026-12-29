@@ -121,6 +121,30 @@ public struct PlaybackSnapshot: Equatable, Sendable {
     public init() {}
 }
 
+/// What an engine measures of the file it plays.
+///
+/// Shown to a viewer who asks, and copied by them to be pasted in public: it
+/// holds nothing that says who is watching, what, or from which server. What
+/// an engine cannot know is `nil`.
+public struct PlaybackStats: Equatable, Sendable {
+    /// The codecs being decoded, as the container names them.
+    public var videoCodec: String?
+    public var audioCodec: String?
+    /// The picture's size, in pixels.
+    public var width: Int?
+    public var height: Int?
+    /// Frames shown each second, as of now.
+    public var frameRate: Double?
+    /// Frames that came too late to be shown, and all there were to show.
+    public var droppedFrames: Int?
+    public var totalFrames: Int?
+    /// What the connection delivered over the latest request.
+    public var connectionBitsPerSecond: Double?
+
+    /// Nothing measured.
+    public init() {}
+}
+
 /// Where the bytes are, and how to reach them.
 public struct PlaybackItem: Equatable, Sendable {
     /// Absolute URL, or a `file://` URL for a completed download.
@@ -207,6 +231,9 @@ public protocol PlaybackEngine: AnyObject {
     /// value on the main actor, and a stream would add a task to cancel and a
     /// buffering policy to get wrong for no gain.
     var onSnapshotChange: (@MainActor (PlaybackSnapshot) -> Void)? { get set }
+
+    /// What this engine measures of the file it plays, as of now.
+    func stats() -> PlaybackStats
 
     /// The view that renders this engine's video output.
     func makeVideoView() -> AnyView

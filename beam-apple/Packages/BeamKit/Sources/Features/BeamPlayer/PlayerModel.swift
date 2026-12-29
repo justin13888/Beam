@@ -119,6 +119,8 @@ public final class PlayerModel {
     public var elsewhere: Elsewhere?
     /// Whether the controls are on screen.
     public var areControlsVisible = true
+    /// Whether the stats are over the picture: not until asked for.
+    public var isStatsOpen: Bool
 
     /// The plan being played, and the part of it that is.
     private var plan: PlaybackPlan?
@@ -149,6 +151,10 @@ public final class PlayerModel {
     @ObservationIgnored private var hasLeftPart = false
     @ObservationIgnored private var stallBegan: UInt64?
     @ObservationIgnored private var stallWatch: Task<Void, Never>?
+    /// The stalls in the file playing, for the stats, and which file that is.
+    @ObservationIgnored private var stallsFileId: String?
+    @ObservationIgnored private var stallCount = 0
+    @ObservationIgnored private var stalledMilliseconds: UInt64 = 0
     /// The file a smaller one was last asked for, so one verdict asks once.
     @ObservationIgnored private var downgradeAskedFrom: String?
     @ObservationIgnored private var picks = TrackPicks()
@@ -173,10 +179,13 @@ public final class PlayerModel {
     ///
     /// - Parameter isSourcePinned: whether the viewer picked the file
     ///   themselves, which no automatic switch may override.
+    /// - Parameter isStatsOpen: whether the stats were open over the episode
+    ///   before this one.
     public init(
         request: PlaybackRequest,
         services: PlayerServices,
         isSourcePinned: Bool = false,
+        isStatsOpen: Bool = false,
         nowPlaying: NowPlayingCenter = NowPlayingCenter(),
         autoplayNextEpisode: Bool = true,
         skips: SkipPreferences = SkipPreferences()
@@ -184,6 +193,7 @@ public final class PlayerModel {
         self.request = request
         self.services = services
         self.isSourcePinned = isSourcePinned
+        self.isStatsOpen = isStatsOpen
         self.reporter = BeamPlayback.ProgressReporter(playback: services.playback)
         self.recorder = TelemetryRecorder(telemetry: services.telemetry)
         self.nowPlaying = nowPlaying
@@ -856,6 +866,12 @@ public final class PlayerModel {
         endStall()
         // Another file, which the last one's stalls say nothing about.
         services.stalls.reset()
+        // Opened again with a new grant, it is still the same one.
+        if stallsFileId != part.fileId {
+            stallsFileId = part.fileId
+            stallCount = 0
+            stalledMilliseconds = 0
+        }
         // A seek can leave a version that opened nothing for another part of
         // the last one.
         if hasLeftPart { returnToPart() }
@@ -1105,8 +1121,39 @@ public final class PlayerModel {
         stallWatch?.cancel()
         stallWatch = nil
         let now = services.now()
-        recorder.stalled(milliseconds: now - min(began, now))
+        let length = now - min(began, now)
+        stallCount += 1
+        stalledMilliseconds += length
+        recorder.stalled(milliseconds: length)
         if services.stalls.stallEnded(nowMs: now) { downgrade() }
+    }
+
+    // MARK: - Stats
+
+    /// What playback is doing, as of now.
+    func statRows() -> [StatRow] {
+        // The catalogue describes the tracks of a source's first part alone.
+        let isFirstPart = partIndex == 0
+        let source = currentSource
+        var audio: AudioTrackView?
+        if isFirstPart, let source, let index = audioTrackIndex.map(Int.init),
+            source.audioTracks.indices.contains(index)
+        {
+            audio = source.audioTracks[index]
+        }
+        return StatRow.rows(
+            for: PlaybackReading(
+                engine: engineKind,
+                snapshot: engineState,
+                measured: engine?.stats() ?? PlaybackStats(),
+                source: source,
+                fileId: currentFileId,
+                isFirstPart: isFirstPart,
+                audio: audio,
+                stallCount: stallCount,
+                stalledSeconds: Double(stalledMilliseconds) / 1000
+            )
+        )
     }
 
     // MARK: - Progress

@@ -72,11 +72,18 @@ public struct PlayerPresentation: Identifiable, Equatable {
     public let request: PlaybackRequest
     /// Whether the viewer chose this file themselves.
     public let isSourcePicked: Bool
+    /// Whether the stats open with it, as they were over the last episode.
+    public let isStatsOpen: Bool
 
     /// Present `request`.
-    public init(request: PlaybackRequest, isSourcePicked: Bool = false) {
+    public init(
+        request: PlaybackRequest,
+        isSourcePicked: Bool = false,
+        isStatsOpen: Bool = false
+    ) {
         self.request = request
         self.isSourcePicked = isSourcePicked
+        self.isStatsOpen = isStatsOpen
     }
 
     public static func == (lhs: PlayerPresentation, rhs: PlayerPresentation) -> Bool {

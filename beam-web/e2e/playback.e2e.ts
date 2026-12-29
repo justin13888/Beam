@@ -138,6 +138,24 @@ test("a movie resumes where it was paused", async () => {
 	expect((await videoState()).time).toBeLessThan(position + 10);
 });
 
+test("the stats follow the film while they are open", async () => {
+	const toggle = page.getByRole("button", {
+		name: "Stats for nerds",
+		exact: true,
+	});
+	await toggle.click();
+	const stats = page.getByRole("region", { name: "Stats for nerds" });
+	await expect(stats).toContainText("Original file, opened by the browser");
+	await expect(stats).toContainText(/Picture\d+x\d+ in \d+x\d+/);
+	const frames = async () =>
+		Number(/\d+ of (\d+)/.exec(await stats.innerText())?.[1]);
+	const before = await frames();
+	expect(before).toBeGreaterThan(0);
+	await expect.poll(frames).toBeGreaterThan(before);
+	await stats.getByRole("button", { name: "Close stats" }).click();
+	await expect(stats).toBeHidden();
+});
+
 test("another version goes on from the same moment, still playing", async () => {
 	await expectPlaying(20);
 	const before = await videoState();

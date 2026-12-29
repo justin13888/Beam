@@ -13,7 +13,8 @@ package dev.beam.android.feature.player
  * with; then the way out and the part they are in; any notice about a switch
  * of file; the way past what is playing, which is not there for long; the
  * transport controls; the seek bar; the up-next offer; and the television to
- * cast to and the settings last, as the least often wanted.
+ * cast to and the settings, as the least often wanted; and last the stats, which
+ * are many lines and there only when asked for.
  */
 internal object PlayerTraversal {
     const val ERROR: Float = 0f
@@ -26,4 +27,5 @@ internal object PlayerTraversal {
     const val UP_NEXT: Float = 7f
     const val CAST: Float = 8f
     const val SETTINGS: Float = 9f
+    const val STATS: Float = 10f
 }

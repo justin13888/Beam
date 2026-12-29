@@ -20,16 +20,18 @@ public struct PlayerScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     private let onClose: () -> Void
     private let onFinished: () -> Void
-    private let onPlayNext: (EpisodeSummary) -> Void
+    private let onPlayNext: (EpisodeSummary, _ isStatsOpen: Bool) -> Void
 
     /// Build the screen.
     ///
     /// - Parameter onFinished: called once playback has stopped and said where.
+    /// - Parameter onPlayNext: called with the episode to play, and whether the
+    ///   stats are open, which they then stay.
     public init(
         model: PlayerModel,
         onClose: @escaping () -> Void,
         onFinished: @escaping () -> Void,
-        onPlayNext: @escaping (EpisodeSummary) -> Void
+        onPlayNext: @escaping (EpisodeSummary, _ isStatsOpen: Bool) -> Void
     ) {
         _model = State(wrappedValue: model)
         self.onClose = onClose
@@ -49,6 +51,11 @@ public struct PlayerScreen: View {
 
             if let text = model.snapshot.activeSubtitleText {
                 subtitleOverlay(text)
+            }
+
+            // Under the controls, so that they stay in reach on a small screen.
+            if model.isStatsOpen {
+                StatsPanel(model: model)
             }
 
             if case .failed(let reason) = model.snapshot.status {
@@ -233,7 +240,9 @@ public struct PlayerScreen: View {
                 Spacer()
                 Button(skipLabel(offer)) {
                     Task {
-                        if let next = await model.skipAhead() { onPlayNext(next) }
+                        if let next = await model.skipAhead() {
+                            onPlayNext(next, model.isStatsOpen)
+                        }
                     }
                 }
                 .buttonStyle(.glassProminent)
@@ -361,6 +370,7 @@ public struct PlayerScreen: View {
                 Button("Open in another player") { model.openElsewhere() }
             }
             Section {
+                Toggle("Stats for nerds", isOn: $model.isStatsOpen)
                 Text("Playing with \(engineName)")
             }
         } label: {
@@ -459,7 +469,7 @@ public struct PlayerScreen: View {
                 VStack(alignment: .leading, spacing: BeamTheme.Spacing.small) {
                     Text("Up next").font(.caption)
                     Text(episode.title).font(.headline).lineLimit(1)
-                    Button("Play") { onPlayNext(episode) }
+                    Button("Play") { onPlayNext(episode, model.isStatsOpen) }
                         .buttonStyle(.glassProminent)
                 }
                 .beamGlassPadding()

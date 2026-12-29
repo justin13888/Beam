@@ -4,6 +4,7 @@ import { TextTrackList } from "@vidstack/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
+import type { WorkerResponse } from "@/lib/matroska/protocol";
 import * as factory from "@/test/factories";
 import { BASE_URL } from "@/test/handlers";
 import { renderRoute } from "@/test/harness";
@@ -92,11 +93,103 @@ describe("/media/$id (player element)", () => {
 		});
 	});
 
+	it("shows the stats only once asked, and copies them without naming the title, the file or the server", async () => {
+		const user = userEvent.setup();
+		const copied = vi.spyOn(navigator.clipboard, "writeText");
+		serveMovie({
+			edition: "Director's Cut",
+			audio_tracks: [
+				{
+					index: 1,
+					codec: "aac",
+					language: "eng",
+					title: "Commentary",
+					channels: 2,
+					channel_layout: "stereo",
+					sample_rate: 48_000,
+					bit_rate: null,
+					is_default: true,
+					is_forced: false,
+				},
+			],
+		});
+		renderRoute("/media/movie-1");
+		const toggle = await screen.findByRole("button", {
+			name: "Stats for nerds",
+		});
+		expect(
+			screen.queryByRole("region", { name: "Stats for nerds" }),
+		).toBeNull();
+
+		await user.click(toggle);
+		const stats = screen.getByRole("region", { name: "Stats for nerds" });
+		expect(stats).toHaveTextContent("H264 · 1920x1080 · 24 fps");
+		expect(stats).toHaveTextContent("AAC · stereo · 48 kHz");
+
+		await user.click(screen.getByRole("button", { name: "Copy stats" }));
+		await screen.findByText(/^Stats copied/);
+		const report = copied.mock.calls[0][0];
+		expect(report).toContain("Video: H264 · 1920x1080 · 24 fps");
+		const title = screen.getByRole("heading", { level: 1 }).textContent;
+		for (const secret of [
+			title,
+			"Director's Cut",
+			"Commentary",
+			"movie-1",
+			"file-hd",
+			new URL(BASE_URL).host,
+		]) {
+			expect(report).not.toContain(secret);
+		}
+
+		await user.click(screen.getByRole("button", { name: "Close stats" }));
+		expect(
+			screen.queryByRole("region", { name: "Stats for nerds" }),
+		).toBeNull();
+	});
+
+	it("follows the audio track the browser's own controls choose", async () => {
+		const track = {
+			title: null,
+			channels: 2,
+			channel_layout: "stereo",
+			sample_rate: 48_000,
+			bit_rate: null,
+			is_default: false,
+			is_forced: false,
+		};
+		serveMovie({
+			audio_tracks: [
+				{ ...track, index: 1, codec: "aac", language: "eng" },
+				{ ...track, index: 2, codec: "opus", language: "jpn" },
+			],
+		});
+		const { container } = renderRoute("/media/movie-1");
+		await waitFor(() =>
+			expect(container.querySelector("video")).not.toBeNull(),
+		);
+		const audioTracks = [{ enabled: true }, { enabled: false }];
+		const video = container.querySelector("video") as HTMLVideoElement;
+		Object.defineProperty(video, "audioTracks", { value: audioTracks });
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Stats for nerds" }),
+		);
+		const stats = screen.getByRole("region", { name: "Stats for nerds" });
+		expect(stats).toHaveTextContent("AAC · stereo");
+
+		// Nothing tells the page: only the next reading can.
+		audioTracks[0].enabled = false;
+		audioTracks[1].enabled = true;
+		await waitFor(() => expect(stats).toHaveTextContent("OPUS · stereo"), {
+			timeout: 3_000,
+		});
+	});
+
 	describe("with a Matroska file the browser cannot open", () => {
 		/** What the page sent the demuxer's worker, which jsdom cannot run. */
 		let sent: { id: number; call: string; args: unknown[] }[];
 		let opened: EventTarget[];
-		let answer: (response: { id: number; result: unknown }) => void;
+		let answer: (response: WorkerResponse) => void;
 
 		beforeEach(() => {
 			sent = [];
@@ -217,6 +310,32 @@ describe("/media/$id (player element)", () => {
 					},
 				],
 			});
+		});
+
+		it("shows in the stats how fast the worker says the file arrives", async () => {
+			const { container } = renderRoute("/media/movie-1");
+			await waitFor(() => {
+				expect(container.querySelector("video")).not.toBeNull();
+				expect(opened.length).toBeGreaterThan(0);
+			});
+			opened.at(-1)?.dispatchEvent(new Event("sourceopen"));
+			await waitFor(() => expect(sent).toHaveLength(1));
+			await userEvent.click(
+				screen.getByRole("button", { name: "Stats for nerds" }),
+			);
+			const stats = screen.getByRole("region", { name: "Stats for nerds" });
+			expect(stats).not.toHaveTextContent("Connection");
+
+			answer({
+				id: sent[0].id,
+				transfer: { bitsPerSecond: 45_200_000 },
+				result: { duration: 60, tracks: [] },
+			});
+
+			await waitFor(
+				() => expect(stats).toHaveTextContent("Connection45.2 Mbps"),
+				{ timeout: 3_000 },
+			);
 		});
 
 		it("stops offering the tracks the demuxer cannot read, and says why", async () => {

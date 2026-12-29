@@ -85,6 +85,11 @@ export function formatFileSize(bytes: number): string {
 	return `${unit === 0 ? scaled : scaled.toFixed(1)} ${units[unit]}`;
 }
 
+/** `24.0 Mbps`. */
+export function formatBitRate(bitsPerSecond: number): string {
+	return `${(bitsPerSecond / 1_000_000).toFixed(1)} Mbps`;
+}
+
 const CONTAINER_NAMES: Record<ContainerKind, string> = {
 	mp4: "MP4",
 	matroska: "MKV",
@@ -94,7 +99,7 @@ const CONTAINER_NAMES: Record<ContainerKind, string> = {
 	avi: "AVI",
 };
 
-function containerName(source: MediaSource): string | null {
+export function containerName(source: MediaSource): string | null {
 	const container = containerOf(source);
 	if (container.kind !== "unknown") return CONTAINER_NAMES[container.kind];
 	return container.label === "unknown" ? null : container.label.toUpperCase();
@@ -119,7 +124,7 @@ export function sourceDetails(source: MediaSource): string {
 	return joinDetails(
 		sourceLabel(source),
 		video?.hdr_format,
-		!!video?.bit_rate && `${(video.bit_rate / 1_000_000).toFixed(1)} Mbps`,
+		!!video?.bit_rate && formatBitRate(video.bit_rate),
 		containerName(source),
 		formatFileSize(source.size_bytes),
 	);

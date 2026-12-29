@@ -7,6 +7,7 @@ import {
 	type MatroskaDescription,
 	type MatroskaOutput,
 } from "./demuxer";
+import type { Transfer } from "./rangeReader";
 import type { SoftwareCodec } from "./softwareAudio";
 
 /** The file to play. */
@@ -41,7 +42,12 @@ export interface WorkerRequest {
 	args: unknown[];
 }
 
-export type WorkerResponse = { id: number } & (
+export type WorkerResponse = {
+	id: number;
+	/** How the file is arriving. Sent with every answer rather than asked for,
+	 * because a worker waiting for a range answers nothing. */
+	transfer?: Transfer | null;
+} & (
 	| { result: unknown }
 	| { error: { kind: DemuxError["kind"]; detail: string; status?: number } }
 );
@@ -52,6 +58,8 @@ export type RemoteDemuxer = {
 		...args: Parameters<MatroskaCalls[Name]>
 	) => Promise<ReturnType<MatroskaCalls[Name]>>;
 } & {
+	/** How the file is arriving, as of the latest answer. */
+	readonly transfer: Transfer | null;
 	/** Stop at once, whatever it is doing. Calls under way never settle. */
 	close(): void;
 };
@@ -74,12 +82,14 @@ export function remoteDemuxer(start: () => WorkerLike): RemoteDemuxer {
 		{ resolve(value: unknown): void; reject(error: Error): void }
 	>();
 	let lastId = 0;
+	let transfer: Transfer | null = null;
 
 	const launch = (): WorkerLike => {
 		const launched = start();
 		launched.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
 			const call = waiting.get(data.id);
 			waiting.delete(data.id);
+			transfer = data.transfer ?? null;
 			if ("error" in data) {
 				const { kind, detail, status } = data.error;
 				call?.reject(new DemuxError(kind, detail, status));
@@ -118,6 +128,9 @@ export function remoteDemuxer(start: () => WorkerLike): RemoteDemuxer {
 		initSegment: call("initSegment"),
 		seek: call("seek"),
 		next: call("next"),
+		get transfer() {
+			return transfer;
+		},
 		close: () => worker?.terminate(),
 	} as RemoteDemuxer;
 }

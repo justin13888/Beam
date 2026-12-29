@@ -139,8 +139,53 @@ public final class AppModel {
     ///
     /// - Parameter isSourcePicked: whether the viewer chose this file over the
     ///   core's pick, so that nothing switches away from it.
-    public func play(_ request: PlaybackRequest, isSourcePicked: Bool = false) {
-        player = PlayerPresentation(request: request, isSourcePicked: isSourcePicked)
+    /// - Parameter isStatsOpen: whether the stats were open over the episode
+    ///   before this one, and so stay open.
+    public func play(
+        _ request: PlaybackRequest,
+        isSourcePicked: Bool = false,
+        isStatsOpen: Bool = false
+    ) {
+        player = PlayerPresentation(
+            request: request,
+            isSourcePicked: isSourcePicked,
+            isStatsOpen: isStatsOpen
+        )
+    }
+
+    /// Present the player again with the `episode` that follows what
+    /// `presentation` shows.
+    ///
+    /// - Parameter isStatsOpen: whether the stats are open now, and so stay
+    ///   open.
+    func playNext(
+        _ episode: EpisodeSummary,
+        after presentation: PlayerPresentation,
+        isStatsOpen: Bool
+    ) {
+        guard let fileId = episode.fileId else { return }
+        play(
+            PlaybackRequest(
+                fileId: fileId,
+                mediaId: presentation.request.mediaId,
+                episodeId: episode.id,
+                title: presentation.request.title,
+                subtitle: "Episode \(episode.episodeNumber) - \(episode.title)"
+            ),
+            isStatsOpen: isStatsOpen
+        )
+    }
+
+    /// The session that plays what `presentation` shows.
+    func playerModel(for presentation: PlayerPresentation) -> PlayerModel {
+        PlayerModel(
+            request: presentation.request,
+            services: playerServices,
+            isSourcePinned: presentation.isSourcePicked,
+            isStatsOpen: presentation.isStatsOpen,
+            autoplayNextEpisode: services.currentPreferences.autoplayNextEpisode,
+            skips: services.currentPreferences.skips
+        )
     }
 
     /// Note that a player has reported where it ended, so what a page says
