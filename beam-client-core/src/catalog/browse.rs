@@ -73,6 +73,39 @@ pub struct BrowseQuery {
     /// catalogue need not name it.
     #[uniffi(default)]
     pub library_id: Option<String>,
+    /// Restrict to titles with audio in one language: a tag
+    /// [`MediaLanguages`] lists, or any ISO 639 code or English name.
+    #[uniffi(default)]
+    pub audio_language: Option<String>,
+    /// Restrict to titles with full subtitles in one language, spelled as
+    /// `audio_language` is. With both, one file must have the two.
+    #[uniffi(default)]
+    pub subtitle_language: Option<String>,
+}
+
+/// The languages a browse can be restricted to, for the explore filters.
+///
+/// Each is a BCP 47 tag (`de`, `en`, `haw`), which the platform names in the
+/// viewer's own language, and lists at least one title.
+#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+pub struct MediaLanguages {
+    /// For `BrowseQuery::audio_language`.
+    pub audio: Vec<String>,
+    /// For `BrowseQuery::subtitle_language`.
+    pub subtitle: Vec<String>,
+}
+
+impl MediaLanguages {
+    pub(crate) fn from_generated(languages: wire::MediaLanguages) -> Self {
+        let wire::MediaLanguages {
+            audio_languages,
+            subtitle_languages,
+        } = languages;
+        Self {
+            audio: audio_languages,
+            subtitle: subtitle_languages,
+        }
+    }
 }
 
 /// Translate a browse query into the generated parameter type.
@@ -137,6 +170,8 @@ pub fn browse_params(query: &BrowseQuery) -> Result<crate::api::BrowseMediaParam
         // alone); the wire takes the rating on its own 0-10 scale.
         min_rating: query.min_rating.map(|percent| f64::from(percent) / 10.0),
         library_id,
+        audio_language: query.audio_language.clone(),
+        subtitle_language: query.subtitle_language.clone(),
     })
 }
 
@@ -171,6 +206,8 @@ mod tests {
             query: Some("bureau".to_owned()),
             min_rating: Some(70),
             library_id: Some("00000000-0000-0000-0000-00000000001d".to_owned()),
+            audio_language: Some("ja".to_owned()),
+            subtitle_language: Some("en".to_owned()),
         };
         let params = browse_params(&query).expect("a valid query");
         assert_eq!(
@@ -195,6 +232,8 @@ mod tests {
             Some(7.0),
             "the percentage on the wire's 0-10 scale"
         );
+        assert_eq!(params.audio_language.as_deref(), Some("ja"));
+        assert_eq!(params.subtitle_language.as_deref(), Some("en"));
         assert_eq!(params.last, None, "forward paging only");
         assert_eq!(params.before, None);
     }

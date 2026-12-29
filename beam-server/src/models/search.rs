@@ -71,6 +71,20 @@ pub struct MediaConnection {
     pub page_info: PageInfo,
 }
 
+/// The languages `GET /v1/media` can be filtered by.
+///
+/// Each is a BCP 47 language tag (`de`, `en`, `haw`), which is what a client's
+/// platform names languages by, and is accepted as it is by `audio_language`
+/// and `subtitle_language`. Sorted by tag: a client orders them by the names
+/// it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub struct MediaLanguages {
+    /// Languages some title has audio in.
+    pub audio_languages: Vec<String>,
+    /// Languages some title has full subtitles in, embedded or beside the file.
+    pub subtitle_languages: Vec<String>,
+}
+
 /// Where a page sits in the whole listing.
 #[derive(Clone, Debug, Serialize, Deserialize, Schema)]
 pub struct PageInfo {

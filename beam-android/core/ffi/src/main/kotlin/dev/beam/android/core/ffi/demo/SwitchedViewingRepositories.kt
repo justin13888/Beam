@@ -13,6 +13,7 @@ import uniffi.beam_client_core.HistoryPage
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaGrant
+import uniffi.beam_client_core.MediaLanguages
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.PersonDetail
@@ -61,6 +62,8 @@ internal class SwitchedCatalogRepository
         override suspend fun person(personId: String): PersonDetail = shown.person(personId)
 
         override suspend fun genres(): List<String> = shown.genres()
+
+        override suspend fun languages(libraryId: String?): MediaLanguages = shown.languages(libraryId)
 
         override suspend fun libraries(): List<LibrarySummary> = shown.libraries()
 

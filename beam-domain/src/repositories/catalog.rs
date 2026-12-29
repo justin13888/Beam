@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use sea_orm::DbErr;
 
-use crate::models::catalog::{CatalogPosition, CatalogQuery, CatalogSortField};
+use crate::models::access::AccessPolicy;
+use crate::models::catalog::{CatalogLanguages, CatalogPosition, CatalogQuery, CatalogSortField};
 
 /// The catalogue read model: browse and search over movies and shows together
 /// (issue #187).
@@ -29,6 +30,11 @@ use crate::models::catalog::{CatalogPosition, CatalogQuery, CatalogSortField};
 pub trait CatalogRepository: Send + Sync + std::fmt::Debug {
     /// One page of positions; the caller reads the titles themselves by id.
     async fn browse(&self, query: &CatalogQuery) -> Result<Vec<CatalogPosition>, DbErr>;
+
+    /// The languages [`Self::browse`] can be narrowed to for a caller with
+    /// `access`: a language is listed exactly when filtering by it lists
+    /// some title. One only hidden titles or missing files carry is not.
+    async fn languages(&self, access: &AccessPolicy) -> Result<CatalogLanguages, DbErr>;
 }
 
 /// The error a position keyed for another field is refused with.
@@ -55,13 +61,22 @@ pub fn unranked_relevance(query: &CatalogQuery) -> Option<DbErr> {
 #[mutants::skip]
 #[cfg(any(test, feature = "test-utils"))]
 pub mod in_memory {
+    use std::collections::{BTreeSet, HashMap};
     use std::sync::Arc;
+
+    use uuid::Uuid;
 
     use super::*;
     use crate::models::catalog::{CatalogFilters, Seek, SortKey, TitleKind};
+    use crate::models::file::MediaFileContent;
+    use crate::models::language_preferences::LanguageCode;
+    use crate::models::stream::StreamMetadata;
+    use crate::repositories::file::in_memory::InMemoryFileRepository;
     use crate::repositories::genre::in_memory::InMemoryGenreRepository;
     use crate::repositories::movie::in_memory::InMemoryMovieRepository;
     use crate::repositories::show::in_memory::InMemoryShowRepository;
+    use crate::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository;
+    use crate::repositories::stream::in_memory::InMemoryMediaStreamRepository;
 
     /// A rough, offline substitute for Postgres trigram similarity: scores how
     /// well `title` matches `query` so this double ranks results in the same
@@ -92,11 +107,29 @@ pub mod in_memory {
     /// The in-memory double, reading the movie, show and genre doubles a test
     /// writes through. Liveness comes from the file double those title doubles
     /// are linked to; an unlinked title double treats every title as live.
+    /// No title has a language until [`Self::with_tracks`] links the doubles
+    /// that know one.
     #[derive(Debug)]
     pub struct InMemoryCatalogRepository {
         movies: Arc<InMemoryMovieRepository>,
         shows: Arc<InMemoryShowRepository>,
         genres: Arc<InMemoryGenreRepository>,
+        tracks: Option<Tracks>,
+    }
+
+    /// Where a title's files and their languages are read.
+    #[derive(Debug)]
+    struct Tracks {
+        files: Arc<InMemoryFileRepository>,
+        streams: Arc<InMemoryMediaStreamRepository>,
+        sidecars: Arc<InMemorySidecarSubtitleRepository>,
+    }
+
+    /// The languages one file can be watched in.
+    #[derive(Debug, Clone, Default)]
+    struct FileLanguages {
+        audio: BTreeSet<LanguageCode>,
+        subtitle: BTreeSet<LanguageCode>,
     }
 
     impl InMemoryCatalogRepository {
@@ -109,7 +142,161 @@ pub mod in_memory {
                 movies,
                 shows,
                 genres,
+                tracks: None,
             }
+        }
+
+        /// Read the language filters from these doubles.
+        #[must_use]
+        pub fn with_tracks(
+            mut self,
+            files: Arc<InMemoryFileRepository>,
+            streams: Arc<InMemoryMediaStreamRepository>,
+            sidecars: Arc<InMemorySidecarSubtitleRepository>,
+        ) -> Self {
+            self.tracks = Some(Tracks {
+                files,
+                streams,
+                sidecars,
+            });
+            self
+        }
+
+        /// The languages of each present file, by the id of its title.
+        fn languages_by_title(&self) -> HashMap<Uuid, Vec<FileLanguages>> {
+            let mut by_title: HashMap<Uuid, Vec<FileLanguages>> = HashMap::new();
+            let Some(tracks) = &self.tracks else {
+                return by_title;
+            };
+            let files: Vec<_> = tracks
+                .files
+                .files
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|file| file.missing_since.is_none())
+                .cloned()
+                .collect();
+            for file in files {
+                let title = match file.content {
+                    Some(MediaFileContent::Movie { movie_entry_id, .. }) => self
+                        .movies
+                        .entries
+                        .lock()
+                        .unwrap()
+                        .get(&movie_entry_id)
+                        .map(|entry| entry.movie_id),
+                    Some(MediaFileContent::Episode { episode_id, .. }) => {
+                        let episodes = self.shows.episodes.lock().unwrap();
+                        let seasons = self.shows.seasons.lock().unwrap();
+                        episodes
+                            .get(&episode_id)
+                            .and_then(|episode| seasons.get(&episode.season_id))
+                            .map(|season| season.show_id)
+                    }
+                    None => None,
+                };
+                if let Some(title) = title {
+                    by_title
+                        .entry(title)
+                        .or_default()
+                        .push(tracks.languages_of(file.id));
+                }
+            }
+            by_title
+        }
+
+        /// Every live title `access` admits.
+        fn candidates(&self, access: &AccessPolicy) -> Vec<Candidate> {
+            let live_movies = self.movies.live_movie_ids();
+            let live_shows = self.shows.live_show_ids();
+            let mut languages = self.languages_by_title();
+            let mut candidates: Vec<Candidate> = Vec::new();
+            for movie in self.movies.movies.lock().unwrap().values() {
+                if live_movies
+                    .as_ref()
+                    .is_some_and(|live| !live.contains(&movie.id))
+                {
+                    continue;
+                }
+                if !access.admits_title(
+                    &self.movies.libraries_of(movie.id),
+                    movie.content_rating.as_deref(),
+                ) {
+                    continue;
+                }
+                candidates.push(Candidate {
+                    kind: TitleKind::Movie,
+                    id: movie.id,
+                    languages: languages.remove(&movie.id).unwrap_or_default(),
+                    title: movie.title.clone(),
+                    year: movie.year,
+                    rating: movie.rating_tmdb,
+                    created_at: movie.created_at,
+                    runtime_mins: movie.runtime.map(|d| (d.as_secs() / 60) as i32),
+                    genre_slugs: self
+                        .genres
+                        .genres_for_movie(movie.id)
+                        .into_iter()
+                        .map(|g| g.slug)
+                        .collect(),
+                });
+            }
+            for show in self.shows.shows.lock().unwrap().values() {
+                if live_shows
+                    .as_ref()
+                    .is_some_and(|live| !live.contains(&show.id))
+                {
+                    continue;
+                }
+                if !access.admits_title(
+                    &self.shows.libraries_of(show.id),
+                    show.content_rating.as_deref(),
+                ) {
+                    continue;
+                }
+                candidates.push(Candidate {
+                    kind: TitleKind::Show,
+                    id: show.id,
+                    languages: languages.remove(&show.id).unwrap_or_default(),
+                    title: show.title.clone(),
+                    year: show.year,
+                    rating: show.rating_tmdb,
+                    created_at: show.created_at,
+                    runtime_mins: None,
+                    genre_slugs: self
+                        .genres
+                        .genres_for_show(show.id)
+                        .into_iter()
+                        .map(|g| g.slug)
+                        .collect(),
+                });
+            }
+            candidates
+        }
+    }
+
+    impl Tracks {
+        fn languages_of(&self, file_id: Uuid) -> FileLanguages {
+            let code = |tag: &Option<String>| tag.as_deref().and_then(LanguageCode::parse);
+            let mut languages = FileLanguages::default();
+            let streams = self.streams.streams.lock().unwrap();
+            for stream in streams.get(&file_id).into_iter().flatten() {
+                match &stream.metadata {
+                    StreamMetadata::Audio(audio) => languages.audio.extend(code(&audio.language)),
+                    StreamMetadata::Subtitle(subtitle) if !subtitle.is_forced => {
+                        languages.subtitle.extend(code(&subtitle.language));
+                    }
+                    StreamMetadata::Subtitle(_) | StreamMetadata::Video(_) => {}
+                }
+            }
+            let sidecars = self.sidecars.rows.lock().unwrap();
+            for row in sidecars.values() {
+                if row.file_id == file_id && !row.info.is_forced {
+                    languages.subtitle.extend(code(&row.info.language));
+                }
+            }
+            languages
         }
     }
 
@@ -123,6 +310,8 @@ pub mod in_memory {
         created_at: chrono::DateTime<chrono::Utc>,
         runtime_mins: Option<i32>,
         genre_slugs: Vec<String>,
+        /// Of each present file.
+        languages: Vec<FileLanguages>,
     }
 
     fn admitted(candidate: &Candidate, filters: &CatalogFilters) -> bool {
@@ -134,6 +323,8 @@ pub mod in_memory {
             year_from,
             year_to,
             min_rating,
+            audio_language,
+            subtitle_language,
         } = filters;
         kind.is_none_or(|kind| kind == candidate.kind)
             && query
@@ -147,6 +338,15 @@ pub mod in_memory {
                 .is_none_or(|y| candidate.year.is_some_and(|c| i64::from(c) >= i64::from(y)))
             && year_to.is_none_or(|y| candidate.year.is_some_and(|c| i64::from(c) <= i64::from(y)))
             && min_rating.is_none_or(|min| candidate.rating.unwrap_or(0.0) >= min)
+            && ((audio_language.is_none() && subtitle_language.is_none())
+                || candidate.languages.iter().any(|file| {
+                    audio_language
+                        .as_ref()
+                        .is_none_or(|wanted| file.audio.contains(wanted))
+                        && subtitle_language
+                            .as_ref()
+                            .is_none_or(|wanted| file.subtitle.contains(wanted))
+                }))
     }
 
     fn key(candidate: &Candidate, field: CatalogSortField, query: Option<&str>) -> SortKey {
@@ -173,68 +373,7 @@ pub mod in_memory {
                 return Err(err);
             }
 
-            let live_movies = self.movies.live_movie_ids();
-            let live_shows = self.shows.live_show_ids();
-            let mut candidates: Vec<Candidate> = Vec::new();
-            for movie in self.movies.movies.lock().unwrap().values() {
-                if live_movies
-                    .as_ref()
-                    .is_some_and(|live| !live.contains(&movie.id))
-                {
-                    continue;
-                }
-                if !query.access.admits_title(
-                    &self.movies.libraries_of(movie.id),
-                    movie.content_rating.as_deref(),
-                ) {
-                    continue;
-                }
-                candidates.push(Candidate {
-                    kind: TitleKind::Movie,
-                    id: movie.id,
-                    title: movie.title.clone(),
-                    year: movie.year,
-                    rating: movie.rating_tmdb,
-                    created_at: movie.created_at,
-                    runtime_mins: movie.runtime.map(|d| (d.as_secs() / 60) as i32),
-                    genre_slugs: self
-                        .genres
-                        .genres_for_movie(movie.id)
-                        .into_iter()
-                        .map(|g| g.slug)
-                        .collect(),
-                });
-            }
-            for show in self.shows.shows.lock().unwrap().values() {
-                if live_shows
-                    .as_ref()
-                    .is_some_and(|live| !live.contains(&show.id))
-                {
-                    continue;
-                }
-                if !query.access.admits_title(
-                    &self.shows.libraries_of(show.id),
-                    show.content_rating.as_deref(),
-                ) {
-                    continue;
-                }
-                candidates.push(Candidate {
-                    kind: TitleKind::Show,
-                    id: show.id,
-                    title: show.title.clone(),
-                    year: show.year,
-                    rating: show.rating_tmdb,
-                    created_at: show.created_at,
-                    runtime_mins: None,
-                    genre_slugs: self
-                        .genres
-                        .genres_for_show(show.id)
-                        .into_iter()
-                        .map(|g| g.slug)
-                        .collect(),
-                });
-            }
-
+            let candidates = self.candidates(&query.access);
             let direction = query.sort.direction;
             let mut positions: Vec<CatalogPosition> = candidates
                 .iter()
@@ -272,6 +411,19 @@ pub mod in_memory {
                 }
             })
         }
+
+        async fn languages(&self, access: &AccessPolicy) -> Result<CatalogLanguages, DbErr> {
+            let mut all = CatalogLanguages::default();
+            for file in self
+                .candidates(access)
+                .into_iter()
+                .flat_map(|candidate| candidate.languages)
+            {
+                all.audio.extend(file.audio);
+                all.subtitle.extend(file.subtitle);
+            }
+            Ok(all)
+        }
     }
 }
 
@@ -289,7 +441,12 @@ pub mod in_memory_fixture {
     use crate::repositories::genre::in_memory::InMemoryGenreRepository;
     use crate::repositories::movie::in_memory::InMemoryMovieRepository;
     use crate::repositories::show::in_memory::InMemoryShowRepository;
-    use crate::repositories::{FileRepository, GenreRepository, MovieRepository, ShowRepository};
+    use crate::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository;
+    use crate::repositories::stream::in_memory::InMemoryMediaStreamRepository;
+    use crate::repositories::{
+        FileRepository, GenreRepository, MediaStreamRepository, MovieRepository, ShowRepository,
+        SidecarSubtitleRepository,
+    };
 
     /// The hermetic instantiation of the catalogue contract: every double
     /// linked to one file double.
@@ -300,6 +457,8 @@ pub mod in_memory_fixture {
         shows: Arc<InMemoryShowRepository>,
         genres: Arc<InMemoryGenreRepository>,
         files: Arc<InMemoryFileRepository>,
+        streams: Arc<InMemoryMediaStreamRepository>,
+        sidecars: Arc<InMemorySidecarSubtitleRepository>,
     }
 
     impl Default for InMemoryFixture {
@@ -308,12 +467,17 @@ pub mod in_memory_fixture {
             let movies = Arc::new(InMemoryMovieRepository::with_files(files.clone()));
             let shows = Arc::new(InMemoryShowRepository::with_files(files.clone()));
             let genres = Arc::new(InMemoryGenreRepository::default());
+            let streams = Arc::new(InMemoryMediaStreamRepository::default());
+            let sidecars = Arc::new(InMemorySidecarSubtitleRepository::default());
             Self {
-                repo: InMemoryCatalogRepository::new(movies.clone(), shows.clone(), genres.clone()),
+                repo: InMemoryCatalogRepository::new(movies.clone(), shows.clone(), genres.clone())
+                    .with_tracks(files.clone(), streams.clone(), sidecars.clone()),
                 movies,
                 shows,
                 genres,
                 files,
+                streams,
+                sidecars,
             }
         }
     }
@@ -338,6 +502,14 @@ pub mod in_memory_fixture {
 
         fn files(&self) -> &dyn FileRepository {
             self.files.as_ref()
+        }
+
+        fn streams(&self) -> &dyn MediaStreamRepository {
+            self.streams.as_ref()
+        }
+
+        fn sidecars(&self) -> &dyn SidecarSubtitleRepository {
+            self.sidecars.as_ref()
         }
 
         async fn new_library(&self) -> Uuid {

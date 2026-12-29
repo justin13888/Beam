@@ -58,6 +58,10 @@ class DemoContentTest {
             val genre = catalog.genres().first()
             val inGenre = titles(query(genre = genre))
             assertTrue(inGenre.isNotEmpty() && inGenre.size < all.size)
+            val spoken = catalog.languages(null).audio.single()
+            assertEquals(all, titles(query().copy(audioLanguage = spoken)))
+            assertEquals(emptyList<String>(), titles(query().copy(audioLanguage = "ja")))
+            assertEquals(emptyList<String>(), titles(query().copy(subtitleLanguage = spoken)))
 
             val newest = catalog.browse(query(sortBy = MediaSortField.YEAR, order = SortOrder.DESCENDING)).items
             assertEquals(newest.map { it.year }.sortedByDescending { it }, newest.map { it.year })

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use crate::models::search::{MediaConnection, MediaSortField, PageInfo, SortOrder, TitleKind};
 use crate::models::{
-    ArtworkKind, ArtworkVariant, CollectionRef, EpisodeDetail, EpisodeMetadata, MediaMetadata,
-    MediaSource, SeasonDetail, UserTitleState, artwork_path,
+    ArtworkKind, ArtworkVariant, CollectionRef, EpisodeDetail, EpisodeMetadata, MediaLanguages,
+    MediaMetadata, MediaSource, SeasonDetail, UserTitleState, artwork_path,
 };
 use crate::services::cursor::browse;
 use crate::services::paging::{PageDirection, PageRequest};
@@ -15,10 +15,11 @@ use crate::services::people::title_credits;
 use crate::services::sources::{PrimarySource, SourceCatalog};
 use beam_domain::models::access::AccessPolicy;
 use beam_domain::models::catalog::{
-    self, CatalogFilters, CatalogPosition, CatalogQuery, CatalogSort, CatalogSortField, Seek,
-    ShowChildCounts, SortDirection,
+    self, CatalogFilters, CatalogLanguages, CatalogPosition, CatalogQuery, CatalogSort,
+    CatalogSortField, Seek, ShowChildCounts, SortDirection,
 };
 use beam_domain::models::genre::slugify;
+use beam_domain::models::language_preferences::LanguageCode;
 use beam_domain::models::watch_state::TitleRef;
 use beam_domain::repositories::{
     CatalogRepository, CollectionRepository, GenreRepository, MovieRepository, PersonRepository,
@@ -49,6 +50,10 @@ pub trait MetadataService: Send + Sync + std::fmt::Debug {
     /// [`MetadataError::InternalError`] when the store fails -- never with an
     /// empty page.
     async fn search_media(&self, request: BrowseRequest) -> Result<MediaConnection, MetadataError>;
+
+    /// The languages the browse filters can narrow to for a caller with
+    /// `access`: each lists some title.
+    async fn languages(&self, access: &AccessPolicy) -> Result<MediaLanguages, MetadataError>;
 
     /// List the playable/downloadable source files for a playable media id,
     /// the primary first. Movie ids and episode ids are both accepted (a show
@@ -428,6 +433,21 @@ fn rating_filter(min_rating: Option<f64>) -> Result<Option<f32>, MetadataError> 
         .transpose()
 }
 
+/// A language filter, or [`MetadataError::InvalidFilter`] naming the parameter
+/// when its value names no language.
+fn language_filter(
+    name: &str,
+    language: Option<String>,
+) -> Result<Option<LanguageCode>, MetadataError> {
+    language
+        .map(|raw| {
+            LanguageCode::parse(&raw).ok_or_else(|| {
+                MetadataError::InvalidFilter(format!("{name} {raw:?} names no language"))
+            })
+        })
+        .transpose()
+}
+
 impl TryFrom<MediaSearchFilters> for CatalogFilters {
     type Error = MetadataError;
 
@@ -440,6 +460,8 @@ impl TryFrom<MediaSearchFilters> for CatalogFilters {
             year_to,
             query,
             min_rating,
+            audio_language,
+            subtitle_language,
         } = filters;
         Ok(Self {
             kind: media_type.map(catalog::TitleKind::from),
@@ -451,6 +473,8 @@ impl TryFrom<MediaSearchFilters> for CatalogFilters {
             year_from: year_filter("year_from", year_from)?,
             year_to: year_filter("year_to", year_to)?,
             min_rating: rating_filter(min_rating)?,
+            audio_language: language_filter("audio_language", audio_language)?,
+            subtitle_language: language_filter("subtitle_language", subtitle_language)?,
         })
     }
 }
@@ -569,6 +593,23 @@ impl MetadataService for DbMetadataService {
                 start_cursor: page.first().map(cursor_of),
                 end_cursor: page.last().map(cursor_of),
             },
+        })
+    }
+
+    async fn languages(&self, access: &AccessPolicy) -> Result<MediaLanguages, MetadataError> {
+        let CatalogLanguages { audio, subtitle } = self
+            .catalog_repo
+            .languages(access)
+            .await
+            .map_err(internal)?;
+        let tags = |codes: BTreeSet<LanguageCode>| {
+            let mut tags: Vec<String> = codes.iter().map(|code| code.tag().to_string()).collect();
+            tags.sort_unstable();
+            tags
+        };
+        Ok(MediaLanguages {
+            audio_languages: tags(audio),
+            subtitle_languages: tags(subtitle),
         })
     }
 
@@ -728,8 +769,9 @@ pub enum MetadataError {
     /// or a relevance sort with no search text to rank by.
     #[error("invalid search query: {0}")]
     InvalidSearchQuery(String),
-    /// A numeric filter outside the range it can take: a year the catalogue's
-    /// signed column cannot hold, or a minimum rating off the 0-10 scale.
+    /// A filter value no title can match by: a year the catalogue's signed
+    /// column cannot hold, a minimum rating off the 0-10 scale, or a language
+    /// that is none.
     #[error("invalid filter: {0}")]
     InvalidFilter(String),
     /// The request was well-formed and the target exists, but this operation
@@ -749,6 +791,9 @@ pub struct MediaSearchFilters {
     pub query: Option<String>,
     /// Minimum rating on the provider's 0-10 scale.
     pub min_rating: Option<f64>,
+    /// In any spelling [`LanguageCode::parse`] reads.
+    pub audio_language: Option<String>,
+    pub subtitle_language: Option<String>,
 }
 
 #[cfg(test)]

@@ -411,6 +411,27 @@ describe("/libraries/$id", () => {
 		);
 	});
 
+	it("offers the languages of this library's titles alone", async () => {
+		const requests = recordRequests();
+		serveLibrary();
+		server.use(
+			http.get(`${BASE_URL}/v1/languages`, () =>
+				HttpResponse.json({
+					audio_languages: ["ja"],
+					subtitle_languages: [],
+				}),
+			),
+		);
+		renderRoute("/libraries/lib-1");
+
+		expect(await screen.findByLabelText("Audio language")).toBeInTheDocument();
+		expect(
+			requests
+				.matching("GET", "/v1/languages")
+				.map((r) => r.query.get("library_id")),
+		).toEqual(["lib-1"]);
+	});
+
 	it("still browses the titles when the file list fails to load", async () => {
 		const requests = recordRequests();
 		serveLibrary({ filesStatus: 500 });

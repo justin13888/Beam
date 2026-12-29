@@ -215,7 +215,7 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
 fn catalogue_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
     v1_group()
         .mount(kynos::routes![health::health_check])
-        .mount(kynos::routes![genres::list_genres])
+        .mount(kynos::routes![genres::list_genres, media::list_languages])
         .mount(kynos::routes![artwork::get_artwork, artwork::head_artwork])
         .mount(kynos::routes![
             media::get_media_detail,

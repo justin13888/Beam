@@ -78,6 +78,12 @@ export const handlers = [
 	http.get(`${BASE_URL}/v1/genres`, () =>
 		HttpResponse.json<Schemas["GenreConnection"]>(factory.connection([])),
 	),
+	http.get(`${BASE_URL}/v1/languages`, () =>
+		HttpResponse.json<Schemas["MediaLanguages"]>({
+			audio_languages: [],
+			subtitle_languages: [],
+		}),
+	),
 
 	// ── libraries ────────────────────────────────────────────────────────
 	http.get(`${BASE_URL}/v1/libraries`, () =>

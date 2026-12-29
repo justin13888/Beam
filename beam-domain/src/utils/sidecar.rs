@@ -101,6 +101,15 @@ pub fn language_code(token: &str) -> Option<&'static str> {
         .map(|(_, bibliographic, _, _)| *bibliographic)
 }
 
+/// The ISO 639-1 code -- the BCP 47 tag -- of the language whose ISO 639-2/B
+/// code is `code`, if it is one Beam lists.
+pub fn language_tag(code: &str) -> Option<&'static str> {
+    LANGUAGES
+        .iter()
+        .find(|(_, bibliographic, _, _)| code == *bibliographic)
+        .map(|(one, _, _, _)| *one)
+}
+
 /// Whether `token` is a BCP 47 tag with more than its primary language
 /// subtag (`pt-BR`): the rest is kept as the track's title.
 fn has_subtags(token: &str) -> bool {

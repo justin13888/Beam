@@ -120,6 +120,18 @@ public struct ExploreScreen: View {
                         Text(genre).tag(String?.some(genre))
                     }
                 }
+                languagePicker(
+                    "Audio language",
+                    unset: "Any audio",
+                    languages: model.languages.audio,
+                    selection: $model.audioLanguage
+                )
+                languagePicker(
+                    "Subtitle language",
+                    unset: "Any subtitles",
+                    languages: model.languages.subtitle,
+                    selection: $model.subtitleLanguage
+                )
                 Picker("Sort by", selection: $model.sortBy) {
                     Text("Title").tag(MediaSortField.title)
                     Text("Year").tag(MediaSortField.year)
@@ -135,5 +147,27 @@ public struct ExploreScreen: View {
                 Label("Filter", systemImage: "line.3.horizontal.decrease")
             }
         }
+    }
+
+    /// One language filter, left out while there is no language to choose.
+    @ViewBuilder
+    private func languagePicker(
+        _ title: LocalizedStringKey,
+        unset: LocalizedStringKey,
+        languages: [String],
+        selection: Binding<String?>
+    ) -> some View {
+        if !languages.isEmpty {
+            Picker(title, selection: selection) {
+                Text(unset).tag(String?.none)
+                ForEach(languages.sorted { name(of: $0) < name(of: $1) }, id: \.self) { tag in
+                    Text(name(of: tag)).tag(String?.some(tag))
+                }
+            }
+        }
+    }
+
+    private func name(of tag: String) -> String {
+        BeamFormat.language(code: tag) ?? tag
     }
 }

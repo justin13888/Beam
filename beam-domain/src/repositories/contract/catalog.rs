@@ -1026,5 +1026,250 @@ macro_rules! catalog_repository_contract {
                     .to_string()
             );
         }
+
+        /// Give the file `file_id` audio tracks tagged `audio`, embedded
+        /// subtitles tagged `embedded` and subtitles beside it tagged
+        /// `beside`, each of the last two `(language, forced)`.
+        async fn track(
+            fixture: &impl CatalogRepositoryFixture,
+            file_id: Uuid,
+            audio: &[Option<&str>],
+            embedded: &[(&str, bool)],
+            beside: &[(&str, bool)],
+        ) {
+            use $crate::models::sidecar::{SidecarInfo, SubtitleFormat, UpsertSidecarSubtitle};
+            use $crate::models::stream::{
+                AudioStreamMetadata, CreateMediaStream, StreamMetadata, StreamType,
+                SubtitleStreamMetadata,
+            };
+
+            let audio = audio.iter().map(|language| {
+                (
+                    StreamType::Audio,
+                    StreamMetadata::Audio(AudioStreamMetadata {
+                        language: language.map(str::to_string),
+                        title: None,
+                        channels: 2,
+                        sample_rate: 48_000,
+                        channel_layout: None,
+                        bit_rate: None,
+                        is_default: false,
+                        is_forced: false,
+                    }),
+                )
+            });
+            let subtitles = embedded.iter().map(|(language, is_forced)| {
+                (
+                    StreamType::Subtitle,
+                    StreamMetadata::Subtitle(SubtitleStreamMetadata {
+                        language: Some((*language).to_string()),
+                        title: None,
+                        is_default: false,
+                        is_forced: *is_forced,
+                        is_hearing_impaired: false,
+                    }),
+                )
+            });
+            let streams = audio
+                .chain(subtitles)
+                .enumerate()
+                .map(|(index, (stream_type, metadata))| CreateMediaStream {
+                    file_id,
+                    index: index as u32,
+                    stream_type,
+                    codec: "test".to_string(),
+                    metadata,
+                })
+                .collect();
+            fixture.streams().insert_streams(streams).await.expect("add the streams");
+
+            let library_id = fixture
+                .files()
+                .find_by_id(file_id)
+                .await
+                .expect("read the file")
+                .expect("the file exists")
+                .library_id;
+            for (language, is_forced) in beside {
+                fixture
+                    .sidecars()
+                    .upsert_by_path(UpsertSidecarSubtitle {
+                        file_id,
+                        library_id,
+                        path: format!("/videos/{}.srt", Uuid::new_v4()).into(),
+                        info: SidecarInfo {
+                            format: SubtitleFormat::Srt,
+                            language: Some((*language).to_string()),
+                            title: None,
+                            is_forced: *is_forced,
+                            is_sdh: false,
+                            is_default: false,
+                        },
+                        size_bytes: 1,
+                        mtime: None,
+                    })
+                    .await
+                    .expect("add a subtitle file");
+            }
+        }
+
+        fn in_language(audio: Option<&str>, subtitle: Option<&str>) -> CatalogFilters {
+            use $crate::models::language_preferences::LanguageCode;
+            let code = |raw: &str| LanguageCode::parse(raw).expect("a language");
+            CatalogFilters {
+                audio_language: audio.map(code),
+                subtitle_language: subtitle.map(code),
+                ..Default::default()
+            }
+        }
+
+        /// A language filter reads the tracks of a title's present files:
+        /// any spelling of the language, subtitles inside the file or beside
+        /// it but not forced ones, and one file for both filters together.
+        #[tokio::test]
+        async fn a_language_filter_keeps_the_titles_a_present_file_can_be_watched_in() {
+            let fixture = $setup().await;
+            let alpha = movie(&fixture, "alpha", None, None, None, true).await;
+            let bravo = movie(&fixture, "bravo", None, None, None, true).await;
+            let charlie = movie(&fixture, "charlie", None, None, None, true).await;
+            let (delta, delta_files) = show(&fixture, "delta", None, None, 2, true).await;
+            let made = vec![
+                (alpha.id, "alpha"),
+                (bravo.id, "bravo"),
+                (charlie.id, "charlie"),
+                (delta, "delta"),
+            ];
+            let file_of = |made: Made| made.file.expect("made with a file");
+            track(
+                &fixture,
+                file_of(alpha),
+                &[Some("jpn"), Some("deu")],
+                &[("eng", false), ("fre", true)],
+                &[],
+            )
+            .await;
+            track(&fixture, file_of(bravo), &[Some("de-AT")], &[], &[("eng", false), ("fre", true)])
+                .await;
+            track(&fixture, file_of(charlie), &[None, Some("und")], &[("ger", false)], &[]).await;
+            // The two languages are in different episodes' files.
+            track(&fixture, delta_files[0], &[Some("ger")], &[], &[]).await;
+            track(&fixture, delta_files[1], &[Some("jpn")], &[("en", false)], &[]).await;
+            let listed = |audio, subtitle| {
+                listed_names(&fixture, &made, in_language(audio, subtitle))
+            };
+
+            assert_eq!(listed(Some("ger"), None).await, ["alpha", "bravo", "delta"]);
+            assert_eq!(listed(Some("jpn"), None).await, ["alpha", "delta"]);
+            assert_eq!(listed(None, Some("eng")).await, ["alpha", "bravo", "delta"]);
+            assert_eq!(
+                listed(None, Some("ger")).await,
+                ["charlie"],
+                "an audio track is no subtitle"
+            );
+            assert!(listed(Some("eng"), None).await.is_empty(), "nor a subtitle audio");
+            assert!(
+                listed(None, Some("fre")).await.is_empty(),
+                "forced tracks are not full subtitles"
+            );
+            assert!(listed(Some("kor"), None).await.is_empty(), "no file is tagged Korean");
+            assert_eq!(
+                listed(Some("ger"), Some("eng")).await,
+                ["alpha", "bravo"],
+                "delta has both, but in no one file"
+            );
+            assert_eq!(listed(Some("jpn"), Some("eng")).await, ["alpha", "delta"]);
+
+            fixture
+                .files()
+                .mark_missing(vec![delta_files[1]], ::chrono::Utc::now())
+                .await
+                .expect("lose the second episode");
+            assert_eq!(
+                listed(Some("jpn"), None).await,
+                ["alpha"],
+                "delta is still listed, but its Japanese episode is missing"
+            );
+        }
+
+        /// The languages offered are the ones that would list something for
+        /// this caller, each once however its files spell it.
+        #[tokio::test]
+        async fn the_languages_offered_are_the_ones_a_caller_can_filter_by() {
+            use $crate::models::access::{AccessPolicy, ContentRating, LibraryAccess};
+
+            let fixture = $setup().await;
+            let (kids, grown) = (fixture.new_library().await, fixture.new_library().await);
+            let mut files = Vec::new();
+            for (kind, library, certification) in [
+                (TitleKind::Movie, kids, "PG"),
+                (TitleKind::Show, kids, "TV-MA"),
+                (TitleKind::Movie, grown, "R"),
+            ] {
+                let known: Vec<Uuid> = files.clone();
+                certified(&fixture, kind, library, Some(certification)).await;
+                files.extend(
+                    fixture
+                        .files()
+                        .find_all_by_library(library)
+                        .await
+                        .expect("list the files")
+                        .into_iter()
+                        .map(|file| file.id)
+                        .filter(|id| !known.contains(id)),
+                );
+            }
+            track(&fixture, files[0], &[Some("deu"), Some("ger"), None], &[("eng", false)], &[])
+                .await;
+            track(&fixture, files[1], &[Some("jpn"), Some("und")], &[], &[("fre", false)]).await;
+            track(&fixture, files[2], &[Some("eng")], &[("kor", true)], &[("spa", true)]).await;
+
+            let offered = |access: AccessPolicy| {
+                let fixture = &fixture;
+                async move {
+                    let languages = fixture.repo().languages(&access).await.expect("languages");
+                    let codes = |set: ::std::collections::BTreeSet<
+                        $crate::models::language_preferences::LanguageCode,
+                    >| {
+                        set.iter().map(|code| code.as_str().to_string()).collect::<Vec<_>>()
+                    };
+                    (codes(languages.audio), codes(languages.subtitle))
+                }
+            };
+            let strings = |codes: &[&str]| codes.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+            let kids_only = AccessPolicy {
+                libraries: LibraryAccess::Only([kids].into_iter().collect()),
+                max_rating: None,
+            };
+
+            assert_eq!(
+                offered(AccessPolicy::unrestricted()).await,
+                (strings(&["eng", "ger", "jpn"]), strings(&["eng", "fre"]))
+            );
+            assert_eq!(
+                offered(kids_only.clone()).await,
+                (strings(&["ger", "jpn"]), strings(&["eng", "fre"])),
+                "the other library's English is not named"
+            );
+            assert_eq!(
+                offered(AccessPolicy {
+                    max_rating: Some(ContentRating::ParentalGuidance),
+                    ..kids_only
+                })
+                .await,
+                (strings(&["ger"]), strings(&["eng"])),
+                "nor what is above the ceiling"
+            );
+
+            fixture
+                .files()
+                .mark_missing(vec![files[1]], ::chrono::Utc::now())
+                .await
+                .expect("lose the show's file");
+            assert_eq!(
+                offered(AccessPolicy::unrestricted()).await,
+                (strings(&["eng", "ger"]), strings(&["eng"])),
+                "a missing file offers nothing"
+            );
+        }
     };
 }

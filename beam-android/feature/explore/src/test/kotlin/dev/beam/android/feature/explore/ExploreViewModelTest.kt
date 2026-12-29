@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import uniffi.beam_client_core.BeamException
+import uniffi.beam_client_core.MediaLanguages
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaTypeFilter
@@ -221,6 +222,32 @@ class ExploreViewModelTest {
             testScheduler.advanceUntilIdle()
 
             assertEquals(before, catalog.browseCalls.size)
+        }
+
+    @Test
+    fun `the language filters are the library's own and go out with its browse`() =
+        runTest {
+            val catalog = FakeCatalogRepository()
+            catalog.languageLists = MediaLanguages(audio = listOf("en", "ja"), subtitle = listOf("en"))
+            val viewModel = ExploreViewModel(catalog, SavedStateHandle(mapOf("libraryId" to "library-1")))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf<String?>("library-1"), catalog.languageCalls)
+            assertEquals(catalog.languageLists, viewModel.state.value.languages)
+            assertNull(catalog.browseCalls.last().audioLanguage)
+            assertNull(catalog.browseCalls.last().subtitleLanguage)
+
+            viewModel.onAudioLanguageChange("ja")
+            viewModel.onSubtitleLanguageChange("en")
+            testScheduler.advanceUntilIdle()
+            assertEquals("ja", catalog.browseCalls.last().audioLanguage)
+            assertEquals("en", catalog.browseCalls.last().subtitleLanguage)
+            assertTrue(viewModel.state.value.hasFilters)
+
+            viewModel.clearFilters()
+            testScheduler.advanceUntilIdle()
+            assertNull(catalog.browseCalls.last().audioLanguage)
+            assertNull(catalog.browseCalls.last().subtitleLanguage)
+            assertTrue(!viewModel.state.value.hasFilters)
         }
 
     @Test

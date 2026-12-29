@@ -377,6 +377,8 @@ public final class FakeCatalogRepository: CatalogRepository, @unchecked Sendable
         var libraries: [LibrarySummary] = []
         var files: [String: [LibraryFileSummary]] = [:]
         var genres: [String] = []
+        var languages = MediaLanguages(audio: [], subtitle: [])
+        var languageLibraries: [String?] = []
         var upNext: EpisodeSummary?
         var failure: BeamFailure?
         var lastQuery: BrowseQuery?
@@ -394,6 +396,16 @@ public final class FakeCatalogRepository: CatalogRepository, @unchecked Sendable
     /// Make every call fail.
     public func fail(with failure: BeamFailure?) {
         state.withLock { $0.failure = failure }
+    }
+
+    /// Provide the languages `languages` answers with.
+    public func setLanguages(_ languages: MediaLanguages) {
+        state.withLock { $0.languages = languages }
+    }
+
+    /// The library each `languages` call named, in order.
+    public func languageLibraries() -> [String?] {
+        state.withLock { $0.languageLibraries }
     }
 
     /// Provide the detail returned for `mediaId`.
@@ -520,6 +532,14 @@ public final class FakeCatalogRepository: CatalogRepository, @unchecked Sendable
     public func genres() async throws -> [String] {
         try state.withLock {
             try $0.check(); return $0.genres
+        }
+    }
+
+    public func languages(libraryId: String?) async throws -> MediaLanguages {
+        try state.withLock {
+            $0.languageLibraries.append(libraryId)
+            try $0.check()
+            return $0.languages
         }
     }
 

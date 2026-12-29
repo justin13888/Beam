@@ -64,6 +64,8 @@ public fun ExploreRoute(
         onQueryChange = viewModel::onQueryChange,
         onGenreChange = viewModel::onGenreChange,
         onMediaTypeChange = viewModel::onMediaTypeChange,
+        onAudioLanguageChange = viewModel::onAudioLanguageChange,
+        onSubtitleLanguageChange = viewModel::onSubtitleLanguageChange,
         onSortChange = viewModel::onSortChange,
         onClearFilters = viewModel::clearFilters,
         onLoadMore = viewModel::loadMore,
@@ -81,6 +83,8 @@ internal fun ExploreScreen(
     onQueryChange: (String) -> Unit,
     onGenreChange: (String?) -> Unit,
     onMediaTypeChange: (MediaTypeFilter?) -> Unit,
+    onAudioLanguageChange: (String?) -> Unit,
+    onSubtitleLanguageChange: (String?) -> Unit,
     onSortChange: (MediaSortField, SortOrder) -> Unit,
     onClearFilters: () -> Unit,
     onLoadMore: () -> Unit,
@@ -101,6 +105,8 @@ internal fun ExploreScreen(
             links = links,
             onGenreChange = onGenreChange,
             onMediaTypeChange = onMediaTypeChange,
+            onAudioLanguageChange = onAudioLanguageChange,
+            onSubtitleLanguageChange = onSubtitleLanguageChange,
             onSortChange = onSortChange,
             onClearFilters = onClearFilters,
         )
@@ -176,6 +182,8 @@ private fun FilterBar(
     links: CatalogLinks?,
     onGenreChange: (String?) -> Unit,
     onMediaTypeChange: (MediaTypeFilter?) -> Unit,
+    onAudioLanguageChange: (String?) -> Unit,
+    onSubtitleLanguageChange: (String?) -> Unit,
     onSortChange: (MediaSortField, SortOrder) -> Unit,
     onClearFilters: () -> Unit,
 ) {
@@ -211,6 +219,7 @@ private fun FilterBar(
                 label = { Text(stringResource(R.string.explore_filter_shows)) },
             )
         }
+        languageFilters(state, onAudioLanguageChange, onSubtitleLanguageChange)
         items(state.genres, key = { "genre-$it" }) { genre ->
             FilterChip(
                 selected = state.genre == genre,

@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.BrowseQuery
 import uniffi.beam_client_core.CursorPager
+import uniffi.beam_client_core.MediaLanguages
 import uniffi.beam_client_core.MediaSortField
 import uniffi.beam_client_core.MediaSummary
 import uniffi.beam_client_core.MediaTypeFilter
@@ -40,6 +41,12 @@ public data class ExploreUiState(
     val genre: String? = null,
     /** Films, series, or both. */
     val mediaType: MediaTypeFilter? = null,
+    /** Languages offered by the two language filters. */
+    val languages: MediaLanguages = MediaLanguages(audio = emptyList(), subtitle = emptyList()),
+    /** The audio language filter, as a language tag, or null for any. */
+    val audioLanguage: String? = null,
+    /** The subtitle language filter, as a language tag, or null for any. */
+    val subtitleLanguage: String? = null,
     /** What to order by. */
     val sortBy: MediaSortField = MediaSortField.TITLE,
     /** Which direction to order in. */
@@ -55,7 +62,12 @@ public data class ExploreUiState(
 ) {
     /** Whether any filter narrows the catalog. */
     public val hasFilters: Boolean
-        get() = query.isNotBlank() || genre != null || mediaType != null
+        get() =
+            query.isNotBlank() ||
+                genre != null ||
+                mediaType != null ||
+                audioLanguage != null ||
+                subtitleLanguage != null
 }
 
 /**
@@ -102,6 +114,10 @@ public class ExploreViewModel
                     .onSuccess { genres -> mutableState.update { it.copy(genres = genres) } }
             }
             viewModelScope.launch {
+                runCatching { catalog.languages(libraryId) }
+                    .onSuccess { languages -> mutableState.update { it.copy(languages = languages) } }
+            }
+            viewModelScope.launch {
                 mutableState
                     .map { it.query }
                     .distinctUntilChanged()
@@ -132,6 +148,18 @@ public class ExploreViewModel
             reload()
         }
 
+        /** Restrict to titles with audio in one language, or clear the restriction. */
+        public fun onAudioLanguageChange(language: String?) {
+            mutableState.update { it.copy(audioLanguage = language) }
+            reload()
+        }
+
+        /** Restrict to titles with subtitles in one language, or clear the restriction. */
+        public fun onSubtitleLanguageChange(language: String?) {
+            mutableState.update { it.copy(subtitleLanguage = language) }
+            reload()
+        }
+
         /** Change the ordering. */
         public fun onSortChange(
             sortBy: MediaSortField,
@@ -144,7 +172,13 @@ public class ExploreViewModel
         /** Clear every filter. */
         public fun clearFilters() {
             mutableState.update {
-                it.copy(query = "", genre = null, mediaType = null)
+                it.copy(
+                    query = "",
+                    genre = null,
+                    mediaType = null,
+                    audioLanguage = null,
+                    subtitleLanguage = null,
+                )
             }
             reload()
         }
@@ -192,6 +226,8 @@ public class ExploreViewModel
                             query = current.query.trim().takeIf(String::isNotEmpty),
                             minRating = null,
                             libraryId = libraryId,
+                            audioLanguage = current.audioLanguage,
+                            subtitleLanguage = current.subtitleLanguage,
                         ),
                     )
                 val advance = pager.completeRequest(page.items.map { it.id }, page.endCursor, page.hasNextPage)

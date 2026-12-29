@@ -52,6 +52,7 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/people/{id}` | GET | One person (`PersonDetail`) and their filmography: `cast` and `crew` credits in the library, newest title first; `404` `person-not-found` for an unknown id or a person no title credits any more |
 | `/v1/media/{id}/sources` | GET | Playable/downloadable source files for a movie or an episode, primary first, each with its video, audio and subtitle tracks |
 | `/v1/genres` | GET | Every genre a title the caller may see carries, for filter chips: a `GenreConnection`, never paged |
+| `/v1/languages` | GET | The languages `/v1/media` can be filtered by (`MediaLanguages`): `audio_languages` and `subtitle_languages`, each a sorted list of BCP 47 tags (`de`, `en`) that keep at least one title the caller may see; `library_id` narrows both to one library's titles, an unseen or unknown library having none |
 | `/v1/artwork/{kind}/{id}/{variant}` | GET, HEAD | Poster, backdrop or thumbnail art, people's portraits and collections' art, fetched from the provider once and served from Beam's cache. `kind` is `movie`/`show`/`season`/`episode`/`person`/`collection`; `variant` is `poster`/`backdrop`/`thumbnail`/`profile` (a person has only `profile`, a collection `poster` and `backdrop`); an optional `size` (`w185`-`w1280`) asks for a narrower rendition |
 | `/v1/libraries`, `/v1/libraries/{id}`, `/v1/libraries/{id}/files` | GET | Library listing (a `LibraryConnection`, never paged) and contents: a `LibraryFileConnection` paged by `first` (1-500, default 100) and `after`, by stored path then id. File paths are relative to the library root, in the listing and inside its cursor (NFR-108); another library's cursor is `400 #invalid-cursor` |
 | `/v1/libraries/changes` | GET | The library change feed (issue #454; see [Library change feed](#library-change-feed)): `LibraryChanges` -- the `library_ids` the caller may see whose contents the filesystem watcher changed since the `since` cursor, the `cursor` to pass next, and `reset: true` (no ids) when `since` is absent, malformed or from before a restart |
@@ -244,14 +245,25 @@ width keeps one client from filling the cache with renditions of one poster.
     caller's access policy to it ([#465](https://github.com/justin13888/beam/issues/465)): a
     library the caller is not granted, or one that does not exist, lists nothing, so the answer
     never says which libraries exist.
+  - `audio_language` and `subtitle_language`
+    ([#752](https://github.com/justin13888/beam/issues/752)) keep the titles with a present file --
+    for a show, some episode's -- in that language. A value is read as a language preference is
+    (`de`, `ger`, `deu`, `de-AT` and `German` are one language); one naming no language, `und`
+    included, is `400 #invalid-filter`. Subtitles count embedded in the file or in a sidecar beside
+    it, text or image, but not where they are forced, which covers only foreign dialogue. Both
+    filters together must be met by one file. As liveness is, the filters are about the title
+    whichever library its file is in: with `library_id` too, a title of that library whose Japanese
+    copy is in another is listed, since its detail offers that copy. Tags are stored as files spell
+    them, so the server first resolves the language to the stored tags that name it, by stepping
+    through the distinct tags of an index, and the page compares those.
   - One page is one catalogue statement plus a fixed number of reads by id to hydrate the page
     (titles, genres, season and episode counts), whatever the library's size (NFR-301). The
     statement is a `UNION ALL` over `movies` and `shows` in which each branch filters, seeks,
     orders and limits itself, and the outer query merges the two. For `title` and `date_added`
     each branch reads its own index in order (`(lower(title), id)`, `(created_at, id)`), checking
     liveness and the filters per row. Unfiltered or filtered only by `media_type`, it stops at the
-    page size. A selective `genre`, `query`, `min_rating` or `year`/`year_from`/`year_to` filter
-    can leave most rows it reads unmatched, so such a page may read up to the whole index: its cost
+    page size. A selective `genre`, `query`, `min_rating`, `year`/`year_from`/`year_to` or
+    language filter can leave most rows it reads unmatched, so such a page may read up to the whole index: its cost
     is bounded by the catalogue, not the page. `year`, `rating` and `runtime` are unindexed and sort every matching title. A
     browsed show carries `season_count`/`episode_count` and no `seasons`; its detail carries both.
   - A database failure is `500 #internal`, on browse and on detail — never an empty page, and

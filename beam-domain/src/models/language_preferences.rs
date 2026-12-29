@@ -8,7 +8,7 @@
 //! [`LanguagePreferences::default`]: no preferred language, and forced
 //! subtitles only -- the file's own choices stand.
 
-use crate::utils::sidecar::language_code;
+use crate::utils::sidecar::{language_code, language_tag};
 
 /// The most languages one list may hold. A person reads a handful; a list
 /// past this is a client bug, refused rather than stored and scanned on
@@ -46,6 +46,14 @@ impl LanguageCode {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The language as a BCP 47 tag (`de`, `en`, `haw`), which is what a
+    /// platform's own tables name a language by: `ger` is no tag, so few of
+    /// them can. [`Self::parse`] reads it back as this language.
+    #[must_use]
+    pub fn tag(&self) -> &str {
+        language_tag(&self.0).unwrap_or(&self.0)
     }
 
     /// Whether a track tagged `tag` is in this language. A track's tag is
@@ -208,6 +216,13 @@ mod tests {
     fn every_spelling_of_a_language_is_one_code() {
         for spelling in ["de", "ger", "deu", "German", "de-AT", " DEU "] {
             assert_eq!(lang(spelling).as_str(), "ger", "{spelling:?}");
+        }
+    }
+
+    #[test]
+    fn a_language_is_tagged_by_its_shortest_code() {
+        for (spelling, tag) in [("ger", "de"), ("English", "en"), ("haw", "haw")] {
+            assert_eq!(lang(spelling).tag(), tag, "{spelling:?}");
         }
     }
 

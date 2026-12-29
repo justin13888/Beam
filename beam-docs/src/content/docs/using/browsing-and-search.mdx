@@ -20,11 +20,17 @@ The Explore view searches and filters across everything you can see. Filters ava
 | Genre | Any genre present in your library |
 | Year | A range, from and to |
 | Minimum rating | 6, 7, 8 or 9 out of 10 — movies and shows alike; an unrated title is left out |
+| Audio language | Any language an audio track in your library is tagged with |
+| Subtitle language | Any language with full subtitles in your library, inside the video file or in a file beside it. Forced subtitles, which cover only foreign dialogue, do not count |
 | Sort by | Title, year, rating, date added or runtime; best match while you search |
 | Order | Ascending or descending |
 
 A title with no value for the sort — no year, no rating yet — goes **last** in either order, rather
 than first when you sort ascending.
+
+With both language filters set, one file must meet both; for a show, one episode's file is enough. A
+file whose tracks carry no language tag matches neither filter, and a language filter with nothing to
+choose from is not shown.
 
 Filters are reflected in the URL, so a filtered view is a link you can bookmark or share with
 another user of the same server.

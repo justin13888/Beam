@@ -17,7 +17,7 @@ use kynos::test::TestClient;
 
 use crate::models::search::{MediaConnection, PageInfo};
 use crate::models::{MediaMetadata, MediaSource, MediaSourceConnection, MovieMetadata, Title};
-use crate::routes::media::{browse_media, get_media_detail, get_media_sources};
+use crate::routes::media::{browse_media, get_media_detail, get_media_sources, list_languages};
 use crate::routes::test_support::{WithSession, make_app_state};
 use crate::services::metadata::{
     BrowseRequest, DbMetadataService, MetadataError, MetadataRepositories, MetadataService,
@@ -62,6 +62,13 @@ impl MetadataService for StubMetadataService {
                 end_cursor: None,
             },
         })
+    }
+
+    async fn languages(
+        &self,
+        _access: &beam_domain::models::access::AccessPolicy,
+    ) -> Result<crate::models::MediaLanguages, MetadataError> {
+        unimplemented!("not called in routing tests")
     }
 
     async fn get_media_sources(
@@ -138,6 +145,7 @@ pub(super) fn client(state: AppState) -> TestClient<AppState> {
             "/v1",
             Router::new().mount(kynos::routes![
                 browse_media,
+                list_languages,
                 get_media_detail,
                 get_media_sources
             ]),
@@ -477,6 +485,11 @@ pub(super) fn real_service(library: Library) -> Arc<dyn MetadataService> {
                 library.movies.clone(),
                 library.shows.clone(),
                 library.genres.clone(),
+            )
+            .with_tracks(
+                library.files.clone(),
+                library.streams.clone(),
+                library.sidecars.clone(),
             ),
         ),
         library.movies.clone(),

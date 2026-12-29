@@ -13,6 +13,8 @@ use beam_domain::models::catalog::{
     CatalogFilters, CatalogPosition, CatalogQuery, CatalogSort, CatalogSortField, Seek,
     SortDirection, SortKey, TitleKind,
 };
+use beam_domain::models::language_preferences::LanguageCode;
+use beam_domain::models::language_preferences::test_utils::lang;
 use beam_domain::repositories::{
     CatalogRepository, GenreRepository, MovieRepository, ShowRepository,
 };
@@ -20,7 +22,7 @@ use proptest::prelude::*;
 use sea_orm::{DatabaseConnection, DbBackend, MockDatabase, MockExecResult, Statement, Value};
 use uuid::Uuid;
 
-use super::{Binds, SqlCatalogRepository, browse_statement, keyset, sort_tuple};
+use super::{Binds, ResolvedNames, SqlCatalogRepository, browse_statement, keyset, sort_tuple};
 use crate::repositories::{SqlGenreRepository, SqlMovieRepository, SqlShowRepository};
 
 fn empty_mock() -> MockDatabase {
@@ -87,8 +89,22 @@ fn mock_for(q: &CatalogQuery) -> MockDatabase {
     with_setting(mock.append_query_results(no_rows))
 }
 
+/// A resolved name for each filter of `filters` that needs one.
+fn names_for(filters: &CatalogFilters) -> ResolvedNames {
+    let tags = |language: &Option<LanguageCode>| {
+        language
+            .as_ref()
+            .map(|code| vec![code.as_str().to_string(), code.tag().to_string()])
+    };
+    ResolvedNames {
+        genre: filters.genre_slug.as_ref().map(|_| GENRE),
+        audio_tags: tags(&filters.audio_language),
+        subtitle_tags: tags(&filters.subtitle_language),
+    }
+}
+
 fn statement_for(q: &CatalogQuery) -> Statement {
-    browse_statement(q, q.filters.genre_slug.as_ref().map(|_| GENRE)).expect("a statement")
+    browse_statement(q, &names_for(&q.filters)).expect("a statement")
 }
 
 /// Every statement `browse` sends for `q`, in order.
@@ -263,10 +279,166 @@ fn a_genre_filter_and_its_id_come_together() {
             20,
         )
     };
-    assert!(browse_statement(&page(Some("drama")), None).is_err());
-    assert!(browse_statement(&page(None), Some(GENRE)).is_err());
-    assert!(browse_statement(&page(Some("drama")), Some(GENRE)).is_ok());
-    assert!(browse_statement(&page(None), None).is_ok());
+    let genre = |genre| ResolvedNames {
+        genre,
+        ..Default::default()
+    };
+    assert!(browse_statement(&page(Some("drama")), &genre(None)).is_err());
+    assert!(browse_statement(&page(None), &genre(Some(GENRE))).is_err());
+    assert!(browse_statement(&page(Some("drama")), &genre(Some(GENRE))).is_ok());
+    assert!(browse_statement(&page(None), &genre(None)).is_ok());
+}
+
+/// Nor a language filter it was not given the tags of, nor tags no language
+/// asked for.
+#[test]
+fn a_language_filter_and_its_tags_come_together() {
+    let audio = CatalogFilters {
+        audio_language: Some(lang("ger")),
+        ..Default::default()
+    };
+    let subtitle = CatalogFilters {
+        subtitle_language: Some(lang("ger")),
+        ..Default::default()
+    };
+    let all = [CatalogFilters::default(), audio, subtitle];
+    for (asked, filters) in all.iter().enumerate() {
+        for (given, named) in all.iter().enumerate() {
+            let page = query(
+                filters.clone(),
+                by(CatalogSortField::Title, SortDirection::Asc),
+                Seek::Forward(None),
+                20,
+            );
+            assert_eq!(
+                browse_statement(&page, &names_for(named)).is_ok(),
+                asked == given,
+                "{filters:?} with the names of {named:?}"
+            );
+        }
+    }
+}
+
+fn tag_row(language: &str) -> BTreeMap<String, Value> {
+    BTreeMap::from([("language".to_string(), Value::from(language))])
+}
+
+/// A language is looked up as the tags the store spells it with, and the page
+/// compares exactly those -- subtitles both in the file and beside it, never a
+/// forced one, and within the same condition that the file is present. A
+/// language no file is tagged with runs no page at all.
+#[tokio::test]
+async fn a_language_is_resolved_to_the_tags_that_name_it_and_read_on_the_live_file() {
+    let page = |filters| {
+        query(
+            filters,
+            by(CatalogSortField::Title, SortDirection::Asc),
+            Seek::Forward(None),
+            20,
+        )
+    };
+    let run = |filters: CatalogFilters| async move {
+        let mock = MockDatabase::new(DbBackend::Postgres).append_query_results([
+            vec![
+                tag_row("de-AT"),
+                tag_row("deu"),
+                tag_row("eng"),
+                tag_row("und"),
+            ],
+            Vec::new(),
+        ]);
+        let db = Arc::new(with_setting(mock).into_connection());
+        let repo = SqlCatalogRepository::new(db.clone());
+        repo.browse(&page(filters)).await.expect("browse");
+        drop(repo);
+        statements(db)
+    };
+    let sent = run(CatalogFilters {
+        subtitle_language: Some(lang("ger")),
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(sent.len(), 5, "the tags, then the page: {sent:?}");
+    for table in ["media_streams", "sidecar_subtitles"] {
+        assert!(sent[0].sql.contains(table), "{}", sent[0].sql);
+    }
+    let page_sql = &sent[3].sql;
+    assert_eq!(
+        values(&sent[3])[..2],
+        [Value::from("de-AT"), Value::from("deu")],
+        "only the tags naming German"
+    );
+    assert_eq!(page_sql.matches("c.language IN ($1, $2)").count(), 4);
+    assert_eq!(page_sql.matches("NOT c.is_forced").count(), 4, "{page_sql}");
+    assert_eq!(
+        page_sql
+            .matches("f.missing_since IS NULL AND f.id IN (")
+            .count(),
+        2,
+        "{page_sql}"
+    );
+
+    let sent = run(CatalogFilters {
+        audio_language: Some(lang("eng")),
+        ..Default::default()
+    })
+    .await;
+    assert!(
+        !sent[0].sql.contains("sidecar_subtitles"),
+        "{}",
+        sent[0].sql
+    );
+    assert_eq!(values(&sent[3])[0], Value::from("eng"));
+    assert!(!sent[3].sql.contains("sidecar_subtitles"));
+
+    let sent = run(CatalogFilters {
+        audio_language: Some(lang("jpn")),
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(sent.len(), 1, "no file is tagged Japanese: {sent:?}");
+}
+
+/// The languages offered are read under the caller's policy: every place a
+/// track is looked for checks the title's library, for both kinds.
+#[tokio::test]
+async fn the_languages_offered_are_read_under_the_access_policy() {
+    let row = |is_audio: bool, language: &str| {
+        BTreeMap::from([
+            ("is_audio".to_string(), Value::from(is_audio)),
+            ("language".to_string(), Value::from(language)),
+        ])
+    };
+    let db = Arc::new(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![
+                row(true, "deu"),
+                row(true, "ger"),
+                row(true, "und"),
+                row(false, "en"),
+            ]])
+            .into_connection(),
+    );
+    let repo = SqlCatalogRepository::new(db.clone());
+    let library = Uuid::from_u128(0x1d);
+    let languages = repo
+        .languages(&AccessPolicy {
+            libraries: LibraryAccess::Only([library].into_iter().collect()),
+            max_rating: None,
+        })
+        .await
+        .expect("languages");
+    drop(repo);
+
+    assert_eq!(languages.audio, [lang("ger")].into_iter().collect());
+    assert_eq!(languages.subtitle, [lang("eng")].into_iter().collect());
+    let sent = statements(db);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(values(&sent[0]), [Value::from(library)]);
+    for junction in ["library_movies l", "library_shows l"] {
+        assert_eq!(sent[0].sql.matches(junction).count(), 3, "{}", sent[0].sql);
+    }
+    assert_eq!(sent[0].sql.matches("f.missing_since IS NULL").count(), 6);
 }
 
 /// A filtered page runs inside one transaction of its own, so its settings
@@ -588,7 +760,7 @@ async fn a_relevance_sort_without_a_query_sends_nothing() {
         Seek::Forward(None),
         20,
     );
-    assert!(browse_statement(&unranked, None).is_err());
+    assert!(browse_statement(&unranked, &ResolvedNames::default()).is_err());
     let db = Arc::new(empty_mock().into_connection());
     let repo = SqlCatalogRepository::new(db.clone());
     assert!(repo.browse(&unranked).await.is_err());
@@ -948,6 +1120,10 @@ fn any_access() -> impl Strategy<Value = AccessPolicy> {
         })
 }
 
+fn any_language() -> impl Strategy<Value = Option<LanguageCode>> {
+    proptest::option::of(prop::sample::select(vec!["ger", "eng", "haw"]).prop_map(lang))
+}
+
 fn any_query() -> impl Strategy<Value = CatalogQuery> {
     (
         (
@@ -959,6 +1135,7 @@ fn any_query() -> impl Strategy<Value = CatalogQuery> {
             proptest::option::of(1900_i32..2100),
             proptest::option::of((0_u32..=100).prop_map(|tenths| tenths as f32 / 10.0)),
         ),
+        (any_language(), any_language()),
         any_sort(),
         (0_u8..3, any::<bool>(), any::<bool>(), -5_i32..5),
         1_u32..=100,
@@ -967,6 +1144,7 @@ fn any_query() -> impl Strategy<Value = CatalogQuery> {
         .prop_map(
             |(
                 (kind, text, genre_slug, year, year_from, year_to, min_rating),
+                (audio_language, subtitle_language),
                 sort,
                 (seek, backward, present, n),
                 limit,
@@ -991,6 +1169,8 @@ fn any_query() -> impl Strategy<Value = CatalogQuery> {
                         year_from,
                         year_to,
                         min_rating,
+                        audio_language,
+                        subtitle_language,
                     },
                     access,
                     sort,

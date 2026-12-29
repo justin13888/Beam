@@ -4,8 +4,8 @@
 use super::{BeamClient, parse_uuid};
 use crate::catalog::{
     BrowseQuery, CollectionDetail, CollectionPage, ContinueWatchingEntry, EpisodeSummary,
-    HistoryPage, LibraryChanges, LibraryFileSummary, LibrarySummary, MediaDetail, MediaPage,
-    PersonDetail, PersonPage, browse_params,
+    HistoryPage, LibraryChanges, LibraryFileSummary, LibrarySummary, MediaDetail, MediaLanguages,
+    MediaPage, PersonDetail, PersonPage, browse_params,
 };
 use crate::error::BeamError;
 
@@ -176,6 +176,28 @@ impl BeamClient {
         let response = self.send(&server_id, client.list_genres()).await?;
         // A connection that is never paged: `items` is every genre.
         Ok(response.into_inner().items)
+    }
+
+    /// The languages [`Self::browse_media`] can be restricted to: those the
+    /// viewer's titles have audio and subtitles in, or only those of one
+    /// library.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BeamError::NoActiveServer`] when no server is selected,
+    /// [`BeamError::BadRequest`] when `library_id` is not a UUID, and the
+    /// [request failures](BeamClient#request-failures).
+    pub async fn media_languages(
+        &self,
+        library_id: Option<String>,
+    ) -> Result<MediaLanguages, BeamError> {
+        let library_id = library_id
+            .map(|id| parse_uuid("library_id", &id))
+            .transpose()?;
+        let (server_id, client, _) = self.active_context()?;
+        let params = crate::api::ListLanguagesParams { library_id };
+        let response = self.send(&server_id, client.list_languages(params)).await?;
+        Ok(MediaLanguages::from_generated(response.into_inner()))
     }
 
     /// The episode of `show_id` that plays after `current_episode_id`.

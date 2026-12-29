@@ -135,6 +135,10 @@ public struct BeamRepositories: ServerRepository, CatalogRepository, PlaybackRep
         try await mapping { try await client.genres() }
     }
 
+    public func languages(libraryId: String?) async throws -> MediaLanguages {
+        try await mapping { try await client.mediaLanguages(libraryId: libraryId) }
+    }
+
     public func upNext(showId: String, currentEpisodeId: String) async throws -> EpisodeSummary? {
         try await mapping {
             try await client.upNextInShow(showId: showId, currentEpisodeId: currentEpisodeId)

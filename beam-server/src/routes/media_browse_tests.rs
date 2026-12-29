@@ -638,3 +638,141 @@ async fn an_out_of_range_numeric_filter_is_a_400_invalid_filter() {
             .assert_status(StatusCode::OK);
     }
 }
+
+/// `Arrival` has German audio and English subtitles, `Contact` the reverse,
+/// so a filter wired to the other kind of track lists the other film.
+async fn bilingual_library() -> (Library, uuid::Uuid, uuid::Uuid) {
+    use beam_domain::models::stream::{
+        AudioStreamMetadata, CreateMediaStream, StreamMetadata, StreamType, SubtitleStreamMetadata,
+    };
+    use beam_domain::repositories::MediaStreamRepository;
+
+    let library = Library::new();
+    let mut titles = Vec::new();
+    for (title, audio, subtitle) in [("Arrival", "deu", "eng"), ("Contact", "eng", "ger")] {
+        let (movie, file_id) = indexed_movie(&library.movies, &library.files, title).await;
+        library
+            .streams
+            .insert_streams(vec![
+                CreateMediaStream {
+                    file_id,
+                    index: 1,
+                    stream_type: StreamType::Audio,
+                    codec: "aac".to_string(),
+                    metadata: StreamMetadata::Audio(AudioStreamMetadata {
+                        language: Some(audio.to_string()),
+                        title: None,
+                        channels: 2,
+                        sample_rate: 48_000,
+                        channel_layout: None,
+                        bit_rate: None,
+                        is_default: true,
+                        is_forced: false,
+                    }),
+                },
+                CreateMediaStream {
+                    file_id,
+                    index: 2,
+                    stream_type: StreamType::Subtitle,
+                    codec: "subrip".to_string(),
+                    metadata: StreamMetadata::Subtitle(SubtitleStreamMetadata {
+                        language: Some(subtitle.to_string()),
+                        title: None,
+                        is_default: false,
+                        is_forced: false,
+                        is_hearing_impaired: false,
+                    }),
+                },
+            ])
+            .await
+            .unwrap();
+        titles.push(movie);
+    }
+    (library, titles[0], titles[1])
+}
+
+/// Each language filter reads its own kind of track, in any spelling of the
+/// language, and every tag `GET /v1/languages` answers is one of them.
+#[tokio::test]
+async fn a_language_filter_lists_the_titles_with_a_track_in_it() {
+    use crate::models::MediaLanguages;
+
+    let (library, german_audio, german_subtitles) = bilingual_library().await;
+    let client = browsing(real_service(library)).await;
+
+    let languages: MediaLanguages = client
+        .get("/v1/languages")
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert_eq!(
+        languages,
+        MediaLanguages {
+            audio_languages: vec!["de".to_string(), "en".to_string()],
+            subtitle_languages: vec!["de".to_string(), "en".to_string()],
+        }
+    );
+
+    for (query, expected) in [
+        ("audio_language=de", vec![german_audio]),
+        ("audio_language=German", vec![german_audio]),
+        ("subtitle_language=de", vec![german_subtitles]),
+        ("audio_language=de&subtitle_language=en", vec![german_audio]),
+        ("audio_language=de&subtitle_language=de", vec![]),
+        ("audio_language=ja", vec![]),
+    ] {
+        let body: MediaConnection = client
+            .get(&format!("/v1/media?{query}"))
+            .send()
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+        let listed: Vec<uuid::Uuid> = body.items.iter().map(item_id).collect();
+        assert_eq!(listed, expected, "{query}");
+    }
+}
+
+/// A value that names no language is refused, not answered as one no title
+/// has.
+#[tokio::test]
+async fn a_filter_naming_no_language_is_a_400_invalid_filter() {
+    let client = browsing(real_service(Library::new())).await;
+
+    for query in [
+        "audio_language=und",
+        "audio_language=",
+        "subtitle_language=klingonese",
+        "subtitle_language=%00",
+    ] {
+        client
+            .get(&format!("/v1/media?{query}"))
+            .send()
+            .await
+            .assert_status(StatusCode::BAD_REQUEST)
+            .assert_problem_type("https://beam.justinchung.net/reference/errors/#invalid-filter");
+    }
+}
+
+#[tokio::test]
+async fn listing_languages_requires_a_session_and_reports_a_failing_store() {
+    client(state_with(StubMetadataService::default()))
+        .get("/v1/languages")
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+
+    let library = Library::new();
+    let mut catalog = beam_domain::repositories::catalog::MockCatalogRepository::new();
+    catalog
+        .expect_languages()
+        .returning(|_| Err(sea_orm::DbErr::Custom("connection reset".to_string())));
+    let movies = library.movies.clone();
+    browsing(real_service_over(&library, Arc::new(catalog), movies))
+        .await
+        .get("/v1/languages")
+        .send()
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_problem_type("https://beam.justinchung.net/reference/errors/#internal");
+}

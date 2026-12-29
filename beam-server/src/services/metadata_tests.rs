@@ -742,6 +742,8 @@ pub(super) mod tests {
             year_to: None,
             query: None,
             min_rating: None,
+            audio_language: None,
+            subtitle_language: None,
         }
     }
 
