@@ -6,6 +6,14 @@ const TITLE = "Install Film";
 /** Where the first half leaves its session for the second. */
 const SESSION = process.env.INSTALL_SESSION ?? "";
 
+/** The client's address, as an operator's proxy sees it. */
+const CLIENT = "203.0.113.7";
+// What reaches Beam through that proxy when the client also wrote an address of
+// its own: the proxy adds the true one last.
+test.use({
+	extraHTTPHeaders: { "X-Forwarded-For": `198.51.100.9, ${CLIENT}` },
+});
+
 /** Open the film from the catalogue and see it play. */
 async function play(page: Page) {
 	await page.goto("/explore");
@@ -52,6 +60,14 @@ test("a new install signs in, adds a library and plays a file @install", async (
 	await expect(
 		page.getByRole("banner").getByRole("link", { name: /Hello, / }),
 	).toBeVisible();
+
+	const sessions = await page.request.get("/v1/sessions");
+	expect((await sessions.json()).items).toEqual([
+		expect.objectContaining({ ip: CLIENT }),
+	]);
+	// The web app's own page answers, not the server's metrics.
+	const metrics = await page.request.get("/metrics");
+	expect(metrics.headers()["content-type"]).toContain("text/html");
 
 	await page.goto("/libraries");
 	await page.getByRole("button", { name: "Add Library" }).click();

@@ -11,8 +11,8 @@
 #   1. each required setting that is missing stops it, and is named;
 #   2. a password Beam's examples have published stops the server, which says
 #      how to change it;
-#   3. it starts, and in a browser signs in through Pocket ID, adds a library
-#      and plays a film;
+#   3. it starts, and in a browser signs in through Pocket ID, from the address
+#      a proxy in front reports and no other, adds a library and plays a film;
 #   4. given PREVIOUS_COMPOSE_FILE, the same install made with that one keeps
 #      its session, library and marks when COMPOSE_FILE replaces it.
 #
