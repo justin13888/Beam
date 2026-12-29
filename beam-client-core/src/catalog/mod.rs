@@ -17,6 +17,7 @@
 //! it is exhaustively testable against hand-built generated values.
 
 mod admin;
+mod browse;
 mod collection;
 mod enrichment;
 mod library;
@@ -30,6 +31,7 @@ pub use admin::{
     AdminCounts, AdminEvent, AdminLogEntry, AdminLogPage, AdminStatus, AdminUser, AdminUserPage,
     DeviceSession, EnrichmentCounts, EventCategory, LogLevel, RecentScan, ServerHealth,
 };
+pub use browse::{BrowseQuery, MediaSortField, MediaTypeFilter, SortOrder, browse_params};
 pub use collection::{CollectionDetail, CollectionPage, CollectionRef, CollectionSummary};
 pub use enrichment::{
     EnrichmentStatus, MatchCandidate, MediaEnrichment, MediaEnrichmentPage, MetadataField,
@@ -45,10 +47,7 @@ pub use library_report::{
     CountRange, FileSizeCount, FileSizeRange, LibraryReport, LibraryTelemetryPreview, NamedCount,
     TotalSizeRange,
 };
-pub use media::{
-    BrowseQuery, EpisodeSummary, MediaDetail, MediaKind, MediaPage, MediaSortField, MediaSummary,
-    MediaTypeFilter, SeasonSummary, SortOrder, browse_params,
-};
+pub use media::{EpisodeSummary, MediaDetail, MediaKind, MediaPage, MediaSummary, SeasonSummary};
 pub use people::{CreditedPerson, CreditedTitle, PersonDetail, PersonPage, PersonSummary};
 pub use preferences::{LanguagePreferences, SubtitleMode};
 pub use watching::{
