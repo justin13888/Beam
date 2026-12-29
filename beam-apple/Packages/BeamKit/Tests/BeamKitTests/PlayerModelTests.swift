@@ -240,7 +240,12 @@ struct PlayerModelTests {
 
         model.pause()
 
-        await eventually { playback.reports().contains { $0.position == 640 && $0.forced } }
+        // Sent by two tasks, which finish in either order.
+        await eventually {
+            playback.reports().contains { $0.position == 640 && $0.forced }
+                && telemetry.flushCount() > 0
+        }
+        await settle()
         #expect(telemetry.flushCount() == 1)
     }
 

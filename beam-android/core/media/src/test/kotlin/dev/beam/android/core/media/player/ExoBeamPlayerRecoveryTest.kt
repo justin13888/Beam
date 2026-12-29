@@ -26,7 +26,6 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
-import mockwebserver3.SocketEffect
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,8 +40,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.StopCause
 import uniffi.beam_client_core.preloadOpeningBytes
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** A server that goes away and comes back, seen by the real player over a real connection. */
@@ -51,7 +48,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 class ExoBeamPlayerRecoveryTest {
     @get:Rule val rooms = DownloadCacheRule()
 
-    private val exoPlayer: ExoPlayer = TestExoPlayerBuilder(RuntimeEnvironment.getApplication()).build()
+    private val film = ServedFilm()
+    private val exoPlayer: ExoPlayer =
+        TestExoPlayerBuilder(RuntimeEnvironment.getApplication()).setLoadControl(film.loadControl).build()
     private val playback = FakePlaybackRepository()
     private val telemetry = FakeTelemetryRepository()
     private val network = FakeNetwork()
@@ -62,7 +61,7 @@ class ExoBeamPlayerRecoveryTest {
 
     /** What the server does with the next request; the default sends what was asked for. */
     @Volatile
-    private var answer: (RecordedRequest) -> MockResponse = ::film
+    private var answer: (RecordedRequest) -> MockResponse = film::whole
 
     /** The first byte each request asked for. */
     private val askedFrom = CopyOnWriteArrayList<Int>()
@@ -82,6 +81,7 @@ class ExoBeamPlayerRecoveryTest {
 
     @After
     fun tearDown() {
+        film.letGo()
         exoPlayer.release()
         server.close()
     }
@@ -106,7 +106,7 @@ class ExoBeamPlayerRecoveryTest {
     @Test
     fun `a connection that drops mid-film is taken up again where it was as the network returns`() =
         runTest {
-            answer = ::cutShort
+            answer = film::cutShort
             player.play(REQUEST)
             scope.runCurrent()
             playUntil(Player.STATE_READY)
@@ -117,19 +117,19 @@ class ExoBeamPlayerRecoveryTest {
             // It plays what it has, and then waits.
             playUntil(Player.STATE_BUFFERING)
             val droppedAtMs = exoPlayer.currentPosition
-            assertTrue("part of the film had come", droppedAtMs > 1_000L)
+            assertTrue("part of the film had come", droppedAtMs > ServedFilm.OPENING_MS)
             assertEquals(PlaybackInterruption.Reconnecting, player.state.value.interruption)
             assertTrue(player.state.value.isStruggling)
             assertNull("playback has not given up", player.state.value.error)
 
-            answer = ::film
+            answer = film::heldAfterOpening
             askedFrom.clear()
             network.network.value = FakeNetwork.WIFI
             scope.runCurrent()
             playUntil(Player.STATE_READY)
 
             assertTrue("the place is kept", exoPlayer.currentPosition >= droppedAtMs)
-            assertTrue("and what was played is not read again", askedFrom.last() > 0)
+            assertTrue("and what was played is not read again", askedFrom.last() >= ServedFilm.byteAt(droppedAtMs))
             runMainLooperUntil { player.state.value.interruption == null }
             playUntil(Player.STATE_ENDED)
             val history = player.history()
@@ -141,7 +141,7 @@ class ExoBeamPlayerRecoveryTest {
     @Test
     fun `a refused session stops playback at once, though there is film left`() =
         runTest {
-            answer = { if (askedFrom.size == 1) cutShort(it) else MockResponse.Builder().code(401).build() }
+            answer = { if (askedFrom.size == 1) film.cutShort(it) else MockResponse.Builder().code(401).build() }
             player.play(REQUEST)
             scope.runCurrent()
 
@@ -166,7 +166,7 @@ class ExoBeamPlayerRecoveryTest {
                     .message,
             )
 
-            answer = ::film
+            answer = film::whole
             player.retry()
             playUntil(Player.STATE_READY)
 
@@ -248,46 +248,15 @@ class ExoBeamPlayerRecoveryTest {
 
     private fun planOf(
         fileId: String,
-        sizeBytes: ULong = FILM.size.toULong(),
+        sizeBytes: ULong = ServedFilm.BYTES.size.toULong(),
     ) = Fixtures.plan(listOf(Fixtures.part(fileId, sizeBytes = sizeBytes).copy(url = urlOf(fileId))))
 
     private fun urlOf(fileId: String) = server.url("/v1/files/$fileId/stream").toString()
 
-    private fun RecordedRequest.from(): Int =
-        headers["Range"]?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
-
-    private fun film(request: RecordedRequest): MockResponse {
-        val from = request.from()
-        return MockResponse
-            .Builder()
-            .code(if (from == 0) 200 else 206)
-            .body(Buffer().write(FILM, from, FILM.size - from))
-            .apply { if (from > 0) addHeader("Content-Range", "bytes $from-${FILM.size - 1}/${FILM.size}") }
-            .build()
-    }
-
-    /** The film, with the connection lost half-way through sending it. */
-    private fun cutShort(request: RecordedRequest): MockResponse =
-        film(request).newBuilder().onResponseBody(SocketEffect.CloseSocket()).build()
-
     private companion object {
         const val FILE_ID = "file-1"
         const val NEXT_ID = "file-2"
-        const val SECONDS = 60
         val REQUEST =
             PlaybackRequest(mediaId = "movie-1", fileId = FILE_ID, title = "Le Samourai", durationSecs = 60.0)
-
-        /** A minute of 16-bit mono silence at 8 kHz, as a WAV file. */
-        val FILM: ByteArray =
-            run {
-                val data = 8_000 * 2 * SECONDS
-                val wav = OfflinePlaybackTest.WAV.copyOf(44 + data)
-                ByteBuffer
-                    .wrap(wav)
-                    .order(ByteOrder.LITTLE_ENDIAN)
-                    .putInt(4, 36 + data)
-                    .putInt(40, data)
-                wav
-            }
     }
 }
