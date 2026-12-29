@@ -155,7 +155,7 @@ or compatibility behaviour is judged insufficient. The server half landed with
 events to a request, stops for the session on `409`, and drops a batch the server refuses. The
 Android player reports through it today, and the web player through a counterpart with the same rules
 (`beam-web/src/lib/playbackTelemetry.ts`), which flushes on a pause, at the end and as the page is
-hidden or closed; the Apple players do not yet. A title whose every source the browser refuses is
+hidden or closed; the Apple players report through the core. A title whose every source the browser refuses is
 reported once, as a preflight failure of its primary source.
 
 Both endpoints authenticate via the session cookie like every other request; no tokens in URLs (see

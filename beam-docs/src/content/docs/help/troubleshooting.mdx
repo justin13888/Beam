@@ -169,7 +169,7 @@ those resolve the same way.
 
 ## A file will not play
 
-Start with [When a file won't play](/using/playback-compatibility/) — Beam never transcodes, so
+Start with [When a file won't play](/using/playback-compatibility/) — Beam does not transcode, so
 this is usually your browser lacking a codec rather than a fault. Try another browser first.
 
 ## Playback stops partway through
@@ -178,9 +178,12 @@ this is usually your browser lacking a codec rather than a fault. Try another br
 1. If it stops at the same point every time, the file is likely truncated or corrupt. Confirm it
    plays elsewhere.
 2. If the point varies, suspect the network or disk throughput. Beam streams the original file, so
-   a high-bitrate remux needs real bandwidth — there is no automatic quality drop.
-3. Offer a smaller version of the movie so viewers can choose one — see
+   a high-bitrate remux needs real bandwidth. When playback keeps stalling, players move to a smaller
+   version by themselves, but only to one you have.
+3. Offer a smaller version of the title — see
    [Managing libraries](/operate/libraries/#multiple-versions).
+4. If it happens only away from home, run
+   [the check from outside](/operate/remote-access/#check-it-from-outside). It finds a proxy that buffers.
 </Steps>
 
 ## "Source video file not found"

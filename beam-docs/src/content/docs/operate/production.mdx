@@ -10,6 +10,9 @@ Beam is pre-alpha, and its releases so far are candidates. Read [Backups and upg
 before you depend on an instance.
 </Aside>
 
+First choose how people reach it: [a VPN, a public address or a tunnel](/operate/remote-access/). That guide has
+a recipe for each, and a check to run from outside.
+
 ## Checklist
 
 **Secrets**
@@ -46,7 +49,8 @@ before you depend on an instance.
 
 **Exposure**
 
-- Leave `/metrics` off the proxy. It is unauthenticated. Better still, leave
+- Forward only the web app's port of a release, or only `/v1` of a checkout's server. `/metrics` is
+  unauthenticated and must not be reachable. Better still, leave
   `BEAM_ENABLE_METRICS` off unless something scrapes it.
 - Keep rate limiting on. It defends `/v1/auth/login`, `/v1/auth/callback` and `/v1/media`.
 - A release's Compose file needs nothing here: have your proxy append to `X-Forwarded-For`. In a
@@ -87,7 +91,7 @@ before you depend on an instance.
   or on [Kubernetes](/operate/kubernetes/) with the Helm chart. Rate limiting is per-process and
   in-memory, so it would not coordinate across replicas anyway.
 - **No built-in TLS.** That is the proxy's job.
-- **No transcoding**, so server CPU is not the bottleneck for concurrent viewers — disk and
+- **No transcoding** today, so server CPU is not the bottleneck for concurrent viewers — disk and
   network are.
 
 <LinkCard
