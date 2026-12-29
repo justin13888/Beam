@@ -52,10 +52,10 @@ fn content_columns(content: Option<MediaFileContent>) -> ContentColumns {
 
 use beam_domain::repositories::FileRepository;
 
-/// How many files one statement of `queue` or `relink` names. `queue` binds
-/// nine parameters for each, well inside the 65,535 a Postgres statement may
-/// bind.
-const PATH_BATCH: usize = 1_000;
+/// How many rows one statement names when a scan sets the length of the list.
+/// `queue` binds the most, nine parameters for each, well inside the 65,535 a
+/// Postgres statement may bind.
+pub(super) const ROW_BATCH: usize = 1_000;
 
 /// SQL-based implementation of the FileRepository trait.
 #[derive(Debug, Clone)]
@@ -323,7 +323,7 @@ impl FileRepository for SqlFileRepository {
         let txn = self.db.begin().await?;
         let now: DateTimeWithTimeZone = chrono::Utc::now().into();
         let mut queued = Vec::with_capacity(files.len());
-        for batch in files.chunks(PATH_BATCH) {
+        for batch in files.chunks(ROW_BATCH) {
             let rows = batch
                 .iter()
                 .map(|QueuedFile { path, size_bytes }| files::ActiveModel {
@@ -458,22 +458,22 @@ impl FileRepository for SqlFileRepository {
         use sea_orm::sea_query::Expr;
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-        if ids.is_empty() {
-            return Ok(0);
-        }
-
         // `missing_since IS NULL` keeps the first stamp on a row that is
         // already missing: the grace period runs from when the file was first
-        // found gone.
+        // found gone. It also makes a batch safe to repeat, so the batches
+        // share no transaction: after a failure the next scan marks the rest.
         let stamp: DateTimeWithTimeZone = at.into();
-        let result = files::Entity::update_many()
-            .col_expr(files::Column::MissingSince, Expr::value(stamp))
-            .filter(files::Column::Id.is_in(ids))
-            .filter(files::Column::MissingSince.is_null())
-            .exec(self.db.as_ref())
-            .await?;
-
-        Ok(result.rows_affected)
+        let mut marked = 0;
+        for batch in ids.chunks(ROW_BATCH) {
+            marked += files::Entity::update_many()
+                .col_expr(files::Column::MissingSince, Expr::value(stamp))
+                .filter(files::Column::Id.is_in(batch.iter().copied()))
+                .filter(files::Column::MissingSince.is_null())
+                .exec(self.db.as_ref())
+                .await?
+                .rows_affected;
+        }
+        Ok(marked)
     }
 
     async fn restore(&self, id: Uuid) -> Result<(), DbErr> {
@@ -524,7 +524,7 @@ impl FileRepository for SqlFileRepository {
         // back when dropped unfinished -- leaves every row as it was.
         let txn = self.db.begin().await?;
         let now: DateTimeWithTimeZone = chrono::Utc::now().into();
-        for batch in relinks.chunks(PATH_BATCH) {
+        for batch in relinks.chunks(ROW_BATCH) {
             files::Entity::delete_many()
                 .filter(files::Column::FilePath.is_in(batch.iter().map(|r| to_text(&r.path))))
                 .filter(files::Column::FileStatus.eq(files::FileStatus::Queued))
@@ -592,20 +592,19 @@ impl FileRepository for SqlFileRepository {
         use beam_entity::files;
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-        if ids.is_empty() {
-            return Ok(0);
-        }
-
         // The `IS NOT NULL` guard is what makes this the only hard delete a
         // present file can never reach: a row restored after the caller read
         // it is skipped rather than purged.
-        let result = files::Entity::delete_many()
-            .filter(files::Column::Id.is_in(ids))
-            .filter(files::Column::MissingSince.is_not_null())
-            .exec(self.db.as_ref())
-            .await?;
-
-        Ok(result.rows_affected)
+        let mut purged = 0;
+        for batch in ids.chunks(ROW_BATCH) {
+            purged += files::Entity::delete_many()
+                .filter(files::Column::Id.is_in(batch.iter().copied()))
+                .filter(files::Column::MissingSince.is_not_null())
+                .exec(self.db.as_ref())
+                .await?
+                .rows_affected;
+        }
+        Ok(purged)
     }
 
     async fn count_all(&self) -> Result<u64, DbErr> {

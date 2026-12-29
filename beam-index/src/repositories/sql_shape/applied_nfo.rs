@@ -74,6 +74,34 @@ async fn listing_filters_and_orders_and_an_empty_delete_is_no_statement() {
     assert_filters(&sql[2], "applied_nfos", "path", "=");
 }
 
+/// A list longer than a thousand is deleted in several statements, since
+/// Postgres refuses one that binds over 65,535 parameters (issue #778), and
+/// the count returned is all of theirs.
+#[tokio::test]
+async fn a_long_delete_is_split_and_sums_the_rows() {
+    let db = connection(
+        MockDatabase::new(DbBackend::Postgres).append_exec_results([700, 1].map(|rows_affected| {
+            sea_orm::MockExecResult {
+                last_insert_id: 0,
+                rows_affected,
+            }
+        })),
+    );
+    let repo = SqlAppliedNfoRepository::new(db.clone());
+    let ids: Vec<Uuid> = (0..1_001).map(Uuid::from_u128).collect();
+    assert_eq!(repo.delete_by_ids(ids.clone()).await.unwrap(), 701);
+    drop(repo);
+
+    let sql = statements(db);
+    assert_eq!(sql.len(), 2);
+    for (statement, batch) in sql.iter().zip(ids.chunks(1_000)) {
+        assert!(statement.sql.starts_with("DELETE"), "{}", statement.sql);
+        assert_eq!(bound_values(statement).len(), batch.len());
+        assert_bound(statement, &batch[0].to_string());
+        assert_bound(statement, &batch[batch.len() - 1].to_string());
+    }
+}
+
 /// The records beneath a directory go in one statement: a prefix match
 /// scoped to the library, the directory's own wildcards escaped.
 #[tokio::test]

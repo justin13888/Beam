@@ -9,6 +9,8 @@ use uuid::Uuid;
 use beam_domain::models::sidecar::{SidecarInfo, SidecarSubtitle, UpsertSidecarSubtitle};
 use beam_domain::repositories::SidecarSubtitleRepository;
 
+use super::file::ROW_BATCH;
+
 /// SQL implementation of [`SidecarSubtitleRepository`] over the
 /// `sidecar_subtitles` table.
 #[derive(Debug, Clone)]
@@ -151,13 +153,14 @@ impl SidecarSubtitleRepository for SqlSidecarSubtitleRepository {
         use beam_entity::sidecar_subtitle;
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-        if ids.is_empty() {
-            return Ok(0);
+        let mut deleted = 0;
+        for batch in ids.chunks(ROW_BATCH) {
+            deleted += sidecar_subtitle::Entity::delete_many()
+                .filter(sidecar_subtitle::Column::Id.is_in(batch.iter().copied()))
+                .exec(self.db.as_ref())
+                .await?
+                .rows_affected;
         }
-        let result = sidecar_subtitle::Entity::delete_many()
-            .filter(sidecar_subtitle::Column::Id.is_in(ids))
-            .exec(self.db.as_ref())
-            .await?;
-        Ok(result.rows_affected)
+        Ok(deleted)
     }
 }
