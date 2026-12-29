@@ -37,10 +37,15 @@ export interface PlaybackListener {
 	/** Playback began: told once for each start, whether of a new source, of
 	 * the same one put somewhere else, or again after it ended. */
 	onStarted?(): void;
-	/** A mid-play stall ended. */
-	onStall?(durationMs: number): void;
-	/** Stalls have been judged sustained. Told once per source. */
-	onSustainedStall?(): void;
+	/** Playback stopped mid-play, waiting for data. */
+	onStallStarted?(): void;
+	/** A mid-play stall ended. Answers whether it counts against the version:
+	 * false for one a smaller version would have had too. */
+	// biome-ignore lint/suspicious/noConfusingVoidType: a listener that does not care says nothing.
+	onStall?(durationMs: number): boolean | void;
+	/** Stalls have been judged sustained. Told once per source, unless `excuse`
+	 * is called: the latest of them was not the version's fault. */
+	onSustainedStall?(excuse: () => void): void;
 	/** Whether the viewer wants it playing: stalled still counts. */
 	onPlayingChange?(isPlaying: boolean): void;
 }
@@ -206,6 +211,7 @@ export class PlayerController {
 		const now = this.nowMs();
 		this.#stalledSinceMs = now;
 		this.#stalledAtSecs = this.player()?.currentTime ?? 0;
+		this.listener().onStallStarted?.();
 		this.#judge(this.#detector.stallStarted(now));
 		this.#poll = setInterval(
 			() => this.#judge(this.#detector.poll(this.nowMs())),
@@ -282,7 +288,10 @@ export class PlayerController {
 	#judge(isSustained: boolean): void {
 		if (!isSustained || this.#hasToldSustained) return;
 		this.#hasToldSustained = true;
-		this.listener().onSustainedStall?.();
+		const src = this.#src;
+		this.listener().onSustainedStall?.(() => {
+			if (src === this.#src) this.#excuseStall();
+		});
 	}
 
 	#endStall(): void {
@@ -290,8 +299,13 @@ export class PlayerController {
 		if (since === null) return;
 		this.#dropStall();
 		const now = this.nowMs();
-		this.listener().onStall?.(now - since);
+		if (this.listener().onStall?.(now - since) === false) this.#excuseStall();
 		this.#judge(this.#detector.stallEnded(now));
+	}
+
+	#excuseStall(): void {
+		this.#detector.excuseStall();
+		this.#hasToldSustained = false;
 	}
 
 	#dropStall(): void {

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DemuxError } from "./demuxer";
-import { RangeReader, type RangeResponse } from "./rangeReader";
+import {
+	MOST_BYTES_AHEAD,
+	RangeReader,
+	type RangeResponse,
+} from "./rangeReader";
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
@@ -88,5 +92,169 @@ describe("RangeReader", () => {
 		expect(() => reader.read(0, 10)).toThrow(
 			expect.objectContaining({ kind: "source", ...expected }),
 		);
+	});
+});
+
+describe("RangeReader reading ahead", () => {
+	const SIZE = 64 * MIB;
+	/** What one step of the demuxer reads. */
+	const STEP = 300 * KIB;
+
+	/** A server whose answers ahead of time come when the test says. */
+	function slowServer() {
+		const waited: number[] = [];
+		const asked: {
+			offset: number;
+			length: number;
+			signal: AbortSignal;
+			answer(response?: RangeResponse): Promise<void>;
+		}[] = [];
+		const bytesAt = (offset: number, length: number) => ({
+			bytes: Uint8Array.from({ length }, (_, i) => byteAt(offset + i)),
+		});
+		let isLost = false;
+		let nowMs = 0;
+		const reader = new RangeReader(
+			SIZE,
+			(offset, length) => {
+				waited.push(offset);
+				return isLost ? { problem: "gone" } : bytesAt(offset, length);
+			},
+			() => {
+				nowMs += 10;
+				return nowMs;
+			},
+			(offset, length, signal) =>
+				new Promise((resolve) => {
+					signal.addEventListener("abort", () =>
+						resolve({ problem: "called off" }),
+					);
+					asked.push({
+						offset,
+						length,
+						signal,
+						answer: async (response = bytesAt(offset, length)) => {
+							resolve(response);
+							await settle();
+						},
+					});
+				}),
+		);
+		const underWay = () => asked.filter(({ signal }) => !signal.aborted);
+		return {
+			reader,
+			waited,
+			asked,
+			underWay,
+			lose: () => {
+				isLost = true;
+			},
+		};
+	}
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+	/** Steps through the file from `from`, checking every byte. */
+	function stepper(reader: RangeReader, from = 0) {
+		let at = from;
+		return () =>
+			reader.step(() => {
+				expectBytes(reader.read(at, STEP), at, STEP);
+				at += STEP;
+				return at;
+			});
+	}
+
+	it("has the next bytes on their way while the demuxer works on these", async () => {
+		const { reader, waited, asked } = slowServer();
+		const step = stepper(reader);
+		await step();
+		expect(waited).toEqual([0]);
+		expect(asked).toHaveLength(3);
+		// One straight after the other, from where the first request ended.
+		let end = STEP;
+		for (const { offset, length } of asked) {
+			expect(offset).toBe(end);
+			end += length;
+		}
+	});
+
+	it("gives the right bytes however the answers are ordered", async () => {
+		const { reader, waited, asked } = slowServer();
+		const step = stepper(reader);
+		await step();
+		const steps = [step(), step(), step()];
+		for (const { answer } of asked.slice(0, 3).reverse()) await answer();
+		for (let i = 3; i < asked.length && i < 9; i++) await asked[i].answer();
+		await Promise.all(steps);
+		expect(waited).toEqual([0]);
+	});
+
+	it("asks again for what did not arrive, and drops what followed it", async () => {
+		const { reader, waited, asked } = slowServer();
+		const step = stepper(reader);
+		await step();
+		const stepped = step();
+		await asked[1].answer();
+		await asked[0].answer({ status: 503 });
+		await stepped;
+		expect(waited).toEqual([0, STEP]);
+		expect(asked[2].signal.aborted).toBe(true);
+	});
+
+	it("reports a lost connection from the read that needs the bytes", async () => {
+		const { reader, asked, lose } = slowServer();
+		const step = stepper(reader);
+		await step();
+		lose();
+		const stepped = step();
+		await asked[0].answer({ problem: "gone" });
+		await expect(stepped).rejects.toThrow("gone");
+	});
+
+	it("answers at once when the viewer goes elsewhere, and calls off what is on its way", async () => {
+		const { reader, underWay } = slowServer();
+		const step = stepper(reader);
+		await step();
+		const stepped = step();
+		reader.interrupt();
+		expect(await stepped).toBeNull();
+		expect(underWay()).toEqual([]);
+
+		// Finding the place to go on from is a read of its own.
+		reader.read(40 * MIB, 10);
+		const next = stepper(reader, 40 * MIB + 10)();
+		expect(underWay()).toHaveLength(3);
+		for (const { offset } of underWay()) {
+			expect(offset).toBeGreaterThan(40 * MIB);
+		}
+		reader.interrupt();
+		await next;
+	});
+
+	it("holds a bounded stretch, however far the demuxer has got", async () => {
+		const { reader, asked } = slowServer();
+		const step = stepper(reader);
+		let answered = 0;
+		for (let i = 0; i < 30; i++) {
+			const stepped = step();
+			await settle();
+			while (answered < asked.length) await asked[answered++].answer();
+			const position = (await stepped) as number;
+			const last = asked.at(-1);
+			if (!last) continue;
+			expect(last.offset + last.length).toBeLessThanOrEqual(
+				position + MOST_BYTES_AHEAD,
+			);
+		}
+	});
+
+	it("asks for nothing past the end of the file", async () => {
+		const { reader, asked } = slowServer();
+		reader.read(SIZE - 2 * STEP, 10);
+		const step = stepper(reader, SIZE - 2 * STEP + 10);
+		await step();
+		for (const { offset, length } of asked) {
+			expect(offset + length).toBeLessThanOrEqual(SIZE);
+		}
 	});
 });

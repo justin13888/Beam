@@ -258,8 +258,8 @@ describe("/media/$id (movie)", () => {
 			(o) => o.textContent,
 		);
 		expect(options).toEqual([
-			"1080p · H264 · 5.0 Mbps · MP4 · 1.0 kB",
-			"480p · H264 · 5.0 Mbps · MP4 · 1.0 kB",
+			"1080p · H264 · 5.0 Mbps · MP4 · 1.0 kB · Needs 6.3 Mbps",
+			"480p · H264 · 5.0 Mbps · MP4 · 1.0 kB · Needs 6.3 Mbps",
 		]);
 	});
 

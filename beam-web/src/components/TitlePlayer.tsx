@@ -1,19 +1,28 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Cast, Download, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "@/api.gen";
 import { OpenElsewhere } from "@/components/OpenElsewhere";
-import { PlaybackStats } from "@/components/PlaybackStats";
+import { copyStats, PlaybackStats } from "@/components/PlaybackStats";
+import { Button } from "@/components/ui/button";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
 import { canCast, useCasting } from "@/hooks/useCasting";
 import { useNativeCaptions } from "@/hooks/useNativeCaptions";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
+import { usePlaybackRecovery } from "@/hooks/usePlaybackRecovery";
 import { apiClient } from "@/lib/apiClient";
+import { isMetered, linkSpeed } from "@/lib/linkSpeed";
 import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
 import type { MatroskaPlayback, RefusedTracks } from "@/lib/matroska/playback";
-import { sourceDetails, sourceLabel } from "@/lib/mediaLabels";
+import {
+	formatBitRate,
+	joinDetails,
+	neededSpeed,
+	sourceDetails,
+	sourceLabel,
+} from "@/lib/mediaLabels";
 import {
 	type AudioChoice,
 	type AudioPick,
@@ -23,6 +32,7 @@ import {
 	decodesEfficiently,
 	decodingQualities,
 	downgradeMessage,
+	isCarried,
 	type SourceVerdict,
 	selectDowngrade,
 	softwareDecodeDetail,
@@ -40,7 +50,12 @@ import {
 	type ResumeState,
 	resumePoint,
 } from "@/lib/playbackResume";
-import type { Stalls } from "@/lib/playbackStats";
+import {
+	bufferedTo,
+	type PlaybackStatsInput,
+	playbackStats,
+	type Stalls,
+} from "@/lib/playbackStats";
 import {
 	createTelemetryRecorder,
 	type SwitchTrigger,
@@ -51,6 +66,7 @@ import {
 	readSkipModes,
 	writeAutoplayNext,
 } from "@/lib/playerPreferences";
+import { NextEpisode, preloadStep } from "@/lib/preload";
 import { apiError } from "@/lib/problem";
 import { isSuperseded } from "@/lib/progressQueue";
 import { progressReporterFor } from "@/lib/progressReporter";
@@ -118,6 +134,9 @@ interface Session {
 	/** Raised by a retry, which needs a new media element: the same `src` is
 	 * not loaded twice. */
 	attempt: number;
+	/** Raised by a recovery, which keeps the element, and fullscreen with it:
+	 * it is given the same address under another fragment. */
+	reloads: number;
 	/** Where playback was put; null until it begins there, so that a better
 	 * source or resume point can still be chosen. */
 	placement: Placement | null;
@@ -148,6 +167,7 @@ function openSession(
 		titleId,
 		startKey: (previous?.startKey ?? 0) + 1,
 		attempt: previous?.attempt ?? 0,
+		reloads: 0,
 		placement: null,
 		heldSourceId: null,
 		autoPlay,
@@ -163,7 +183,7 @@ function openSession(
 /** An automatic skip this close to where it lands has been made already. */
 const SKIP_MARGIN_SECS = 1;
 
-const NO_STALLS: Stalls = { count: 0, totalMs: 0 };
+const NO_STALLS: Stalls = { count: 0, totalMs: 0, causes: {} };
 
 const NONE_REFUSED: RefusedTracks = { audio: new Map(), subtitles: new Map() };
 
@@ -184,7 +204,10 @@ export interface TitlePlayerProps {
 	autoPlay: boolean;
 	/** Whether the title is an episode. */
 	isEpisode: boolean;
-	next: Pick<EpisodeMetadata, "episode_number" | "title"> | null;
+	next: Pick<
+		EpisodeMetadata,
+		"id" | "episode_number" | "title" | "user_state"
+	> | null;
 	onPlayNext: () => void;
 }
 
@@ -271,6 +294,25 @@ export function TitlePlayer({
 		staleTime: Number.POSITIVE_INFINITY,
 	});
 
+	// Timed before the first film and not during one, whose bytes it would take.
+	const [firstTitleId] = useState(titleId);
+	const [allowsMeasuring, setAllowsMeasuring] = useState(false);
+	const playable = (sources ?? []).filter(
+		(s) => verdicts.get(s.file_id)?.playable === true,
+	);
+	const link = useQuery({
+		queryKey: ["link-speed", titleId, allowsMeasuring],
+		queryFn: () =>
+			linkSpeed(allowsMeasuring || (titleId === firstTitleId && !isMetered())),
+		// With one version there is nothing to choose.
+		enabled: playable.length > 1,
+		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: 0,
+	});
+	const linkBps = link.data ?? null;
+	const isMeasuringFirst =
+		link.isLoading && titleId === firstTitleId && !allowsMeasuring;
+
 	// Where the viewer stopped: the position this browser has yet to deliver,
 	// unless the server has heard of the title since, else the server's own.
 	const saved = useMemo((): ResumeState | null => {
@@ -295,6 +337,7 @@ export function TitlePlayer({
 						? (saved.last_file_id ?? null)
 						: null),
 				qualities,
+				session.placement || session.heldSourceId ? null : linkBps,
 			),
 		[
 			sources,
@@ -304,6 +347,7 @@ export function TitlePlayer({
 			requestedFileId,
 			saved,
 			qualities,
+			linkBps,
 		],
 	);
 	const [element, setElement] = useState<HTMLVideoElement | null>(null);
@@ -401,13 +445,40 @@ export function TitlePlayer({
 		void telemetry.flush();
 	}, [nothingPlayable, telemetry, titleId, sources, verdicts]);
 
+	const queryClient = useQueryClient();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: what the server holds of the next episode is only a hint of its version.
+	const upcoming = useMemo(
+		() =>
+			next &&
+			new NextEpisode(async () => {
+				const sources = await queryClient.fetchQuery(
+					sourcesQueryOptions(next.id),
+				);
+				const { verdicts } = chooseSource(sources, canPlay, null);
+				const { position_secs, last_file_id } = next.user_state;
+				const { chosen } = chooseSource(
+					sources,
+					canPlay,
+					position_secs > 0 ? (last_file_id ?? null) : null,
+					await decodingQualities(sources, verdicts),
+					await linkSpeed(false),
+				);
+				return chosen && absoluteUrl(partsOf(chosen)[0].stream_url);
+			}),
+		[next?.id, queryClient, canPlay],
+	);
+	useEffect(() => () => upcoming?.drop(), [upcoming]);
+
 	/** Which load a failure belongs to: by the time it has been looked into,
 	 * the viewer may have moved on. */
 	const load = `${session.startKey}/${session.attempt}/${fileId}`;
 	const currentLoad = useRef(load);
+	const askedAtMs = useRef(0);
+	const [startMs, setStartMs] = useState<number | null>(null);
 	useEffect(() => {
 		currentLoad.current = load;
 		hasStarted.current = false;
+		askedAtMs.current = performance.now();
 	}, [load]);
 
 	function patch(changes: Partial<Session>) {
@@ -451,6 +522,7 @@ export function TitlePlayer({
 	) {
 		position.current = null;
 		hasStarted.current = false;
+		if (changes.reloads === undefined) recovery.recovered();
 		patch({
 			startKey: session.startKey + 1,
 			placement: at && {
@@ -465,6 +537,22 @@ export function TitlePlayer({
 			...changes,
 		});
 	}
+
+	const { recovery, isReconnecting } = usePlaybackRecovery({
+		url: streamUrl,
+		video: element,
+		reload: () => {
+			if (!source) return false;
+			if (matroska?.readAgain()) return true;
+			const autoPlay = wantsPlay();
+			jump(source, here(), { autoPlay, reloads: session.reloads + 1 });
+			return autoPlay;
+		},
+		stop: fail,
+	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: run as the title changes.
+	useEffect(() => () => recovery.recovered(), [titleId, recovery]);
 
 	const casting = useCasting({
 		video: element,
@@ -507,6 +595,8 @@ export function TitlePlayer({
 	/** The start to come is a skip's, after which playback simply goes on. */
 	const isSkipping = useRef(false);
 
+	const verdict = source && choice.verdicts.get(source.file_id);
+	const isRepackaged = verdict?.playable === true && !!verdict.isRepackaged;
 	const isLastPart = partIndex >= parts.length - 1;
 
 	/** Where in this file a skip lands. With a next episode, that is the end
@@ -583,6 +673,7 @@ export function TitlePlayer({
 			(placement?.startSecs ?? 0) > 0;
 		arrivedLoad.current = load;
 		isSkipping.current = false;
+		prepareNext(positionSecs, durationSecs);
 		const found = skips.offer(
 			positionSecs * 1000,
 			durationSecs === null ? null : durationSecs * 1000,
@@ -600,6 +691,21 @@ export function TitlePlayer({
 		) {
 			setOffer(found && { ...found, load });
 		}
+	}
+
+	/** Have the next episode ready by the time this one ends. */
+	function prepareNext(positionSecs: number, durationSecs: number | null) {
+		upcoming?.prepare(
+			preloadStep({
+				positionMs: positionSecs * 1000,
+				durationMs: (durationSecs ?? 0) * 1000,
+				bufferedToMs: (element ? bufferedTo(element) : 0) * 1000,
+				autoplaysNext: autoplaysNext && isLastPart && !isCasting,
+				isMetered: isMetered(),
+				isStruggling:
+					recovery.isStruggling || session.downgradedFrom.length > 0,
+			}),
+		);
 	}
 
 	function reportPosition(
@@ -623,6 +729,8 @@ export function TitlePlayer({
 
 	function handleStarted(audioTrackIndex: number | null) {
 		hasStarted.current = true;
+		recovery.recovered();
+		setStartMs(performance.now() - askedAtMs.current);
 		telemetry.started(audioTrackIndex);
 		patch({
 			heldSourceId: sourceId,
@@ -665,16 +773,25 @@ export function TitlePlayer({
 	}
 
 	function handleStall(durationMs: number) {
+		const cause = recovery.stallEnded();
 		telemetry.stalled(durationMs);
-		setStalls(({ count, totalMs }) => ({
+		setStalls(({ count, totalMs, causes }) => ({
 			count: count + 1,
 			totalMs: totalMs + durationMs,
+			causes: { ...causes, [cause]: (causes[cause] ?? 0) + 1 },
 		}));
+		return cause === "slow_link";
 	}
 
-	function handleSustainedStall() {
+	async function handleSustainedStall(excuse: () => void) {
 		if (!sources || !source || session.isPinned || isCasting) return;
 		if (session.downgradedFrom.includes(source.file_id)) return;
+		const cause = await recovery.causeOfStalls();
+		if (currentLoad.current !== load) return;
+		if (cause !== "slow_link") {
+			excuse();
+			return;
+		}
 		const lighter = selectDowngrade(
 			sources,
 			source.file_id,
@@ -707,6 +824,18 @@ export function TitlePlayer({
 		if (!streamUrl || !sourceId) return;
 		const failure = await diagnosePlaybackFailure(streamUrl, mediaErrorCode);
 		if (currentLoad.current !== load) return;
+		// The demuxer has tried again for itself, and a television's trouble is
+		// not this browser's.
+		const isRecoverable =
+			!isRepackaged &&
+			!isCasting &&
+			(hasStarted.current || recovery.isRecovering);
+		if (!isRecoverable || !recovery.failed(failure.kind)) fail(failure);
+	}
+
+	function fail(failure: PlaybackFailure) {
+		if (!sourceId) return;
+		recovery.recovered();
 		telemetry.failed(failure.kind === "network");
 		void telemetry.flush();
 		setSession((current) => ({
@@ -760,8 +889,17 @@ export function TitlePlayer({
 		return <p className="mb-6 text-muted-foreground">No streamable file.</p>;
 	}
 
-	const verdict = choice.verdicts.get(source.file_id);
-	const isRepackaged = verdict?.playable === true && !!verdict.isRepackaged;
+	if (isMeasuringFirst) {
+		return (
+			<p
+				role="status"
+				className="mb-6 flex aspect-video w-full max-w-4xl items-center justify-center rounded-md bg-muted text-muted-foreground"
+			>
+				Checking your connection…
+			</p>
+		);
+	}
+
 	const refused =
 		isRepackaged && refusedTracks?.fileId === part.file_id
 			? refusedTracks
@@ -807,6 +945,31 @@ export function TitlePlayer({
 			? softwareDecodeDetail(video.codec)
 			: null;
 	const { failure, downgrade } = session;
+	const playing: Omit<PlaybackStatsInput, "audioIndex"> = {
+		delivery: casting.isConnected
+			? "cast"
+			: isRepackaged
+				? "repackaged"
+				: "browser",
+		source,
+		partIndex,
+		part,
+		isAudioDecodedHere: isDecodedHere,
+		stalls,
+		linkBps,
+		startMs,
+		retries: recovery.retries,
+		stopped: failure?.kind,
+	};
+	const copyReport = () =>
+		copyStats(
+			playbackStats(
+				{ ...playing, audioIndex: readAudioIndex() },
+				element,
+				matroska?.transfer ?? null,
+				window.devicePixelRatio,
+			),
+		);
 	const anotherVersion = failure?.suggestsAnotherVersion
 		? sources.find(
 				(s) =>
@@ -834,7 +997,11 @@ export function TitlePlayer({
 			<VideoPlayer
 				key={session.attempt}
 				title={title}
-				src={castUrl ?? ((isAwaitingGrant && casting.grant?.url) || streamUrl)}
+				src={
+					castUrl ??
+					((isAwaitingGrant && casting.grant?.url) ||
+						`${streamUrl}${session.reloads > 0 ? `#${session.reloads}` : ""}`)
+				}
 				type={verdict?.playable ? verdict.mimeType : undefined}
 				poster={posterUrl}
 				// The subtitle files beside the part, and the tracks the server
@@ -868,6 +1035,7 @@ export function TitlePlayer({
 				onAudioIndexChange={(index) =>
 					setAudioPlayed({ fileId: part.file_id, index })
 				}
+				onReadFailed={(isVisible) => recovery.readFailedBehind(isVisible)}
 				onRefusedTracks={(refused) =>
 					setRefusedTracks({ ...refused, fileId: part.file_id })
 				}
@@ -880,6 +1048,7 @@ export function TitlePlayer({
 				onPlayingChange={handlePlayingChange}
 				onPosition={handlePosition}
 				onEnded={handleEnded}
+				onStallStarted={() => !isCasting && recovery.stallStarted()}
 				onStall={handleStall}
 				onSustainedStall={handleSustainedStall}
 				onError={handleError}
@@ -891,18 +1060,7 @@ export function TitlePlayer({
 			>
 				{isStatsOpen && (
 					<PlaybackStats
-						playing={{
-							delivery: casting.isConnected
-								? "cast"
-								: isRepackaged
-									? "repackaged"
-									: "browser",
-							source,
-							partIndex,
-							part,
-							isAudioDecodedHere: isDecodedHere,
-							stalls,
-						}}
+						playing={playing}
 						readAudioIndex={readAudioIndex}
 						video={element}
 						matroska={matroska}
@@ -924,7 +1082,13 @@ export function TitlePlayer({
 									Play {sourceLabel(anotherVersion)} instead
 								</NoticeButton>
 							)}
+							{(failure.canRetry || failure.kind === "unsupported") && (
+								<NoticeButton onClick={copyReport}>Copy report</NoticeButton>
+							)}
 						</Notice>
+					)}
+					{isReconnecting && !failure && (
+						<Notice role="status" message="Reconnecting…" />
 					)}
 					{downgrade && (
 						<Notice role="status" message={downgrade.message}>
@@ -1029,13 +1193,29 @@ export function TitlePlayer({
 								>
 									{unplayable
 										? `${sourceDetails(s)} — ${unplayable.detail}`
-										: software
-											? `${sourceDetails(s)} — decodes in software here`
-											: sourceDetails(s)}
+										: joinDetails(sourceDetails(s), neededSpeed(s)) +
+											(software ? " — decodes in software here" : "")}
 								</option>
 							);
 						})}
 					</select>
+				)}
+				{linkBps !== null && (
+					<span className="text-sm text-muted-foreground">
+						Your connection: {formatBitRate(linkBps)}
+						{!playable.some((s) => isCarried(s, linkBps)) &&
+							". No version fits it, so playback may stop to load."}
+					</span>
+				)}
+				{playable.length > 1 && link.isSuccess && linkBps === null && (
+					<Button
+						variant="outline"
+						size="sm"
+						title="Uses up to 4 MB of data"
+						onClick={() => setAllowsMeasuring(true)}
+					>
+						Measure connection speed (up to 4 MB)
+					</Button>
 				)}
 				{audio.length > 1 && (
 					<select
@@ -1140,7 +1320,7 @@ function Notice({
 }: {
 	role: "alert" | "status";
 	message: string;
-	children: ReactNode;
+	children?: ReactNode;
 }) {
 	return (
 		<div

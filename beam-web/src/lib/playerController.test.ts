@@ -351,6 +351,31 @@ describe("what a stall is", () => {
 		expect(heard.onSustainedStall).toHaveBeenCalledTimes(1);
 	});
 
+	it("does not count a stall its listener excuses", () => {
+		playing();
+		heard.onStall.mockReturnValue(false);
+		for (let i = 0; i < 4; i++) {
+			controller.waiting();
+			elapse(500);
+			controller.playing();
+			advance(1);
+		}
+		expect(heard.onSustainedStall).not.toHaveBeenCalled();
+	});
+
+	it("tells again of stalls after the first telling was excused", () => {
+		heard.onSustainedStall.mockImplementationOnce((excuse) => excuse());
+		playing();
+		controller.waiting();
+		elapse(16_000);
+		expect(heard.onSustainedStall).toHaveBeenCalledTimes(1);
+		controller.playing();
+		advance(1);
+		controller.waiting();
+		elapse(16_000);
+		expect(heard.onSustainedStall).toHaveBeenCalledTimes(2);
+	});
+
 	it("forgets the last source's stalls", () => {
 		playing();
 		for (let i = 0; i < 2; i++) {

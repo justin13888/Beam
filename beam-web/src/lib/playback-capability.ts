@@ -18,6 +18,7 @@
  * does (`decodingQualities`), without rejecting any.
  */
 import type { components } from "@/api.gen";
+import { requiredBps } from "@/lib/linkSpeed";
 import { DECODED_AUDIO } from "@/lib/matroska/playback";
 import { resolutionLabel } from "@/lib/resolution";
 
@@ -617,6 +618,12 @@ export function sourceHoldsFile(source: MediaSource, fileId: string): boolean {
 	);
 }
 
+/** Whether a link of this speed plays a source without waiting, or may: not
+ * every need is known, nor every link. */
+export function isCarried(source: MediaSource, linkBps: number | null) {
+	return linkBps === null || (requiredBps(source) ?? 0) <= linkBps;
+}
+
 /**
  * Choose what to play: the requested source when it plays here, otherwise
  * the first playable one in the order given.
@@ -637,12 +644,19 @@ export function sourceHoldsFile(source: MediaSource, fileId: string): boolean {
  * merely *can* play does not beat one that plays well. Where none does, or
  * the answers are absent or still pending, the first playable source is
  * chosen as before. A requested source is honoured whatever its quality.
+ *
+ * `linkBps` is the speed of the link, where it was measured and the choice is
+ * still open. As in the core, only the sources it carries are chosen from, the
+ * requested one included; where it carries none, the one that asks the least of
+ * it wins. A source whose needs are unknown is taken to fit. The caller leaves
+ * it out for a version the viewer picked.
  */
 export function chooseSource(
 	sources: readonly MediaSource[],
 	canPlay: MediaTypeSupport,
 	requestedFileId: string | null,
 	qualities: ReadonlyMap<string, DecodingQuality> = new Map(),
+	linkBps: number | null = null,
 ): SourceChoice {
 	const verdicts = new Map<string, SourceVerdict>();
 	for (const source of sources) {
@@ -651,14 +665,20 @@ export function chooseSource(
 	const playable = sources.filter(
 		(s) => verdicts.get(s.file_id)?.playable === true,
 	);
+	const carried = playable.filter((s) => isCarried(s, linkBps));
 	const requested = requestedFileId
-		? playable.find((s) => sourceHoldsFile(s, requestedFileId))
+		? carried.find((s) => sourceHoldsFile(s, requestedFileId))
 		: undefined;
-	const efficient = playable.find((s) => {
+	const isEfficient = (s: MediaSource) => {
 		const quality = qualities.get(s.file_id);
 		return quality !== undefined && decodesEfficiently(quality);
-	});
-	const chosen = requested ?? efficient ?? playable[0] ?? null;
+	};
+	const efficient = playable.filter(isEfficient);
+	const lightest = [...(efficient.length > 0 ? efficient : playable)].sort(
+		(a, b) => (requiredBps(a) ?? 0) - (requiredBps(b) ?? 0),
+	)[0];
+	const chosen =
+		requested ?? carried.find(isEfficient) ?? carried[0] ?? lightest ?? null;
 	return {
 		chosen,
 		verdicts,

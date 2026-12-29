@@ -10,6 +10,9 @@
  * buffers and starts again from the keyframe before, rather than keeping
  * islands whose gaps would have to be found and filled later.
  */
+
+import { bufferGoal } from "@/lib/buffering";
+import { Recovery, readFailureForStatus } from "@/lib/playbackRecovery";
 import {
 	DemuxError,
 	type MatroskaDescription,
@@ -37,8 +40,12 @@ const MEDIA_ERR_NETWORK = 2;
 const MEDIA_ERR_DECODE = 3;
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
 
-/** How far ahead of the viewer to read. */
-const AHEAD_SECS = 30;
+/** What browsers let a page buffer of a film: Firefox and Safari about 100 MB,
+ * Chromium 150. */
+const QUOTA_BYTES = 100_000_000;
+/** What `bufferGoal` takes for a player's memory, of which it holds a quarter
+ * ahead: here two thirds of the quota, the rest being what was watched. */
+const MEMORY_BYTES = (QUOTA_BYTES * 4 * 2) / 3;
 /** How much of what was watched to keep, for a short step back. */
 const BEHIND_SECS = 30;
 /** What both come down to when the browser says its buffer is full. */
@@ -49,9 +56,6 @@ const TIGHT_SECS = 5;
 const BRIDGED_SECS = 0.2;
 /** A picture that starts this much later than the film is jumped to. */
 const LATE_START_SECS = 0.5;
-
-/** How long to wait before each new attempt at a read that failed. */
-const RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
 
 export interface Caption {
 	/** Which of the file's subtitle tracks, counting from 0. */
@@ -82,6 +86,9 @@ export interface MatroskaPlaybackEvents {
 	/** Which subtitle track is drawn over the film, or none: told whenever that
 	 * changes. Until then, and where drawing fails, its text is all there is. */
 	onDrawnSubtitle(subtitleIndex: number | null): void;
+	/** A read failed and will be tried again. `isVisible` says that nothing is
+	 * left to play meanwhile. */
+	onReadFailed(isVisible: boolean): void;
 	/** Playback cannot go on, with `MediaError`'s code. Told once everything
 	 * read before the failure has been played. */
 	onError(mediaErrorCode: number): void;
@@ -129,10 +136,11 @@ export class MatroskaPlayback {
 	#keyframes: number[] = [];
 	/** What the browser had no room for. */
 	#held: { lane: Lane; bytes: Uint8Array<ArrayBuffer> } | null = null;
-	#aheadSecs = AHEAD_SECS;
+	#aheadSecs: number;
+	#behindSecs: number;
 	#isAtEnd = false;
 	#isBusy = false;
-	#attempts = 0;
+	readonly #recovery = new Recovery();
 	#retry: ReturnType<typeof setTimeout> | null = null;
 	#failure: number | null = null;
 	#hasToldFailure = false;
@@ -155,6 +163,7 @@ export class MatroskaPlayback {
 		audioIndex: number | null,
 		media: () => HTMLVideoElement | null,
 		events: MatroskaPlaybackEvents,
+		isMetered = false,
 		start: () => RemoteDemuxer = startDemuxer,
 		startSubtitles: () => WorkerLike = startSubtitleWorker,
 	) {
@@ -163,6 +172,11 @@ export class MatroskaPlayback {
 		this.#audioIndex = audioIndex;
 		this.#media = media;
 		this.#events = events;
+		const { sizeBytes, durationSecs } = file;
+		const averageBps = durationSecs ? (sizeBytes * 8) / durationSecs : null;
+		const goal = bufferGoal(averageBps, MEMORY_BYTES, isMetered);
+		this.#aheadSecs = goal.aheadMs / 1000;
+		this.#behindSecs = Math.min(BEHIND_SECS, this.#aheadSecs / 2);
 		this.#demuxer = start();
 		this.src = URL.createObjectURL(this.#mediaSource);
 		this.#mediaSource.addEventListener("sourceopen", () => this.#attached(), {
@@ -173,6 +187,17 @@ export class MatroskaPlayback {
 	/** How the file is arriving; null until some of it has. */
 	get transfer(): Transfer | null {
 		return this.#demuxer.transfer;
+	}
+
+	/** Try a failed read again now, if one is waiting to be. Answers whether one
+	 * was. */
+	readAgain(): boolean {
+		if (this.#retry === null) return false;
+		clearTimeout(this.#retry);
+		this.#retry = null;
+		this.#recovery.networkReturned();
+		this.#resume();
+		return true;
 	}
 
 	/** Play another of the file's audio tracks from here on. */
@@ -317,8 +342,9 @@ export class MatroskaPlayback {
 		this.#restart = { at, keepsBuffer: false, reseats: false, ...how };
 		if (this.#retry !== null) clearTimeout(this.#retry);
 		this.#retry = null;
-		this.#attempts = 0;
+		this.#recovery.recovered();
 		this.#failure = null;
+		if (this.#isBusy) void this.#demuxer.interrupt().catch(() => {});
 		this.#wake();
 	}
 
@@ -365,7 +391,7 @@ export class MatroskaPlayback {
 
 		const output = await this.#demuxer.next();
 		// The viewer went elsewhere meanwhile, and this is from before.
-		if (this.#restart || this.#isDestroyed) return true;
+		if (this.#restart || this.#isDestroyed || !output) return true;
 		switch (output.type) {
 			case "end":
 				this.#isAtEnd = true;
@@ -380,7 +406,7 @@ export class MatroskaPlayback {
 				);
 				if (!lane) return true;
 				if (lane.kind === "video") this.#keyframes.push(...output.keyframes);
-				await this.#evict(BEHIND_SECS);
+				await this.#evict(this.#behindSecs);
 				const isTaken = await this.#append(lane, output.bytes);
 				this.#skipLateStart();
 				return isTaken;
@@ -535,7 +561,7 @@ export class MatroskaPlayback {
 			this.#held = { lane, bytes };
 			return false;
 		}
-		this.#attempts = 0;
+		this.#recovery.recovered();
 		if (this.#aheadOf(this.#now()) !== null) this.#awaited = null;
 		return true;
 	}
@@ -631,18 +657,21 @@ export class MatroskaPlayback {
 		if (this.#isDestroyed) return;
 		// The element failed of its own accord, and has said so itself.
 		if (this.#media()?.error) return;
-		const canRetry =
-			error instanceof DemuxError &&
-			error.kind === "source" &&
-			!isRefusal(error.status);
-		const delay = canRetry ? RETRY_DELAYS_MS[this.#attempts] : undefined;
-		if (delay !== undefined) {
-			this.#attempts += 1;
-			this.#retry = setTimeout(() => {
-				this.#retry = null;
-				this.#resume();
-			}, delay);
-			return;
+		if (error instanceof DemuxError && error.kind === "source") {
+			const { status } = error;
+			const step = this.#recovery.readFailed(
+				performance.now(),
+				Math.max(this.#aheadOf(this.#now()) ?? 0, 0) * 1000,
+				status ? readFailureForStatus(status) : "no_answer",
+			);
+			if (step.kind === "retry") {
+				this.#events.onReadFailed(step.isVisible);
+				this.#retry = setTimeout(() => {
+					this.#retry = null;
+					this.#resume();
+				}, step.afterMs);
+				return;
+			}
 		}
 		this.#failure =
 			error instanceof UnsupportedError
@@ -727,11 +756,6 @@ function isPlayable(track: MatroskaTrack, kind: Lane["kind"]): boolean {
 		track.codec !== undefined &&
 		MediaSource.isTypeSupported(mimeType({ track, isDecoded: false }))
 	);
-}
-
-/** Whether the server refused the file, which asking again does not change. */
-function isRefusal(status: number | undefined): boolean {
-	return status !== undefined && status >= 400 && status < 500;
 }
 
 function isFull(error: unknown): boolean {
