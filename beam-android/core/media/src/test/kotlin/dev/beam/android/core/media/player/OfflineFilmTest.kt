@@ -48,6 +48,9 @@ class OfflineFilmTest : DownloadRepositoryHarness() {
     private val exoPlayer: ExoPlayer =
         TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
             .setRenderersFactory(DefaultRenderersFactory(RuntimeEnvironment.getApplication()))
+            // The player's clock runs on while the second part is being opened, which it does not
+            // see, and can pass the ten seconds without progress that Media3 stops playback after.
+            .setStuckPlayingDetectionTimeoutMs(Int.MAX_VALUE)
             .build()
 
     @After
