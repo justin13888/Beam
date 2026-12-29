@@ -4,7 +4,7 @@
 use beam_domain::models::upload_limits::{UploadLimits, UploadRate, UploadRateOutOfRange};
 use kynos::prelude::*;
 
-use crate::models::UploadLimitSettings;
+use crate::models::{UploadLimitKbps, UploadLimitSettings};
 use crate::routes::admin::record_change;
 use crate::routes::api_error::{InternalError, ServerFault};
 use crate::routes::session_auth::AdminAuth;
@@ -23,7 +23,8 @@ pub async fn get_upload_limits(
 /// Replace the upload limits.
 ///
 /// They hold at once, for streams and downloads already running too, and they
-/// replace the ones the server was configured with until they are cleared.
+/// replace the ones the server was configured with until they are cleared. Both
+/// are named, `null` for no limit; a body that leaves one out is refused.
 #[kynos::put("/admin/upload-limits", tag = Admin, operation_id = "setUploadLimits")]
 pub async fn set_upload_limits(
     auth: AdminAuth,
@@ -36,7 +37,7 @@ pub async fn set_upload_limits(
     } = body;
     // The schema's bounds are the domain's, so what is out of them was refused
     // before it got here.
-    let rate = |kbps: Option<u32>| kbps.map(UploadRate::from_kbps).transpose();
+    let rate = |UploadLimitKbps(kbps)| kbps.map(UploadRate::from_kbps).transpose();
     let out_of_range = |err: UploadRateOutOfRange| InternalError::Internal(ServerFault::new(err));
     let limits = UploadLimits {
         server: rate(server_kbps).map_err(out_of_range)?,

@@ -197,21 +197,10 @@ async fn main() -> Result<()> {
         None
     };
 
-    let state = beam_server::state::AppState::with_clock(
-        config.clone(),
-        services,
-        probe,
-        clock,
-        metrics_handle,
-    );
-
-    // An administrator's own upload limits replace the configured ones.
-    state
-        .live
-        .uploads
-        .restore(state.services.upload_limits.as_ref())
-        .await
-        .map_err(|e| eyre!("Failed to read the upload limits: {e}"))?;
+    let state =
+        beam_server::state::AppState::start(config.clone(), services, probe, clock, metrics_handle)
+            .await
+            .map_err(|e| eyre!("Failed to read the upload limits: {e}"))?;
 
     // `build` is where Kynos checks that every operation can be described and
     // that no two interceptors contribute the same header or status. A router

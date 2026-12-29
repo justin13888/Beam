@@ -1,4 +1,4 @@
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DbErr};
 use std::ops::Deref;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use beam_domain::providers::enrichment::{EnrichmentProvider, NoopEnrichmentProvi
 use beam_domain::repositories::{
     AdminLogRepository, LanguagePreferenceRepository, UploadLimitsRepository,
 };
-use beam_domain::services::{Clock, RealClock};
+use beam_domain::services::Clock;
 use beam_index::providers::artwork::{ArtworkFetchLimits, ReqwestArtworkFetcher};
 use beam_index::providers::cameo::{CameoEnrichmentProvider, CameoWiringConfig};
 use beam_index::providers::composite::CompositeEnrichmentProvider;
@@ -94,16 +94,38 @@ pub struct AppStateInner {
 }
 
 impl AppState {
-    pub fn new(
+    /// The state the server runs on: an administrator's stored upload limits
+    /// replace the configured ones. The only constructor outside this crate, so
+    /// a server cannot start without them.
+    ///
+    /// # Errors
+    ///
+    /// The stored limits cannot be read.
+    pub async fn start(
+        config: ServerConfig,
+        services: AppServices,
+        probe: Arc<dyn DependencyProbe>,
+        clock: Arc<dyn Clock>,
+        metrics: Option<PrometheusHandle>,
+    ) -> Result<Self, DbErr> {
+        let state = Self::with_clock(config, services, probe, clock, metrics);
+        let stored = state.services.upload_limits.as_ref();
+        state.live.uploads.restore(stored).await?;
+        Ok(state)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(
         config: ServerConfig,
         services: AppServices,
         probe: Arc<dyn DependencyProbe>,
         metrics: Option<PrometheusHandle>,
     ) -> Self {
-        Self::with_clock(config, services, probe, Arc::new(RealClock), metrics)
+        let clock = Arc::new(beam_domain::services::RealClock);
+        Self::with_clock(config, services, probe, clock, metrics)
     }
 
-    pub fn with_clock(
+    pub(crate) fn with_clock(
         config: ServerConfig,
         services: AppServices,
         probe: Arc<dyn DependencyProbe>,

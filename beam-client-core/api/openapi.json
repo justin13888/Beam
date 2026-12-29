@@ -18024,7 +18024,7 @@
           "admin"
         ],
         "summary": "Replace the upload limits.",
-        "description": "They hold at once, for streams and downloads already running too, and they\nreplace the ones the server was configured with until they are cleared.",
+        "description": "They hold at once, for streams and downloads already running too, and they\nreplace the ones the server was configured with until they are cleared. Both\nare named, `null` for no limit; a body that leaves one out is refused.",
         "operationId": "setUploadLimits",
         "requestBody": {
           "content": {
@@ -29822,31 +29822,33 @@
         ],
         "description": "Everything wrong now: what `GET /v1/admin/problems` returns, the most\nsevere first, always as one complete page."
       },
+      "UploadLimitKbps": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "maximum": 100000000.0,
+        "minimum": 500.0,
+        "format": "uint32",
+        "description": "A limit in kilobits per second, where `null` is no limit."
+      },
       "UploadLimitSettings": {
         "properties": {
           "server_kbps": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "maximum": 100000000.0,
-            "minimum": 500.0,
-            "format": "uint32",
-            "description": "Every stream and download together, in kilobits per second."
+            "$ref": "#/components/schemas/UploadLimitKbps",
+            "description": "Every stream and download together."
           },
           "per_user_kbps": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "maximum": 100000000.0,
-            "minimum": 500.0,
-            "format": "uint32",
-            "description": "Each user's streams and downloads together, in kilobits per second."
+            "$ref": "#/components/schemas/UploadLimitKbps",
+            "description": "Each user's streams and downloads together."
           }
         },
         "type": "object",
-        "description": "How fast files may leave this server to people outside the networks its\noperator exempted. `null` is no limit."
+        "required": [
+          "server_kbps",
+          "per_user_kbps"
+        ],
+        "description": "How fast files may leave this server to people outside the networks its\noperator exempted. Both limits are always named."
       },
       "PinSource": {
         "type": "string",

@@ -96,6 +96,60 @@ async fn a_limit_out_of_bounds_is_refused_and_changes_nothing() {
     response.assert_status(StatusCode::OK);
 }
 
+/// A limit left out is a mistake, not a limit lifted.
+#[tokio::test]
+async fn a_body_that_does_not_name_both_limits_is_refused_and_changes_nothing() {
+    let state = configured();
+    let admin = signed_in_as(&state, true).await;
+    let before = state.live.uploads.limits();
+    for body in [
+        json!({}),
+        json!({ "server_kbps": 8_000 }),
+        json!({ "per_user_kbps": null }),
+        json!({ "server_kbps": 8_000, "per_user_kpbs": 8_000 }),
+    ] {
+        let response = admin.put(PATH).json(&body).send().await;
+        response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert_eq!(state.live.uploads.limits(), before);
+    assert_eq!(state.services.upload_limits.find().await.unwrap(), None);
+}
+
+/// The server as `main` starts it, over `state`'s own configuration and stores.
+async fn restarted(state: &AppState) -> Result<AppState, DbErr> {
+    AppState::start(
+        state.config.clone(),
+        state.services.clone(),
+        state.probe.clone(),
+        state.clock().clone(),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_restart_keeps_an_administrators_limits() {
+    let state = configured();
+    let admin = signed_in_as(&state, true).await;
+    let chosen = json!({ "server_kbps": null, "per_user_kbps": 8_000 });
+    let response = admin.put(PATH).json(&chosen).send().await;
+    response.assert_status(StatusCode::OK);
+
+    let again = restarted(&state).await.unwrap();
+    assert_ne!(
+        again.live.uploads.limits(),
+        configured().live.uploads.limits()
+    );
+    assert_eq!(again.live.uploads.limits(), state.live.uploads.limits());
+}
+
+/// Starting without the stored limits would lift them unnoticed.
+#[tokio::test]
+async fn a_server_that_cannot_read_its_limits_does_not_start() {
+    let state = state_with(|services| services.upload_limits = Arc::new(Unavailable));
+    assert!(restarted(&state).await.is_err());
+}
+
 #[tokio::test]
 async fn a_member_can_neither_read_nor_change_them() {
     let state = configured();
