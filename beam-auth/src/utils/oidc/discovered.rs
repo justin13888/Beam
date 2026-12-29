@@ -32,7 +32,7 @@ use std::time::Duration;
 /// The HTTP client `openidconnect` makes discovery, JWKS, and token
 /// requests through.
 ///
-/// oauth2 5.0.0 implements [`AsyncHttpClient`] only for reqwest 0.12; this
+/// oauth2 5.1.0 implements [`AsyncHttpClient`] only for reqwest 0.12; this
 /// is the same adapter (ported from its `reqwest_client.rs`) over the
 /// workspace's reqwest 0.13, so the server links one reqwest (issue #132).
 #[derive(Debug, Clone)]
@@ -391,7 +391,7 @@ impl DiscoveredOidcClient {
     /// One poll of the token endpoint with `device_code`, its ID token -- if
     /// the user has approved -- unverified.
     ///
-    /// One request, sent by Beam rather than by `oauth2`: oauth2 5.0.0's
+    /// One request, sent by Beam rather than by `oauth2`: oauth2 5.1.0's
     /// `DeviceAccessTokenRequest` polls in a loop until the user decides,
     /// and the single-request step inside it is private. Beam's client
     /// does the pacing (ADR-0017), so a handler makes exactly one request
