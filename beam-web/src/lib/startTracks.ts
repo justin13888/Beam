@@ -41,6 +41,16 @@ const NATIVE_FORMATS: Record<string, SidecarTextTrack["type"]> = {
 	ass: "ass",
 };
 
+/** What the player loads for a subtitle file, or null for one it cannot
+ * render. */
+function sidecarFile(
+	track: SubtitleTrack,
+): Pick<SidecarTextTrack, "src" | "type"> | null {
+	if (track.webvtt_url) return { src: track.webvtt_url, type: "vtt" };
+	const stored = NATIVE_FORMATS[track.codec.toLowerCase()];
+	return track.url && stored ? { src: track.url, type: stored } : null;
+}
+
 /**
  * The subtitle files beside a part the player can render, each marked default
  * when it is the one the server named for the viewer (issue #329):
@@ -52,6 +62,7 @@ const NATIVE_FORMATS: Record<string, SidecarTextTrack["type"]> = {
  * (`embeddedTextTracks`). A sidecar is loaded as its WebVTT conversion where the server offers one, else
  * as stored where the player parses that format, else it is left out --
  * listing a track that renders nothing would be worse than not listing it.
+ * `unofferedSubtitles` names it instead.
  */
 export function sidecarTextTracks(
 	tracks: SubtitleTrack[],
@@ -60,12 +71,7 @@ export function sidecarTextTracks(
 ): SidecarTextTrack[] {
 	return tracks.flatMap((track, index) => {
 		if (track.origin !== "sidecar" || !track.sidecar_id) return [];
-		const stored = NATIVE_FORMATS[track.codec.toLowerCase()];
-		const loaded = track.webvtt_url
-			? { src: track.webvtt_url, type: "vtt" as const }
-			: track.url && stored
-				? { src: track.url, type: stored }
-				: null;
+		const loaded = sidecarFile(track);
 		if (!loaded) return [];
 		return [
 			{
@@ -156,12 +162,21 @@ export function refusedSubtitles(
 		});
 }
 
-/** What the image formats are called on the discs they come from. */
-const IMAGE_FORMATS: Record<string, string> = {
+/** What people call the formats whose FFmpeg codec name is not that already. */
+const FORMAT_NAMES: Record<string, string> = {
 	hdmv_pgs_subtitle: "PGS",
 	dvd_subtitle: "VobSub",
 	dvb_subtitle: "DVB",
+	subrip: "SubRip",
+	webvtt: "WebVTT",
+	mov_text: "MP4 text",
 };
+
+/** A track by name and format, for one the viewer is only told of. */
+function labelWithFormat(track: SubtitleTrack): string {
+	const codec = track.codec.toLowerCase();
+	return `${subtitleLabel(track)} (${FORMAT_NAMES[codec] ?? codec.toUpperCase()})`;
+}
 
 /** The subtitles inside a file that are pictures and cannot be shown, which all
  * are where nothing can be drawn: each by name, for the viewer to be told. */
@@ -172,11 +187,28 @@ export function imageSubtitles(
 	return tracks
 		.filter((track) => track.origin === "embedded" && !track.is_text)
 		.filter((track) => embeddedFormat(track, canDraw) === undefined)
-		.map((track) => {
-			const codec = track.codec.toLowerCase();
-			const format = IMAGE_FORMATS[codec] ?? codec.toUpperCase();
-			return `${subtitleLabel(track)} (${format})`;
-		});
+		.map(labelWithFormat);
+}
+
+/**
+ * The other subtitles the menu leaves out, each by name, for the viewer to be
+ * told: text inside a file the browser opens itself, which the page never gets
+ * to read, or in a format `beam-demux` does not hand over; and a subtitle file
+ * the player cannot parse.
+ */
+export function unofferedSubtitles(
+	tracks: SubtitleTrack[],
+	isRepackaged: boolean,
+	canDraw: boolean,
+): string[] {
+	return tracks
+		.filter((track) =>
+			track.origin === "sidecar"
+				? sidecarFile(track) === null
+				: track.is_text &&
+					(!isRepackaged || embeddedFormat(track, canDraw) === undefined),
+		)
+		.map(labelWithFormat);
 }
 
 /** A track's own title, else its language's name, with forced and SDH said. */

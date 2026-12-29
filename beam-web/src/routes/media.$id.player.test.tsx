@@ -59,6 +59,47 @@ function serveMovie(overrides: Partial<MediaSource> = {}) {
 	);
 }
 
+/** The names of the text tracks the player's menu lists, kept current. */
+function recordListedTracks() {
+	const listed = new Set<string>();
+	const { add, remove } = TextTrackList.prototype;
+	vi.spyOn(TextTrackList.prototype, "add").mockImplementation(function (
+		this: TextTrackList,
+		track,
+	) {
+		listed.add(track.label ?? "");
+		return add.call(this, track);
+	});
+	vi.spyOn(TextTrackList.prototype, "remove").mockImplementation(function (
+		this: TextTrackList,
+		track,
+	) {
+		listed.delete(track.label);
+		return remove.call(this, track);
+	});
+	return listed;
+}
+
+function subtitle(
+	overrides: Partial<components["schemas"]["SubtitleTrack"]>,
+): components["schemas"]["SubtitleTrack"] {
+	return {
+		origin: "embedded",
+		index: null,
+		sidecar_id: null,
+		codec: "subrip",
+		language: null,
+		title: null,
+		is_default: false,
+		is_forced: false,
+		is_hearing_impaired: false,
+		is_text: true,
+		url: null,
+		webvtt_url: null,
+		...overrides,
+	};
+}
+
 describe("/media/$id (player element)", () => {
 	it("explains a file that will not open, though only its <source> says so", async () => {
 		serveMovie();
@@ -185,6 +226,36 @@ describe("/media/$id (player element)", () => {
 		});
 	});
 
+	it("lists the subtitle files beside a file it plays as it is, and names the subtitles inside it", async () => {
+		const listed = recordListedTracks();
+		serveMovie({
+			subtitle_tracks: [
+				subtitle({ index: 2, codec: "mov_text", language: "eng" }),
+				subtitle({
+					index: 3,
+					codec: "mov_text",
+					language: "ger",
+					is_forced: true,
+				}),
+				subtitle({
+					origin: "sidecar",
+					sidecar_id: "s1",
+					language: "fra",
+					url: "/v1/files/file-hd/subtitles/s1",
+					webvtt_url: "/v1/files/file-hd/subtitles/s1/webvtt",
+				}),
+			],
+		});
+		renderRoute("/media/movie-1");
+
+		await waitFor(() => expect([...listed]).toEqual(["French"]));
+		expect(
+			screen.getByText(/^Subtitles that can't be shown here:/),
+		).toHaveTextContent(
+			"English (MP4 text), German (Forced) (MP4 text). Another player may show them.",
+		);
+	});
+
 	describe("with a Matroska file the browser cannot open", () => {
 		/** What the page sent the demuxer's worker, which jsdom cannot run. */
 		let sent: { id: number; call: string; args: unknown[] }[];
@@ -248,20 +319,9 @@ describe("/media/$id (player element)", () => {
 					{ ...track, index: 4, codec: "dts", language: "fra" },
 				],
 				default_audio_track_index: 0,
-				subtitle_tracks: ["eng", "ger"].map((language, index) => ({
-					origin: "embedded" as const,
-					index: index + 5,
-					sidecar_id: null,
-					codec: "subrip",
-					language,
-					title: null,
-					is_default: false,
-					is_forced: false,
-					is_hearing_impaired: false,
-					is_text: true,
-					url: null,
-					webvtt_url: null,
-				})),
+				subtitle_tracks: ["eng", "ger"].map((language, index) =>
+					subtitle({ index: index + 5, language }),
+				),
 			});
 		});
 
@@ -339,25 +399,11 @@ describe("/media/$id (player element)", () => {
 		});
 
 		it("stops offering the tracks the demuxer cannot read, and says why", async () => {
-			const listed = new Set<string>();
-			const { add, remove } = TextTrackList.prototype;
-			vi.spyOn(TextTrackList.prototype, "add").mockImplementation(function (
-				this: TextTrackList,
-				track,
-			) {
-				listed.add(track.label ?? "");
-				return add.call(this, track);
-			});
-			vi.spyOn(TextTrackList.prototype, "remove").mockImplementation(function (
-				this: TextTrackList,
-				track,
-			) {
-				listed.delete(track.label);
-				return remove.call(this, track);
-			});
+			const listed = recordListedTracks();
 			renderRoute("/media/movie-1");
 			await waitFor(() => expect(opened.length).toBeGreaterThan(0));
 			await waitFor(() => expect([...listed]).toEqual(["English", "German"]));
+			expect(screen.queryByText(/^Subtitles that can't be shown/)).toBeNull();
 			opened.at(-1)?.dispatchEvent(new Event("sourceopen"));
 			await waitFor(() => expect(sent).toHaveLength(1));
 

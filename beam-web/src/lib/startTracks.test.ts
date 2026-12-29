@@ -8,6 +8,7 @@ import {
 	refusedSubtitles,
 	sidecarTextTracks,
 	subtitleLabel,
+	unofferedSubtitles,
 } from "./startTracks";
 
 type SubtitleTrack = components["schemas"]["SubtitleTrack"];
@@ -161,6 +162,52 @@ describe("subtitles inside the file", () => {
 		expect(imageSubtitles(tracks, false)).toEqual(["English (PGS)"]);
 		const dvb = track({ ...inFile, codec: "dvb_subtitle", is_text: false });
 		expect(imageSubtitles([...tracks, dvb], true)).toEqual(["English (DVB)"]);
+	});
+});
+
+describe("unofferedSubtitles", () => {
+	const inFile = { origin: "embedded" as const, sidecar_id: null, url: null };
+	const pgs = { codec: "hdmv_pgs_subtitle", is_text: false };
+	const tracks = [
+		track({ ...inFile, title: "SubRip" }),
+		track({ ...inFile, title: "Styled", codec: "ass" }),
+		track({ ...inFile, title: "MP4", codec: "mov_text" }),
+		track({ ...inFile, title: "Pictures", ...pgs }),
+		track({ title: "File" }),
+		track({ title: "Picture file", ...pgs }),
+	];
+
+	it.each([
+		{ isRepackaged: false, canDraw: false },
+		{ isRepackaged: true, canDraw: false },
+		{ isRepackaged: true, canDraw: true },
+	])(
+		"leaves every track offered or named, and none both: %o",
+		({ isRepackaged, canDraw }) => {
+			const offered = [
+				...(isRepackaged
+					? embeddedTextTracks(tracks, null, "file", new Map(), canDraw)
+					: []),
+				...sidecarTextTracks(tracks, null, absolute),
+			].map(({ label }) => label);
+			const named = [
+				...imageSubtitles(tracks, canDraw),
+				...unofferedSubtitles(tracks, isRepackaged, canDraw),
+			].map((name) => name.replace(/ \(.*\)$/, ""));
+
+			expect([...offered, ...named].sort()).toEqual(
+				tracks.map(({ title }) => title).sort(),
+			);
+		},
+	);
+
+	it("says which format each is in", () => {
+		expect(unofferedSubtitles(tracks, false, false)).toEqual([
+			"SubRip (SubRip)",
+			"Styled (ASS)",
+			"MP4 (MP4 text)",
+			"Picture file (PGS)",
+		]);
 	});
 });
 
