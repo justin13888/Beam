@@ -45,7 +45,7 @@ type Category =
 	| components["schemas"]["AdminLogCategory"]
 	| components["schemas"]["AdminEventCategory"];
 
-const CATEGORY_LABELS: Record<Category, string> = {
+export const CATEGORY_LABELS: Record<Category, string> = {
 	library_scan: "Library Scan",
 	scan_progress: "Scan Progress",
 	enrichment: "Metadata",

@@ -574,6 +574,92 @@ describe("/admin logs tab", () => {
 			await screen.findByText("Page 1 of 2 (60 total)"),
 		).toBeInTheDocument();
 	});
+
+	it("asks the server for the chosen level and category, from the first page", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/logs`, ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				if (query.has("category")) {
+					return HttpResponse.json(counted(request, [], 0));
+				}
+				return HttpResponse.json(
+					query.has("level")
+						? counted(
+								request,
+								[
+									{
+										...serverStartedLog,
+										id: "log-2",
+										level: "error" as const,
+										message: "Disk full",
+									},
+								],
+								1,
+							)
+						: counted(request, [serverStartedLog], 60),
+				);
+			}),
+		);
+		const sent = () => {
+			const gets = requests.matching("GET", "/v1/admin/logs");
+			return Object.fromEntries(gets[gets.length - 1].query);
+		};
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=logs");
+		await screen.findByText("Server started");
+		expect(sent()).toEqual({ first: "50" });
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await screen.findByText("Page 2 of 2 (60 total)");
+
+		await user.selectOptions(screen.getByLabelText("Level"), "Error");
+
+		expect(await screen.findByText("Disk full")).toBeInTheDocument();
+		expect(screen.queryByText("Server started")).not.toBeInTheDocument();
+		expect(sent()).toEqual({ level: "error", first: "50" });
+		expect(screen.getByText("Page 1 of 1 (1 total)")).toBeInTheDocument();
+		expect(screen.getByText("Matching Log Entries")).toBeInTheDocument();
+
+		await user.selectOptions(screen.getByLabelText("Category"), "Metadata");
+
+		expect(
+			await screen.findByText("No log entries match these filters."),
+		).toBeInTheDocument();
+		expect(sent()).toEqual({
+			level: "error",
+			category: "enrichment",
+			first: "50",
+		});
+
+		await user.selectOptions(screen.getByLabelText("Level"), "All levels");
+		await user.selectOptions(
+			screen.getByLabelText("Category"),
+			"All categories",
+		);
+
+		expect(await screen.findByText("Server started")).toBeInTheDocument();
+		expect(screen.getByText("Total Log Entries")).toBeInTheDocument();
+	});
+
+	it("starts again from the first page when the category changes", async () => {
+		const requests = recordRequests();
+		serveAdmin({ logs: [serverStartedLog], logCount: 60 });
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=logs");
+		await screen.findByText("Server started");
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await screen.findByText("Page 2 of 2 (60 total)");
+
+		await user.selectOptions(screen.getByLabelText("Category"), "System");
+
+		await screen.findByText("Page 1 of 2 (60 total)");
+		const gets = requests.matching("GET", "/v1/admin/logs");
+		expect(Object.fromEntries(gets[gets.length - 1].query)).toEqual({
+			category: "system",
+			first: "50",
+		});
+	});
 });
 
 describe("/admin live activity", () => {
