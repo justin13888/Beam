@@ -1,0 +1,82 @@
+name: Bug report
+description: Something in Beam does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security vulnerability?** Do not report it here: this form is public. [Report it privately](https://github.com/justin13888/Beam/security/advisories/new) instead.
+
+        Please [search the existing issues](https://github.com/justin13888/Beam/issues?q=is%3Aissue) first. If a file will not play, read [When a file won't play](https://beam.justinchung.net/using/playback-compatibility/): Beam never transcodes, so some files need a different client.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Say what you expected as well. Copy any error message, HTTP status and response body exactly.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Beam version
+      description: The `version` that `/v1/health` on your server returns. If you built it yourself, add the commit.
+      placeholder: 0.2.0-rc.2
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Server
+        - Web app
+        - Android app
+        - iOS or iPadOS app
+        - macOS app
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How is the server deployed?
+      options:
+        - Docker Compose
+        - Podman Compose
+        - Kubernetes (Helm chart)
+        - Other (say how under "Anything else?")
+        - I don't know
+  - type: input
+    id: client
+    attributes:
+      label: Device, OS and browser
+      description: For anything you see in a client.
+      placeholder: Pixel 9, Android 16, or Windows 11, Firefox 140
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server logs
+      description: |
+        Lines from around the time it happened, with `RUST_LOG=debug` if you can.
+        This issue is public: remove passwords, tokens, cookies, and any address, name or title you want to keep private.
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: |
+        - Sign-in: which OpenID Connect provider you use.
+        - Playback: the container and codecs (`ffprobe` output is ideal), and whether another client plays the file.
+        - Scanning or metadata: whether it is still wrong after a rescan.
