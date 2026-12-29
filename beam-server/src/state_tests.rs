@@ -518,7 +518,7 @@ async fn an_idp_that_cannot_take_the_client_key_stops_startup() {
         ..Default::default()
     };
 
-    let refused = connect_oidc(&config, Arc::new(RealClock)).await;
+    let refused = connect_oidc(&config, Arc::new(beam_domain::services::RealClock)).await;
 
     let message = refused.unwrap_err().to_string();
     assert!(

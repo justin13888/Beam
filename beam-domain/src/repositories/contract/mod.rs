@@ -40,6 +40,7 @@ mod playback_telemetry;
 mod show;
 mod sidecar_subtitle;
 mod trickplay;
+mod upload_limits;
 mod watch_state;
 
 /// Fixtures the shared contracts are written against. Gated behind

@@ -2,7 +2,15 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TextTrackList } from "@vidstack/react";
 import { HttpResponse, http } from "msw";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	onTestFinished,
+	vi,
+} from "vitest";
 import type { components } from "@/api.gen";
 import type { WorkerResponse } from "@/lib/matroska/protocol";
 import * as factory from "@/test/factories";
@@ -25,7 +33,10 @@ beforeEach(() => {
 	);
 });
 
-afterEach(() => {
+afterEach(async () => {
+	// The player's seek bar places its preview a frame after it is set up, and
+	// throws if it was unmounted by then, as `test/setup.ts` does after this.
+	await new Promise(requestAnimationFrame);
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -79,6 +90,65 @@ function recordListedTracks() {
 		return remove.call(this, track);
 	});
 	return listed;
+}
+
+function textTrack(label: string, language: string) {
+	return {
+		id: "1",
+		kind: "subtitles",
+		label,
+		language,
+		mode: "disabled",
+		cues: [],
+	};
+}
+
+/** Stands in for a browser that exposes the text tracks of an MP4, as jsdom
+ * reads no file. */
+function exposeTextTracks() {
+	const native = Object.assign(new EventTarget(), {
+		tracks: [] as object[],
+		onaddtrack: null as ((event: Event) => void) | null,
+		[Symbol.iterator]() {
+			return this.tracks[Symbol.iterator]();
+		},
+	});
+	native.addEventListener("addtrack", (event) => native.onaddtrack?.(event));
+	vi.spyOn(HTMLMediaElement.prototype, "textTracks", "get").mockReturnValue(
+		native as unknown as globalThis.TextTrackList,
+	);
+	// jsdom has none, and the seek bar makes one once the player is set up.
+	vi.stubGlobal("VTTCue", class {});
+	// Nor does it give a `<track>` its text track, which the player reads as soon
+	// as it adds one.
+	const owned = new WeakMap<HTMLTrackElement, object>();
+	Object.defineProperty(HTMLTrackElement.prototype, "track", {
+		get(this: HTMLTrackElement) {
+			const track = owned.get(this) ?? textTrack(this.label, this.srclang);
+			owned.set(this, track);
+			return track;
+		},
+		configurable: true,
+	});
+	onTestFinished(() => {
+		Reflect.deleteProperty(HTMLTrackElement.prototype, "track");
+	});
+	return Object.assign(native, {
+		/** The player sets its element up only once it is on screen, which
+		 * nothing is in jsdom, so it is asked to. */
+		watched: () =>
+			waitFor(() => {
+				document
+					.querySelector("[data-media-player]")
+					?.dispatchEvent(new Event("media-start-loading"));
+				expect(native.onaddtrack).not.toBeNull();
+			}),
+		/** Adds a track to the element's list, as the browser does. */
+		offer(track: object) {
+			native.tracks.push(track);
+			native.dispatchEvent(Object.assign(new Event("addtrack"), { track }));
+		},
+	});
 }
 
 function subtitle(
@@ -217,7 +287,11 @@ describe("/media/$id (player element)", () => {
 			await screen.findByRole("button", { name: "Stats for nerds" }),
 		);
 		const stats = screen.getByRole("region", { name: "Stats for nerds" });
-		expect(stats).toHaveTextContent("AAC · stereo");
+		// The page can be told of its element only after the element is there, and
+		// the panel then waits for its next reading.
+		await waitFor(() => expect(stats).toHaveTextContent("AAC · stereo"), {
+			timeout: 3_000,
+		});
 
 		// Nothing tells the page: only the next reading can.
 		audioTracks[0].enabled = false;
@@ -258,21 +332,7 @@ describe("/media/$id (player element)", () => {
 	});
 
 	it("does not call a subtitle inside the file unavailable once the browser offers it", async () => {
-		// Stands in for a browser that exposes the text tracks of an MP4, as
-		// jsdom reads no file.
-		const native = Object.assign(new EventTarget(), {
-			tracks: [] as object[],
-			onaddtrack: null as ((event: Event) => void) | null,
-			[Symbol.iterator]() {
-				return this.tracks[Symbol.iterator]();
-			},
-		});
-		native.addEventListener("addtrack", (event) => native.onaddtrack?.(event));
-		vi.spyOn(HTMLMediaElement.prototype, "textTracks", "get").mockReturnValue(
-			native as unknown as globalThis.TextTrackList,
-		);
-		// jsdom has none, and the seek bar makes one once the player is set up.
-		vi.stubGlobal("VTTCue", class {});
+		const native = exposeTextTracks();
 		const listed = recordListedTracks();
 		serveMovie({
 			subtitle_tracks: ["eng", "ger"].map((language, index) =>
@@ -282,25 +342,9 @@ describe("/media/$id (player element)", () => {
 		renderRoute("/media/movie-1");
 		const notice = await screen.findByText(/^Subtitles that can't be shown/);
 		expect(notice).toHaveTextContent("English (MP4 text), German (MP4 text)");
-		// The player sets its element up only once it is on screen, which
-		// nothing is in jsdom, so it is asked to.
-		await waitFor(() => {
-			document
-				.querySelector("[data-media-player]")
-				?.dispatchEvent(new Event("media-start-loading"));
-			expect(native.onaddtrack).not.toBeNull();
-		});
+		await native.watched();
 
-		const track = {
-			id: "1",
-			kind: "subtitles",
-			label: "English",
-			language: "en",
-			mode: "disabled",
-			cues: [],
-		};
-		native.tracks.push(track);
-		native.dispatchEvent(Object.assign(new Event("addtrack"), { track }));
+		native.offer(textTrack("English", "en"));
 
 		await waitFor(() => expect(notice).not.toHaveTextContent("English"));
 		expect(notice).toHaveTextContent("German (MP4 text)");
@@ -311,6 +355,42 @@ describe("/media/$id (player element)", () => {
 		native.tracks.length = 0;
 		document.querySelector("video")?.dispatchEvent(new Event("emptied"));
 		await waitFor(() => expect(notice).toHaveTextContent("English (MP4 text)"));
+	});
+
+	it("still names a subtitle inside the file when the player shows a subtitle file in the same language", async () => {
+		const native = exposeTextTracks();
+		serveMovie({
+			subtitle_tracks: [
+				// Never offered, Japanese keeps the notice up whatever else leaves it.
+				...["eng", "ger", "jpn"].map((language, index) =>
+					subtitle({ index: index + 2, codec: "mov_text", language }),
+				),
+				subtitle({
+					origin: "sidecar",
+					sidecar_id: "s1",
+					language: "eng",
+					url: "/v1/files/file-hd/subtitles/s1",
+					webvtt_url: "/v1/files/file-hd/subtitles/s1/webvtt",
+				}),
+			],
+		});
+		const { container } = renderRoute("/media/movie-1");
+		const notice = await screen.findByText(/^Subtitles that can't be shown/);
+		await native.watched();
+
+		// The one the player itself adds for the subtitle file.
+		const own = await waitFor(() => {
+			const element = container.querySelector<HTMLTrackElement>("video track");
+			expect(element).not.toBeNull();
+			return element as HTMLTrackElement;
+		});
+		expect(own.track.language).toBe("eng");
+		native.offer(own.track);
+		// One from the file, whose leaving the notice says the list was read.
+		native.offer(textTrack("German", "de"));
+
+		await waitFor(() => expect(notice).not.toHaveTextContent("German"));
+		expect(notice).toHaveTextContent("English (MP4 text)");
 	});
 
 	describe("with a Matroska file the browser cannot open", () => {

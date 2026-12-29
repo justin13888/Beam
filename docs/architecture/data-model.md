@@ -770,6 +770,19 @@ Operational event log surfaced in the admin area.
 
 Indexes: `created_at DESC` (recent-first admin log view), `level`.
 
+### `upload_limits`
+The upload limits an administrator set ([streaming.md](streaming.md#upload-limits)). One row at most:
+no row means the server's configuration decides, and clearing the limits deletes it.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | SMALLINT | no | PK; a `CHECK` holds it to `1`, so there is never a second row |
+| `server_kbps` | INTEGER | yes | every stream and download together, in kilobits per second; NULL is no limit |
+| `per_user_kbps` | INTEGER | yes | each user's streams and downloads together, in the same unit; NULL is no limit |
+| `updated_at` | TIMESTAMPTZ | no | |
+
+**CHECK constraints:** each limit is between 500 and 100000000.
+
 ## Invariants
 
 - **Files dual-FK CHECK:** a `files` row has `movie_entry_id` XOR `episode_id` set, unless

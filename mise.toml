@@ -829,6 +829,24 @@ arg "[profile]" help="all (default), load or soak"
 '''
 run = 'scripts/perf/run.sh ${usage_profile:-all}'
 
+[tasks."perf:network"]
+description = "Opt-in: how fast playback starts, seeks and stalls over simulated long-distance networks (needs a container runtime)"
+depends = ["deps:js"]
+# The long-distance bench (#691). scripts/netbench/run.sh composes the whole
+# stack behind a TLS proxy whose answers are delayed, limited and lost as
+# scripts/netbench/profiles.json says, first checks with a plain download that
+# they are, and then plays the same film from MP4 and Matroska, over HTTP/2 and
+# HTTP/1.1. docs/testing.md has the networks and what was measured.
+#
+# Deliberately outside `ci` and every CI job, like `perf:server`: it needs a
+# container runtime (NFR-201), an FFmpeg CLI with libx264, openssl and Dex's port
+# 5556, builds both images, and reports numbers rather than passing or failing.
+# `android` also needs what `android:e2e` does, and `tcp` only /dev/kvm.
+usage = '''
+arg "[mode]" help="web (default), verify, android or tcp"
+'''
+run = 'scripts/netbench/run.sh ${usage_mode:-web}'
+
 [tasks."k8s:smoke"]
 description = "Opt-in: install the Helm chart into a throwaway k3d cluster, run e2e-server tests through its ingress, upgrade it and check again (needs a container runtime)"
 depends = ["deps:ffmpeg-build"]

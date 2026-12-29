@@ -1,0 +1,6 @@
+# What shapes the bench's network: tc, and ethtool to turn off the segmentation
+# offloads that would make netem drop 64 KiB at a time instead of one packet.
+FROM docker.io/library/alpine:3.25.1@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1
+RUN apk add --no-cache iproute2-tc iproute2-minimal ethtool
+COPY shape.sh /usr/local/bin/shape
+CMD ["sleep", "infinity"]

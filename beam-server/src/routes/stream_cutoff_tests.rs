@@ -1,10 +1,13 @@
-//! A response already being sent stops when its caller's access ends (issue
-//! #692): the delivery routes' real bodies, read a frame at a time so access
-//! can end between two of them.
+//! What changes for a response already being sent: it stops when its caller's
+//! access ends (issue #692), and it is held to the upload limits (issue #691).
+//! The delivery routes' real bodies, read a frame at a time so that either can
+//! change between two of them.
 
+use std::future::Future as _;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use beam_auth::utils::{
@@ -22,6 +25,7 @@ use beam_domain::repositories::show::in_memory::InMemoryShowRepository;
 use beam_domain::services::TestClock;
 use http_body::Body as _;
 use kynos::http::body::Body;
+use kynos::http::forwarded::{ProxyHeader, TrustedProxies};
 use kynos::http::{Request, StatusCode, header};
 use kynos::prelude::*;
 use kynos::router::service::Service;
@@ -30,6 +34,7 @@ use uuid::Uuid;
 
 use super::{download_file, grant_file, stream_file};
 use crate::routes::test_support::{WithSession, access_over, idle_services};
+use crate::services::bandwidth::UploadConfig;
 use crate::services::library::{InMemoryPathValidator, LocalLibraryService};
 use crate::services::library::{LibraryService, LibraryServiceDependencies};
 use crate::services::stream_access::{RECHECK_INTERVAL, UNCONFIRMED_LIMIT};
@@ -57,6 +62,14 @@ impl Fixture {
     }
 
     async fn over(clock: Arc<TestClock>, sessions: Arc<dyn SessionStore>) -> Self {
+        Self::configured(clock, sessions, UploadConfig::default()).await
+    }
+
+    async fn configured(
+        clock: Arc<TestClock>,
+        sessions: Arc<dyn SessionStore>,
+        upload: UploadConfig,
+    ) -> Self {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("film.mkv");
         std::fs::write(&path, vec![7u8; LENGTH]).unwrap();
@@ -106,6 +119,7 @@ impl Fixture {
         let state = AppState::with_clock(
             crate::config::ServerConfig {
                 cookie_secure: Some(false),
+                upload,
                 ..Default::default()
             },
             services,
@@ -156,16 +170,29 @@ impl Fixture {
                 "/v1",
                 Router::new().mount(kynos::routes![stream_file, download_file, grant_file]),
             )
+            .trusted_proxies(TrustedProxies::hops(ProxyHeader::XForwarded, 1))
             .build(self.state.clone())
             .expect("the delivery router describes itself")
     }
 
     async fn fetch(&self, target: &str, session: Option<&str>) -> Fetch {
+        self.fetch_with(target, session, &[]).await
+    }
+
+    async fn fetch_with(
+        &self,
+        target: &str,
+        session: Option<&str>,
+        headers: &[(&'static str, &str)],
+    ) -> Fetch {
         let mut request = Request::new(Body::empty());
         *request.uri_mut() = target.parse().expect("a request target");
         if let Some(token) = session {
             let cookie = format!("beam_session={token}").parse().unwrap();
             request.headers_mut().insert(header::COOKIE, cookie);
+        }
+        for (name, value) in headers {
+            request.headers_mut().insert(*name, value.parse().unwrap());
         }
         let response = self.service().call(request).await;
         Fetch {
@@ -202,6 +229,24 @@ impl Fetch {
                 true
             }
             Some(Err(_)) | None => false,
+        }
+    }
+
+    /// Takes one more frame, unless the upload limits hold it back: then
+    /// something sleeps on `clock` until it may go, and the answer is `false`.
+    async fn next_unless_held(&mut self, clock: &TestClock) -> bool {
+        loop {
+            let mut next = std::pin::pin!(self.next());
+            let polled = std::future::poll_fn(|context| Poll::Ready(next.as_mut().poll(context)));
+            if let Poll::Ready(is_frame) = polled.await {
+                assert!(is_frame, "the response ended");
+                return true;
+            }
+            if clock.waiter_count() > 0 {
+                return false;
+            }
+            // The file is being read, on another thread.
+            tokio::task::yield_now().await;
         }
     }
 
@@ -352,5 +397,97 @@ async fn a_stopped_stream_ends_and_is_refused_a_restart() {
             StatusCode::CONFLICT,
             "https://beam.justinchung.net/reference/errors/#stream-stopped",
         );
+    }
+}
+
+/// The slowest limit there is: a 64 KiB piece a little more than each second.
+fn slowest() -> UploadConfig {
+    UploadConfig {
+        limit_kbps: Some(500),
+        exempt_networks: vec!["192.168.1.0/24".to_owned()],
+        ..UploadConfig::default()
+    }
+}
+
+async fn limited() -> Fixture {
+    let clock = Arc::new(TestClock::starting_at(chrono::Utc::now()));
+    let sessions = Arc::new(InMemorySessionStore::new(clock.clone()));
+    Fixture::configured(clock, sessions, slowest()).await
+}
+
+/// On both endpoints, and counted by the metrics that say how long.
+#[tokio::test]
+async fn a_running_stream_is_held_to_a_limit_set_since() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    for endpoint in ["stream", "download"] {
+        let fixture = Fixture::new().await;
+        let (_, token) = fixture.sign_in("watching").await;
+        let mut stream = fixture.start(endpoint, &token).await;
+        assert!(stream.next().await);
+
+        let limits = slowest().limits().unwrap();
+        let store = fixture.state.services.upload_limits.as_ref();
+        let uploads = &fixture.state.live.uploads;
+        uploads.change(store, Some(limits)).await.unwrap();
+
+        let clock = &fixture.clock;
+        assert!(stream.next_unless_held(clock).await, "a rested limit");
+        let received = stream.received;
+        assert!(!stream.next_unless_held(clock).await, "{endpoint}");
+        clock.advance(Duration::from_secs(2));
+        assert!(stream.next_unless_held(clock).await, "{endpoint}");
+
+        let recorded = crate::routes::test_support::Recorded::of(&snapshotter);
+        let labels = [("endpoint", endpoint)];
+        let bytes = recorded.counter("beam_upload_limited_bytes_total", &labels);
+        assert_eq!(bytes, Some(2 * (stream.received - received) as u64));
+        let waits = recorded.histogram("beam_upload_wait_seconds", &labels);
+        assert_eq!(waits, Some(vec![0.0, 2.0]));
+        let limit = recorded.gauge("beam_upload_limit_bytes_per_second", &[("scope", "server")]);
+        assert_eq!(limit, Some(62_500.0));
+    }
+}
+
+/// Access that ends while a stream waits for its turn ends the stream.
+#[tokio::test]
+async fn a_stream_waiting_for_its_turn_is_checked_again_after_it() {
+    let fixture = limited().await;
+    let (_, token) = fixture.sign_in("watching").await;
+    let mut stream = fixture.start("stream", &token).await;
+    assert!(!stream.next_unless_held(&fixture.clock).await);
+
+    fixture.sessions.delete(&token).await.unwrap();
+    fixture.clock.advance(RECHECK_INTERVAL);
+
+    stream.assert_cut_off("session revoked while waiting").await;
+}
+
+/// A device at home is not held back, and nothing that came through a tunnel
+/// is taken for one: the tunnel's near end has a home address.
+#[tokio::test]
+async fn only_a_device_at_home_is_exempt_from_the_limit() {
+    let home = ("x-forwarded-for", "192.168.1.20");
+    for (headers, is_exempt) in [
+        (vec![home], true),
+        (vec![("x-forwarded-for", "203.0.113.9")], false),
+        (
+            vec![("x-forwarded-for", "203.0.113.9, 192.168.1.20")],
+            false,
+        ),
+        (vec![home, ("cf-connecting-ip", "203.0.113.9")], false),
+        (vec![home, ("tailscale-funnel-request", "?1")], false),
+        (vec![home, ("forwarded", "for=203.0.113.9")], false),
+        (vec![home, ("x-real-ip", "203.0.113.9")], false),
+        (vec![], false),
+    ] {
+        let fixture = limited().await;
+        let (_, token) = fixture.sign_in("watching").await;
+        let target = format!("/v1/files/{}/stream", fixture.file_id);
+        let mut stream = fixture.fetch_with(&target, Some(&token), &headers).await;
+        assert!(stream.next().await);
+        let is_sent = stream.next_unless_held(&fixture.clock).await;
+        assert_eq!(is_sent, is_exempt, "{headers:?}");
     }
 }

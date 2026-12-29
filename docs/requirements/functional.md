@@ -685,6 +685,11 @@ reused.
   main audio track, in the background, writing nothing beside the library's files. An operator MUST
   be able to turn detection off, which MUST keep what was already detected and leave chapters' and
   administrators' markers working.
+- **FR-519**: The server MUST be able to limit how fast files leave it, for the whole server and for
+  each user, with neither limit set by default. Under a limit, playback MUST go before downloads, and
+  users MUST share what there is equally however many requests each opens. Only the networks the
+  operator names may be exempt, and a request whose origin is unclear or tunnelled MUST count as
+  remote. A change of limit MUST reach the streams already running.
 
 ## FR-6xx — Administration
 

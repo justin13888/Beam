@@ -82,6 +82,9 @@ or `BEAM_OIDC_CLIENT_KEY`, `BEAM_OIDC_CLIENT_AUTH_METHOD`, `BEAM_OIDC_SCOPES`,
 **Reverse proxies** — `BEAM_TRUSTED_PROXIES` (CIDR networks whose `X-Forwarded-For` is believed for
 the session address and the rate-limit key; empty, the socket peer is the client)
 
+**Upload limits** (off unless set) — `BEAM_UPLOAD_LIMIT_KBPS`, `BEAM_UPLOAD_LIMIT_PER_USER_KBPS`,
+`BEAM_UPLOAD_EXEMPT_NETWORKS`; see [Production checklist](/operate/production/)
+
 **Observability** — `BEAM_ENABLE_METRICS`, `RUST_LOG`
 
 **Anonymous library report** (opt-in, off unless set) — `BEAM_TELEMETRY_URL`; see

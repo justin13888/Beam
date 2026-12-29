@@ -1,0 +1,10 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin 2>/dev/null
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mount -t tmpfs run /run
+for module in tcp_bbr sch_netem sch_fq veth; do modprobe "$module"; done
+python3 /lab.py 2>&1
+poweroff -f

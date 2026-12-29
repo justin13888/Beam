@@ -583,6 +583,130 @@ slower. That is the trade the tier makes to stay green on a shared machine. It n
 runtime, an FFmpeg CLI and Dex's port 5556, and it is only meaningful on a host whose capacity is
 known, so it sits outside `ci` (NFR-201) and, unlike `e2e:server`, no CI job runs it.
 
+## The long-distance tier
+
+The tiers above reach the server over a loopback, where every stream starts at once. `mise run
+perf:network` plays one two-minute film (720p, a steady 3 Mbit/s, two seconds between keyframes) over
+simulated networks, from MP4 and from the same encoding in Matroska, and prints what a viewer waits
+for. It reports and judges nothing, so it is outside `ci` and no CI job runs it.
+
+`scripts/netbench/run.sh` builds both images and composes the root stack as its own project
+(`beam-netbench`) behind Traefik. `shape.sh` puts netem on what the proxy sends its clients, with these
+numbers from `profiles.json`:
+
+| Network | Stands for | Round trip | Speed | Loss | Queue |
+|---|---|---|---|---|---|
+| `nearby` | the same country, a cable line | 20 ms | 100 Mbit/s | none | 100 ms |
+| `continent` | another continent, a good line | 200 ms | 25 Mbit/s | 0.1% | 100 ms |
+| `mobile` | a phone away from home | 80 ms | 12 Mbit/s | 0.5% | 300 ms |
+| `hotel` | crowded hotel Wi-Fi | 120 ms | 5 Mbit/s | 2% | 200 ms |
+
+Losses are independent of each other, and the round trip never varies: a real link has bursts of both.
+The whole round trip is spent on the way to the client, and only its speed is limited.
+
+- **`verify`** runs first, and alone when asked for: over each network a plain download has to be
+  answered after three round trips and at no more than the network's speed, or, where nothing is
+  lost, at 80% of it at least. An unshaped connection fails all four.
+- **`web`** (the default) plays in the Chromium of beam-web's own Playwright release, in a container
+  beside the proxy, over HTTP/2 and then HTTP/1.1. Matroska goes through beam-web's demuxer, whatever
+  that Chromium would open itself.
+- **`android`** plays in the debug app on an emulator (`NetworkBench.kt`). It needs what `android:e2e`
+  needs, and `mise run android:sdk` first.
+- **`tcp`** compares [TCP settings](#tcp-settings), in a virtual machine. It needs only `/dev/kvm`.
+
+In each play the title is opened, watched for 20 seconds, sought to 1:30 and watched for 20 more. *First
+picture* is from opening the title in the browser, which plays as soon as it can, and from pressing play
+in the app. *After a seek* is until a picture from there. A *stall* in the browser is over a quarter of
+a second without a new picture; in the app it is the player running out of film.
+`BEAM_NETBENCH_PROFILES`, `BEAM_NETBENCH_REPEATS` and the others `run.sh` lists narrow a run or repeat it.
+
+### What was measured
+
+These are first figures, not a clean baseline: the host was shared, ran short of memory at times that
+evening, and its memory was not sampled while the films played. Repeat them before comparing against them.
+
+On 2026-12-28, in the Chromium of Playwright 1.66.1, on a host with 14 CPUs (AMD Ryzen 7 7800X3D) and
+Linux 7.3.11, whose load was under 5. Three plays each, in seconds: the median, then the lowest and
+highest, which is how far one run is from the next.
+
+| Network | Protocol | Container | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|---|
+| nearby | h2 | mp4 | 0.33 (0.25-0.40) | 0.12 (0.11-0.12) | 0 (0-0) | 0.00 (0.00-0.00) |
+| nearby | h2 | mkv | 0.49 (0.48-0.56) | 0.26 (0.23-0.33) | 0 (0-0) | 0.00 (0.00-0.00) |
+| nearby | http/1.1 | mp4 | 0.29 (0.25-0.35) | 0.18 (0.11-0.36) | 0 (0-0) | 0.00 (0.00-0.00) |
+| nearby | http/1.1 | mkv | 0.55 (0.47-0.64) | 0.23 (0.22-0.23) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | h2 | mp4 | 1.37 (1.34-1.45) | 0.46 (0.36-0.52) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | h2 | mkv | 2.54 (2.53-2.57) | 1.50 (1.02-1.70) | 1 (1-2) | 0.45 (0.37-0.83) |
+
+**Not measured:** `continent` over HTTP/1.1, and `mobile` and `hotel` over either, in the browser. Their
+networks were checked with `verify` and compared in the table below, but no film was played over them.
+`mise run perf:network` without arguments fills the gaps, in about an hour.
+
+In the debug app on the `medium_phone` emulator (Android 17, software decoding), on the same host at a
+load of 10, one play each, so with no spread. The host was out of memory about ten minutes earlier,
+during a run that was thrown away; it had 17 GB available a few minutes before this one:
+
+| Network | Container | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|
+| continent | mp4 | 2.83 | 1.89 | 0 | 0.00 |
+| continent | mkv | 2.71 | 5.80 | 0 | 0.00 |
+
+**Not measured:** `nearby`, `mobile` and `hotel` in the app, HTTP/1.1 there, and any real phone.
+
+### TCP settings
+
+`mise run perf:network tcp`, on that host the same evening and also without its memory sampled, Linux 7.3.11 in the virtual machine, five connections each:
+the Mbit/s that arrived in the first eight seconds, and the seconds from a seek on the same connection to
+its first byte. The median, and then the lowest and highest. *Unsent* is `tcp_notsent_lowat` and *buffer*
+the third number of `tcp_wmem`, 4 MiB unless given. `fast` is 300 Mbit/s at 200 ms, without loss.
+
+| Network | Sender | Mbit/s | Seconds to seek |
+|---|---|---|---|
+| nearby | cubic (default) | 94.61 (94.42-94.63) | 0.22 (0.22-0.23) |
+| nearby | cubic, unsent 128 KiB | 94.46 (94.44-94.62) | 0.10 (0.06-0.12) |
+| nearby | cubic, buffer 32 MiB | 94.51 (93.68-94.60) | 0.29 (0.16-0.50) |
+| nearby | BBR | 93.37 (86.96-94.38) | 0.23 (0.23-0.26) |
+| nearby | BBR, unsent 128 KiB | 86.11 (77.29-92.44) | 0.03 (0.03-0.03) |
+| nearby | BBR, unsent 128 KiB, buffer 32 MiB | 92.76 (92.52-94.40) | 0.04 (0.03-0.05) |
+| continent | cubic (default) | 14.08 (8.20-14.44) | 2.96 (2.62-5.31) |
+| continent | cubic, unsent 128 KiB | 13.26 (4.53-14.69) | 0.29 (0.24-0.32) |
+| continent | cubic, buffer 32 MiB | 10.67 (2.35-14.94) | 9.83 (0.90-15.00) |
+| continent | BBR | 18.28 (17.51-18.78) | 0.93 (0.74-1.16) |
+| continent | BBR, unsent 128 KiB | 18.24 (16.10-18.89) | 0.24 (0.23-0.42) |
+| continent | BBR, unsent 128 KiB, buffer 32 MiB | 17.60 (15.13-19.68) | 0.27 (0.23-0.48) |
+| mobile | cubic (default) | 3.77 (1.83-6.29) | 2.78 (0.77-4.88) |
+| mobile | cubic, unsent 128 KiB | 4.22 (3.37-6.17) | 0.34 (0.22-0.41) |
+| mobile | cubic, buffer 32 MiB | 2.77 (1.91-5.12) | 1.16 (0.31-4.44) |
+| mobile | BBR | 10.34 (9.62-10.95) | 1.71 (1.51-1.90) |
+| mobile | BBR, unsent 128 KiB | 7.88 (7.17-9.84) | 0.15 (0.14-0.18) |
+| mobile | BBR, unsent 128 KiB, buffer 32 MiB | 10.91 (9.61-11.07) | 0.13 (0.13-0.19) |
+| hotel | cubic (default) | 1.33 (0.84-1.82) | 3.53 (1.25-7.63) |
+| hotel | cubic, unsent 128 KiB | 1.08 (0.62-2.17) | 0.83 (0.62-1.53) |
+| hotel | cubic, buffer 32 MiB | 1.07 (0.86-1.16) | 2.66 (2.06-8.10) |
+| hotel | BBR | 4.48 (4.42-4.49) | 2.73 (2.58-2.91) |
+| hotel | BBR, unsent 128 KiB | 4.43 (4.31-4.55) | 0.25 (0.24-0.31) |
+| hotel | BBR, unsent 128 KiB, buffer 32 MiB | 4.54 (4.43-4.58) | 0.29 (0.25-0.37) |
+| fast | cubic (default) | 82.73 (81.14-83.37) | 0.20 (0.20-0.21) |
+| fast | cubic, unsent 128 KiB | 82.41 (80.11-82.82) | 0.20 (0.20-0.21) |
+| fast | cubic, buffer 32 MiB | 200.16 (191.08-206.98) | 0.57 (0.20-0.81) |
+| fast | BBR | 82.93 (82.26-83.34) | 0.20 (0.20-0.20) |
+| fast | BBR, unsent 128 KiB | 76.31 (68.72-84.43) | 0.20 (0.20-0.21) |
+| fast | BBR, unsent 128 KiB, buffer 32 MiB | 154.34 (129.22-180.65) | 0.33 (0.20-0.60) |
+
+BBR kept about three times the speed of `cubic` over the two networks that lose the most, and 30% more
+over `continent`. A limit on what is unsent brought a seek on a shared connection, up to 3.5 seconds at
+the median without it, under one second everywhere, and with BBR to about two round trips. A larger buffer helped only `fast`, where 4 MiB is a ceiling of
+83 Mbit/s, and made seeks slower elsewhere.
+
+The browser was tried with one of these settings on one network: `tcp_notsent_lowat=131072` at the
+proxy, `continent`, HTTP/2, one play each. It took 0.36 seconds to a picture after a seek from MP4 and
+1.74 from Matroska, against 0.46 (0.36-0.52) and 1.50 (1.02-1.70) without: no difference that one play
+can show. The table's sender always has film queued when the seek comes; a browser that has read far
+enough ahead leaves none, which may be why. BBR was not tried in the browser, because the host has no such module loaded.
+
+[`deployment.md`](operations/deployment.md#viewers-far-away) has what to set. Beam itself sets no socket
+option: these belong to the connection the viewer has, which ends at the proxy.
+
 ## The Android end-to-end tier
 
 The Android suite runs on the JVM: Robolectric and Roborazzi render every screen against the

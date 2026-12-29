@@ -1,4 +1,4 @@
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DbErr};
 use std::ops::Deref;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,8 +14,10 @@ use beam_auth::utils::{
 };
 use beam_domain::providers::artwork::ArtworkFetcher;
 use beam_domain::providers::enrichment::{EnrichmentProvider, NoopEnrichmentProvider};
-use beam_domain::repositories::{AdminLogRepository, LanguagePreferenceRepository};
-use beam_domain::services::{Clock, RealClock};
+use beam_domain::repositories::{
+    AdminLogRepository, LanguagePreferenceRepository, UploadLimitsRepository,
+};
+use beam_domain::services::Clock;
 use beam_index::providers::artwork::{ArtworkFetchLimits, ReqwestArtworkFetcher};
 use beam_index::providers::cameo::{CameoEnrichmentProvider, CameoWiringConfig};
 use beam_index::providers::composite::CompositeEnrichmentProvider;
@@ -37,6 +39,7 @@ use crate::{
         access::{AccessRepositories, AccessService},
         admin_users::{AdminUserDependencies, AdminUserService},
         artwork::{ArtworkCache, ArtworkCacheConfig},
+        bandwidth::UploadBudget,
         collections::CollectionService,
         health::DependencyProbe,
         library::{
@@ -90,29 +93,52 @@ pub struct AppStateInner {
 }
 
 impl AppState {
-    pub fn new(
+    /// The state the server runs on: an administrator's stored upload limits
+    /// replace the configured ones. The only constructor outside this crate, so
+    /// a server cannot start without them.
+    ///
+    /// # Errors
+    ///
+    /// The stored limits cannot be read.
+    pub async fn start(
+        config: ServerConfig,
+        services: AppServices,
+        probe: Arc<dyn DependencyProbe>,
+        clock: Arc<dyn Clock>,
+        metrics: Option<PrometheusHandle>,
+    ) -> Result<Self, DbErr> {
+        let state = Self::with_clock(config, services, probe, clock, metrics);
+        let stored = state.services.upload_limits.as_ref();
+        state.live.uploads.restore(stored).await?;
+        Ok(state)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(
         config: ServerConfig,
         services: AppServices,
         probe: Arc<dyn DependencyProbe>,
         metrics: Option<PrometheusHandle>,
     ) -> Self {
-        Self::with_clock(config, services, probe, Arc::new(RealClock), metrics)
+        let clock = Arc::new(beam_domain::services::RealClock);
+        Self::with_clock(config, services, probe, clock, metrics)
     }
 
-    pub fn with_clock(
+    pub(crate) fn with_clock(
         config: ServerConfig,
         services: AppServices,
         probe: Arc<dyn DependencyProbe>,
         clock: Arc<dyn Clock>,
         metrics: Option<PrometheusHandle>,
     ) -> Self {
+        let uploads = UploadBudget::configured_by(&config, clock.clone());
         Self {
             inner: Arc::new(AppStateInner {
                 config,
                 services,
                 probe,
                 start_instant: clock.monotonic(),
-                live: LiveState::new(clock.clone()),
+                live: LiveState::new(clock.clone(), uploads),
                 clock,
                 metrics,
             }),
@@ -214,6 +240,8 @@ pub struct AppServices {
     /// Each user's audio and subtitle languages (issue #264), read by the
     /// sources route to name each source's default tracks.
     pub language_preferences: Arc<dyn LanguagePreferenceRepository>,
+    /// The upload limits an administrator set (issue #691).
+    pub upload_limits: Arc<dyn UploadLimitsRepository>,
     pub playback: Arc<dyn PlaybackService>,
     /// Distinct genre catalog, backing `GET /v1/genres`. Shared with the
     /// enrichment service, which populates it as titles are enriched.
@@ -658,6 +686,12 @@ impl AppServices {
             user_repo,
             language_preferences: Arc::new(
                 beam_index::repositories::SqlLanguagePreferenceRepository::with_clock(
+                    db.clone(),
+                    clock.clone(),
+                ),
+            ),
+            upload_limits: Arc::new(
+                beam_index::repositories::SqlUploadLimitsRepository::with_clock(
                     db.clone(),
                     clock.clone(),
                 ),

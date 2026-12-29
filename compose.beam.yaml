@@ -151,6 +151,12 @@ services:
       - BEAM_RATE_LIMIT_SEARCH_PER_MINUTE=${BEAM_RATE_LIMIT_SEARCH_PER_MINUTE:-60}
       - BEAM_RATE_LIMIT_TRUST_FORWARDED_FOR=${BEAM_RATE_LIMIT_TRUST_FORWARDED_FOR:-false}
       - BEAM_TRUSTED_PROXIES
+
+      # Upload limits in kilobits per second, for the server and for each user,
+      # and the home networks they leave alone. Unset limits nothing.
+      - BEAM_UPLOAD_LIMIT_KBPS
+      - BEAM_UPLOAD_LIMIT_PER_USER_KBPS
+      - BEAM_UPLOAD_EXEMPT_NETWORKS
     ports:
       # Loopback only. The port carries the whole server -- the unauthenticated
       # `/metrics` (with BEAM_ENABLE_METRICS) and `/openapi` included -- so

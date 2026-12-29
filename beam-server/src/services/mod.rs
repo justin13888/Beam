@@ -1,6 +1,7 @@
 pub mod access;
 pub mod admin_users;
 pub mod artwork;
+pub mod bandwidth;
 pub mod collections;
 pub mod cursor;
 pub mod health;

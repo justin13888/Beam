@@ -73,14 +73,20 @@ before you depend on an instance.
   `BEAM_TRICKPLAY_MIN_FREE_BYTES` (2 GiB) is free, and `BEAM_TRICKPLAY_ENABLED=false` turns them
   off.
 
+**Upload speed**
+
+- If people watch from outside your home, set `BEAM_UPLOAD_LIMIT_KBPS` to about 90% of your
+  connection's upload speed, in kilobits per second. Without it, one full download can take what
+  somebody else's film needs. With it, playback goes first and people share the rest equally. Name your
+  home network in `BEAM_UPLOAD_EXEMPT_NETWORKS` so that viewers at home are not counted.
+- `BEAM_UPLOAD_LIMIT_PER_USER_KBPS` limits each person as well.
+
 ## What Beam does not do for you
 
 - **No multi-node deployment.** Beam runs as one server process, whether on one host with Compose
   or on [Kubernetes](/operate/kubernetes/) with the Helm chart. Rate limiting is per-process and
   in-memory, so it would not coordinate across replicas anyway.
 - **No built-in TLS.** That is the proxy's job.
-- **No bandwidth limits or per-user quotas.** Beam serves files at whatever rate the network
-  allows.
 - **No transcoding**, so server CPU is not the bottleneck for concurrent viewers — disk and
   network are.
 
