@@ -8,6 +8,7 @@ import { VideoPlayer } from "@/components/VideoPlayer";
 import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
 import { canCast, useCasting } from "@/hooks/useCasting";
+import { useNativeCaptions } from "@/hooks/useNativeCaptions";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
 import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
@@ -306,6 +307,7 @@ export function TitlePlayer({
 		],
 	);
 	const [element, setElement] = useState<HTMLVideoElement | null>(null);
+	const nativeCaptions = useNativeCaptions(element);
 	const [isCasting, setIsCasting] = useState(false);
 	/** Off until asked for, and kept from one episode to the next. */
 	const [isStatsOpen, setIsStatsOpen] = useState(false);
@@ -792,6 +794,7 @@ export function TitlePlayer({
 		part.subtitle_tracks,
 		isRepackaged,
 		canDraw,
+		nativeCaptions,
 	);
 	// The pick plays, but this browser decodes it in software: the core's
 	// `Playability::Software` case, which is said rather than hidden.

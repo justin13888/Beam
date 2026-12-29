@@ -57,8 +57,8 @@ function sidecarFile(
  * `defaultIndex` counts every track the server lists, the file's own streams
  * included.
  *
- * A browser cannot reach a subtitle stream inside a file it opens itself, so a
- * server-named embedded track is shown only for a repackaged file
+ * The page cannot reach a subtitle stream inside a file the browser opens
+ * itself, so a server-named embedded track is shown only for a repackaged file
  * (`embeddedTextTracks`). A sidecar is loaded as its WebVTT conversion where the server offers one, else
  * as stored where the player parses that format, else it is left out --
  * listing a track that renders nothing would be worse than not listing it.
@@ -190,24 +190,49 @@ export function imageSubtitles(
 		.map(labelWithFormat);
 }
 
+/** A subtitle inside the file that the browser itself put in the menu
+ * (`hooks/useNativeCaptions.ts`). */
+export type NativeCaption = Pick<TextTrack, "language">;
+
+/** A language code without its region or script, in its shortest form, so that
+ * the server's `eng` is a browser's `en-US`; null for one not known. */
+function baseLanguage(code: string | null | undefined): string | null {
+	if (!code) return null;
+	try {
+		const { language } = new Intl.Locale(code);
+		return language === "und" ? null : language;
+	} catch {
+		return code;
+	}
+}
+
 /**
  * The other subtitles the menu leaves out, each by name, for the viewer to be
  * told: text inside a file the browser opens itself, which the page never gets
  * to read, or in a format `beam-demux` does not hand over; and a subtitle file
  * the player cannot parse.
+ *
+ * Some browsers offer the text in a file they open themselves. Each one in
+ * `native` stands for the first track in its language not yet accounted for:
+ * the language is all the two descriptions are sure to share.
  */
 export function unofferedSubtitles(
 	tracks: SubtitleTrack[],
 	isRepackaged: boolean,
 	canDraw: boolean,
+	native: readonly NativeCaption[],
 ): string[] {
+	const unmatched = native.map(({ language }) => baseLanguage(language));
 	return tracks
-		.filter((track) =>
-			track.origin === "sidecar"
-				? sidecarFile(track) === null
-				: track.is_text &&
-					(!isRepackaged || embeddedFormat(track, canDraw) === undefined),
-		)
+		.filter((track) => {
+			if (track.origin === "sidecar") return sidecarFile(track) === null;
+			if (!track.is_text) return false;
+			if (isRepackaged) return embeddedFormat(track, canDraw) === undefined;
+			const match = unmatched.indexOf(baseLanguage(track.language));
+			if (match === -1) return true;
+			unmatched.splice(match, 1);
+			return false;
+		})
 		.map(labelWithFormat);
 }
 

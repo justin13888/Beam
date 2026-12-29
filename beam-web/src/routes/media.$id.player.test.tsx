@@ -26,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
 
@@ -254,6 +255,62 @@ describe("/media/$id (player element)", () => {
 		).toHaveTextContent(
 			"English (MP4 text), German (Forced) (MP4 text). Another player may show them.",
 		);
+	});
+
+	it("does not call a subtitle inside the file unavailable once the browser offers it", async () => {
+		// Stands in for a browser that exposes the text tracks of an MP4, as
+		// jsdom reads no file.
+		const native = Object.assign(new EventTarget(), {
+			tracks: [] as object[],
+			onaddtrack: null as ((event: Event) => void) | null,
+			[Symbol.iterator]() {
+				return this.tracks[Symbol.iterator]();
+			},
+		});
+		native.addEventListener("addtrack", (event) => native.onaddtrack?.(event));
+		vi.spyOn(HTMLMediaElement.prototype, "textTracks", "get").mockReturnValue(
+			native as unknown as globalThis.TextTrackList,
+		);
+		// jsdom has none, and the seek bar makes one once the player is set up.
+		vi.stubGlobal("VTTCue", class {});
+		const listed = recordListedTracks();
+		serveMovie({
+			subtitle_tracks: ["eng", "ger"].map((language, index) =>
+				subtitle({ index: index + 2, codec: "mov_text", language }),
+			),
+		});
+		renderRoute("/media/movie-1");
+		const notice = await screen.findByText(/^Subtitles that can't be shown/);
+		expect(notice).toHaveTextContent("English (MP4 text), German (MP4 text)");
+		// The player sets its element up only once it is on screen, which
+		// nothing is in jsdom, so it is asked to.
+		await waitFor(() => {
+			document
+				.querySelector("[data-media-player]")
+				?.dispatchEvent(new Event("media-start-loading"));
+			expect(native.onaddtrack).not.toBeNull();
+		});
+
+		const track = {
+			id: "1",
+			kind: "subtitles",
+			label: "English",
+			language: "en",
+			mode: "disabled",
+			cues: [],
+		};
+		native.tracks.push(track);
+		native.dispatchEvent(Object.assign(new Event("addtrack"), { track }));
+
+		await waitFor(() => expect(notice).not.toHaveTextContent("English"));
+		expect(notice).toHaveTextContent("German (MP4 text)");
+		expect([...listed]).toEqual(["English"]);
+
+		// Another file loads: its element forgets the track, with no
+		// `removetrack` to say so.
+		native.tracks.length = 0;
+		document.querySelector("video")?.dispatchEvent(new Event("emptied"));
+		await waitFor(() => expect(notice).toHaveTextContent("English (MP4 text)"));
 	});
 
 	describe("with a Matroska file the browser cannot open", () => {
