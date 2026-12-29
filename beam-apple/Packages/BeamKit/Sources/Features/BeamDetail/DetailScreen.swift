@@ -11,6 +11,8 @@ public struct DetailScreen: View {
     private let playbacksFinished: Int
     private let onPlay: (PlaybackRequest, _ isSourcePicked: Bool) -> Void
     private let onDownload: (String, String) -> Void
+    private let onOpenPerson: (String) -> Void
+    private let onOpenCollection: (String) -> Void
 
     /// Build the screen over a model.
     ///
@@ -22,12 +24,16 @@ public struct DetailScreen: View {
         model: DetailModel,
         playbacksFinished: Int,
         onPlay: @escaping (PlaybackRequest, _ isSourcePicked: Bool) -> Void,
-        onDownload: @escaping (String, String) -> Void
+        onDownload: @escaping (String, String) -> Void,
+        onOpenPerson: @escaping (String) -> Void,
+        onOpenCollection: @escaping (String) -> Void
     ) {
         _model = State(wrappedValue: model)
         self.playbacksFinished = playbacksFinished
         self.onPlay = onPlay
         self.onDownload = onDownload
+        self.onOpenPerson = onOpenPerson
+        self.onOpenCollection = onOpenCollection
     }
 
     public var body: some View {
@@ -66,7 +72,19 @@ public struct DetailScreen: View {
                     hero
                     actions
                     overview
+                    if let collection = model.collection {
+                        Button("Part of \(collection.name)", systemImage: "square.stack") {
+                            onOpenCollection(collection.id)
+                        }
+                        .buttonStyle(.glass)
+                    }
                     if !model.seasons.isEmpty { episodes }
+                    if !model.cast.isEmpty {
+                        PeopleRow(heading: "Cast", people: model.cast, onOpenPerson: onOpenPerson)
+                    }
+                    if !model.crew.isEmpty {
+                        PeopleRow(heading: "Crew", people: model.crew, onOpenPerson: onOpenPerson)
+                    }
                     if !model.sources.isEmpty {
                         SourcePicker(
                             sources: model.sources,

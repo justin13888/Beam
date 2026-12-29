@@ -74,9 +74,14 @@ import dev.beam.android.core.ui.KeepRemotePlace
 import dev.beam.android.core.ui.ProvideListInsets
 import dev.beam.android.feature.admin.AdminRoute
 import dev.beam.android.feature.auth.AuthRoute
+import dev.beam.android.feature.detail.CollectionRoute
 import dev.beam.android.feature.detail.DetailRoute
+import dev.beam.android.feature.detail.PersonRoute
 import dev.beam.android.feature.downloads.DownloadsRoute
+import dev.beam.android.feature.explore.CatalogLinks
+import dev.beam.android.feature.explore.CollectionsRoute
 import dev.beam.android.feature.explore.ExploreRoute
+import dev.beam.android.feature.explore.PeopleRoute
 import dev.beam.android.feature.history.HistoryRoute
 import dev.beam.android.feature.home.HomeRoute
 import dev.beam.android.feature.libraries.LibrariesRoute
@@ -84,10 +89,14 @@ import dev.beam.android.feature.libraries.LibraryDetailPlaceholder
 import dev.beam.android.feature.player.PlayerRoute
 import dev.beam.android.feature.settings.SettingsRoute
 import dev.beam.android.navigation.Admin
+import dev.beam.android.navigation.CollectionDetail
+import dev.beam.android.navigation.Collections
 import dev.beam.android.navigation.Destination
 import dev.beam.android.navigation.History
 import dev.beam.android.navigation.LibraryDetail
 import dev.beam.android.navigation.MediaDetail
+import dev.beam.android.navigation.People
+import dev.beam.android.navigation.PersonDetail
 import dev.beam.android.navigation.Player
 import dev.beam.android.navigation.SignIn
 import dev.beam.android.navigation.TopLevel
@@ -342,6 +351,11 @@ private fun BeamNavDisplay(
                         TopLevel.Explore -> {
                             ExploreRoute(
                                 onOpenMedia = { backStack.add(MediaDetail(it)) },
+                                links =
+                                    CatalogLinks(
+                                        onOpenCollections = { backStack.add(Collections) },
+                                        onOpenPeople = { backStack.add(People) },
+                                    ),
                             )
                         }
 
@@ -385,7 +399,29 @@ private fun BeamNavDisplay(
                     ProvideArguments(it, MediaDetail.serializer()) {
                         DetailRoute(
                             onPlay = { request -> backStack.add(Player.of(request)) },
+                            onOpenPerson = { person -> backStack.add(PersonDetail(person)) },
+                            onOpenCollection = { collection -> backStack.add(CollectionDetail(collection)) },
                         )
+                    }
+                }
+
+                entry<Collections>(clazzContentKey = demo::contentKey) {
+                    CollectionsRoute(onOpenCollection = { backStack.add(CollectionDetail(it)) })
+                }
+
+                entry<CollectionDetail>(clazzContentKey = demo::contentKey) {
+                    ProvideArguments(it, CollectionDetail.serializer()) {
+                        CollectionRoute(onOpenMedia = { mediaId -> backStack.add(MediaDetail(mediaId)) })
+                    }
+                }
+
+                entry<People>(clazzContentKey = demo::contentKey) {
+                    PeopleRoute(onOpenPerson = { backStack.add(PersonDetail(it)) })
+                }
+
+                entry<PersonDetail>(clazzContentKey = demo::contentKey) {
+                    ProvideArguments(it, PersonDetail.serializer()) {
+                        PersonRoute(onOpenMedia = { mediaId -> backStack.add(MediaDetail(mediaId)) })
                     }
                 }
 

@@ -104,7 +104,6 @@ pub(super) fn fixture() -> Fixture {
         genre_repo: genres,
         file_repo: files.clone(),
         people: crate::routes::test_support::idle_people(movies.clone(), shows.clone()),
-        lists: crate::routes::test_support::unused_lists(),
         collections: crate::routes::test_support::unused_collections(),
         movie_repo: movies.clone(),
         show_repo: shows.clone(),

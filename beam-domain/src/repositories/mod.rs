@@ -25,7 +25,6 @@ pub mod sidecar_subtitle;
 pub mod stream;
 pub mod trickplay;
 pub mod upload_limits;
-pub mod user_list;
 pub mod watch_state;
 
 pub use access_policy::AccessPolicyRepository;
@@ -49,5 +48,4 @@ pub use sidecar_subtitle::SidecarSubtitleRepository;
 pub use stream::MediaStreamRepository;
 pub use trickplay::TrickplayRepository;
 pub use upload_limits::UploadLimitsRepository;
-pub use user_list::UserListRepository;
 pub use watch_state::WatchStateRepository;

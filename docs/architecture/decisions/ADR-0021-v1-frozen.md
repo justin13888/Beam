@@ -42,6 +42,15 @@ spelling. What the app does with one is decided once, in the core, by what the v
 So a new value must be one an older client can skip without being wrong. A value whose
 misunderstanding would harm a viewer is a new field or a `/v2` route, not a new value.
 
+**One exception, made once.** The watchlist and favourites -- `GET /v1/watchlist`,
+`GET /v1/favourites`, the `PUT` and `DELETE` on each, and `in_watchlist` and `in_favourites` in
+`UserTitleState` and `UserGroupState` -- were removed from `/v1` in place
+([#723](https://github.com/justin13888/Beam/issues/723)), with every saved entry. Beam should not
+store preferences of its own beyond what playback needs, and carrying two unused lists behind a
+`/v2` would have kept them for as long as `/v1` is served. The maintainer accepted the break because
+Beam was still a release candidate and no Beam app called the operations. Neither will be true again:
+this sets no precedent once 0.2.0 is stable, and a break after that goes to `/v2`.
+
 **The conventions are executable.** `beam-server/src/routes/conventions_tests.rs` walks the exported
 document and fails on any violation, with no exception list -- a schema that cannot comply is
 changed, not waived: R1 (`snake_case` enum values and consts), R2 (no `Dto`/`Response` names), R2b

@@ -11,7 +11,6 @@
 //! - [`history`]: the watch history (issue #188).
 //! - [`library_files`]: a library's file list (issue #190).
 //! - [`offset`]: the lists paged by offset (issue #190).
-//! - [`user_list`]: the watchlist and favourites (issue #262).
 //!
 //! None is signed: each holds nothing its caller could not see, and a forged
 //! one only seeks to a place its caller could page to anyway.
@@ -26,7 +25,6 @@ pub mod enrichment;
 pub mod history;
 pub mod library_files;
 pub mod offset;
-pub mod user_list;
 
 /// The cursor layout this build writes and reads, as every body's `v`.
 const VERSION: u8 = 1;

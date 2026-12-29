@@ -436,27 +436,6 @@ pub(crate) fn idle_people(
     ))
 }
 
-/// Watchlists and favourites over an empty list store, resolving ids from
-/// `movies` and `shows` and reading a page's titles from `metadata`.
-pub(crate) fn idle_lists(
-    movies: Arc<dyn beam_domain::repositories::MovieRepository>,
-    shows: Arc<dyn beam_domain::repositories::ShowRepository>,
-    metadata: Arc<dyn MetadataService>,
-    playback: Arc<dyn PlaybackService>,
-) -> Arc<crate::services::lists::ListService> {
-    Arc::new(crate::services::lists::ListService::new(
-        crate::services::lists::ListDependencies {
-            lists: Arc::new(
-                beam_domain::repositories::user_list::InMemoryUserListRepository::default(),
-            ),
-            movies,
-            shows,
-            metadata,
-            playback,
-        },
-    ))
-}
-
 /// The real playback service over empty in-memory stores, for a test that
 /// needs one to build another service over and exercises neither.
 fn idle_playback() -> Arc<dyn PlaybackService> {
@@ -468,17 +447,6 @@ fn idle_playback() -> Arc<dyn PlaybackService> {
         files,
         movies,
         shows,
-    )
-}
-
-/// Watchlists and favourites over empty stores, for a test that exercises no
-/// list route.
-pub(crate) fn unused_lists() -> Arc<crate::services::lists::ListService> {
-    idle_lists(
-        Arc::new(InMemoryMovieRepository::default()),
-        Arc::new(InMemoryShowRepository::default()),
-        Arc::new(StubMetadataService),
-        idle_playback(),
     )
 }
 
@@ -724,12 +692,6 @@ fn services_over(
     );
 
     let metadata: Arc<dyn MetadataService> = Arc::new(StubMetadataService);
-    let lists = idle_lists(
-        movie_repo.clone(),
-        show_repo.clone(),
-        metadata.clone(),
-        playback.clone(),
-    );
     let collections = idle_collections(metadata.clone(), playback.clone());
     AppServices {
         access: open_access(),
@@ -752,7 +714,6 @@ fn services_over(
         enrichment_repo,
         enrichment_control,
         people: idle_people(movie_repo.clone(), show_repo.clone()),
-        lists,
         collections,
         movie_repo,
         show_repo,

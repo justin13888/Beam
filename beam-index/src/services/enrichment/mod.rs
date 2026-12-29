@@ -855,7 +855,7 @@ impl MetadataEnrichmentService {
     /// The pin a title carries, and the reference to fetch it by when a
     /// configured provider resolves the pin's ids: a pin is fetched by its id
     /// when its provider is configured -- TMDB and AniList through cameo
-    /// (decision D184-2), TheTVDB through its own client when one is
+    /// (decision D184-2), TheTVDB through its own adapter when one is
     /// configured (issue #267) -- and otherwise, as an IMDb pin always is,
     /// only checked against a match.
     fn pin_of(&self, pinned_ref: Option<&str>) -> (Option<ProviderPin>, Option<ExternalMediaRef>) {

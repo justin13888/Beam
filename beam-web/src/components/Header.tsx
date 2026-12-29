@@ -3,6 +3,7 @@ import {
 	Compass,
 	History,
 	Home,
+	Layers,
 	Library,
 	LogIn,
 	LogOut,
@@ -10,6 +11,7 @@ import {
 	Menu,
 	Shield,
 	User,
+	Users,
 	X,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
@@ -159,6 +161,18 @@ function Drawer({ onClose }: { onClose: () => void }) {
 						to="/explore"
 						icon={Compass}
 						label="Explore"
+						onClick={onClose}
+					/>
+					<PageLink
+						to="/collections"
+						icon={Layers}
+						label="Collections"
+						onClick={onClose}
+					/>
+					<PageLink
+						to="/people"
+						icon={Users}
+						label="People"
 						onClick={onClose}
 					/>
 					<PageLink

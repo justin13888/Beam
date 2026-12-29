@@ -1,7 +1,7 @@
 # Backup and restore
 
 Everything Beam knows that is not the media itself is in PostgreSQL: users, sessions, libraries,
-the catalogue and its enrichment, watch progress, watchlists and collections, preferences and the
+the catalogue and its enrichment, watch progress, collections, preferences and the
 admin log. Back that database up and a lost cluster, disk or bad upgrade costs nothing a restore
 cannot bring back. The media is yours and Beam only reads it (FR-202); back it up however you
 already do.

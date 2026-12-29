@@ -13,7 +13,6 @@ use super::test_harness::IndexServiceBuilder;
 use super::*;
 use crate::services::hash::MockHashService;
 use crate::services::media_info::MockMediaInfoService;
-use beam_domain::models::access::AccessPolicy;
 use beam_domain::models::{CreateLibrary, CreateMovie, CreateMovieEntry, Library, Movie, Show};
 use beam_domain::providers::enrichment::{MovieEnrichment, ShowEnrichment};
 use beam_domain::repositories::AdminLogRepository;
@@ -42,7 +41,6 @@ struct Harness {
     admin_log_repo: Arc<InMemoryAdminLogRepository>,
     enrichment_repo: Arc<InMemoryEnrichmentStateRepository>,
     watch_state: Arc<InMemoryWatchStateRepository>,
-    lists: Arc<beam_domain::repositories::user_list::InMemoryUserListRepository>,
     service: LocalIndexService,
 }
 
@@ -100,8 +98,6 @@ impl Harness {
         let admin_log_repo = Arc::new(InMemoryAdminLogRepository::default());
         let enrichment_repo = Arc::new(InMemoryEnrichmentStateRepository::default());
         let watch_state = Arc::new(InMemoryWatchStateRepository::default());
-        let lists =
-            Arc::new(beam_domain::repositories::user_list::InMemoryUserListRepository::default());
         let library = library_repo
             .create(CreateLibrary {
                 name: "Identity".to_string(),
@@ -155,8 +151,7 @@ impl Harness {
             .progress_repo(watch_state.clone())
             .build()
             .with_missing_file_grace(grace)
-            .with_enrichment_repo(enrichment_repo.clone())
-            .with_user_list_repo(lists.clone());
+            .with_enrichment_repo(enrichment_repo.clone());
 
         Self {
             _dir: dir,
@@ -169,7 +164,6 @@ impl Harness {
             admin_log_repo,
             enrichment_repo,
             watch_state,
-            lists,
             service,
         }
     }

@@ -41,7 +41,6 @@ mod show;
 mod sidecar_subtitle;
 mod trickplay;
 mod upload_limits;
-mod user_list;
 mod watch_state;
 
 /// Fixtures the shared contracts are written against. Gated behind
@@ -235,36 +234,6 @@ pub mod fixture {
         fn repo(&self) -> &dyn crate::repositories::PersonRepository;
         fn movies(&self) -> &dyn crate::repositories::MovieRepository;
         fn shows(&self) -> &dyn crate::repositories::ShowRepository;
-
-        /// A library that exists as far as the backing store is concerned.
-        async fn new_library(&self) -> Uuid;
-    }
-
-    /// Everything the [`crate::user_list_repository_contract`] suite needs
-    /// from a backing store. Identifiers are allocated by the fixture, as for
-    /// [`WatchStateFixture`], because a real Postgres enforces the user,
-    /// movie and show foreign keys.
-    #[async_trait::async_trait]
-    pub trait UserListFixture: Send + Sync {
-        /// The repository under contract.
-        fn repo(&self) -> &dyn crate::repositories::UserListRepository;
-
-        /// The clock the repository stamps `added_at` from.
-        fn clock(&self) -> &TestClock;
-
-        /// The title repositories over the same store, which an access
-        /// policy is applied through.
-        fn movies(&self) -> &dyn crate::repositories::MovieRepository;
-        fn shows(&self) -> &dyn crate::repositories::ShowRepository;
-
-        /// A user that exists as far as the backing store is concerned.
-        async fn new_user(&self) -> Uuid;
-
-        /// A movie's id.
-        async fn new_movie(&self) -> Uuid;
-
-        /// A show's id.
-        async fn new_show(&self) -> Uuid;
 
         /// A library that exists as far as the backing store is concerned.
         async fn new_library(&self) -> Uuid;

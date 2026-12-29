@@ -370,6 +370,10 @@ public final class FakeCatalogRepository: CatalogRepository, @unchecked Sendable
     private struct State: FailureHolding {
         var items: [MediaSummary] = []
         var details: [String: MediaDetail] = [:]
+        var collections: [CollectionDetail] = []
+        var people: [PersonDetail] = []
+        var peoplePageSize = Int.max
+        var peopleQueries: [String?] = []
         var libraries: [LibrarySummary] = []
         var files: [String: [LibraryFileSummary]] = [:]
         var genres: [String] = []
@@ -395,6 +399,24 @@ public final class FakeCatalogRepository: CatalogRepository, @unchecked Sendable
     /// Provide the detail returned for `mediaId`.
     public func setDetail(_ detail: MediaDetail, for mediaId: String) {
         state.withLock { $0.details[mediaId] = detail }
+    }
+
+    /// Provide the collections there are.
+    public func setCollections(_ collections: [CollectionDetail]) {
+        state.withLock { $0.collections = collections }
+    }
+
+    /// Provide the people there are, at most `pageSize` to a page.
+    public func setPeople(_ people: [PersonDetail], pageSize: Int = .max) {
+        state.withLock {
+            $0.people = people
+            $0.peoplePageSize = pageSize
+        }
+    }
+
+    /// The query of every `people` call, in order.
+    public func peopleQueries() -> [String?] {
+        state.withLock { $0.peopleQueries }
     }
 
     /// Provide the next episode `upNext` should resolve to.
@@ -433,6 +455,66 @@ public final class FakeCatalogRepository: CatalogRepository, @unchecked Sendable
             }
             return detail
         }
+    }
+
+    public func collections(first: UInt32, after: String?) async throws -> CollectionPage {
+        try state.withLock { state in
+            try state.check()
+            let items = state.collections.map {
+                CollectionSummary(
+                    id: $0.id,
+                    name: $0.name,
+                    posterUrl: $0.posterUrl,
+                    movieCount: UInt32($0.movies.count)
+                )
+            }
+            return CollectionPage(items: items, endCursor: nil, hasNextPage: false)
+        }
+    }
+
+    public func collection(id collectionId: String) async throws -> CollectionDetail {
+        try state.withLock { state in
+            try state.check()
+            guard let found = state.collections.first(where: { $0.id == collectionId }) else {
+                throw Self.missing
+            }
+            return found
+        }
+    }
+
+    public func people(query: String?, first: UInt32, after: String?) async throws -> PersonPage {
+        try state.withLock { state in
+            state.peopleQueries.append(query)
+            try state.check()
+            let found = state.people.filter { person in
+                query.map { person.name.localizedCaseInsensitiveContains($0) } ?? true
+            }
+            let start = after.flatMap { cursor in found.firstIndex { $0.id == cursor } }
+            let rest = found.dropFirst(start.map { $0 + 1 } ?? 0)
+            let page = rest.prefix(state.peoplePageSize)
+            return PersonPage(
+                items: page.map {
+                    PersonSummary(id: $0.id, name: $0.name, profileUrl: $0.profileUrl)
+                },
+                endCursor: page.last?.id,
+                hasNextPage: page.count < rest.count
+            )
+        }
+    }
+
+    public func person(id personId: String) async throws -> PersonDetail {
+        try state.withLock { state in
+            try state.check()
+            guard let found = state.people.first(where: { $0.id == personId }) else {
+                throw Self.missing
+            }
+            return found
+        }
+    }
+
+    /// The core's 404 as `BeamFailure.from` flattens it.
+    private static var missing: BeamFailure {
+        .from(BeamError.NotFound(detail: "not found", code: "about:blank"))
     }
 
     public func genres() async throws -> [String] {

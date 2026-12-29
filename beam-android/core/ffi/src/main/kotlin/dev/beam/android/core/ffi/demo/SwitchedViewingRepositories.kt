@@ -4,6 +4,8 @@ import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
 import uniffi.beam_client_core.BrowseQuery
+import uniffi.beam_client_core.CollectionDetail
+import uniffi.beam_client_core.CollectionPage
 import uniffi.beam_client_core.ContinueWatchingEntry
 import uniffi.beam_client_core.DeviceProfile
 import uniffi.beam_client_core.EpisodeSummary
@@ -13,6 +15,8 @@ import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaGrant
 import uniffi.beam_client_core.MediaPage
 import uniffi.beam_client_core.MediaSourceView
+import uniffi.beam_client_core.PersonDetail
+import uniffi.beam_client_core.PersonPage
 import uniffi.beam_client_core.PlaybackHttpConfig
 import uniffi.beam_client_core.PlaybackPlan
 import uniffi.beam_client_core.ProgressDrain
@@ -40,6 +44,21 @@ internal class SwitchedCatalogRepository
         override suspend fun browse(query: BrowseQuery): MediaPage = shown.browse(query)
 
         override suspend fun detail(mediaId: String): MediaDetail = shown.detail(mediaId)
+
+        override suspend fun collections(
+            first: UInt,
+            after: String?,
+        ): CollectionPage = shown.collections(first, after)
+
+        override suspend fun collection(collectionId: String): CollectionDetail = shown.collection(collectionId)
+
+        override suspend fun people(
+            query: String?,
+            first: UInt,
+            after: String?,
+        ): PersonPage = shown.people(query, first, after)
+
+        override suspend fun person(personId: String): PersonDetail = shown.person(personId)
 
         override suspend fun genres(): List<String> = shown.genres()
 

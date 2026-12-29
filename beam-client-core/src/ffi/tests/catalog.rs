@@ -523,3 +523,122 @@ async fn a_history_page_carries_its_cursor_total_and_rows() {
     assert_eq!(query.get("first").map(String::as_str), Some("10"));
     assert_eq!(query.get("after").map(String::as_str), Some("c1"));
 }
+
+const COLLECTION_ID: &str = "c0000000-0000-4000-8000-000000000001";
+
+/// Collections are paged as the caller asks, and one lists its films in the
+/// server's order, which is release order (issue #723).
+#[tokio::test]
+async fn collections_are_paged_and_one_lists_its_films_in_order() {
+    let (client, backend) = client_answering_in_turn(vec![
+        (
+            200,
+            "application/json",
+            r#"{"items":[
+                {"id":"c0000000-0000-4000-8000-000000000001","name":"The Matrix Collection",
+                 "poster_url":"/v1/artwork/collection/c/poster","movie_count":2},
+                {"id":"c0000000-0000-4000-8000-000000000002","name":"Bare","movie_count":1}],
+              "page_info":{"has_next_page":true,"has_previous_page":false,"end_cursor":"c2"},"total":9}"#,
+        ),
+        (
+            200,
+            "application/json",
+            r#"{"id":"c0000000-0000-4000-8000-000000000001","name":"The Matrix Collection","movies":[
+                {"id":"10000000-0000-4000-8000-000000000001","title":{"original":"The Matrix"},"genres":[],
+                 "year":1999,"user_state":{"played":true,"position_secs":0.0,"play_count":1}},
+                {"id":"10000000-0000-4000-8000-000000000002","title":{"original":"Reloaded"},"genres":[],
+                 "year":2003,"user_state":{"played":false,"position_secs":60.0,"play_count":0}}]}"#,
+        ),
+    ])
+    .await;
+
+    let page = client
+        .collections(Some(2), Some("c0".to_owned()))
+        .await
+        .expect("the page decodes");
+    let collection = client
+        .collection(COLLECTION_ID.to_owned())
+        .await
+        .expect("the collection decodes");
+
+    assert_eq!(page.end_cursor.as_deref(), Some("c2"));
+    assert!(page.has_next_page);
+    assert!(page.items[0].poster_url.as_deref().is_some_and(|url| {
+        url.ends_with("/v1/artwork/collection/c/poster") && url.starts_with("http")
+    }));
+    assert_eq!(
+        (page.items[1].movie_count, &page.items[1].poster_url),
+        (1, &None)
+    );
+    assert_eq!(collection.backdrop_url, None);
+    assert_eq!(
+        collection
+            .movies
+            .iter()
+            .map(|movie| (
+                movie.title.as_str(),
+                movie.played,
+                movie.resume_position_secs
+            ))
+            .collect::<Vec<_>>(),
+        [("The Matrix", true, 0.0), ("Reloaded", false, 60.0)]
+    );
+    let recorded = backend.recorded();
+    assert_eq!(recorded[0].url.path(), "/v1/collections");
+    let query = query_of(&recorded[0]);
+    assert_eq!(query.get("first").map(String::as_str), Some("2"));
+    assert_eq!(query.get("after").map(String::as_str), Some("c0"));
+    assert_eq!(
+        recorded[1].url.path(),
+        format!("/v1/collections/{COLLECTION_ID}")
+    );
+}
+
+/// People are searched by name; one the viewer may not see is not found, as
+/// an unknown one is.
+#[tokio::test]
+async fn people_are_searched_by_name_and_a_hidden_one_is_not_found() {
+    let (client, backend) = client_answering_in_turn(vec![
+        (
+            200,
+            "application/json",
+            r#"{"items":[{"id":"a0000000-0000-4000-8000-000000000001","name":"Keanu Reeves"}],
+              "page_info":{"has_next_page":false,"has_previous_page":false},"total":1}"#,
+        ),
+        (
+            404,
+            "application/problem+json",
+            r#"{"type":"https://beam.justinchung.net/reference/errors/#person-not-found",
+                "title":"Person not found","status":404}"#,
+        ),
+    ])
+    .await;
+
+    let page = client
+        .people(Some("keanu".to_owned()), None, None)
+        .await
+        .expect("the page decodes");
+    let hidden = client
+        .person("a0000000-0000-4000-8000-000000000002".to_owned())
+        .await;
+
+    assert_eq!(page.items[0].name, "Keanu Reeves");
+    assert_eq!(
+        (&page.items[0].profile_url, page.has_next_page),
+        (&None, false)
+    );
+    assert!(
+        matches!(hidden, Err(BeamError::NotFound { .. })),
+        "{hidden:?}"
+    );
+    assert_eq!(
+        query_of(&backend.recorded()[0])
+            .get("query")
+            .map(String::as_str),
+        Some("keanu")
+    );
+    assert!(matches!(
+        client.person("not-a-uuid".to_owned()).await,
+        Err(BeamError::BadRequest { .. })
+    ));
+}

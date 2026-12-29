@@ -2,6 +2,8 @@ package dev.beam.android.feature.detail
 
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.model.UiText
+import uniffi.beam_client_core.CollectionRef
+import uniffi.beam_client_core.CreditedPerson
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaSourceView
@@ -32,6 +34,26 @@ public data class DetailUiState(
     /** The seasons, for a series; empty for a film. */
     public val seasons: List<uniffi.beam_client_core.SeasonSummary>
         get() = (detail as? MediaDetail.Show)?.seasons.orEmpty()
+
+    /** The people in its cast, top-billed first; empty while none is known. */
+    public val cast: List<CreditedPerson>
+        get() =
+            when (detail) {
+                is MediaDetail.Movie -> detail.cast
+                is MediaDetail.Show -> detail.cast
+            }
+
+    /** The people in its crew. */
+    public val crew: List<CreditedPerson>
+        get() =
+            when (detail) {
+                is MediaDetail.Movie -> detail.crew
+                is MediaDetail.Show -> detail.crew
+            }
+
+    /** The collection a film is in; null for one in none, and for a series. */
+    public val collection: CollectionRef?
+        get() = (detail as? MediaDetail.Movie)?.collection
 
     /** The episodes of the selected season. */
     public val episodes: List<EpisodeSummary>

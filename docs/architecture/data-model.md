@@ -144,7 +144,7 @@ files represent it. Nullable metadata columns are populated by the enrichment wo
 | `anilist_id` | INTEGER | yes | unique — AniList's numeric media ID |
 | `rating_tmdb` | FLOAT | yes | |
 | `rating_imdb` | FLOAT | yes | |
-| `content_rating` | TEXT | yes | the provider's certification (`PG-13`), 1-32 characters (`movies_content_rating_length`), a recognised one in its canonical spelling (`beam_domain::models::access`). Written by enrichment on every match, NULL when the provider reports none; compared against a user's maximum content rating (issue #263). cameo reports one per country, which Beam does not read yet (issue #723), so a title matched through it has none |
+| `content_rating` | TEXT | yes | the provider's certification (`PG-13`), 1-32 characters (`movies_content_rating_length`), a recognised one in its canonical spelling (`beam_domain::models::access`). Written by enrichment on every match, NULL when the provider reports none; compared against a user's maximum content rating (issue #263). it is the one of `BEAM_CONTENT_RATING_COUNTRY`, else the US one, among those TMDB or TheTVDB lists per country (`choose_certification`, issue #723); AniList reports none |
 | `created_at` | TIMESTAMPTZ | no | |
 | `updated_at` | TIMESTAMPTZ | no | |
 
@@ -687,14 +687,15 @@ Populated by the enrichment worker.
 `show_genres`: composite PK `(show_id, genre_id)`, both FKs cascade; index on `genre_id`.
 
 ### `people` / `credits`
-Populated by the enrichment worker from the matched provider's credits (issue #261): today TMDB's,
+Populated by the enrichment worker from the matched provider's credits (issue #261), TMDB's or AniList's:
 the top 50 of the cast by billing order and the crew in a fixed set of key jobs (director, writers,
-producers, composer, cinematographer, editor). AniList titles get none: cameo offers AniList's
-credits, but Beam does not read them yet (issue #723). A title's credits are replaced whole on each
+producers, composer, cinematographer, editor, and AniList's names for the same places: original
+creator, series composition, character design and so on). An AniList title's cast is its Japanese
+voices, the only ones cameo asks AniList for. TheTVDB titles get none. A title's credits are replaced whole on each
 enrichment that reports them; one whose credits lookup failed keeps the ones it had.
 
 `people`: `id` (PK), `external_ref` (TEXT, unique, not null -- the provider's id for the person,
-e.g. `tmdb:287`, so one person is one row however many titles credit them), `name` (TEXT, not null),
+e.g. `tmdb:287` or `anilist:staff:95061`, so one person is one row however many titles credit them), `name` (TEXT, not null),
 `profile_url` (TEXT, the provider's portrait, served through the artwork route), `created_at`,
 `updated_at`. GIN trigram index `idx_people_name_trgm` on `name`, for people search's `ILIKE`.
 
@@ -718,18 +719,6 @@ neither listed nor served.
 
 `collection_movies`: `movie_id` (PK, FK `movies`, cascade -- so a movie is in at most one
 collection), `collection_id` (FK `collections`, cascade). Index on `collection_id`.
-
-### `user_list_entries`
-Each user's watchlist and favourites (issue #262): one row per (user, list, title). `id` (PK),
-`user_id` (FK `users`, cascade), `list` (TEXT, `watchlist` or `favourites`,
-`user_list_entries_list`), `movie_id` / `show_id` (FKs, cascade; exactly one set,
-`user_list_entries_one_title`), `added_at` (TIMESTAMPTZ, from the injected clock). Unique indexes
-`idx_user_list_entries_user_movie` on `(user_id, list, movie_id)` and
-`idx_user_list_entries_user_show` on `(user_id, list, show_id)` keep a title on a list once, and are
-what an addition's `ON CONFLICT DO NOTHING` relies on; `idx_user_list_entries_page` on
-`(user_id, list, added_at DESC, id DESC)` serves a list's pages; `movie_id` and `show_id` are
-indexed for the cascades and for the carry a title merge makes, which moves the retired title's
-entries onto the survivor (a user with both keeps one, added when the earlier was).
 
 ### `metadata_enrichment`
 Per-title enrichment queue and status, mirroring `files`' dual-nullable-FK polymorphism (one row per

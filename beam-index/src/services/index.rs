@@ -41,12 +41,12 @@ use beam_domain::models::file::{
 };
 use beam_domain::models::movie::{CreateMovie, CreateMovieEntry, Movie, MovieEntry};
 use beam_domain::models::show::{CreateEpisode, CreateShow, Episode, Show};
-use beam_domain::models::watch_state::{TitleRef, WatchTarget};
+use beam_domain::models::watch_state::WatchTarget;
 use beam_domain::models::{PinSource, ProviderPin};
 use beam_domain::repositories::{
     AdminLogRepository, AppliedNfoRepository, ChapterRepository, EnrichmentStateRepository,
     FileRepository, LibraryRepository, MediaStreamRepository, MovieRepository, ShowRepository,
-    SidecarSubtitleRepository, UserListRepository, WatchStateRepository,
+    SidecarSubtitleRepository, WatchStateRepository,
 };
 use beam_domain::services::{Clock, IdGenerator, RealClock, UuidGenerator};
 use beam_domain::utils::classification::{Classification, ContainerTags, Hints, classify};
@@ -460,9 +460,6 @@ pub struct LocalIndexService {
     /// recorded.
     chapter_repo: Option<Arc<dyn ChapterRepository>>,
     applied_nfo_repo: Option<Arc<dyn AppliedNfoRepository>>,
-    /// Users' watchlists and favourites (issue #262), whose entries a title
-    /// merge carries onto the survivor. Unset, a merge carries none.
-    user_list_repo: Option<Arc<dyn UserListRepository>>,
     divergence_policy: DivergencePolicy,
     clock: Arc<dyn Clock>,
     id_generator: Arc<dyn IdGenerator>,
@@ -518,7 +515,6 @@ impl LocalIndexService {
             sidecar_repo: None,
             chapter_repo: None,
             applied_nfo_repo: None,
-            user_list_repo: None,
             divergence_policy: DivergencePolicy::default(),
             clock: Arc::new(RealClock),
             id_generator: Arc::new(UuidGenerator),
@@ -637,22 +633,6 @@ impl LocalIndexService {
     async fn replace_chapters(&self, file_id: Uuid, chapters: Vec<Chapter>) -> Result<(), DbErr> {
         match &self.chapter_repo {
             Some(repo) => repo.replace_for_file(file_id, chapters).await,
-            None => Ok(()),
-        }
-    }
-
-    /// Wire up users' watchlists and favourites (issue #262): when set, a
-    /// title merge carries the retired title's entries onto the survivor
-    /// rather than letting them go with it.
-    pub fn with_user_list_repo(mut self, repo: Arc<dyn UserListRepository>) -> Self {
-        self.user_list_repo = Some(repo);
-        self
-    }
-
-    /// Carry users' list entries for `from` onto `to`, when lists are wired.
-    async fn carry_list_entries(&self, from: TitleRef, to: TitleRef) -> Result<(), DbErr> {
-        match &self.user_list_repo {
-            Some(lists) => lists.carry(from, to).await,
             None => Ok(()),
         }
     }

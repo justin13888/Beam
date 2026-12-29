@@ -346,8 +346,12 @@ log viewing, the admin event stream) route through one shared admin-gating check
 
 An administrator can restrict what one user sees (issue #263) with
 `PUT /v1/admin/users/{id}/access`: the libraries granted to them, or every library, and the
-highest content rating, as an age band (`all_ages` up to `adult`) that the US film and TV
-certifications are grouped into. A user nobody restricted sees everything.
+highest content rating, as an age band (`all_ages` up to `adult`) that the
+certifications of the US and other countries' boards are grouped into by the youngest age each is
+for. The country whose certification is stored is the operator's choice
+(`BEAM_CONTENT_RATING_COUNTRY`), the US one standing in where it has none. A label whose meaning
+differs too far between countries (`A`, `S`) falls in no band, and a US label another country means
+something older by is stored with that country (Canada's adults-only `R` as `R (CA)`). A user nobody restricted sees everything.
 
 - **The title is the unit.** A movie or show is visible when one of the libraries it is linked to
   (`library_movies` / `library_shows`) is granted and its certification is within the ceiling.

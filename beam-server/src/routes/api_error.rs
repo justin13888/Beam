@@ -721,44 +721,6 @@ pub enum HistoryError {
     Internal(#[source] ServerFault),
 }
 
-/// `PUT` and `DELETE` on `/v1/watchlist/{id}` and `/v1/favourites/{id}`
-/// (issue #262): an id that names nothing, a season or an episode, or a store
-/// that failed.
-#[derive(Debug, thiserror::Error, ApiError)]
-#[problem(base = ERROR_BASE)]
-pub enum ListMembershipError {
-    /// The id names a season or an episode: only a movie or a show is put on
-    /// a list.
-    #[error("{0}")]
-    #[problem(status = 400, title = "Not a movie or a show")]
-    NotATitle(String),
-    #[error("{0}")]
-    #[problem(status = 404, title = "Media not found")]
-    MediaNotFound(String),
-    #[error("{}", INTERNAL_DETAIL)]
-    #[problem(status = 500, title = "Internal server error")]
-    Internal(#[source] ServerFault),
-}
-
-/// `GET /v1/watchlist` and `GET /v1/favourites` (issue #262).
-#[derive(Debug, thiserror::Error, ApiError)]
-#[problem(base = ERROR_BASE)]
-pub enum ListPageError {
-    /// `after` is not a cursor this list issued -- the other list's included.
-    #[error("{0}")]
-    #[problem(status = 400, title = "Invalid cursor")]
-    InvalidCursor(String),
-    /// `first` is outside 1-100. Kynos refuses that from the query's schema
-    /// bounds first, as a `400` with `about:blank`, so this is the handler's
-    /// second guard and no request answers it.
-    #[error("{0}")]
-    #[problem(status = 400, title = "Invalid pagination")]
-    InvalidPagination(String),
-    #[error("{}", INTERNAL_DETAIL)]
-    #[problem(status = 500, title = "Internal server error")]
-    Internal(#[source] ServerFault),
-}
-
 /// `GET /v1/collections` (issue #262). A store failure is a 500, never an
 /// empty page.
 #[derive(Debug, thiserror::Error, ApiError)]
@@ -768,7 +730,7 @@ pub enum CollectionListError {
     #[error("{0}")]
     #[problem(status = 400, title = "Invalid cursor")]
     InvalidCursor(String),
-    /// `first` is outside 1-100: as on `ListPageError`, Kynos's query check
+    /// `first` is outside 1-100: as on `HistoryError`, Kynos's query check
     /// answers first.
     #[error("{0}")]
     #[problem(status = 400, title = "Invalid pagination")]

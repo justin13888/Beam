@@ -6,7 +6,6 @@ pub mod collections;
 pub mod cursor;
 pub mod health;
 pub mod library;
-pub mod lists;
 pub mod live;
 pub mod markers;
 pub mod media_grant;

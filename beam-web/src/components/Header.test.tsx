@@ -52,7 +52,14 @@ describe("Header", () => {
 			within(pages)
 				.getAllByRole("link")
 				.map((link) => link.getAttribute("href")),
-		).toEqual(["/", "/explore", "/libraries", "/history"]);
+		).toEqual([
+			"/",
+			"/explore",
+			"/collections",
+			"/people",
+			"/libraries",
+			"/history",
+		]);
 	});
 
 	it("shows the admin link to an admin, pointing at the logs tab", async () => {

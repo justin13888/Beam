@@ -64,6 +64,54 @@ public enum Fixtures {
         )
     }
 
+    /// Someone a title credits, with no portrait.
+    public static func credited(
+        id: String = "person-1",
+        name: String = "Orson Welles",
+        roles: [String] = ["Harry Lime"]
+    ) -> CreditedPerson {
+        CreditedPerson(personId: id, name: name, profileUrl: nil, roles: roles)
+    }
+
+    /// A person with no portrait, credited in the cast of one film.
+    public static func person(
+        id: String = "person-1",
+        name: String = "Orson Welles",
+        crew: [CreditedTitle] = []
+    ) -> PersonDetail {
+        PersonDetail(
+            id: id,
+            name: name,
+            profileUrl: nil,
+            cast: [
+                CreditedTitle(
+                    id: "movie-1",
+                    kind: .movie,
+                    title: "The Third Man",
+                    year: 1949,
+                    posterUrl: nil,
+                    roles: ["Harry Lime"]
+                )
+            ],
+            crew: crew
+        )
+    }
+
+    /// A collection with no picture of its own.
+    public static func collection(
+        id: String = "collection-1",
+        name: String = "The Vienna Collection",
+        movies: [MediaSummary] = [Fixtures.movie()]
+    ) -> CollectionDetail {
+        CollectionDetail(
+            id: id,
+            name: name,
+            posterUrl: nil,
+            backdropUrl: nil,
+            movies: movies
+        )
+    }
+
     /// One episode of a show.
     public static func episode(
         id: String = "episode-1",

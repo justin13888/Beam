@@ -67,9 +67,19 @@ Re-enrichment of a title is available as a user-triggerable admin action.
   AniList 90/min, with automatic retry) absorb the resulting extra request volume. Revisit if a
   future cameo release decouples the cache feature's sqlite version, or if sea-orm-migration's CLI
   dependency stops requiring every sqlx backend.
-- TheTVDB (issue #267) was not in cameo when Beam added it, so `beam-index` carries
-  its own TheTVDB v4 adapter (`providers/tvdb.rs`) behind the same `EnrichmentProvider` trait, and a
-  composite (`providers/composite.rs`) asks it after cameo's providers. TheTVDB has no built-in rate
-  limiting there: a `429` is the sweep's ordinary rate-limit backoff. cameo 0.5.0 has a TheTVDB
-  client, which Beam has not adopted yet (issue #723). Once it does, the adapter and the composite
-  go, and TheTVDB is registered with the facade.
+- Beam uses cameo 0.5.0. TheTVDB (issue #267) was not in cameo when Beam added it, so Beam wrote its
+  own v4 client. cameo 0.5.0 has one, and Beam now makes every TheTVDB request through it (issue
+  #723): the login, the token renewal, the pacing, the retries and the paging are cameo's. A thin
+  adapter (`providers/tvdb.rs`) stays behind the same `EnrichmentProvider` trait, and a composite
+  (`providers/composite.rs`) asks it after TMDB and AniList. TheTVDB is deliberately **not** registered
+  with the facade, because the facade's unified models carry neither its content ratings, nor its
+  ids on other providers, nor an episode's absolute number, which are what Beam asks TheTVDB for.
+  Once the unified models carry all three, the adapter and the composite can go.
+- A title's content rating is the one its provider lists for the operator's country
+  (`BEAM_CONTENT_RATING_COUNTRY`, default `US`), else the US one, else none (issue #723). "Not rated"
+  labels (`NR`, `UR`) count as none. For TMDB the ratings come in the same request as the details, so
+  they cost no extra call; that request is made on cameo's `TmdbClient`, because the facade cannot
+  ask for them. AniList reports no ratings, so an anime matched there stays unrated, and hidden from
+  a user under a maximum rating.
+- Credits come from TMDB and, since issue #723, AniList, both through the facade. An AniList title's
+  cast is its Japanese voices, which is all cameo asks AniList for.

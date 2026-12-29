@@ -54,6 +54,14 @@ public enum Route: Hashable, Sendable {
     case mediaDetail(mediaId: String)
     /// One library's contents.
     case libraryDetail(libraryId: String, name: String)
+    /// Every collection the viewer's films are in.
+    case collections
+    /// One collection's films.
+    case collectionDetail(collectionId: String)
+    /// The people the viewer's titles credit, and the search for them.
+    case people
+    /// One person's page.
+    case personDetail(personId: String)
     /// The watch history.
     case history
     /// The operator screen.

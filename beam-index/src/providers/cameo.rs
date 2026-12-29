@@ -1,12 +1,15 @@
-//! `cameo`-backed [`EnrichmentProvider`] adapter. This is the only module in
-//! the workspace that depends on the `cameo` crate directly -- every cameo
-//! type is mapped to beam-domain's provider-agnostic DTOs here and nowhere
-//! else, mirroring how ffmpeg is confined to this crate's `probe` module.
+//! `cameo`-backed [`EnrichmentProvider`] adapter over TMDB and AniList. This
+//! and [`super::tvdb`] are the only modules in the workspace that name the
+//! `cameo` crate's records -- every cameo type is mapped to beam-domain's
+//! provider-agnostic DTOs here and there and nowhere else, mirroring how
+//! ffmpeg is confined to this crate's `probe` module.
 
 use std::sync::Arc;
 
 use tracing::warn;
 
+use beam_domain::models::access::choose_certification;
+use beam_domain::models::country::CountryCode;
 use beam_domain::services::Clock;
 
 use super::composite::search_in_turn;
@@ -48,50 +51,71 @@ pub struct CameoWiringConfig {
     /// beam-server escalates to a fatal startup error when this knob was
     /// explicitly set (an explicit knob is never silently ignored).
     pub metadata_language: Option<String>,
+    /// The country whose certification a title is stored with, the US one
+    /// standing in where that country has none. TMDB only: AniList reports
+    /// no certifications.
+    pub rating_country: CountryCode,
 }
 
 /// Build the `cameo`-backed provider from config, or `None` if no provider
 /// is configured (absent TMDB token and AniList disabled).
 ///
 /// The TMDB client is built here rather than by the facade's `with_tmdb`, and
-/// registered with the facade for every capability it has, so the credits
-/// lookups -- which are made on the `TmdbClient`, not through the facade --
-/// share one connection pool and one rate-limit budget with every other TMDB
-/// request.
+/// registered with the facade for each capability Beam asks the facade for, so
+/// the details lookups -- which are made on the `TmdbClient`, because only it
+/// can ask for certifications in the same request -- share one connection pool
+/// and one rate-limit budget with every other TMDB request.
 ///
 /// `clock` times each request for the provider metrics.
 pub fn build_client(
     config: CameoWiringConfig,
     clock: Arc<dyn Clock>,
 ) -> Result<Option<CameoEnrichmentProvider>, cameo::CameoClientError> {
-    let mut builder = cameo::CameoClient::builder();
-    let mut tmdb = None;
-    let mut any = false;
-
-    if let Some(token) = config.tmdb_api_token.filter(|t| !t.is_empty()) {
-        let mut tmdb_config = cameo::TmdbConfig::new(token);
-        if let Some(language) = config
-            .metadata_language
+    let CameoWiringConfig {
+        tmdb_api_token,
+        anilist_enabled,
+        metadata_language,
+        rating_country,
+    } = config;
+    let tmdb = tmdb_api_token.filter(|t| !t.is_empty()).map(|token| {
+        let tmdb = cameo::TmdbConfig::new(token);
+        match metadata_language
             .as_deref()
             .map(str::trim)
             .filter(|l| !l.is_empty())
         {
-            tmdb_config = tmdb_config.with_language(language);
+            Some(language) => tmdb.with_language(language),
+            None => tmdb,
         }
+    });
+    let anilist = anilist_enabled.then(cameo::AniListConfig::new);
+    connect(tmdb, anilist, rating_country, clock)
+}
+
+/// [`build_client`], from cameo's own configuration of each provider.
+fn connect(
+    tmdb_config: Option<cameo::TmdbConfig>,
+    anilist_config: Option<cameo::AniListConfig>,
+    rating_country: CountryCode,
+    clock: Arc<dyn Clock>,
+) -> Result<Option<CameoEnrichmentProvider>, cameo::CameoClientError> {
+    let mut builder = cameo::CameoClient::builder();
+    let mut tmdb = None;
+    let mut any = false;
+
+    if let Some(tmdb_config) = tmdb_config {
         let client = cameo::TmdbClient::new(tmdb_config).map_err(cameo::ProviderError::from)?;
         let shared = std::sync::Arc::new(client.clone());
         builder = builder
             .register_search_provider(shared.clone())
             .register_detail_provider(shared.clone())
-            .register_discovery_provider(shared.clone())
-            .register_recommendation_provider(shared.clone())
-            .register_season_provider(shared.clone())
-            .register_watch_availability_provider(shared);
+            .register_credits_provider(shared.clone())
+            .register_season_provider(shared);
         tmdb = Some(client);
         any = true;
     }
-    if config.anilist_enabled {
-        builder = builder.with_anilist(cameo::AniListConfig::new());
+    if let Some(anilist_config) = anilist_config {
+        builder = builder.with_anilist(anilist_config);
         any = true;
     }
     if !any {
@@ -102,6 +126,7 @@ pub fn build_client(
     Ok(Some(CameoEnrichmentProvider {
         client: builder.build()?,
         tmdb,
+        rating_country,
         clock,
     }))
 }
@@ -113,9 +138,10 @@ pub fn build_client(
 #[derive(Debug)]
 pub struct CameoEnrichmentProvider {
     client: cameo::CameoClient,
-    /// The TMDB client the facade dispatches to, kept for the credits the
-    /// facade cannot ask for; `None` when no TMDB token is configured.
+    /// The TMDB client the facade dispatches to, kept for the certifications
+    /// the facade cannot ask for; `None` when no TMDB token is configured.
     tmdb: Option<cameo::TmdbClient>,
+    rating_country: CountryCode,
     clock: Arc<dyn Clock>,
 }
 
@@ -125,29 +151,26 @@ impl CameoEnrichmentProvider {
         self.client.provider_ids()
     }
 
-    /// A title's credits, when the provider that matched it reports them:
-    /// `None` -- leave the stored credits alone -- for a title whose provider
-    /// has no credits lookup, and when the lookup fails. A credits failure
-    /// never fails the enrichment it belongs to: the title's own metadata is
-    /// still worth applying.
-    ///
-    /// AniList titles get none: Beam reads credits from TMDB only.
-    async fn credits(
-        &self,
-        id: &ExternalMediaRef,
-        kind: CreditsOf,
-    ) -> Option<Vec<CreditEnrichment>> {
-        let tmdb = self.tmdb.as_ref().filter(|_| id.provider() == "tmdb")?;
-        let Ok(native) = id.native().parse::<u64>() else {
-            warn!(id = %id, "not a numeric TMDB id; its credits are not fetched");
-            return None;
-        };
-        let fetched = observed("tmdb", &*self.clock, async {
+    /// The TMDB client and the TMDB id, when `id` is one: the details lookup
+    /// that asks for certifications too. `None` sends the lookup through the
+    /// facade, which routes any other provider's id, and refuses a malformed
+    /// or unconfigured one.
+    fn tmdb_title(&self, id: &cameo::MediaId) -> Option<(&cameo::TmdbClient, u64)> {
+        let native = id.as_u64().filter(|_| id.provider() == "tmdb")?;
+        Some((self.tmdb.as_ref()?, native))
+    }
+
+    /// A title's credits from the provider that matched it, or `None` --
+    /// leave the stored credits alone -- when the lookup fails. A credits
+    /// failure never fails the enrichment it belongs to: the title's own
+    /// metadata is still worth applying.
+    async fn credits(&self, id: &cameo::MediaId, kind: CreditsOf) -> Option<Vec<CreditEnrichment>> {
+        let fetched = observed(id.provider(), &*self.clock, async {
             match kind {
-                CreditsOf::Movie => tmdb.movie_credits(native).await,
-                CreditsOf::Show => tmdb.tv_show_credits(native).await,
+                CreditsOf::Movie => self.client.movie_credits(id).await,
+                CreditsOf::Show => self.client.tv_show_credits(id).await,
             }
-            .map_err(|err| map_provider_error(cameo::ProviderError::from(err)))
+            .map_err(map_client_error)
         })
         .await;
         match fetched {
@@ -160,7 +183,7 @@ impl CameoEnrichmentProvider {
     }
 }
 
-/// Which TMDB credits endpoint a title's credits are read from.
+/// Whether a title's credits are a movie's or a show's.
 #[derive(Debug, Clone, Copy)]
 enum CreditsOf {
     Movie,
@@ -171,9 +194,12 @@ enum CreditsOf {
 /// what a detail page shows, rather than every extra a provider lists.
 pub const MAX_CAST: usize = 50;
 
-/// The crew jobs stored: those a title is known by. TMDB lists hundreds of
-/// crew on a feature; the rest are not what anyone browses by.
-pub const KEY_CREW_JOBS: [&str; 11] = [
+/// The crew jobs stored: those a title is known by. A provider lists hundreds
+/// of crew on a feature; the rest are not what anyone browses by. The first
+/// eleven are TMDB's names; the rest are AniList's for the same places on an
+/// anime, which it spells its own way beside a shared `Director` and
+/// `Producer`.
+pub const KEY_CREW_JOBS: [&str; 18] = [
     "Director",
     "Screenplay",
     "Writer",
@@ -185,26 +211,33 @@ pub const KEY_CREW_JOBS: [&str; 11] = [
     "Original Music Composer",
     "Director of Photography",
     "Editor",
+    "Original Creator",
+    "Original Story",
+    "Chief Director",
+    "Series Composition",
+    "Script",
+    "Character Design",
+    "Music",
 ];
 
 /// A title's credits as Beam stores them: the first [`MAX_CAST`] cast by
 /// billing order, and the crew whose job is one of [`KEY_CREW_JOBS`]. A
-/// credit with no person id or no name names no one and is dropped.
-fn map_credits(credits: &cameo::providers::tmdb::TmdbCredits) -> Vec<CreditEnrichment> {
-    let person = |id: u64| ExternalMediaRef::new("tmdb", &id.to_string());
-    let mut cast: Vec<&cameo::providers::tmdb::CastMember> = credits
+/// credit with no name names no one and is dropped; cameo drops one with no
+/// person id.
+fn map_credits(credits: &cameo::UnifiedCredits) -> Vec<CreditEnrichment> {
+    let mut cast: Vec<&cameo::UnifiedCastCredit> = credits
         .cast
         .iter()
-        .filter(|member| member.id != 0 && !member.name.trim().is_empty())
+        .filter(|member| !member.name.trim().is_empty())
         .collect();
-    // One TMDB gives no place comes after those it does.
+    // One the provider gives no place comes after those it does.
     cast.sort_by_key(|member| member.order.unwrap_or(u32::MAX));
     let mut next_place = 0;
     let cast = cast.into_iter().take(MAX_CAST).map(|member| {
         let billing_order = member.order.unwrap_or(next_place);
         next_place = billing_order.saturating_add(1);
         CreditEnrichment {
-            person_ref: person(member.id),
+            person_ref: external_ref_for(&member.person_id),
             name: member.name.clone(),
             profile_url: member.profile_url.clone(),
             role: CreditRole::Cast {
@@ -221,11 +254,11 @@ fn map_credits(credits: &cameo::providers::tmdb::TmdbCredits) -> Vec<CreditEnric
     let crew = credits
         .crew
         .iter()
-        .filter(|member| member.id != 0 && !member.name.trim().is_empty())
+        .filter(|member| !member.name.trim().is_empty())
         .filter_map(|member| {
             let job = member.job.as_deref()?;
             KEY_CREW_JOBS.contains(&job).then(|| CreditEnrichment {
-                person_ref: person(member.id),
+                person_ref: external_ref_for(&member.person_id),
                 name: member.name.clone(),
                 profile_url: member.profile_url.clone(),
                 role: CreditRole::Crew {
@@ -302,14 +335,22 @@ impl EnrichmentProvider for CameoEnrichmentProvider {
     ) -> Result<MovieEnrichment, EnrichmentError> {
         let media_id = to_media_id(id)?;
         let details = observed(id.provider(), &*self.clock, async {
-            self.client
-                .movie_details(&media_id)
-                .await
-                .map_err(map_client_error)
+            match self.tmdb_title(&media_id) {
+                // The certifications come only with the block appended.
+                Some((tmdb, native)) => tmdb
+                    .movie_details_with_append(native, "release_dates")
+                    .await
+                    .map_err(|err| map_provider_error(err.into())),
+                None => self
+                    .client
+                    .movie_details(&media_id)
+                    .await
+                    .map_err(map_client_error),
+            }
         })
         .await?;
-        let mut enrichment = map_movie_enrichment(&details);
-        enrichment.credits = self.credits(id, CreditsOf::Movie).await;
+        let mut enrichment = map_movie_enrichment(&details, self.rating_country);
+        enrichment.credits = self.credits(&media_id, CreditsOf::Movie).await;
         Ok(enrichment)
     }
 
@@ -319,14 +360,22 @@ impl EnrichmentProvider for CameoEnrichmentProvider {
     ) -> Result<ShowEnrichment, EnrichmentError> {
         let media_id = to_media_id(id)?;
         let details = observed(id.provider(), &*self.clock, async {
-            self.client
-                .tv_show_details(&media_id)
-                .await
-                .map_err(map_client_error)
+            match self.tmdb_title(&media_id) {
+                // The certifications come only with the block appended.
+                Some((tmdb, native)) => tmdb
+                    .tv_show_details_with_append(native, "content_ratings")
+                    .await
+                    .map_err(|err| map_provider_error(err.into())),
+                None => self
+                    .client
+                    .tv_show_details(&media_id)
+                    .await
+                    .map_err(map_client_error),
+            }
         })
         .await?;
-        let mut enrichment = map_show_enrichment(&details);
-        enrichment.credits = self.credits(id, CreditsOf::Show).await;
+        let mut enrichment = map_show_enrichment(&details, self.rating_country);
+        enrichment.credits = self.credits(&media_id, CreditsOf::Show).await;
         Ok(enrichment)
     }
 
@@ -368,7 +417,7 @@ fn map_client_error(err: cameo::CameoClientError) -> EnrichmentError {
     }
 }
 
-fn map_provider_error(err: cameo::ProviderError) -> EnrichmentError {
+pub(super) fn map_provider_error(err: cameo::ProviderError) -> EnrichmentError {
     match err {
         cameo::ProviderError::NotFound => EnrichmentError::NotFound,
         cameo::ProviderError::Unsupported => {
@@ -428,7 +477,21 @@ fn map_show_hit(s: &cameo::UnifiedTvShow) -> ShowSearchHit {
     }
 }
 
-fn map_movie_enrichment(details: &cameo::UnifiedMovieDetails) -> MovieEnrichment {
+/// The certification a title is stored with, among those cameo reports per
+/// country ([`choose_certification`]).
+fn certification(listed: &[cameo::Certification], country: CountryCode) -> Option<String> {
+    choose_certification(country, |wanted| {
+        listed
+            .iter()
+            .filter(move |one| one.country == wanted.alpha2())
+            .map(|one| one.rating.as_str())
+    })
+}
+
+fn map_movie_enrichment(
+    details: &cameo::UnifiedMovieDetails,
+    rating_country: CountryCode,
+) -> MovieEnrichment {
     let movie = &details.movie;
     let is_tmdb = movie.provider_id.provider() == "tmdb";
     let is_anilist = movie.provider_id.provider() == "anilist";
@@ -447,11 +510,7 @@ fn map_movie_enrichment(details: &cameo::UnifiedMovieDetails) -> MovieEnrichment
         poster_url: movie.poster_url.clone(),
         backdrop_url: movie.backdrop_url.clone(),
         rating: movie.vote_average.map(|v| v as f32),
-        // Not read yet: cameo's unified details carry `certifications`, one
-        // per country, and Beam has no rule for choosing among them. Until it
-        // does, no title is certified, and a user under a rating ceiling sees
-        // no movie.
-        content_rating: None,
+        content_rating: certification(&details.certifications, rating_country),
         genres: movie.genres.iter().map(|g| g.name().to_string()).collect(),
         // Read by a lookup of their own: `CameoEnrichmentProvider::credits`.
         credits: None,
@@ -479,7 +538,10 @@ fn map_collection(provider: &str, collection: &cameo::Collection) -> Option<Coll
     })
 }
 
-fn map_show_enrichment(details: &cameo::UnifiedTvShowDetails) -> ShowEnrichment {
+fn map_show_enrichment(
+    details: &cameo::UnifiedTvShowDetails,
+    rating_country: CountryCode,
+) -> ShowEnrichment {
     let show = &details.show;
     let is_tmdb = show.provider_id.provider() == "tmdb";
     let is_anilist = show.provider_id.provider() == "anilist";
@@ -502,8 +564,7 @@ fn map_show_enrichment(details: &cameo::UnifiedTvShowDetails) -> ShowEnrichment 
         poster_url: show.poster_url.clone(),
         backdrop_url: show.backdrop_url.clone(),
         rating: show.vote_average.map(|v| v as f32),
-        // Not read yet, as for a movie's.
-        content_rating: None,
+        content_rating: certification(&details.certifications, rating_country),
         genres: show.genres.iter().map(|g| g.name().to_string()).collect(),
         // Read by a lookup of their own: `CameoEnrichmentProvider::credits`.
         credits: None,
@@ -535,6 +596,7 @@ fn map_season_enrichment(details: &cameo::UnifiedSeasonDetails) -> SeasonEnrichm
 
 #[cfg(test)]
 mod tests {
+    use super::super::stand_in::{Answer, Received, ok, stand_in};
     use super::*;
     use cameo::{
         MediaId, PartialDate, UnifiedEpisode, UnifiedMovie, UnifiedMovieDetails,
@@ -581,7 +643,7 @@ mod tests {
             .with_runtime(136)
             .with_imdb_id("tt0133093");
 
-        let enrichment = map_movie_enrichment(&details);
+        let enrichment = map_movie_enrichment(&details, CountryCode::US);
         assert_eq!(enrichment.tmdb_id, Some(603));
         assert_eq!(enrichment.anilist_id, None);
         assert_eq!(enrichment.imdb_id.as_deref(), Some("tt0133093"));
@@ -605,7 +667,7 @@ mod tests {
         );
 
         assert_eq!(
-            map_movie_enrichment(&details).collection,
+            map_movie_enrichment(&details, CountryCode::US).collection,
             Some(CollectionEnrichment {
                 collection_ref: ExternalMediaRef::new("tmdb", "2344"),
                 name: "The Matrix Collection".to_string(),
@@ -624,7 +686,7 @@ mod tests {
             let movie = UnifiedMovie::new(MediaId::tmdb(603), "The Matrix");
             let details = UnifiedMovieDetails::new(movie).with_collection(collection.clone());
             assert_eq!(
-                map_movie_enrichment(&details).collection,
+                map_movie_enrichment(&details, CountryCode::US).collection,
                 None,
                 "{collection:?}"
             );
@@ -637,7 +699,7 @@ mod tests {
             .with_first_air_date(PartialDate::from_year(1998));
         let details = UnifiedTvShowDetails::new(show);
 
-        let enrichment = map_show_enrichment(&details);
+        let enrichment = map_show_enrichment(&details, CountryCode::US);
         assert_eq!(enrichment.anilist_id, Some(5114));
         assert_eq!(enrichment.tmdb_id, None);
         assert_eq!(enrichment.imdb_id, None);
@@ -653,34 +715,42 @@ mod tests {
             UnifiedTvShow::new(MediaId::tmdb(1399), "Game of Thrones").with_vote_average(8.4);
         let details = UnifiedTvShowDetails::new(show);
 
-        assert_eq!(map_show_enrichment(&details).rating, Some(8.4_f32));
+        assert_eq!(
+            map_show_enrichment(&details, CountryCode::US).rating,
+            Some(8.4_f32)
+        );
     }
 
-    /// TMDB's credits as its credits endpoint answers them. Built through
-    /// serde because cameo marks the credit types `#[non_exhaustive]`.
-    fn tmdb_credits(
-        cast: serde_json::Value,
-        crew: serde_json::Value,
-    ) -> cameo::providers::tmdb::TmdbCredits {
-        serde_json::from_value(serde_json::json!({ "cast": cast, "crew": crew }))
-            .expect("a credits document")
+    /// A title's credits as cameo reports them, each person named by `id`.
+    /// Built through serde because cameo marks the credit types
+    /// `#[non_exhaustive]`.
+    fn unified_credits(cast: serde_json::Value, crew: serde_json::Value) -> cameo::UnifiedCredits {
+        let people = |mut members: serde_json::Value| {
+            for member in members.as_array_mut().expect("a list") {
+                member["person_id"] = member["id"].take();
+            }
+            members
+        };
+        serde_json::from_value(serde_json::json!({
+            "provider_id": "tmdb:603", "cast": people(cast), "crew": people(crew)
+        }))
+        .expect("a credits document")
     }
 
     #[test]
     fn maps_the_billed_cast_and_the_key_crew() {
-        let credits = tmdb_credits(
+        let credits = unified_credits(
             serde_json::json!([
-                {"id": 6384, "name": "Keanu Reeves", "character": "Neo", "order": 0,
+                {"id": "tmdb:6384", "name": "Keanu Reeves", "character": "Neo", "order": 0,
                  "profile_url": "https://image.tmdb.org/t/p/h632/neo.jpg"},
-                {"id": 2975, "name": "Laurence Fishburne", "character": " ", "order": 1},
-                {"id": 0, "name": "No One", "character": "Ghost", "order": 2},
-                {"id": 530, "name": "  ", "character": "Blank", "order": 3}
+                {"id": "tmdb:2975", "name": "Laurence Fishburne", "character": " ", "order": 1},
+                {"id": "tmdb:530", "name": "  ", "character": "Blank", "order": 3}
             ]),
             serde_json::json!([
-                {"id": 9339, "name": "Lana Wachowski", "job": "Director", "department": "Directing"},
-                {"id": 1091, "name": "Key Grip", "job": "Key Grip", "department": "Crew"},
-                {"id": 9340, "name": "Lilly Wachowski", "job": "Screenplay", "department": "Writing"},
-                {"id": 1092, "name": "No Job"}
+                {"id": "tmdb:9339", "name": "Lana Wachowski", "job": "Director", "department": "Directing"},
+                {"id": "tmdb:1091", "name": "Key Grip", "job": "Key Grip", "department": "Crew"},
+                {"id": "tmdb:9340", "name": "Lilly Wachowski", "job": "Screenplay", "department": "Writing"},
+                {"id": "tmdb:1092", "name": "No Job"}
             ]),
         );
 
@@ -726,7 +796,7 @@ mod tests {
                     }
                 ),
             ],
-            "nameless and id-less credits are dropped, and only the key crew jobs kept"
+            "nameless credits are dropped, and only the key crew jobs kept"
         );
         assert_eq!(
             mapped[0].profile_url.as_deref(),
@@ -739,10 +809,10 @@ mod tests {
         let cast: Vec<serde_json::Value> = (0..(MAX_CAST as u32 + 10))
             .rev()
             .map(|order| {
-                serde_json::json!({"id": 1000 + order, "name": format!("Actor {order}"), "order": order})
+                serde_json::json!({"id": format!("tmdb:{}", 1000 + order), "name": format!("Actor {order}"), "order": order})
             })
             .collect();
-        let mapped = map_credits(&tmdb_credits(
+        let mapped = map_credits(&unified_credits(
             serde_json::Value::from(cast),
             serde_json::json!([]),
         ));
@@ -761,12 +831,12 @@ mod tests {
     /// Were an unplaced member given place 0, it would head the cast.
     #[test]
     fn cast_without_a_place_follows_the_billed_cast() {
-        let mapped = map_credits(&tmdb_credits(
+        let mapped = map_credits(&unified_credits(
             serde_json::json!([
-                {"id": 1, "name": "Unplaced", "order": null},
-                {"id": 2, "name": "Also Unplaced", "order": null},
-                {"id": 3, "name": "Third", "order": 4},
-                {"id": 4, "name": "Lead", "order": 0}
+                {"id": "tmdb:1", "name": "Unplaced", "order": null},
+                {"id": "tmdb:2", "name": "Also Unplaced", "order": null},
+                {"id": "tmdb:3", "name": "Third", "order": 4},
+                {"id": "tmdb:4", "name": "Lead", "order": 0}
             ]),
             serde_json::json!([]),
         ));
@@ -799,24 +869,199 @@ mod tests {
         assert_eq!(day(PartialDate::ymd(1999, 2, 30)), None);
     }
 
+    // ── Against stand-ins for TMDB and AniList ─────────────────────────────
+
+    /// The adapter over TMDB and AniList answered by `routes`, storing
+    /// `country`'s certifications.
+    async fn provider_over(
+        country: &str,
+        routes: impl Fn(&Received) -> Answer + Send + Sync + 'static,
+    ) -> (
+        CameoEnrichmentProvider,
+        Arc<std::sync::Mutex<Vec<Received>>>,
+    ) {
+        let (origin, received) = stand_in(Arc::new(routes)).await;
+        let tmdb = cameo::TmdbConfig::new("test-token")
+            .with_base_url(origin.as_str())
+            .with_retry(cameo::RetryPolicy::disabled());
+        let anilist = cameo::AniListConfig::new()
+            .with_base_url(format!("{origin}/graphql"))
+            .with_retry(cameo::RetryPolicy::disabled());
+        let country = CountryCode::parse(country).expect("a country");
+        let provider = connect(Some(tmdb), Some(anilist), country, test_clock())
+            .expect("the client builds")
+            .expect("both providers are configured");
+        (provider, received)
+    }
+
+    /// TMDB with one film and one series, each certified in two countries:
+    /// what it answers depends on the certifications having been asked for.
+    fn certified_tmdb(request: &Received) -> Answer {
+        let (path, query) = request
+            .target
+            .split_once('?')
+            .unwrap_or((&request.target, ""));
+        match path {
+            "/3/movie/603" if query.contains("append_to_response=release_dates") => {
+                ok(serde_json::json!({
+                    "id": 603, "title": "The Matrix",
+                    "release_dates": {"results": [
+                        {"iso_3166_1": "GB", "release_dates": [
+                            {"certification": "", "type": 1},
+                            {"certification": "15", "type": 3}
+                        ]},
+                        {"iso_3166_1": "FR", "release_dates": [{"certification": "", "type": 3}]},
+                        {"iso_3166_1": "US", "release_dates": [{"certification": "R", "type": 3}]}
+                    ]}
+                }))
+            }
+            "/3/tv/1399" if query.contains("append_to_response=content_ratings") => {
+                ok(serde_json::json!({
+                    "id": 1399, "name": "Game of Thrones",
+                    "content_ratings": {"results": [
+                        {"iso_3166_1": "DE", "rating": "16"},
+                        {"iso_3166_1": "US", "rating": "TV-MA"}
+                    ]}
+                }))
+            }
+            "/3/movie/603" => ok(serde_json::json!({"id": 603, "title": "The Matrix"})),
+            "/3/tv/1399" => ok(serde_json::json!({"id": 1399, "name": "Game of Thrones"})),
+            _ => ok(serde_json::json!({"id": 1, "cast": [], "crew": []})),
+        }
+    }
+
+    /// A movie and a show enriched from TMDB store the operator's country's
+    /// certification, and the US one where that country has none (issue
+    /// #723).
     #[tokio::test]
-    async fn an_anilist_title_has_no_credits_to_fetch() {
-        let provider = build_client(
-            CameoWiringConfig {
-                tmdb_api_token: Some("test-token".to_string()),
-                anilist_enabled: true,
-                metadata_language: None,
-            },
-            test_clock(),
-        )
-        .unwrap()
-        .expect("both providers configured");
-        // `None` leaves stored credits alone; no request is made for it.
-        let reference = ExternalMediaRef::new("anilist", "5114");
-        assert_eq!(provider.credits(&reference, CreditsOf::Show).await, None);
-        // Nor for a TMDB reference that is not a TMDB id.
+    async fn a_tmdb_title_is_certified_by_the_operators_country_then_the_us() {
+        for (country, movie, show) in [
+            ("US", "R", "TV-MA"),
+            ("GB", "15", "TV-MA"),
+            ("DE", "R", "16"),
+            ("FR", "R", "TV-MA"),
+        ] {
+            let (provider, _) = provider_over(country, certified_tmdb).await;
+            let film = provider
+                .movie_enrichment(&ExternalMediaRef::new("tmdb", "603"))
+                .await
+                .expect("the film");
+            let series = provider
+                .show_enrichment(&ExternalMediaRef::new("tmdb", "1399"))
+                .await
+                .expect("the series");
+            assert_eq!(film.title, "The Matrix");
+            assert_eq!(film.content_rating.as_deref(), Some(movie), "{country}");
+            assert_eq!(series.title, "Game of Thrones");
+            assert_eq!(series.content_rating.as_deref(), Some(show), "{country}");
+        }
+    }
+
+    #[test]
+    fn a_title_certified_in_neither_country_stays_unrated() {
+        let movie = UnifiedMovie::new(MediaId::tmdb(603), "The Matrix");
+        let listed: Vec<cameo::Certification> =
+            serde_json::from_value(serde_json::json!([{"country": "DE", "rating": "16"}]))
+                .expect("certifications");
+        let details = UnifiedMovieDetails::new(movie).with_certifications(listed);
+        let britain = CountryCode::parse("GB").unwrap();
+        assert_eq!(map_movie_enrichment(&details, britain).content_rating, None);
+    }
+
+    /// An AniList title is credited too: the voice of each character, and the
+    /// staff whose role is one a title is known by (issue #723).
+    #[tokio::test]
+    async fn an_anilist_title_gets_its_voice_cast_and_key_staff() {
+        let (provider, _) = provider_over("US", |request| {
+            let staff = |id: u32, name: &str| {
+                serde_json::json!({"id": id, "name": {"full": name},
+                    "image": {"large": format!("https://s4.anilist.co/{id}.jpg")}})
+            };
+            if !request.body.contains("MediaCredits") {
+                return ok(serde_json::json!({"data": {"Media": {
+                    "id": 5114, "title": {"romaji": "Hagane no Renkinjutsushi"}, "format": "TV"
+                }}}));
+            }
+            ok(serde_json::json!({"data": {"Media": {
+                "id": 5114,
+                "characters": {"pageInfo": {"hasNextPage": false}, "edges": [
+                    {"node": {"name": {"full": "Edward Elric"}},
+                     "voiceActors": [staff(95061, "Romi Park")]}
+                ]},
+                "staff": {"pageInfo": {"hasNextPage": false}, "edges": [
+                    {"role": "Director", "node": staff(100, "Yasuhiro Irie")},
+                    {"role": "Original Creator", "node": staff(101, "Hiromu Arakawa")},
+                    {"role": "Key Animation (ep 5)", "node": staff(102, "An Animator")}
+                ]}
+            }}}))
+        })
+        .await;
+
+        let show = provider
+            .show_enrichment(&ExternalMediaRef::new("anilist", "5114"))
+            .await
+            .expect("the show");
+        assert_eq!(show.content_rating, None, "AniList reports none");
+        let credits = show.credits.expect("AniList credits it");
+        let crew = |job: &str| CreditRole::Crew {
+            job: job.to_string(),
+            department: None,
+        };
+        assert_eq!(
+            credits
+                .iter()
+                .map(|c| (c.person_ref.as_str(), c.name.as_str(), c.role.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "anilist:staff:95061",
+                    "Romi Park",
+                    CreditRole::Cast {
+                        character: Some("Edward Elric".to_string()),
+                        billing_order: 0,
+                    }
+                ),
+                ("anilist:staff:100", "Yasuhiro Irie", crew("Director")),
+                (
+                    "anilist:staff:101",
+                    "Hiromu Arakawa",
+                    crew("Original Creator")
+                ),
+            ]
+        );
+        assert_eq!(
+            credits[0].profile_url.as_deref(),
+            Some("https://s4.anilist.co/95061.jpg")
+        );
+    }
+
+    /// A title is worth applying without its credits, and `None` leaves the
+    /// stored ones alone where an empty list would erase them.
+    #[tokio::test]
+    async fn a_failed_credits_lookup_keeps_the_title_and_the_stored_credits() {
+        let (provider, _) = provider_over("US", |request| {
+            if request.target.contains("/credits") {
+                (500, Vec::new(), "{}".to_string())
+            } else {
+                certified_tmdb(request)
+            }
+        })
+        .await;
+        let film = provider
+            .movie_enrichment(&ExternalMediaRef::new("tmdb", "603"))
+            .await
+            .expect("the film");
+        assert_eq!(film.title, "The Matrix");
+        assert_eq!(film.credits, None);
+    }
+
+    /// Nothing is asked of a provider for an id that is not one of its ids.
+    #[tokio::test]
+    async fn a_malformed_tmdb_id_is_refused_unsent() {
+        let (provider, received) = provider_over("US", certified_tmdb).await;
         let malformed = ExternalMediaRef::new("tmdb", "not-a-number");
-        assert_eq!(provider.credits(&malformed, CreditsOf::Movie).await, None);
+        assert!(provider.movie_enrichment(&malformed).await.is_err());
+        assert!(received.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -826,6 +1071,7 @@ mod tests {
                 tmdb_api_token: Some("test-token".to_string()),
                 anilist_enabled: true,
                 metadata_language: None,
+                rating_country: CountryCode::US,
             },
             test_clock(),
         )
@@ -1062,6 +1308,7 @@ mod tests {
         CameoEnrichmentProvider {
             client: builder.with_priority(order).build().unwrap(),
             tmdb: None,
+            rating_country: CountryCode::US,
             clock: test_clock(),
         }
     }
@@ -1240,6 +1487,7 @@ mod tests {
             tmdb_api_token: None,
             anilist_enabled: false,
             metadata_language: None,
+            rating_country: CountryCode::US,
         };
         let client = build_client(config, test_clock()).unwrap();
         assert!(client.is_none());
@@ -1251,6 +1499,7 @@ mod tests {
             tmdb_api_token: None,
             anilist_enabled: true,
             metadata_language: None,
+            rating_country: CountryCode::US,
         };
         let client = build_client(config, test_clock())
             .unwrap()
@@ -1266,6 +1515,7 @@ mod tests {
             tmdb_api_token: Some("test-token".to_string()),
             anilist_enabled: false,
             metadata_language: Some("en-US".to_string()),
+            rating_country: CountryCode::US,
         };
         let client = build_client(config, test_clock())
             .unwrap()
@@ -1282,6 +1532,7 @@ mod tests {
             tmdb_api_token: Some("test-token".to_string()),
             anilist_enabled: false,
             metadata_language: Some("english".to_string()),
+            rating_country: CountryCode::US,
         };
         let err = build_client(config, test_clock())
             .expect_err("an invalid language tag must fail the build");
@@ -1301,6 +1552,7 @@ mod tests {
             tmdb_api_token: Some("test-token".to_string()),
             anilist_enabled: false,
             metadata_language: Some("   ".to_string()),
+            rating_country: CountryCode::US,
         };
         let client = build_client(config, test_clock())
             .unwrap()

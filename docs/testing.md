@@ -452,8 +452,8 @@ What it covers, file by file under `beam-server/tests/e2e_server/`:
   Authorization Code + PKCE flow, both through Dex; admin rights from the IdP's claim alone.
 - **`catalog.rs`** -- add a library, scan it, browse, search, detail and sources, and stream by
   range, byte for byte; library roots outside the video directory or overlapping another refused;
-  a viewer restricted to one library through the SQL access filter; and the watchlist,
-  favourites and a collection round-tripped through their SQL stores.
+  a viewer restricted to one library through the SQL access filter; and a
+  collection round-tripped through its SQL store.
 - **`scan.rs`** -- a scan is a `202` job polled to its end, a concurrent one is a `409`, and a user
   outside Dex's admin group is refused one.
 - **`reconciliation.rs`** -- the filesystem changes under the server and both the API and the
@@ -1046,6 +1046,10 @@ everything up to the trait boundary hermetically, and validate the real round-tr
   light appearance regardless of the host's `overrideUserInterfaceStyle`. A recorded dark reference
   would be black text on a black ground -- a picture of a renderer limitation that would then pass
   forever whether or not dark mode worked. Dark mode is checked on a device.
+- **The collection and people pages in the native apps.** They are tested on the JVM, by
+  screen tests over the fakes, and by the Apple model tests on a simulator. No phone, tablet,
+  television, iPhone, iPad or Mac has been used to try them, so scrolling through a long cast,
+  portraits from a real provider and the remote's path between the rows are not verified.
 
 This is a deliberate, accepted boundary: the unit suite guarantees "business logic behaves
 correctly given any trait response"; only a real system can guarantee "the real external system

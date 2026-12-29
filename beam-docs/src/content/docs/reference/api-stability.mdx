@@ -32,6 +32,14 @@ plant a cookie without the `__Host-` prefix in a visitor's browser. This was cha
 under the security-fix exception below, with no deprecation window: present `__Host-beam_session`.
 </Aside>
 
+<Aside type="caution" title="Removed in place: the watchlist and favourites">
+`/v1/watchlist`, `/v1/favourites`, and the `in_watchlist` and `in_favourites` fields of a title's
+`user_state` were removed from `/v1`, along with every saved list (issue
+[#723](https://github.com/justin13888/beam/issues/723)). A script that calls them stops working, and
+nothing replaces them. This broke the rules below once, while Beam was still a release candidate and
+no Beam app used the lists; it will not be repeated after 0.2.0 is stable.
+</Aside>
+
 Three things are **not** covered, and may change in any release:
 
 - Routes outside `/v1`: `/metrics`, `/openapi` and `/api-doc/openapi.json` themselves.
