@@ -408,8 +408,7 @@ one: both are kept as they were, and the admin log names the pair so you can ren
 correct a match. Once one title's match is corrected to the other's film, the two are merged the
 next time Beam starts, and each part keeps its place in the movie.
 
-The web player and the apps start a multi-part version at its first part; they do not yet move on
-to the next part by themselves.
+The web player and the apps play the parts one after another, and resume in the part you stopped in.
 
 ### DVD and Blu-ray folders
 
@@ -476,9 +475,9 @@ disc holds in an `AUDIO_TS` or `CERTIFICATE` folder is skipped.
 
 Beam serves a disc's files as they are and never converts them. A DVD's VOBs are MPEG program
 streams, usually MPEG-2 video with AC-3 audio, and a Blu-ray's clips are MPEG transport streams,
-often with DTS or TrueHD audio. The Android app does not open VOBs, so there a DVD version is listed
-as not playable, with the reason; it judges a Blu-ray clip by its codecs. Most browsers play
-neither, and the web player does not yet check what it can play: it tries a disc version and fails.
+often with DTS or TrueHD audio. The web player lists both kinds of disc as not playable, with the reason,
+and so does the Android app. The iPhone, iPad and Mac app refuses a Blu-ray version too, and judges a DVD
+version by what the device says it can open.
 Remux the disc to a single file (`Heat (1995)/Heat (1995).mkv`) to play it everywhere.
 
 ### Directory layout for TV

@@ -14,8 +14,9 @@ several people can watch without a powerful server, nothing is lost to re-encodi
 soon as its file can be read.
 
 The players do more than the browser or device does by itself. In a browser, Beam opens Matroska (`.mkv`) files
-that the browser refuses, and decodes DTS and AC-3 sound. TrueHD, and DTS-HD without a plain DTS core, stay
-silent. The Apple app opens Matroska as well. This happens on your device, and the file is still sent as it is.
+that the browser refuses, and decodes DTS and AC-3 (Dolby Digital) sound. It does not decode E-AC-3 (Dolby
+Digital Plus), TrueHD, or DTS-HD without a plain DTS core: those play only where the browser decodes them
+itself. The Apple app opens Matroska as well. This happens on your device, and the file is still sent as it is.
 
 The one thing the server rewrites is subtitle text: a `.srt` file beside a video can also be fetched as
 WebVTT, the subtitle format a browser reads by itself. That is cue text, never your

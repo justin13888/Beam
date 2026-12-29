@@ -51,7 +51,14 @@ before every upgrade.
 | Offline | Saves the original file | Downloads in the app | Downloads in the app |
 | Casts to | Chromecast from Chrome and Edge, AirPlay from Safari | Chromecast | AirPlay |
 | Client certificates | Yes, through the browser | [Yes](/using/android-certificates/) | Not yet |
-| Administration | Everything | Status, events and logs | Status, scans, users and logs |
+| Administration: libraries | Add, scan and delete | Add, scan and delete | Add, scan and delete |
+| Administration: accounts | Block, and sign out everywhere | Block | Block |
+| Administration: metadata | Fix matches, lock fields, fetch again | Fix matches, lock fields | No |
+| Administration: what it shows | Status, events, logs, playback counts, the [library report](/operate/telemetry/), [problems](/operate/problems/), and who is playing, with a button to stop them | Status, events, logs, playback counts and the library report | Status, logs and playback counts |
+
+Which libraries and [content ratings](/reference/api/#library-access-and-content-ratings) each person may
+see, and upload limits that apply without a restart, are set through the [API](/reference/api/). No app has a
+page for them yet.
 
 **Not tried on real devices yet.** Automated tests cover all of this, but nobody has recorded trying:
 
