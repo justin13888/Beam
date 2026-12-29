@@ -103,10 +103,12 @@ note() { printf 'note  %s\n' "$1"; }
 
 # get ARGUMENT...: curl, as this check always runs it. A redirect is not
 # followed, so nothing goes to a server nobody named, and the settings in the
-# user's own .curlrc, `insecure` among them, do not count.
+# user's own .curlrc, `insecure` among them, do not count. With `replace` set,
+# curl takes the place of the shell that runs this.
+replace=""
 get() {
     [ -z "${BEAM_CA:-}" ] || set -- --cacert "$BEAM_CA" "$@"
-    curl -q --silent --show-error --max-time 20 --proto =https "$@"
+    ${replace:+exec} curl -q --silent --show-error --max-time 20 --proto =https "$@"
 }
 # beam ARGUMENT...: the same with the client certificate, for Beam alone.
 beam() {
@@ -116,9 +118,8 @@ beam() {
 }
 # viewer ARGUMENT...: the same as the signed-in viewer. The cookie goes in on
 # standard input, where no other program sees it.
-viewer() {
-    printf 'header = "Cookie: __Host-beam_session=%s"\n' "$session" | beam --config - "$@"
-}
+viewer() { cookie | beam --config - "$@"; }
+cookie() { printf 'header = "Cookie: __Host-beam_session=%s"\n' "$session"; }
 # private ADDRESS: whether it is one of a private network, or of this machine.
 private() {
     case "$1" in
@@ -347,8 +348,13 @@ elif [ "$seconds" -gt 150 ]; then
     skip "buffering: this connection is too slow to tell"
 else
     note "buffering: this takes $seconds seconds"
-    viewer --http1.1 --range "0-$((part - 1))" --limit-rate 50k --max-time $((seconds + 10)) \
-        --output /dev/null "$origin/v1/files/$film/stream" 2> /dev/null &
+    # As `viewer`, but `$!` has to be curl itself: ending a shell around it would
+    # leave it downloading.
+    cookie | {
+        replace=1
+        beam --config - --http1.1 --range "0-$((part - 1))" --limit-rate 50k \
+            --max-time $((seconds + 10)) --output /dev/null "$origin/v1/files/$film/stream"
+    } 2> /dev/null &
     reader=$!
     sleep "$seconds"
     if ! kill -0 "$reader" 2> /dev/null || ! streams "$work/after"; then

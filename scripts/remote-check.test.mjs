@@ -1,10 +1,10 @@
 // `mise run docs:remote-check:test`: scripts/remote-check.sh against a stand-in
 // for a server and its proxy, right and then wrong in one way at a time. No
-// containers, so it runs in CI. What needs a real proxy -- buffering, client
+// containers, so it runs in CI. What needs a real proxy -- one that buffers, client
 // certificates, the guide's own recipes -- is `mise run docs:remote-recipes`.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,20 +13,34 @@ const NAME = "Secret Film (2024).mkv";
 const FILM = new Uint8Array(4 * 1024 * 1024);
 
 const work = mkdtempSync(join(tmpdir(), "remote-check-"));
-/** A certificate of its own for `localhost`, good for `days`. */
-function certificate(name, days) {
-    const [key, cert] = [join(work, `${name}.key`), join(work, `${name}.crt`)];
-    execFileSync(
-        "openssl",
-        `req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days ${days} -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout ${key} -out ${cert}`.split(
-            " ",
-        ),
-        { stdio: "ignore" },
+/** A certificate of its own for `localhost`, good for `hours`. By `openssl ca`,
+ * since `openssl req` counts in whole days before OpenSSL 3.4. */
+function certificate(name, hours) {
+    const dir = join(work, name);
+    mkdirSync(dir);
+    const [key, request, cert, config] = ["key", "csr", "crt", "conf"].map((end) => join(dir, `it.${end}`));
+    writeFileSync(join(dir, "index"), "");
+    writeFileSync(
+        config,
+        `[ca]\ndefault_ca = it\n[it]\ndatabase = ${dir}/index\nnew_certs_dir = ${dir}\nrand_serial = yes\ndefault_md = sha256\npolicy = names\ncopy_extensions = copy\n[names]\ncommonName = supplied\n`,
     );
+    // YYMMDDHHMMSSZ
+    const end = `${new Date(Date.now() + hours * 3_600_000).toISOString().replace(/\D/g, "").slice(2, 14)}Z`;
+    for (const args of [
+        `req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost -addext subjectAltName=DNS:localhost -addext basicConstraints=CA:TRUE -keyout ${key} -out ${request}`,
+        `ca -batch -selfsign -notext -config ${config} -keyfile ${key} -enddate ${end} -in ${request} -out ${cert}`,
+    ])
+        execFileSync("openssl", args.split(" "), { stdio: "pipe" });
     return { key: readFileSync(key), cert: readFileSync(cert), path: cert };
 }
-const trusted = certificate("trusted", 30);
-const stranger = certificate("stranger", 30);
+const trusted = certificate("trusted", 30 * 24);
+const stranger = certificate("stranger", 30 * 24);
+const ending = certificate("ending", 1);
+
+// The buffering check waits most of a minute. With this first in PATH it does not.
+const impatient = join(work, "impatient");
+mkdirSync(impatient);
+writeFileSync(join(impatient, "sleep"), "#!/bin/sh\n", { mode: 0o755 });
 
 const page = () => new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } });
 const problem = (status) =>
@@ -51,8 +65,47 @@ const right = {
     },
 };
 
+/** What an administrator with a film of `size` bytes gets: enough for the check to
+ * look for buffering. This stand-in sends as fast as it is read, and no faster. */
+function large(size) {
+    let started = false;
+    return {
+        "/v1/libraries/l/files": () => Response.json({ items: [{ id: "f", path: NAME, size_bytes: size }] }),
+        "/v1/admin/streams": () =>
+            Response.json({
+                items: started ? [{ id: "s", user_id: "u", device: "Laptop", address: "203.0.113.7" }] : [],
+            }),
+        "/v1/files/f/stream": (request) => {
+            started = true;
+            const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("Range") ?? "");
+            let left = +to - +from + 1;
+            const body = new ReadableStream({
+                pull(controller) {
+                    const piece = FILM.slice(0, Math.min(left, 65536));
+                    left -= piece.length;
+                    controller.enqueue(piece);
+                    if (left === 0) controller.close();
+                },
+            });
+            return new Response(body, {
+                status: 206,
+                headers: { "Content-Range": `bytes ${from}-${to}/${size}` },
+            });
+        },
+    };
+}
+
+// What is wrong, the paths that make it so, the failures it has to print, and
+// what to set and which certificate to serve where not the usual.
 const cases = [
     ["a right one passes", {}, []],
+    [
+        "an administrator's passes, and leaves nothing downloading",
+        large(256 * 1024 * 1024),
+        [],
+        { PATH: `${impatient}:${process.env.PATH}` },
+    ],
+    ["the certificate is about to run out", {}, ["certificate: runs out within two hours"], {}, ending],
     ["Beam is down", { "/v1/health": () => problem(502) }, ["Beam: /v1/health answered 502"]],
     ["/metrics is open", { "/metrics": () => new Response("up 1") }, ["/metrics"]],
     ["/metrics is open and turned off", { "/metrics": () => problem(503) }, ["/metrics"]],
@@ -113,13 +166,13 @@ async function run(args, env, input) {
 }
 
 try {
-    for (const [name, wrong, wanted, env = {}] of cases) {
+    for (const [name, wrong, wanted, env = {}, served = trusted] of cases) {
         const paths = { ...right, ...wrong };
         const problems = [];
         using server = Bun.serve({
             port: 0,
             hostname: "127.0.0.1",
-            tls: { key: trusted.key, cert: trusted.cert },
+            tls: { key: served.key, cert: served.cert },
             fetch(request) {
                 const { pathname, search } = new URL(request.url);
                 if (request.method !== "GET") problems.push(`it sent a ${request.method}`);
@@ -132,11 +185,16 @@ try {
             },
         });
         const origin = `https://localhost:${server.port}`;
+        const started = performance.now();
         const { code, output } = await run(
             ["--signed-in", origin],
-            { BEAM_CA: trusted.path, BEAM_ISSUER: origin, ...env },
+            { BEAM_CA: served.path, BEAM_ISSUER: origin, ...env },
             `${SESSION}\n`,
         );
+        // `run` reads to the end of the output, which a curl left behind holds open
+        // until its own time is up: 50 seconds at least.
+        if (performance.now() - started > 30_000) problems.push("it left a download running");
+        if (env.PATH && !output.includes("ok    buffering")) problems.push("it did not check for buffering");
         const failures = output.split("\n").filter((line) => line.startsWith("FAIL"));
         if (code !== (wanted.length ? 1 : 0)) problems.push(`it exited ${code}`);
         if (
