@@ -860,6 +860,63 @@ describe("/admin metadata tab", () => {
 		return held;
 	}
 
+	it("tells two titles of one name apart by their libraries and paths", async () => {
+		serveAdmin();
+		const [first, second] = ["Asian films/20/20.mkv", "20.2024/20.mkv"].map(
+			(path, i) =>
+				factory.mediaEnrichment({
+					media_id: `media-${i}`,
+					title: "20",
+					year: null,
+					files: [factory.titleFile({ file_id: `file-${i}`, path })],
+				}),
+		);
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/enrichment`, () =>
+				HttpResponse.json(factory.countedConnection([first, second])),
+			),
+			http.get(`${BASE_URL}/v1/admin/media/media-1/enrichment`, () =>
+				HttpResponse.json(second),
+			),
+		);
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/admin?tab=metadata");
+
+		expect(
+			await screen.findByRole("button", {
+				name: /20.*Films: Asian films\/20\/20\.mkv/,
+			}),
+		).toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", { name: /Films: 20\.2024\/20\.mkv/ }),
+		);
+
+		const title = await screen.findByRole("region", { name: "Title" });
+		expect(title).toHaveTextContent("Films: 20.2024/20.mkv");
+		expect(getLocation()).toBe("/admin?tab=metadata&media=media-1");
+	});
+
+	it("names a long show's first files on its row and all of them on its page", async () => {
+		const files = Array.from({ length: 8 }, (_, i) =>
+			factory.titleFile({ file_id: `file-${i}`, path: `Dark/E${i + 1}.mkv` }),
+		);
+		serveAdmin();
+		serveTitle({ title: "Dark", kind: "show", files, file_count: 8 });
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=metadata");
+
+		const row = await screen.findByRole("button", { name: /Dark/ });
+		expect(row).toHaveTextContent("Dark/E5.mkv");
+		expect(row).not.toHaveTextContent("Dark/E6.mkv");
+		expect(row).toHaveTextContent("and 3 more");
+		await user.click(row);
+
+		const title = await screen.findByRole("region", { name: "Title" });
+		expect(title).toHaveTextContent("8 files");
+		expect(title).toHaveTextContent("Dark/E8.mkv");
+		expect(title).not.toHaveTextContent("more");
+	});
+
 	it("searches, fixes the match, and shows the title once it is fetched", async () => {
 		const requests = recordRequests();
 		vi.stubGlobal(

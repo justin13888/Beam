@@ -19,6 +19,7 @@ use beam_domain::repositories::AdminLogRepository;
 use beam_domain::repositories::admin_log::in_memory::InMemoryAdminLogRepository;
 use beam_domain::repositories::collection::in_memory::InMemoryCollectionRepository;
 use beam_domain::repositories::enrichment::in_memory::InMemoryEnrichmentStateRepository;
+use beam_domain::repositories::file::in_memory::InMemoryFileRepository;
 use beam_domain::repositories::genre::in_memory::InMemoryGenreRepository;
 use beam_domain::repositories::library::in_memory::InMemoryLibraryRepository;
 use beam_domain::repositories::movie::in_memory::InMemoryMovieRepository;
@@ -62,6 +63,7 @@ struct Harness {
     movies: Arc<InMemoryMovieRepository>,
     shows: Arc<InMemoryShowRepository>,
     states: Arc<InMemoryEnrichmentStateRepository>,
+    files: Arc<InMemoryFileRepository>,
     libraries: Arc<InMemoryLibraryRepository>,
     admin_log: Arc<InMemoryAdminLogRepository>,
     nfo_pins: Arc<RecordingNfoPins>,
@@ -77,6 +79,7 @@ impl Harness {
             movies.clone(),
             shows.clone(),
         ));
+        let files = Arc::new(InMemoryFileRepository::default());
         let libraries = Arc::new(InMemoryLibraryRepository::default());
         let admin_log = Arc::new(InMemoryAdminLogRepository::default());
         let nfo_pins = Arc::new(RecordingNfoPins {
@@ -91,6 +94,7 @@ impl Harness {
             movies: movies.clone(),
             shows: shows.clone(),
             states: states.clone(),
+            files: files.clone(),
             libraries: libraries.clone(),
             provider: provider.clone(),
             admin_log: admin_log.clone(),
@@ -102,6 +106,7 @@ impl Harness {
             movies,
             shows,
             states,
+            files,
             libraries,
             admin_log,
             nfo_pins,

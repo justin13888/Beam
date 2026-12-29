@@ -522,6 +522,7 @@ impl AppServices {
             movies: movie_repo.clone(),
             shows: show_repo.clone(),
             states: enrichment_repo.clone(),
+            files: file_repo.clone(),
             libraries: library_repo.clone(),
             provider: enrichment_provider,
             admin_log: admin_log_repo.clone(),

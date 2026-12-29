@@ -1565,6 +1565,36 @@ macro_rules! file_repository_contract {
         }
 
         #[tokio::test]
+        async fn files_are_found_by_several_entries_and_episodes_at_once() {
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let library = fixture.new_library().await;
+            let entry = fixture.new_movie_entry(library).await;
+            let episode = fixture.new_episode(library).await;
+            let copy = file_in(&fixture, library, MediaFileContent::movie(entry)).await;
+            let other_copy = file_in(&fixture, library, MediaFileContent::movie(entry)).await;
+            let episode_file =
+                file_in(&fixture, library, MediaFileContent::episode(episode)).await;
+            let gone = file_in(&fixture, library, MediaFileContent::episode(episode)).await;
+            repo.mark_missing(vec![gone.id], at(0)).await.unwrap();
+            movie_file(&fixture, library).await;
+
+            let found = repo.find_by_contents(&[entry], &[episode]).await.unwrap();
+            assert_eq!(
+                ids(&found),
+                sorted(vec![copy.id, other_copy.id, episode_file.id])
+            );
+            // Each id is looked up as its own kind.
+            assert!(
+                repo.find_by_contents(&[episode], &[entry])
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(repo.find_by_contents(&[], &[]).await.unwrap().is_empty());
+        }
+
+        #[tokio::test]
         async fn empty_id_lists_change_nothing() {
             let fixture = $setup().await;
             let repo = fixture.repo();

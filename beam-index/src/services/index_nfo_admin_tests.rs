@@ -11,6 +11,7 @@ fn enrichment_control(h: &Harness) -> crate::services::enrichment::control::Enri
         movies: h.movie_repo.clone(),
         shows: h.show_repo.clone(),
         states: h.enrichment_repo.clone(),
+        files: h.file_repo.clone(),
         libraries: Arc::new(InMemoryLibraryRepository::default()),
         provider: Arc::new(InMemoryEnrichmentProvider::new(&["tmdb"])),
         admin_log: h.admin_log_repo.clone() as Arc<dyn AdminLogRepository>,

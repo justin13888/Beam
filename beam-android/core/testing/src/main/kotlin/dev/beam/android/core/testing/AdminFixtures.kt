@@ -16,6 +16,7 @@ import uniffi.beam_client_core.MediaKind
 import uniffi.beam_client_core.MetadataField
 import uniffi.beam_client_core.NamedCount
 import uniffi.beam_client_core.PinSource
+import uniffi.beam_client_core.TitleFile
 import uniffi.beam_client_core.TotalSizeRange
 
 /**
@@ -63,6 +64,8 @@ public object AdminFixtures {
         pinSource: PinSource? = null,
         lockedFields: List<MetadataField> = emptyList(),
         lastError: String? = "No candidate scored high enough.",
+        files: List<TitleFile> = listOf(TitleFile("TV", "$title/Season 1/$title.S01E01.mkv")),
+        fileCount: ULong = files.size.toULong(),
     ): MediaEnrichment =
         MediaEnrichment(
             mediaId = mediaId,
@@ -80,6 +83,8 @@ public object AdminFixtures {
             nextAttemptAtUnix = null,
             enrichedAtUnix = null,
             updatedAtUnix = 1_700_000_000L,
+            files = files,
+            fileCount = fileCount,
         )
 
     /** A candidate a provider offers for a fix-match. */

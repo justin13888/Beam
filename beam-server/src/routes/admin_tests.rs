@@ -266,6 +266,7 @@ fn build_fixture(
             movie_repo.clone(),
             show_repo.clone(),
             enrichment_repo.clone(),
+            file_repo.clone(),
             library_repo,
             Arc::new(beam_domain::providers::enrichment::NoopEnrichmentProvider),
             admin_log_for_control,

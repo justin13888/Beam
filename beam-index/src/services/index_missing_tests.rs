@@ -311,6 +311,15 @@ impl FileRepository for FaultableFiles {
     async fn find_by_episode_id(&self, episode_id: Uuid) -> Result<Vec<MediaFile>, DbErr> {
         self.inner.find_by_episode_id(episode_id).await
     }
+    async fn find_by_contents(
+        &self,
+        movie_entry_ids: &[Uuid],
+        episode_ids: &[Uuid],
+    ) -> Result<Vec<MediaFile>, DbErr> {
+        self.inner
+            .find_by_contents(movie_entry_ids, episode_ids)
+            .await
+    }
     async fn create(&self, create: CreateMediaFile) -> Result<MediaFile, DbErr> {
         self.inner.create(create).await
     }

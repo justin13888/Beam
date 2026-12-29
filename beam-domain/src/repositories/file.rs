@@ -87,6 +87,13 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     async fn find_by_movie_entry_id(&self, movie_entry_id: Uuid) -> Result<Vec<MediaFile>, DbErr>;
     /// Visible read.
     async fn find_by_episode_id(&self, episode_id: Uuid) -> Result<Vec<MediaFile>, DbErr>;
+    /// Visible read: every present file of any of these movie entries or
+    /// episodes, in no particular order. Empty lists read nothing.
+    async fn find_by_contents(
+        &self,
+        movie_entry_ids: &[Uuid],
+        episode_ids: &[Uuid],
+    ) -> Result<Vec<MediaFile>, DbErr>;
     /// Every write below refuses a row with no content whose status is
     /// neither `Unknown` nor `Queued`: a file is `Known` (or `Changed`) only as a movie's or an
     /// episode's file. Postgres enforces it with the `files` CHECK
@@ -358,6 +365,30 @@ pub mod in_memory {
                 .filter(|f| {
                     f.missing_since.is_none()
                         && matches!(&f.content, Some(MediaFileContent::Episode { episode_id: id, .. }) if *id == episode_id)
+                })
+                .cloned()
+                .collect())
+        }
+
+        async fn find_by_contents(
+            &self,
+            movie_entry_ids: &[Uuid],
+            episode_ids: &[Uuid],
+        ) -> Result<Vec<MediaFile>, DbErr> {
+            Ok(self
+                .files
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|f| f.missing_since.is_none())
+                .filter(|f| match &f.content {
+                    Some(MediaFileContent::Movie { movie_entry_id, .. }) => {
+                        movie_entry_ids.contains(movie_entry_id)
+                    }
+                    Some(MediaFileContent::Episode { episode_id, .. }) => {
+                        episode_ids.contains(episode_id)
+                    }
+                    None => false,
                 })
                 .cloned()
                 .collect())

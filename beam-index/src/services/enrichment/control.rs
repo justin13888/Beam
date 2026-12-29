@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -23,11 +24,11 @@ use beam_domain::models::enrichment::{
     EnrichmentListFilter, EnrichmentListPosition, EnrichmentListQuery, EnrichmentState,
     EnrichmentStatus, EnrichmentTargetId, FieldLocks, MetadataField,
 };
-use beam_domain::models::{AdminLogCategory, PinSource, ProviderPin};
+use beam_domain::models::{AdminLogCategory, Library, MediaFileContent, PinSource, ProviderPin};
 use beam_domain::providers::enrichment::{EnrichmentError, EnrichmentProvider, MediaQuery};
 use beam_domain::repositories::{
-    AdminLogRepository, EnrichmentStateRepository, LibraryRepository, MovieRepository,
-    ShowRepository,
+    AdminLogRepository, EnrichmentStateRepository, FileRepository, LibraryRepository,
+    MovieRepository, ShowRepository,
 };
 
 use super::matcher;
@@ -36,6 +37,11 @@ use crate::services::index::{IndexError, LocalIndexService};
 
 /// How many candidates a search offers an administrator.
 pub const MAX_CANDIDATES: usize = 10;
+
+/// How many of a title's files the list gives: enough to tell two titles
+/// apart, where a long show has thousands. A title's own detail gives every
+/// one.
+pub const MAX_LISTED_FILES: usize = 20;
 
 /// Clears an administrator's pin and pins the title by its NFO again, as
 /// classification would now. The seam over the indexer, which reads NFOs
@@ -84,6 +90,17 @@ pub enum ControlError {
     Index(#[from] IndexError),
 }
 
+/// A present file a title came from, and the library that holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFile {
+    pub file_id: Uuid,
+    pub library_id: Uuid,
+    pub library_name: String,
+    pub library_root: PathBuf,
+    /// As stored, beneath `library_root`.
+    pub path: PathBuf,
+}
+
 /// Where one title's enrichment stands, with the title it is for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TitleEnrichment {
@@ -106,6 +123,11 @@ pub struct TitleEnrichment {
     pub updated_at: Option<DateTime<Utc>>,
     /// Where the title sits in the admin list; `None` with no row.
     pub position: Option<EnrichmentListPosition>,
+    /// The files the title came from, by library name, then path: the first
+    /// [`MAX_LISTED_FILES`] in the list, every one in a title's detail.
+    pub files: Vec<SourceFile>,
+    /// How many files the title came from in all.
+    pub file_count: u64,
 }
 
 /// A page of the admin list.
@@ -145,6 +167,7 @@ pub struct EnrichmentControlDeps {
     pub movies: Arc<dyn MovieRepository>,
     pub shows: Arc<dyn ShowRepository>,
     pub states: Arc<dyn EnrichmentStateRepository>,
+    pub files: Arc<dyn FileRepository>,
     pub libraries: Arc<dyn LibraryRepository>,
     pub provider: Arc<dyn EnrichmentProvider>,
     pub admin_log: Arc<dyn AdminLogRepository>,
@@ -206,7 +229,105 @@ impl EnrichmentControl {
         Err(ControlError::MediaNotFound(id))
     }
 
-    fn view(title: Title, state: Option<EnrichmentState>) -> TitleEnrichment {
+    /// The present files each of `targets` came from, by library name, then
+    /// path. A title with none is left out.
+    async fn source_files(
+        &self,
+        targets: &[EnrichmentTargetId],
+    ) -> Result<HashMap<EnrichmentTargetId, Vec<SourceFile>>, DbErr> {
+        let mut movie_ids = Vec::new();
+        let mut show_ids = Vec::new();
+        for target in targets {
+            match *target {
+                EnrichmentTargetId::Movie(id) => movie_ids.push(id),
+                EnrichmentTargetId::Show(id) => show_ids.push(id),
+            }
+        }
+        let movie_of: HashMap<Uuid, Uuid> = self
+            .deps
+            .movies
+            .find_entries_by_movie_ids(&movie_ids)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.id, entry.movie_id))
+            .collect();
+        let show_of: HashMap<Uuid, Uuid> = self
+            .deps
+            .shows
+            .episode_outlines(&show_ids)
+            .await?
+            .into_iter()
+            .flat_map(|(show_id, outline)| {
+                outline
+                    .into_iter()
+                    .map(move |episode| (episode.episode_id, show_id))
+            })
+            .collect();
+        let entry_ids: Vec<Uuid> = movie_of.keys().copied().collect();
+        let episode_ids: Vec<Uuid> = show_of.keys().copied().collect();
+        let files = self
+            .deps
+            .files
+            .find_by_contents(&entry_ids, &episode_ids)
+            .await?;
+        let libraries: HashMap<Uuid, Library> = self
+            .deps
+            .libraries
+            .find_all()
+            .await?
+            .into_iter()
+            .map(|library| (library.id, library))
+            .collect();
+
+        let mut sources: HashMap<EnrichmentTargetId, Vec<SourceFile>> = HashMap::new();
+        for file in files {
+            let target = match file.content {
+                Some(MediaFileContent::Movie { movie_entry_id, .. }) => movie_of
+                    .get(&movie_entry_id)
+                    .map(|id| EnrichmentTargetId::Movie(*id)),
+                Some(MediaFileContent::Episode { episode_id, .. }) => show_of
+                    .get(&episode_id)
+                    .map(|id| EnrichmentTargetId::Show(*id)),
+                None => None,
+            };
+            // A library deleted between the two reads took its files with it.
+            let (Some(target), Some(library)) = (target, libraries.get(&file.library_id)) else {
+                continue;
+            };
+            sources.entry(target).or_default().push(SourceFile {
+                file_id: file.id,
+                library_id: library.id,
+                library_name: library.name.clone(),
+                library_root: library.root_path.clone(),
+                path: file.path,
+            });
+        }
+        for files in sources.values_mut() {
+            files.sort_by(|a, b| (&a.library_name, &a.path).cmp(&(&b.library_name, &b.path)));
+        }
+        Ok(sources)
+    }
+
+    /// `title` as it stands in `state`, with every file it came from.
+    async fn view_with_files(
+        &self,
+        title: Title,
+        state: Option<EnrichmentState>,
+    ) -> Result<TitleEnrichment, ControlError> {
+        let files = self
+            .source_files(&[title.target])
+            .await?
+            .remove(&title.target)
+            .unwrap_or_default();
+        Ok(Self::view(title, state, files))
+    }
+
+    fn view(
+        title: Title,
+        state: Option<EnrichmentState>,
+        files: Vec<SourceFile>,
+    ) -> TitleEnrichment {
+        let file_count = files.len() as u64;
         let Title {
             target,
             title,
@@ -247,6 +368,8 @@ impl EnrichmentControl {
                     locked_fields,
                     updated_at: Some(updated_at),
                     position: Some(position),
+                    files,
+                    file_count,
                 }
             }
             // Not queued yet: the startup backfill queues it, pending.
@@ -266,15 +389,17 @@ impl EnrichmentControl {
                 locked_fields: FieldLocks::none(),
                 updated_at: None,
                 position: None,
+                files,
+                file_count,
             },
         }
     }
 
-    /// Where the title `id` stands.
+    /// Where the title `id` stands, with every file it came from.
     pub async fn detail(&self, id: Uuid) -> Result<TitleEnrichment, ControlError> {
         let title = self.resolve(id).await?;
         let state = self.deps.states.find_by_target(title.target).await?;
-        Ok(Self::view(title, state))
+        self.view_with_files(title, state).await
     }
 
     /// A page of the titles `filter` admits, most recently changed first,
@@ -332,14 +457,18 @@ impl EnrichmentControl {
                 },
             );
         }
+        let targets: Vec<EnrichmentTargetId> = titles.keys().copied().collect();
+        let mut sources = self.source_files(&targets).await?;
         // A row whose title went between the two reads went with it
         // (`ON DELETE CASCADE`); it is simply not listed.
         let items = rows
             .into_iter()
             .filter_map(|row| {
-                titles
-                    .remove(&row.target)
-                    .map(|title| Self::view(title, Some(row)))
+                let title = titles.remove(&row.target)?;
+                let files = sources.remove(&row.target).unwrap_or_default();
+                let mut item = Self::view(title, Some(row), files);
+                item.files.truncate(MAX_LISTED_FILES);
+                Some(item)
             })
             .collect();
         Ok(EnrichmentPage {
@@ -565,7 +694,7 @@ impl EnrichmentControl {
             }),
         )
         .await;
-        Ok(Self::view(title, Some(state)))
+        self.view_with_files(title, Some(state)).await
     }
 
     /// Queue `scope` for another pass, regardless of where each title

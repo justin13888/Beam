@@ -129,6 +129,49 @@ macro_rules! movie_repository_contract {
             );
         }
 
+        #[tokio::test]
+        async fn the_entries_of_several_movies_are_theirs_alone() {
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let library = fixture.new_library().await;
+            let mut movies = Vec::new();
+            let mut entries = Vec::new();
+            for name in ["First", "Second", "Unasked"] {
+                let movie = repo
+                    .find_or_create_by_identity(new_movie(name))
+                    .await
+                    .unwrap();
+                let entry = repo
+                    .find_or_create_entry(CreateMovieEntry {
+                        library_id: library,
+                        movie_id: movie.id,
+                        edition: None,
+                    })
+                    .await
+                    .unwrap();
+                movies.push(movie.id);
+                entries.push(entry.id);
+            }
+
+            let mut found: Vec<Uuid> = repo
+                .find_entries_by_movie_ids(&movies[..2])
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.id)
+                .collect();
+            found.sort();
+            let mut asked = entries[..2].to_vec();
+            asked.sort();
+            assert_eq!(found, asked);
+            assert!(
+                repo.find_entries_by_movie_ids(&[])
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
         /// The reverse lookup continue-watching resolves a file's entry by:
         /// the entry reads back whole, and an id no entry has is `None`.
         #[tokio::test]

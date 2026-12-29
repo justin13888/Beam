@@ -823,6 +823,13 @@ impl FileRepository for ClassificationRefused {
     async fn find_by_episode_id(&self, episode_id: Uuid) -> Result<Vec<MediaFile>, DbErr> {
         self.0.find_by_episode_id(episode_id).await
     }
+    async fn find_by_contents(
+        &self,
+        movie_entry_ids: &[Uuid],
+        episode_ids: &[Uuid],
+    ) -> Result<Vec<MediaFile>, DbErr> {
+        self.0.find_by_contents(movie_entry_ids, episode_ids).await
+    }
     async fn create(&self, create: CreateMediaFile) -> Result<MediaFile, DbErr> {
         self.0.create(create).await
     }

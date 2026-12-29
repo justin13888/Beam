@@ -38,7 +38,7 @@ pub use browse::{
 pub use collection::{CollectionDetail, CollectionPage, CollectionRef, CollectionSummary};
 pub use enrichment::{
     EnrichmentStatus, MatchCandidate, MediaEnrichment, MediaEnrichmentPage, MetadataField,
-    PinSource,
+    PinSource, TitleFile,
 };
 pub use library::{
     FileContentType, FileIndexStatus, LibraryChanges, LibraryFileSummary, LibrarySummary, ScanJob,

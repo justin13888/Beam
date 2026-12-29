@@ -364,7 +364,7 @@ async fn refreshing_metadata_posts_to_the_titles_refresh() {
 /// a title an administrator has just pinned, with two fields locked.
 const PINNED_ENRICHMENT: &str = r#"{"media_id":"00000000-0000-0000-0000-000000000007",
     "kind":"movie","title":"The Matrix","year":1999,"status":"pending","attempt_count":0,
-    "pinned_ref":"tmdb:603","pin_source":"admin","locked_fields":["title","poster"],
+    "pinned_ref":"tmdb:603","pin_source":"admin","locked_fields":["title","poster"],"files":[],"file_count":0,
     "updated_at":"2026-01-01T00:00:00Z"}"#;
 
 /// The unmatched list asks for the status it filters by and the page it
@@ -374,7 +374,7 @@ async fn the_unmatched_list_asks_for_its_status_and_page() {
     let (client, backend) = one_answer(
         200,
         r#"{"items":[{"media_id":"00000000-0000-0000-0000-000000000007","kind":"show",
-            "title":"Dark","status":"unmatched","attempt_count":1,"locked_fields":[],
+            "title":"Dark","status":"unmatched","attempt_count":1,"locked_fields":[],"files":[],"file_count":0,
             "last_error":"no candidate"}],
             "page_info":{"has_next_page":true,"has_previous_page":true,"end_cursor":"m2"},
             "total":9}"#,
@@ -553,7 +553,7 @@ async fn setting_field_locks_puts_the_whole_set_and_keeps_a_lock_it_cannot_name(
     use crate::catalog::MetadataField;
     let newer = r#"{"media_id":"00000000-0000-0000-0000-000000000007","kind":"movie",
         "title":"T","status":"enriched","attempt_count":0,
-        "locked_fields":["title","tagline"]}"#;
+        "locked_fields":["title","tagline"],"files":[],"file_count":0}"#;
     let (client, backend) = client_answering_in_turn(vec![
         (200, "application/json", PINNED_ENRICHMENT),
         (200, "application/json", PINNED_ENRICHMENT),

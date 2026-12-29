@@ -22,6 +22,7 @@ import uniffi.beam_client_core.ScanJob
 import uniffi.beam_client_core.ScanJobState
 import uniffi.beam_client_core.SourceSwitchRow
 import uniffi.beam_client_core.SwitchTrigger
+import uniffi.beam_client_core.TitleFile
 import uniffi.beam_client_core.TotalSizeRange
 import uniffi.beam_client_core.UploadLimits
 import uniffi.beam_client_core.UploadLimitsChange
@@ -259,6 +260,11 @@ internal class DemoAdmin(
 
     private fun enrichmentOf(title: DemoTitle): MediaEnrichment {
         val isMatched = title !== unmatched
+        val library = world.libraries.first { it.id == title.libraryId }.name
+        val files =
+            title.playables.mapIndexed { index, _ ->
+                TitleFile(libraryName = library, path = "${title.title} (${title.year})/${index + 1}.mp4")
+            }
         return MediaEnrichment(
             mediaId = title.id,
             kind = title.kind,
@@ -275,6 +281,8 @@ internal class DemoAdmin(
             nextAttemptAtUnix = null,
             enrichedAtUnix = world.daysAgo(2).takeIf { isMatched },
             updatedAtUnix = world.daysAgo(2),
+            files = files,
+            fileCount = files.size.toULong(),
         )
     }
 

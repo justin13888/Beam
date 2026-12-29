@@ -256,7 +256,7 @@ async fn the_admin_screens_name_a_later_value_as_unknown() {
         "page_info":{"has_next_page":false,"has_previous_page":false},"total":1}"#;
     const ENRICHMENT: &str = r#"{"media_id":"00000000-0000-0000-0000-000000000007",
         "kind":"movie","title":"T","status":"postponed","attempt_count":0,
-        "pinned_ref":"tmdb:1","pin_source":"plugin","locked_fields":["tagline","year"]}"#;
+        "pinned_ref":"tmdb:1","pin_source":"plugin","locked_fields":["tagline","year"],"files":[],"file_count":0}"#;
     let (client, _) = client_answering_in_turn(vec![
         (200, "application/json", LOG),
         (200, "application/json", ENRICHMENT),

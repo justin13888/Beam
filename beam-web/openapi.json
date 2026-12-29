@@ -31367,6 +31367,33 @@
         ],
         "description": "A piece of a title's metadata an administrator can lock, so enrichment\nleaves it as it is."
       },
+      "TitleFile": {
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "library_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "library_name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path of the file relative to its library's root, '/'-separated. Never\nabsolute (NFR-108)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_id",
+          "library_id",
+          "library_name",
+          "path"
+        ],
+        "description": "A file a title came from."
+      },
       "MediaEnrichment": {
         "properties": {
           "media_id": {
@@ -31469,6 +31496,19 @@
             ],
             "format": "date-time",
             "description": "When its enrichment last changed; absent for a title not queued yet."
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TitleFile"
+            },
+            "type": "array",
+            "description": "The files the title came from, by library name, then path. The list\ngives at most 20 of each title's; a single title carries every one."
+          },
+          "file_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How many files the title came from in all."
           }
         },
         "type": "object",
@@ -31478,7 +31518,9 @@
           "title",
           "status",
           "attempt_count",
-          "locked_fields"
+          "locked_fields",
+          "files",
+          "file_count"
         ],
         "description": "Where one title's enrichment stands, with the title it is for."
       },

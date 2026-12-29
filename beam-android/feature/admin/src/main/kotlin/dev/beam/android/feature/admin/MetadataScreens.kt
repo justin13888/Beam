@@ -101,7 +101,8 @@ internal fun enrichmentOverline(enrichment: MediaEnrichment): UiText {
 
 /**
  * What an operator needs to act on a title: why it is not enriched, what it
- * is matched or pinned to, and which fields are locked. Null when there is
+ * is matched or pinned to, which fields are locked, and the first files it
+ * came from, which tell two titles of one name apart. Null when there is
  * nothing beyond its status to say.
  */
 internal fun enrichmentDetail(enrichment: MediaEnrichment): UiText? =
@@ -123,7 +124,23 @@ internal fun enrichmentDetail(enrichment: MediaEnrichment): UiText? =
                     UiText.Joined(fields.map { uiText(fieldLabel(it)) }, separator = ", "),
                 )
             },
+        sourceFiles(enrichment),
     ).takeIf { it.isNotEmpty() }?.let { UiText.Joined(it, separator = "\n") }
+
+/** The first [LISTED_FILES] files a title came from, one to a line, and how many follow. */
+private fun sourceFiles(enrichment: MediaEnrichment): UiText? {
+    val shown = enrichment.files.take(LISTED_FILES)
+    if (shown.isEmpty()) return null
+    val more = enrichment.fileCount.toLong() - shown.size
+    return UiText.Joined(
+        shown.map { uiText(R.string.admin_source_file, it.libraryName, it.path) } +
+            listOfNotNull(more.takeIf { it > 0 }?.let { uiText(R.string.admin_more_files, it) }),
+        separator = "\n",
+    )
+}
+
+/** How many of a title's files its row names; its own page lists them all. */
+internal const val LISTED_FILES = 5
 
 @StringRes
 internal fun statusLabel(status: EnrichmentStatus): Int =

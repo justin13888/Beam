@@ -14,6 +14,7 @@ import {
 	titleKey,
 	titleWithYear,
 } from "./enrichment";
+import { SourceFiles } from "./SourceFiles";
 import { PAGE_SIZE, Pager } from "./shared";
 import { TitleMetadata } from "./TitleMetadata";
 
@@ -36,6 +37,9 @@ const LIST_KEY = [...ENRICHMENT_KEY, "list"] as const;
 /** How often at most the list is read again while titles are being enriched:
  * a sweep sends an event for every title it tries. */
 const LIST_REFRESH_MS = 2_000;
+
+/** How many of a title's files its row names; its own page names them all. */
+const LISTED_FILES = 5;
 
 /** Titles by where their enrichment stands, or the one being corrected. */
 export function MetadataTab({
@@ -173,6 +177,7 @@ function TitleList({
 										{KIND_LABELS[title.kind]} · {STATUS_LABELS[title.status]}
 										{matchSummary(title) && ` · ${matchSummary(title)}`}
 									</span>
+									<SourceFiles title={title} limit={LISTED_FILES} />
 									{title.last_error && (
 										<span className="block text-xs text-danger mt-0.5">
 											{title.last_error}

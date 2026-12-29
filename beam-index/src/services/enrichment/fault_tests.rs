@@ -124,6 +124,7 @@ wrap_store! {
             fn delete_orphaned(&self, created_before: DateTime<Utc>) -> Result<u64, DbErr>;
             fn find_or_create_entry(&self, create: CreateMovieEntry) -> Result<MovieEntry, DbErr>;
             fn find_entries_by_movie_id(&self, movie_id: Uuid) -> Result<Vec<MovieEntry>, DbErr>;
+            fn find_entries_by_movie_ids(&self, movie_ids: &[Uuid]) -> Result<Vec<MovieEntry>, DbErr>;
             fn find_entry_by_id(&self, entry_id: Uuid) -> Result<Option<MovieEntry>, DbErr>;
             fn ensure_library_association(&self, library_id: Uuid, movie_id: Uuid) -> Result<(), DbErr>;
             fn library_ids(&self, movie_ids: &[Uuid]) -> Result<HashMap<Uuid, BTreeSet<Uuid>>, DbErr>;

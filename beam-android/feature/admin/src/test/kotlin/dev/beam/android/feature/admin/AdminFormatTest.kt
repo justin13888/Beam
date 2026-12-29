@@ -15,6 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import uniffi.beam_client_core.MetadataField
 import uniffi.beam_client_core.PinSource
 import uniffi.beam_client_core.ScanJobState
+import uniffi.beam_client_core.TitleFile
 import java.time.LocalDate
 import java.util.Locale
 
@@ -85,10 +86,29 @@ class AdminFormatTest {
                     pinSource = PinSource.NFO,
                     lockedFields = listOf(MetadataField.ORIGINAL_TITLE, MetadataField.POSTER),
                     lastError = "no candidate",
+                    files = emptyList(),
                 ),
             )
         assertEquals("no candidate\nPinned to tmdb:1 by an NFO file\nLocked: Original title, Poster", detail?.read())
-        assertNull(enrichmentDetail(AdminFixtures.enrichment(lastError = null)))
+        assertNull(enrichmentDetail(AdminFixtures.enrichment(lastError = null, files = emptyList())))
+    }
+
+    @Test
+    fun `a title's detail names its first files and counts the rest`() {
+        val files = (1..6).map { TitleFile("TV", "Dark/E$it.mkv") }
+
+        fun read(
+            count: Int,
+            total: ULong,
+        ) = enrichmentDetail(
+            AdminFixtures.enrichment(lastError = null, files = files.take(count), fileCount = total),
+        )?.read()
+
+        assertEquals("TV: Dark/E1.mkv\nTV: Dark/E2.mkv", read(2, total = 2uL))
+        assertEquals(
+            "TV: Dark/E1.mkv\nTV: Dark/E2.mkv\nTV: Dark/E3.mkv\nTV: Dark/E4.mkv\nTV: Dark/E5.mkv\nand 35 more",
+            read(6, total = 40uL),
+        )
     }
 
     @Test

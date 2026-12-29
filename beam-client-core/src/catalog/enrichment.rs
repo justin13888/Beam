@@ -59,6 +59,15 @@ pub enum MetadataField {
     Genres,
 }
 
+/// A file a title came from.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TitleFile {
+    /// The name of the library that holds it.
+    pub library_name: String,
+    /// Where it is, relative to that library's folder.
+    pub path: String,
+}
+
 /// Where one title's enrichment stands, with the title it is for.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MediaEnrichment {
@@ -92,6 +101,11 @@ pub struct MediaEnrichment {
     pub enriched_at_unix: Option<i64>,
     /// When its enrichment last changed, as a Unix timestamp.
     pub updated_at_unix: Option<i64>,
+    /// The files the title came from, by library name, then path. A page gives
+    /// the first of each title's; a title read by itself gives every one.
+    pub files: Vec<TitleFile>,
+    /// How many files the title came from in all.
+    pub file_count: u64,
 }
 
 /// One page of titles by enrichment status, newest change first.
@@ -194,6 +208,8 @@ impl MediaEnrichment {
         let wire::MediaEnrichment {
             attempt_count,
             enriched_at,
+            file_count,
+            files,
             kind,
             last_error,
             locked_fields,
@@ -237,6 +253,18 @@ impl MediaEnrichment {
                 .map(|at| at.0.unix_timestamp()),
             enriched_at_unix: enriched_at.into_option().map(|at| at.0.unix_timestamp()),
             updated_at_unix: updated_at.into_option().map(|at| at.0.unix_timestamp()),
+            files: files
+                .into_iter()
+                .map(
+                    |wire::TitleFile {
+                         file_id: _,
+                         library_id: _,
+                         library_name,
+                         path,
+                     }| TitleFile { library_name, path },
+                )
+                .collect(),
+            file_count,
         })
     }
 }
@@ -292,7 +320,10 @@ mod tests {
         let json = format!(
             r#"{{"media_id":"00000000-0000-0000-0000-0000000000d1","kind":"show",
                 "title":"Dark","status":"unmatched","attempt_count":2,
-                "locked_fields":["poster","genres"]{extra}}}"#
+                "locked_fields":["poster","genres"],"file_count":21,
+                "files":[{{"file_id":"00000000-0000-0000-0000-0000000000f1",
+                    "library_id":"00000000-0000-0000-0000-0000000000a1",
+                    "library_name":"TV","path":"Dark/S01E01.mkv"}}]{extra}}}"#
         );
         serde_json::from_str(&json).expect("a valid enrichment row")
     }
@@ -325,6 +356,11 @@ mod tests {
                 next_attempt_at_unix: Some(1_767_225_600),
                 enriched_at_unix: None,
                 updated_at_unix: Some(1_767_225_610),
+                files: vec![TitleFile {
+                    library_name: "TV".to_owned(),
+                    path: "Dark/S01E01.mkv".to_owned(),
+                }],
+                file_count: 21,
             }
         );
     }
@@ -346,7 +382,7 @@ mod tests {
             serde_json::from_str(
                 r#"{"media_id":"00000000-0000-0000-0000-0000000000d1","kind":"movie",
                 "title":"T","status":"enriched","attempt_count":0,
-                "match_confidence":1.5,"pin_source":"nfo","locked_fields":[]}"#,
+                "match_confidence":1.5,"pin_source":"nfo","locked_fields":[],"files":[],"file_count":0}"#,
             )
             .expect("a valid enrichment row"),
         )
@@ -409,7 +445,7 @@ mod tests {
     #[test]
     fn a_page_of_titles_keeps_its_cursor_and_total() {
         let json = r#"{"items":[{"media_id":"00000000-0000-0000-0000-0000000000d1","kind":"movie",
-                      "title":"T","status":"failed","attempt_count":5,"locked_fields":[]}],
+                      "title":"T","status":"failed","attempt_count":5,"locked_fields":[],"files":[],"file_count":0}],
                     "page_info":{"has_next_page":true,"has_previous_page":false,
                                   "end_cursor":"e1"},"total":31}"#;
         let first =
