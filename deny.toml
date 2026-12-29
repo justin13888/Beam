@@ -73,14 +73,6 @@ unmaintained = "all"
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-    # rsa (via openidconnect, our OIDC relying-party client): timing
-    # side-channel in RSA *private*-key operations. beam only ever verifies
-    # ID token signatures against the IdP's *public* JWKS keys -- it never
-    # holds or operates on an RSA private key -- so the exploitable scenario
-    # (a network attacker timing a server's own private-key operations)
-    # doesn't apply to our usage. No safe upgrade exists upstream as of this
-    # writing; re-evaluate when RustCrypto/RSA ships a constant-time impl.
-    { id = "RUSTSEC-2023-0071", reason = "timing side-channel only affects RSA private-key ops; beam only verifies signatures against public JWKS keys as an OIDC relying party" },
     # chrono: marked unmaintained for every version, with no safe upgrade. It
     # is an informational advisory, not a vulnerability. beam uses it directly
     # (beam-auth, beam-domain, beam-index, beam-server, beam-test-support), and
