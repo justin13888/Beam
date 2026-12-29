@@ -42,8 +42,10 @@ pub enum FileIndexStatus {
     Known,
     /// Changed on disk since it was indexed.
     Changed,
-    /// Seen but not yet probed.
+    /// Not matched to a title, or a status this build does not know.
     Unknown,
+    /// Found by a scan and waiting to be indexed.
+    Queued,
 }
 
 /// One indexed file, as the library detail screen lists it.
@@ -257,6 +259,7 @@ impl LibraryFileSummary {
             status: match status {
                 wire::FileIndexStatus::Known => FileIndexStatus::Known,
                 wire::FileIndexStatus::Changed => FileIndexStatus::Changed,
+                wire::FileIndexStatus::Queued => FileIndexStatus::Queued,
                 // The second is the generated catch-all, renamed around the
                 // listed value `unknown`: a status a newer server added.
                 wire::FileIndexStatus::Unknown | wire::FileIndexStatus::Unknown85da5782(_) => {

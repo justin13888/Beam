@@ -403,7 +403,7 @@ quality/edition/language rip.
 | `release_group` | TEXT | yes | |
 | `scanned_at` | TIMESTAMPTZ | no | |
 | `updated_at` | TIMESTAMPTZ | no | |
-| `file_status` | ENUM (`file_status`) | no | `known` \| `changed` \| `unknown`; default `known` |
+| `file_status` | ENUM (`file_status`) | no | `known` \| `changed` \| `unknown` \| `queued`; default `known`. `queued` is a file a scan has found and not yet indexed (FR-208): its row holds its path and `file_size`, with `hash_xxh3` and `classifier_version` `0` and no probe results, and indexing it fills in the same row |
 | `mtime` | TIMESTAMPTZ | yes | filesystem mtime; cheap change-detection gate (with `file_size`) before an XXH3 rehash. The column keeps whole microseconds and a filesystem reports nanoseconds, so the indexer brings a file's mtime to the stored precision (`beam_domain::models::file::mtime_as_stored`) before comparing it with its row ([#229](https://github.com/justin13888/beam/issues/229)); NULL rows are treated as "suspected changed" |
 | `inode` | BIGINT | yes | the file's inode (its 64 bits, as `hash_xxh3`'s) when last recorded; with `ctime`, what a rename or a replace always changes, so a path whose inode or ctime is not its row's is hashed even when `file_size` and `mtime` match -- a same-size, same-mtime swap or rotation ([#228](https://github.com/justin13888/beam/issues/228)). NULL off Unix, and for rows recorded before `m20261007_000001_files_change_identity`; the next scan that finds such a file at its `file_size` and `mtime` records both without hashing it. Never compared for a library whose root is on a network or FUSE filesystem (the watcher's classification), whose inode numbers may change between scans: there only `ctime` is |
 | `ctime` | TIMESTAMPTZ | yes | the file's change time when last recorded, at `mtime`'s stored precision; set by the kernel on every rename and write, and never kept by a copy tool -- except where the filesystem has no change time of its own: sshfs and rclone mounts report `ctime` equal to `mtime`, as do NFS exports of a FUSE filesystem, so on them a same-size swap whose copy kept its mtimes is not detected. A `CHECK` (`chk_files_identity_whole`) holds `inode` and `ctime` NULL or set together |
@@ -414,8 +414,8 @@ quality/edition/language rip.
 | `container_tags` | JSONB | yes | the file-level container tags classification reads (`title`, `show`, `season`, `episode`, `year`; `beam_domain::utils::classification::ContainerTags`) as the last successful probe read them, `title` and `show` each cut to at most 512 bytes (`MAX_TAG_VALUE_BYTES`) on a character boundary. Set with the other probe results, cleared with them when changed content fails its probe; NULL while the file has no successful probe, or had it before this column existed. A `CHECK` (`files_container_tags_object`) holds it to a JSON object. A reclassification reads it instead of probing again, so a file placed by its tags keeps its place (FR-219) |
 
 **CHECK constraint** (table-level): exactly one of `movie_entry_id` / `episode_id` is set — *unless*
-`file_status = 'unknown'`, in which case both must be NULL (a file the indexer found but could not
-classify). This is the load-bearing polymorphic-association invariant for the media graph.
+`file_status` is `unknown` (a file the indexer found but could not classify) or `queued` (one it has
+not indexed yet), in which case both must be NULL. This is the load-bearing polymorphic-association invariant for the media graph.
 
 **Unique index** on `file_path` (`idx_files_path_unique`): one row per path, whatever its hash. The
 same content hash can legitimately appear at more than one path (hardlinks, duplicates) — that is
@@ -786,7 +786,7 @@ no row means the server's configuration decides, and clearing the limits deletes
 ## Invariants
 
 - **Files dual-FK CHECK:** a `files` row has `movie_entry_id` XOR `episode_id` set, unless
-  `file_status = 'unknown'`, in which case both are NULL — enforced at the database level, not just
+  `file_status` is `unknown` or `queued`, in which case both are NULL — enforced at the database level, not just
   in application code.
 - **Enrichment dual-FK CHECK:** `metadata_enrichment` has `movie_id` XOR `show_id` set, always (no
   "unknown" escape hatch — a queue row is only ever created for a title that already exists).

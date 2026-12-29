@@ -2035,6 +2035,7 @@ mod local_index_service_adapter {
     /// #453).
     #[tokio::test]
     async fn a_file_the_startup_scan_deferred_is_indexed_once_it_settles() {
+        use beam_domain::models::FileStatus;
         use beam_domain::repositories::FileRepository;
 
         let settle = Duration::from_secs(30);
@@ -2086,21 +2087,28 @@ mod local_index_service_adapter {
         })
         .await;
         let key = path.clone();
-        assert!(
-            file_repo.find_by_path(&key).await.unwrap().is_none(),
-            "the startup scan left the file being written alone"
+        let listed = file_repo.find_by_path(&key).await.unwrap().unwrap();
+        assert_eq!(
+            listed.status,
+            FileStatus::Queued,
+            "the startup scan listed the file being written, and left it alone"
         );
 
         clock.advance(settle);
         // Bounded like `until`; the reconcile runs on the consumer task.
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while file_repo.find_by_path(&key).await.unwrap().is_none() {
+        let indexed = loop {
+            let row = file_repo.find_by_path(&key).await.unwrap().unwrap();
+            if row.status != FileStatus::Queued {
+                break row;
+            }
             assert!(
                 std::time::Instant::now() < deadline,
                 "the deferred file was never indexed"
             );
             tokio::task::yield_now().await;
-        }
+        };
+        assert_eq!(indexed.id, listed.id, "in the row it was listed under");
         tasks.abort();
     }
 

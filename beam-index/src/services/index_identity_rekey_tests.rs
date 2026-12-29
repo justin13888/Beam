@@ -826,6 +826,13 @@ impl FileRepository for ClassificationRefused {
     async fn create(&self, create: CreateMediaFile) -> Result<MediaFile, DbErr> {
         self.0.create(create).await
     }
+    async fn queue(
+        &self,
+        library_id: Uuid,
+        files: Vec<beam_domain::models::file::QueuedFile>,
+    ) -> Result<Vec<MediaFile>, DbErr> {
+        self.0.queue(library_id, files).await
+    }
     async fn update(&self, update: UpdateMediaFile) -> Result<MediaFile, DbErr> {
         self.0.update(update).await
     }

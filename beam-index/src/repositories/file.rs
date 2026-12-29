@@ -11,7 +11,7 @@ use uuid::Uuid;
 use beam_domain::models::file::container_tags_json;
 use beam_domain::models::{
     CreateMediaFile, FileClassification, FileRelink, LibraryFilePosition, MediaFile,
-    MediaFileContent, ProbeUpdate, UpdateMediaFile, displaced_path,
+    MediaFileContent, ProbeUpdate, QueuedFile, UpdateMediaFile, displaced_path,
 };
 use beam_domain::repositories::file::{file_named_twice, file_not_found};
 use beam_domain::utils::path_text::{from_text, to_text};
@@ -51,6 +51,11 @@ fn content_columns(content: Option<MediaFileContent>) -> ContentColumns {
 }
 
 use beam_domain::repositories::FileRepository;
+
+/// How many files one statement of `queue` or `relink` names. `queue` binds
+/// nine parameters for each, well inside the 65,535 a Postgres statement may
+/// bind.
+const PATH_BATCH: usize = 1_000;
 
 /// SQL-based implementation of the FileRepository trait.
 #[derive(Debug, Clone)]
@@ -302,6 +307,52 @@ impl FileRepository for SqlFileRepository {
         Ok(MediaFile::from(result))
     }
 
+    async fn queue(
+        &self,
+        library_id: Uuid,
+        files: Vec<QueuedFile>,
+    ) -> Result<Vec<MediaFile>, DbErr> {
+        use beam_entity::files;
+        use sea_orm::{EntityTrait, Set, TransactionTrait, TryInsertResult};
+
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        // One transaction, rolled back when dropped unfinished: a caller told
+        // of a failure is never told of the rows, so none may be left behind.
+        let txn = self.db.begin().await?;
+        let now: DateTimeWithTimeZone = chrono::Utc::now().into();
+        let mut queued = Vec::with_capacity(files.len());
+        for batch in files.chunks(PATH_BATCH) {
+            let rows = batch
+                .iter()
+                .map(|QueuedFile { path, size_bytes }| files::ActiveModel {
+                    id: Set(Uuid::new_v4()),
+                    library_id: Set(library_id),
+                    file_path: Set(to_text(path)),
+                    hash_xxh3: Set(0),
+                    file_size: Set(*size_bytes as i64),
+                    scanned_at: Set(now),
+                    updated_at: Set(now),
+                    file_status: Set(files::FileStatus::Queued),
+                    classifier_version: Set(0),
+                    ..Default::default()
+                });
+            let inserted = files::Entity::insert_many(rows)
+                .on_conflict_do_nothing_on([files::Column::FilePath])
+                .exec_with_returning_many(&txn)
+                .await?;
+            match inserted {
+                TryInsertResult::Inserted(models) => {
+                    queued.extend(models.into_iter().map(MediaFile::from));
+                }
+                TryInsertResult::Empty | TryInsertResult::Conflicted => {}
+            }
+        }
+        txn.commit().await?;
+        Ok(queued)
+    }
+
     async fn update(&self, update: UpdateMediaFile) -> Result<MediaFile, DbErr> {
         use beam_entity::files;
         use sea_orm::{ActiveModelTrait, Set};
@@ -448,7 +499,9 @@ impl FileRepository for SqlFileRepository {
         at: DateTime<Utc>,
     ) -> Result<(), DbErr> {
         use beam_entity::files;
-        use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait};
+        use sea_orm::{
+            ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
+        };
 
         if relinks.is_empty() && displaced.is_empty() {
             return Ok(());
@@ -471,6 +524,13 @@ impl FileRepository for SqlFileRepository {
         // back when dropped unfinished -- leaves every row as it was.
         let txn = self.db.begin().await?;
         let now: DateTimeWithTimeZone = chrono::Utc::now().into();
+        for batch in relinks.chunks(PATH_BATCH) {
+            files::Entity::delete_many()
+                .filter(files::Column::FilePath.is_in(batch.iter().map(|r| to_text(&r.path))))
+                .filter(files::Column::FileStatus.eq(files::FileStatus::Queued))
+                .exec(&txn)
+                .await?;
+        }
         let stored = |id: Uuid| {
             let txn = &txn;
             async move {

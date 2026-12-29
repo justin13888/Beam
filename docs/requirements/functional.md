@@ -151,6 +151,10 @@ strength. Each requirement is independently testable. See `product.md` for narra
   failed) over Server-Sent Events (SSE) for consumption by the web client. Each MUST name its scan
   job and carry the job's per-file counts; per-item progress MAY be throttled (it is sent at most
   once a second), and progress events MUST NOT displace other events from the recent-event log.
+  Every new file a scan's walk finds MUST be listed among its library's files, with the status
+  `queued`, before any file is indexed; one that may be a moved file (FR-221) MAY wait until the
+  scan has followed the moves. A file the scan then defers or fails to index stays `queued` until a
+  later visit indexes it.
 - **FR-209**: The server MUST support adding and removing library root paths via an admin-facing API,
   without requiring a server restart or manual configuration file edit.
 - **FR-210**: A library scan MUST complete (or fail) independently of metadata enrichment; enrichment

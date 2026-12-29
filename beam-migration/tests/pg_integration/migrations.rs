@@ -6,6 +6,71 @@ use beam_migration::up_all_or_nothing;
 use beam_test_support::postgres::ScopedSchema;
 use sea_orm_migration::prelude::*;
 
+/// Issue #751's migration: a file can be queued, with no movie or episode;
+/// one with any other status still cannot go without. Rolling back drops the
+/// queued rows and refuses new ones, and the migration applies again.
+#[tokio::test]
+async fn the_queued_status_migration_allows_a_queued_file_and_reverses() {
+    use sea_orm_migration::sea_orm::ConnectionTrait;
+
+    let scoped = ScopedSchema::create("files_queued_status")
+        .await
+        .expect("create schema");
+    let db = scoped.db();
+    let db = db.as_ref();
+    up_to_just_before(db, "m20261229_000001_files_queued_status").await;
+    let insert = |path: &str, status: &str| {
+        format!(
+            "INSERT INTO files (id, library_id, file_path, file_size, hash_xxh3, file_status, \
+                                scanned_at, updated_at) \
+             VALUES (gen_random_uuid(), '00000000-0000-0000-0000-00000000000a', '{path}', 1, 0, \
+                     '{status}', now(), now())"
+        )
+    };
+    db.execute_unprepared(
+        "INSERT INTO libraries (id, name, root_path, created_at, updated_at) \
+         VALUES ('00000000-0000-0000-0000-00000000000a', 'Films', '/videos', now(), now())",
+    )
+    .await
+    .expect("seed a library");
+    db.execute_unprepared(&insert("/videos/old.mkv", "unknown"))
+        .await
+        .expect("seed a file");
+    let paths = "SELECT file_path AS v FROM files ORDER BY file_path";
+
+    for _ in 0..2 {
+        up_all_or_nothing::<beam_migration::Migrator, _>(db, Some(1))
+            .await
+            .expect("the migration applies over stored files");
+        db.execute_unprepared(&insert("/videos/queued.mkv", "queued"))
+            .await
+            .expect("a queued file needs no title");
+        assert!(
+            db.execute_unprepared(&insert("/videos/known.mkv", "known"))
+                .await
+                .is_err(),
+            "a known file does"
+        );
+        assert_eq!(
+            text_rows(db, paths).await,
+            ["/videos/old.mkv", "/videos/queued.mkv"]
+        );
+
+        beam_migration::Migrator::down(db, Some(1))
+            .await
+            .expect("the migration rolls back");
+        assert_eq!(text_rows(db, paths).await, ["/videos/old.mkv"]);
+        assert!(
+            db.execute_unprepared(&insert("/videos/queued.mkv", "queued"))
+                .await
+                .is_err(),
+            "nothing can be queued any more"
+        );
+    }
+
+    scoped.drop_schema().await.expect("drop schema");
+}
+
 /// Issue #182's migration: duplicate default-edition movie entries -- one per
 /// file, which the old `NULL`s-distinct index let through -- are merged into
 /// the oldest, their files repointed; the recreated index then refuses a

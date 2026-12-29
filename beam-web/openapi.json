@@ -29321,7 +29321,8 @@
         "enum": [
           "known",
           "changed",
-          "unknown"
+          "unknown",
+          "queued"
         ],
         "description": "File indexing status"
       },
