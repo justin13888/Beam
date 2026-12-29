@@ -1,4 +1,4 @@
 # A viewer's laptop, and the machine that ends a VPN: what the remote access test
 # (run.sh) runs the self-check, the sign-in and WireGuard in.
-FROM docker.io/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+FROM docker.io/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache curl iptables jq openssl wireguard-tools
