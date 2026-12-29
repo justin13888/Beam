@@ -27,7 +27,7 @@ lint = "32.5.3"
 # Not 2.5 yet: Hilt's processor (2.61, the latest) reads Kotlin metadata up to
 # 2.4 and fails on anything newer, a library built with 2.5 included, which is
 # what holds `coil` to 3.6.
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 ksp = "2.3.16"
 
 # Platform. The SDK now ships minor platform versions, so compileSdk is paired
@@ -64,7 +64,7 @@ hilt = "2.61"
 hiltNavigationCompose = "1.4.0"
 
 # Libraries
-coil = "3.6.3"
+coil = "3.7.0"
 jna = "5.19.1"
 kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.13.0"
