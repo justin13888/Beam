@@ -375,6 +375,19 @@ describe("what a stall is", () => {
 		expect(heard.onStall).toHaveBeenCalledTimes(1);
 	});
 
+	it("waits for the picture where it is put somewhere else in a stall", () => {
+		playing();
+		controller.waiting();
+		controller.load(start({ startKey: 2, startTime: 500 }));
+		controller.seeking();
+		expect(heard.onStall).toHaveBeenCalledExactlyOnceWith(0, false);
+		expect(heard.onWaitStarted.mock.calls).toEqual([[true], [false]]);
+		controller.seeked();
+		expect(heard.onWaitEnded).not.toHaveBeenCalled();
+		controller.playing();
+		expect(heard.onWaitEnded).toHaveBeenCalledExactlyOnceWith(true);
+	});
+
 	it("waits for the first picture from when it is asked for", () => {
 		controller.load(start());
 		expect(heard.onWaitStarted).not.toHaveBeenCalled();

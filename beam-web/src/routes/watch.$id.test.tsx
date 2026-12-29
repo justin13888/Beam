@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
 import type { VideoPlayerProps } from "@/components/VideoPlayer";
+import { forgetLinkSpeeds } from "@/lib/linkSpeed";
 import { FakeEventSource, stubEventSource } from "@/test/eventSource";
 import * as factory from "@/test/factories";
 import { BASE_URL } from "@/test/handlers";
@@ -66,9 +67,34 @@ const hosted = (): Partial<WatchRoom> => ({
 	})),
 });
 
+const source = (
+	file_id: string,
+	height: number,
+	markers: Schemas["PlaybackMarker"][] = [],
+) =>
+	factory.mediaSource({
+		file_id,
+		video_tracks: [{ index: 0, codec: "h264", width: height * 2, height }],
+		parts: [
+			{
+				file_id,
+				part_number: 1,
+				size_bytes: 512,
+				duration_secs: 1_000,
+				subtitle_tracks: [],
+				markers,
+				stream_url: `/v1/files/${file_id}/stream`,
+				download_url: `/v1/files/${file_id}/download`,
+			},
+		],
+	});
+
 /** Serve a movie and a room that plays it, answering each request with the
  * room as it then is. */
-function serveRoom(initial: WatchRoom = room()) {
+function serveRoom(
+	initial: WatchRoom = room(),
+	sources: Schemas["MediaSource"][] = [source("file-1", 360)],
+) {
 	let current = initial;
 	const movie = factory.movie({ id: "movie-1", file_id: "file-1" });
 	const change = (changes: Partial<WatchRoom>) => {
@@ -82,15 +108,7 @@ function serveRoom(initial: WatchRoom = room()) {
 		),
 		http.get(`${BASE_URL}/v1/media/:id/sources`, () =>
 			HttpResponse.json<Schemas["MediaSourceConnection"]>(
-				factory.connection([
-					factory.mediaSource({
-						file_id: "file-1",
-						duration_secs: 1_000,
-						video_tracks: [
-							{ index: 0, codec: "h264", width: 640, height: 360 },
-						],
-					}),
-				]),
+				factory.connection(sources),
 			),
 		),
 		http.post(`${base}/participants`, () =>
@@ -148,15 +166,45 @@ async function joinRoom() {
 	return mounted;
 }
 
+/** Raise one of the player's events. */
+const raise = (event: (props: VideoPlayerProps) => void) =>
+	act(async () => {
+		if (!stage.props) throw new Error("no player is on the page");
+		event(stage.props);
+	});
+
+/** Join a room that is playing, with the film `secs` in. */
+async function watchFrom(secs: number, overrides: Partial<WatchRoom> = {}) {
+	const mounted = await joinRoom();
+	mounted.state.currentTime = secs;
+	sendRoom({
+		revision: 2,
+		is_playing: true,
+		position_secs: secs,
+		...overrides,
+	});
+	await raise((p) => p.onStarted?.(null));
+	await raise((p) => p.onPlayingChange?.(true));
+	await raise((p) => p.onPosition?.(secs, 1_000, false));
+	return mounted;
+}
+
+const playbackSent = (requests: ReturnType<typeof recordRequests>) =>
+	requests
+		.matching("PUT", `/v1/watch-rooms/${ROOM}/playback`)
+		.map(({ body }) => body);
+
 stubEventSource();
 
 beforeEach(() => {
+	forgetLinkSpeeds();
 	vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue(
 		"probably",
 	);
 });
 
 afterEach(() => {
+	localStorage.clear();
 	sessionStorage.clear();
 	vi.restoreAllMocks();
 });
@@ -333,10 +381,10 @@ describe("/watch/$id", () => {
 		await waitFor(() => expect(joins[0].body).toEqual({ participant_id: ME }));
 	});
 
-	it("asks for its place again when the stream is refused, and stops when the room is gone", async () => {
+	it("asks for its place again when the stream is refused, and goes on alone when the room is gone", async () => {
 		serveRoom();
 		const requests = recordRequests();
-		await joinRoom();
+		const { video } = await joinRoom();
 		const first = FakeEventSource.current();
 		first.drop();
 		expect(
@@ -360,13 +408,188 @@ describe("/watch/$id", () => {
 				problem(404, "Watch room not found", "#watch-room-not-found"),
 			),
 		);
+		sendRoom({ revision: 2, is_playing: true });
+		const player = screen.getByTestId("video-player");
+		FakeEventSource.current().refuse();
+		expect(
+			await screen.findByText(
+				"This room has ended. You are watching on your own.",
+			),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(requests.matching("GET", "/v1/media/movie-1")).toHaveLength(2),
+		);
+		expect(screen.getByTestId("video-player")).toBe(player);
+		expect(video.paused).toBe(false);
+		expect(screen.queryByRole("list", { name: "People" })).toBeNull();
+		expect(
+			screen.getByRole("link", { name: "Go to the title" }),
+		).toHaveAttribute("href", "/media/movie-1");
+		expect(sessionStorage).toHaveLength(0);
+
+		// A pause is now this viewer's alone.
+		await act(async () => video.pause());
+		expect(playbackSent(requests)).toEqual([]);
+		expect(FakeEventSource.instances).toHaveLength(2);
+	});
+
+	it("closes the film of a room its viewer may no longer be in", async () => {
+		serveRoom();
+		await joinRoom();
+		server.use(
+			http.post(`${BASE_URL}/v1/watch-rooms/:id/participants`, () =>
+				problem(404, "Watch room not found", "#watch-room-not-found"),
+			),
+			http.get(`${BASE_URL}/v1/media/:id`, () =>
+				problem(404, "Media not found", "#media-not-found"),
+			),
+		);
 		FakeEventSource.current().refuse();
 		expect(
 			await screen.findByRole("heading", {
 				name: "There is nothing to join here",
 			}),
 		).toBeInTheDocument();
-		expect(sessionStorage).toHaveLength(0);
+		expect(screen.queryByTestId("video-player")).toBeNull();
+	});
+
+	it("puts the new file where the room is on a change of version, and tells the others nothing", async () => {
+		serveRoom(room(), [source("file-1", 360), source("file-2", 240)]);
+		const requests = recordRequests();
+		const { video, state } = await watchFrom(100);
+		await userEvent.selectOptions(
+			await screen.findByRole("combobox", { name: "Version" }),
+			"file-2",
+		);
+		expect(stage.props?.src).toContain("/file-2/");
+		expect(stage.props?.startTime).toBe(100);
+
+		// As an element does with a new file: it stops without saying so, and
+		// starts at the beginning until it is sent elsewhere.
+		Object.assign(state, { paused: true, readyState: 0, currentTime: 0 });
+		const say = (...events: string[]) =>
+			act(async () => {
+				for (const event of events) video.dispatchEvent(new Event(event));
+			});
+		await say("emptied");
+		state.readyState = 1;
+		await say("loadedmetadata");
+		expect(video.paused).toBe(false);
+		state.currentTime = stage.props?.startTime ?? 0;
+		await say("seeking");
+		state.readyState = 4;
+		await say("seeked", "canplay");
+		expect(state.currentTime).toBeGreaterThanOrEqual(100);
+		expect(video.paused).toBe(false);
+		expect(playbackSent(requests)).toEqual([]);
+	});
+
+	describe("skipping", () => {
+		const INTRO = { kind: "intro", start_ms: 10_000, end_ms: 40_000 } as const;
+
+		it("asks first, whatever the viewer's settings, and then moves everyone", async () => {
+			localStorage.setItem("beam:skip", '{"intro":"automatic"}');
+			serveRoom(room(), [source("file-1", 360, [INTRO])]);
+			const requests = recordRequests();
+			await watchFrom(9);
+			await raise((p) => p.onPosition?.(12, 1_000, false));
+			const skip = await screen.findByRole("button", { name: "Skip intro" });
+			expect(playbackSent(requests)).toEqual([]);
+
+			await userEvent.click(skip);
+			await waitFor(() =>
+				expect(playbackSent(requests)).toEqual([
+					{ is_playing: true, position_secs: expect.closeTo(40, 0) },
+				]),
+			);
+			expect(stage.props?.startTime).toBeCloseTo(40, 0);
+		});
+
+		it("is not offered to a guest who may not control the room", async () => {
+			serveRoom(room(), [source("file-1", 360, [INTRO])]);
+			await watchFrom(9);
+			await raise((p) => p.onPosition?.(12, 1_000, false));
+			await screen.findByRole("button", { name: "Skip intro" });
+			sendRoom({
+				revision: 3,
+				is_playing: true,
+				position_secs: 12,
+				settings: { controls: "host", on_stall: "wait" },
+			});
+			expect(screen.queryByRole("button", { name: "Skip intro" })).toBeNull();
+		});
+	});
+
+	describe("a connection that drops", () => {
+		const answers = (answer: () => Response | Promise<Response>) =>
+			server.use(http.head(`${BASE_URL}/v1/files/:id/stream`, answer));
+		const notice = () => screen.queryByText("Reconnecting…");
+		const reconnect = async () => {
+			answers(() => new HttpResponse(null, { status: 200 }));
+			window.dispatchEvent(new Event("online"));
+			await waitFor(() => expect(stage.props?.src).toContain("#1"));
+		};
+
+		it("is ridden out while the others go on, and the film comes back where they are", async () => {
+			serveRoom();
+			answers(() => HttpResponse.error());
+			await watchFrom(77);
+			await raise((p) => p.onError?.(2));
+			await screen.findByText("Reconnecting…");
+
+			sendRoom({ revision: 3, is_playing: true, position_secs: 200 });
+			await waitFor(() => expect(stage.props?.startTime).toBeCloseTo(200, -1));
+			expect(notice()).toBeInTheDocument();
+
+			await reconnect();
+			expect(stage.props?.startTime).toBeCloseTo(200, -1);
+			expect(notice()).toBeInTheDocument();
+			await raise((p) => p.onStarted?.(null));
+			expect(notice()).toBeNull();
+		});
+
+		it("is noticed where the room moves on while the failure is looked into, and given up in the end", async () => {
+			serveRoom();
+			let answer = () => {};
+			const answered = new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			answers(async () => {
+				await answered;
+				return HttpResponse.error();
+			});
+			await watchFrom(77);
+			await raise((p) => p.onError?.(2));
+			sendRoom({ revision: 3, is_playing: true, position_secs: 200 });
+			await waitFor(() => expect(stage.props?.startTime).toBeCloseTo(200, -1));
+			answer();
+			await screen.findByText("Reconnecting…");
+
+			const later = performance.now() + 60_000;
+			vi.spyOn(performance, "now").mockReturnValue(later);
+			window.dispatchEvent(new Event("online"));
+			expect(await screen.findByRole("alert")).toBeInTheDocument();
+			expect(notice()).toBeNull();
+		});
+
+		it("is over once there is a picture, where the others have paused", async () => {
+			serveRoom();
+			answers(() => HttpResponse.error());
+			const { video, state } = await watchFrom(77);
+			await raise((p) => p.onError?.(2));
+			await screen.findByText("Reconnecting…");
+			await reconnect();
+			Object.assign(state, { paused: true, readyState: 0 });
+			sendRoom({ revision: 3, position_secs: 77 });
+			expect(notice()).toBeInTheDocument();
+
+			state.readyState = 4;
+			await act(async () => {
+				video.dispatchEvent(new Event("canplay"));
+			});
+			expect(video.paused).toBe(true);
+			expect(notice()).toBeNull();
+		});
 	});
 
 	it("leaves, and goes back to the title", async () => {

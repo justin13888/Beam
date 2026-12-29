@@ -205,6 +205,19 @@ export class WatchParty {
 		this.#player = null;
 	}
 
+	/** There is no room any more. The player goes on by itself, at its own
+	 * speed, and is held for nobody. */
+	end(): void {
+		const player = this.#player;
+		if (!player) return;
+		this.#player = null;
+		player.setRate(1);
+		const isFollowing = this.#state.absence === null && !player.hasEnded();
+		if (isFollowing && this.#target().isPlaying && player.isPaused()) {
+			this.#play(player);
+		}
+	}
+
 	/** Brings the player to where the room is. Called twice a second, and
 	 * whenever either of them changes. */
 	tick(): void {

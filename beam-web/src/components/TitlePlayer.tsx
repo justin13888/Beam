@@ -152,6 +152,9 @@ interface Session {
 	titleId: string;
 	/** Raised by every request to start somewhere, across titles. */
 	startKey: number;
+	/** How many of those were a room moving the film (ADR-0028), which is no
+	 * request of the viewer's: a failure under way is still theirs. */
+	roomMoves: number;
 	/** Raised by a retry, which needs a new media element: the same `src` is
 	 * not loaded twice. */
 	attempt: number;
@@ -187,6 +190,7 @@ function openSession(
 	return {
 		titleId,
 		startKey: (previous?.startKey ?? 0) + 1,
+		roomMoves: previous?.roomMoves ?? 0,
 		attempt: previous?.attempt ?? 0,
 		reloads: 0,
 		placement: null,
@@ -245,7 +249,8 @@ export interface TitlePlayerProps {
 	> | null;
 	onPlayNext: () => void;
 	/** The room this is watched in, which says where the film is and whether it
-	 * plays (ADR-0028). The same one for as long as this is mounted. */
+	 * plays (ADR-0028). The same one for as long as this is mounted, or null
+	 * once it has ended and the viewer goes on alone. */
 	party?: WatchParty | null;
 	/** Start a room at this many seconds into the title. Not offered without. */
 	onWatchTogether?: (positionSecs: number) => void;
@@ -524,9 +529,15 @@ export function TitlePlayer({
 	const [startMs, setStartMs] = useState<number | null>(null);
 	useEffect(() => {
 		currentLoad.current = load;
-		hasStarted.current = false;
 		askedAtMs.current = performance.now();
 	}, [load]);
+	/** The same, but for a room moving the film within the file. */
+	const viewing = `${session.startKey - session.roomMoves}/${session.attempt}/${fileId}`;
+	const currentViewing = useRef(viewing);
+	useEffect(() => {
+		currentViewing.current = viewing;
+		hasStarted.current = false;
+	}, [viewing]);
 
 	function patch(changes: Partial<Session>) {
 		setSession((current) => ({ ...current, ...changes }));
@@ -572,9 +583,11 @@ export function TitlePlayer({
 		changes: Partial<Session> & Pick<Session, "autoPlay">,
 	) {
 		position.current = null;
-		hasStarted.current = false;
 		// Another file starts at its beginning without a seek.
 		const isInPlace = to.file_id === sourceId && at?.index === partIndex;
+		if (!isInPlace || changes.roomMoves === undefined) {
+			hasStarted.current = false;
+		}
 		expectSeek(
 			at && (isInPlace || at.offsetMs > 0) ? at.offsetMs / 1000 : null,
 		);
@@ -615,8 +628,15 @@ export function TitlePlayer({
 		},
 		goTo: (secs) => {
 			if (!source) return;
-			jump(source, partLocate(parts, secs * 1000), { autoPlay: false });
+			// The room moving on mends no connection: a recovery under way goes
+			// on, and loads the film again where the room then is.
+			jump(source, partLocate(parts, secs * 1000), {
+				autoPlay: wantsPlay(),
+				reloads: session.reloads,
+				roomMoves: session.roomMoves + 1,
+			});
 		},
+		onHeld: () => recovery.recovered(),
 		hasFailed: session.failure !== null,
 	});
 	// The start this opens at is the page's doing too.
@@ -917,7 +937,7 @@ export function TitlePlayer({
 	async function handleError(mediaErrorCode: number | undefined) {
 		if (!streamUrl || !sourceId) return;
 		const failure = await diagnosePlaybackFailure(streamUrl, mediaErrorCode);
-		if (currentLoad.current !== load) return;
+		if (currentViewing.current !== viewing) return;
 		// The demuxer has tried again for itself, and a television's trouble is
 		// not this browser's.
 		const isRecoverable =

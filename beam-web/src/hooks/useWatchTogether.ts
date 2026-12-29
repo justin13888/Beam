@@ -144,6 +144,9 @@ export type Membership =
 	/** There is no such room for this viewer: it has ended, or they may not see
 	 * what it plays. The server does not say which. */
 	| { kind: "gone" }
+	/** The viewer was in it, and it has gone since, for either reason. The film
+	 * goes on without the party. */
+	| { kind: "ended"; party: WatchParty }
 	| { kind: "left" };
 
 /**
@@ -152,9 +155,10 @@ export type Membership =
  *
  * While it is held, the room's event stream is open, and what the server says
  * goes to the party. A stream the server refuses to open again means the place
- * may be lost, so it is asked for again. A tab that is closed or goes elsewhere
- * only stops listening: the server keeps its place for half a minute, which is
- * what a reload needs.
+ * may be lost, so it is asked for again; where there is no such room any more,
+ * as after a restart, the player goes on alone. A tab that is closed or goes
+ * elsewhere only stops listening: the server keeps its place for half a minute,
+ * which is what a reload needs.
  */
 export function useWatchRoom(id: string) {
 	const [membership, setMembership] = useState<Membership>(() =>
@@ -302,7 +306,8 @@ export function useWatchRoom(id: string) {
 				if (!isCurrent) return;
 				if (error instanceof ApiError && error.status === 404) {
 					forgetPlace(id);
-					setMembership({ kind: "gone" });
+					party.end();
+					setMembership({ kind: "ended", party });
 					return;
 				}
 				retry = setTimeout(takePlaceAgain, retryMs);
@@ -382,6 +387,8 @@ export interface RoomPlayerHost {
 	 * another. */
 	fileSecs(secs: number): number | null;
 	goTo(secs: number): void;
+	/** It has a picture, and is not to play: nothing is waited for. */
+	onHeld(): void;
 	/** Playback failed, so there is nothing to wait for. */
 	hasFailed: boolean;
 }
@@ -466,13 +473,17 @@ export function useRoomPlayer(
 			party.tick();
 		};
 		const onChange = () => party.tick();
+		const onCanPlay = () => {
+			party.tick();
+			if (video.paused) latest.current.onHeld();
+		};
 		const events = [
 			["play", onPlay],
 			["pause", onPause],
 			["seeking", onSeeking],
 			["seeked", onSeeked],
 			["loadedmetadata", onChange],
-			["canplay", onChange],
+			["canplay", onCanPlay],
 			["canplaythrough", onChange],
 			["ratechange", onChange],
 		] as const;

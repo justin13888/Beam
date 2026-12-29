@@ -74,7 +74,8 @@ becomes the host.
 
 Beam runs as one process ([ADR-0018](ADR-0018-kubernetes-helm-chart.md)), and a room is worthless
 once its viewers are gone, so rooms are kept in memory and nowhere else. A restart ends them, and
-players go on alone. Someone whose stream drops keeps their place for 30 seconds, and a room nobody is
+players go on alone. A title that is now hidden from the viewer is answered alike, so the client then
+asks for the title itself, and closes the player where that is gone too. Someone whose stream drops keeps their place for 30 seconds, and a room nobody is
 in ends. A user may have four rooms open, and a room holds 20 participants.
 
 ### An invitation grants nothing

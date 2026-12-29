@@ -392,6 +392,22 @@ describe("WatchParty, when a player cannot go on", () => {
 		expect(reports).toEqual([true, false]);
 	});
 
+	it.each([
+		["held for somebody goes on", { is_waiting: true }, false],
+		["paused for everyone stays so", { is_playing: false }, true],
+	])("lets go of a player whose room has ended: one %s", (_, was, paused) => {
+		const { party, player, pass } = join(room({ ...was, as_of_ms: nowMs }));
+		party.attach(player);
+		player.paused = true;
+		player.rate = 1.05;
+		party.end();
+		expect(player.paused).toBe(paused);
+		expect(player.rate).toBe(1);
+		party.receive(room({ revision: 2, position_secs: 300 }));
+		pass(5);
+		expect(player.seeks).toEqual([]);
+	});
+
 	it("has nobody wait for a film that has yet to start, or one paused alone", () => {
 		const { party, player, reports, pass } = join(
 			room({

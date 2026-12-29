@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Link as LinkIcon } from "lucide-react";
+import { useEffect } from "react";
 import { toast } from "sonner";
 import { ListLoading } from "@/components/ListStatus";
 import { NotFoundPage } from "@/components/NotFoundPage";
@@ -39,6 +40,7 @@ function WatchPage({ roomId }: { roomId: string }) {
 	const { membership } = place;
 	switch (membership.kind) {
 		case "joined":
+		case "ended":
 			return <Room party={membership.party} place={place} />;
 		case "gone":
 			return (
@@ -87,6 +89,12 @@ function Room({ party, place }: { party: WatchParty; place: Place }) {
 		isFetching,
 		refetch,
 	} = useQuery(mediaQueryOptions(room.media_id));
+	const isEnded = place.membership.kind === "ended";
+	// A room that is gone and one whose film is now hidden from this viewer are
+	// answered alike. The film's own page tells them apart.
+	useEffect(() => {
+		if (isEnded) void refetch();
+	}, [isEnded, refetch]);
 	const episode =
 		media?.media_type === "show"
 			? media.seasons
@@ -123,9 +131,11 @@ function Room({ party, place }: { party: WatchParty; place: Place }) {
 				</p>
 			)}
 			<p role="status" className="my-3 min-h-6 text-sm">
-				{place.isConnected
-					? standing(room, absence, place.isMe)
-					: "The connection was lost. Trying again…"}
+				{isEnded
+					? "This room has ended. You are watching on your own."
+					: place.isConnected
+						? standing(room, absence, place.isMe)
+						: "The connection was lost. Trying again…"}
 			</p>
 			<TitlePlayer
 				titleId={room.title_id}
@@ -141,16 +151,24 @@ function Room({ party, place }: { party: WatchParty; place: Place }) {
 				isEpisode={false}
 				next={null}
 				onPlayNext={() => {}}
-				party={party}
+				party={isEnded ? null : party}
 			/>
-			<RoomPanel
-				room={room}
-				place={place}
-				onLeave={() => {
-					void place.leave();
-					void navigate({ to: "/media/$id", params: { id: room.media_id } });
-				}}
-			/>
+			{isEnded ? (
+				<Button variant="outline" size="sm" asChild>
+					<Link to="/media/$id" params={{ id: room.media_id }}>
+						Go to the title
+					</Link>
+				</Button>
+			) : (
+				<RoomPanel
+					room={room}
+					place={place}
+					onLeave={() => {
+						void place.leave();
+						void navigate({ to: "/media/$id", params: { id: room.media_id } });
+					}}
+				/>
+			)}
 		</div>
 	);
 }
