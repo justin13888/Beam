@@ -55,11 +55,11 @@ class NetworkBench {
 
         val pressed = SystemClock.elapsedRealtime()
         app.click(app.playAction())
-        val first = timings.awaitPicture()
-        SystemClock.sleep(PLAYED_MS)
+        val first = awaitPicture(timings)
+        watch()
         val sought = seek(player, timings)
-        val resumed = timings.awaitPicture()
-        SystemClock.sleep(PLAYED_MS)
+        val resumed = awaitPicture(timings)
+        watch()
         val stalls = timings.stalls(SystemClock.elapsedRealtime())
 
         instrumentation.sendStatus(
@@ -72,6 +72,22 @@ class NetworkBench {
                 )
             },
         )
+    }
+
+    // Every wait is the compose rule's: the screen draws, and so the player is
+    // opened, only while the rule is asked for something.
+
+    private fun awaitPicture(timings: Timings): Long? {
+        val deadline = SystemClock.elapsedRealtime() + PICTURE_TIMEOUT_MS
+        compose.waitUntil(PICTURE_TIMEOUT_MS * 2) {
+            timings.pictureAt != null || SystemClock.elapsedRealtime() >= deadline
+        }
+        return timings.pictureAt
+    }
+
+    private fun watch() {
+        val deadline = SystemClock.elapsedRealtime() + PLAYED_MS
+        compose.waitUntil(PLAYED_MS * 2) { SystemClock.elapsedRealtime() >= deadline }
     }
 
     /** The app's own player, by the session it publishes for its notification. */
@@ -99,7 +115,8 @@ class NetworkBench {
 
     /** When the player showed a picture, and when it ran out of film. */
     private class Timings : Player.Listener {
-        @Volatile private var pictureAt: Long? = null
+        @Volatile var pictureAt: Long? = null
+            private set
 
         @Volatile private var isPlaying = false
         private var stalledSince: Long? = null
@@ -137,12 +154,6 @@ class NetworkBench {
             stalledSince = null
         }
 
-        fun awaitPicture(): Long? {
-            val deadline = SystemClock.elapsedRealtime() + PICTURE_TIMEOUT_MS
-            while (pictureAt == null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(POLL_MS)
-            return pictureAt
-        }
-
         /** How long each stall lasted, one still going included. */
         @Synchronized
         fun stalls(now: Long): List<Long> {
@@ -156,6 +167,5 @@ class NetworkBench {
         const val PLAYED_MS = 20_000L
         const val SEEK_TO_MS = 90_000L
         const val PICTURE_TIMEOUT_MS = 90_000L
-        const val POLL_MS = 5L
     }
 }

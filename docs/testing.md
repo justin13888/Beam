@@ -638,7 +638,15 @@ highest, which is how far one run is from the next.
 networks were checked with `verify` and compared in the table below, but no film was played over them.
 `mise run perf:network` without arguments fills the gaps, in about an hour.
 
-@@ANDROID@@
+In the debug app on the `medium_phone` emulator (Android 17, software decoding), on the same host at a
+load of 10, one play each, so with no spread:
+
+| Network | Container | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|
+| continent | mp4 | 2.83 | 1.89 | 0 | 0.00 |
+| continent | mkv | 2.71 | 5.80 | 0 | 0.00 |
+
+**Not measured:** `nearby`, `mobile` and `hotel` in the app, HTTP/1.1 there, and any real phone.
 
 ### TCP settings
 
