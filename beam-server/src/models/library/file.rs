@@ -18,6 +18,9 @@ pub enum FileIndexStatus {
     Changed,
     /// File exists but extension is unknown/unsupported
     Unknown,
+    /// File was found by a scan and is waiting to be indexed. Only its path
+    /// and size are known: its hash is "0" until it is.
+    Queued,
 }
 
 impl From<beam_domain::models::file::FileStatus> for FileIndexStatus {
@@ -26,6 +29,7 @@ impl From<beam_domain::models::file::FileStatus> for FileIndexStatus {
             beam_domain::models::file::FileStatus::Known => FileIndexStatus::Known,
             beam_domain::models::file::FileStatus::Changed => FileIndexStatus::Changed,
             beam_domain::models::file::FileStatus::Unknown => FileIndexStatus::Unknown,
+            beam_domain::models::file::FileStatus::Queued => FileIndexStatus::Queued,
         }
     }
 }

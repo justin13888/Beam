@@ -28,10 +28,13 @@ pub(super) struct StoreFaults {
     pub(super) sidecars: AtomicBool,
     pub(super) chapters: AtomicBool,
     pub(super) enrichment: AtomicBool,
+    /// Listing the files waiting to be indexed; every other write of the
+    /// file store succeeds.
+    pub(super) queue: AtomicBool,
 }
 
 impl StoreFaults {
-    fn failing(flag: &AtomicBool) -> Result<(), DbErr> {
+    pub(super) fn failing(flag: &AtomicBool) -> Result<(), DbErr> {
         if flag.load(std::sync::atomic::Ordering::SeqCst) {
             Err(database_down())
         } else {
@@ -253,8 +256,13 @@ async fn a_video_whose_nfo_cannot_be_recorded_is_indexed_by_the_next_scan() {
     h.scan().await;
 
     let matrix = h.root.join("The Matrix (1999)/The Matrix (1999).mkv");
-    assert!(
-        h.file_repo.find_by_path(&matrix).await.unwrap().is_none(),
+    assert_eq!(
+        h.file_repo
+            .find_by_path(&matrix)
+            .await
+            .unwrap()
+            .map(|row| row.status),
+        Some(FileStatus::Queued),
         "not indexed while its NFO cannot be recorded"
     );
     assert!(
@@ -399,6 +407,20 @@ async fn a_failed_retry_of_unstored_chapters_does_not_mark_the_file_changed() {
     assert_ne!(video.hash, 0);
 }
 
+/// Listing the files a scan found is a convenience: when it fails, they are
+/// indexed all the same.
+#[tokio::test]
+async fn files_that_cannot_be_listed_as_queued_are_indexed_all_the_same() {
+    let h = Harness::new().await;
+    h.video("Heat (1995)/Heat (1995).mkv");
+    fail(&h.faults.queue);
+
+    h.scan().await;
+
+    let video = h.file("Heat (1995)/Heat (1995).mkv");
+    assert_eq!(video.status, FileStatus::Known);
+}
+
 /// A new video whose title cannot be queued for enrichment fails as a file
 /// the scan could not record, and the next scan after the queue recovers
 /// indexes it and queues its title.
@@ -411,8 +433,13 @@ async fn a_title_that_cannot_be_queued_for_enrichment_is_queued_by_the_next_scan
     h.scan().await;
 
     let heat = h.root.join("Heat (1995)/Heat (1995).mkv");
-    assert!(
-        h.file_repo.find_by_path(&heat).await.unwrap().is_none(),
+    assert_eq!(
+        h.file_repo
+            .find_by_path(&heat)
+            .await
+            .unwrap()
+            .map(|row| row.status),
+        Some(FileStatus::Queued),
         "not indexed while its title cannot be queued"
     );
 

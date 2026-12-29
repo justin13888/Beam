@@ -1232,6 +1232,11 @@ impl LocalIndexService {
     /// read from that handle (issue #238): a file or a folder above it
     /// swapped for a link since the walk fails to open, and nothing is
     /// recorded for it.
+    ///
+    /// `queued` is the row a scan listed the file under before it was
+    /// indexed ([`Self::queue_new_files`]), if it did: it becomes the file's
+    /// row, and one that was marked missing is shown again. Whenever the file
+    /// is not indexed after all, it stays queued.
     async fn process_new_file(
         &self,
         path: &Path,
@@ -1239,8 +1244,13 @@ impl LocalIndexService {
         relink: RelinkSource,
         known: Option<&Fingerprint>,
         inodes: Inodes,
+        queued: Option<&MediaFile>,
     ) -> Result<FileOutcome, IndexError> {
         info!("Processing new file: {}", path.display());
+
+        if let Some(queued) = queued {
+            self.restore_if_missing(queued).await?;
+        }
 
         let root = library.root_path.as_path();
         let opened = LibraryFile::open(root, path).map_err(|e| {
@@ -1325,22 +1335,24 @@ impl LocalIndexService {
                 // Never classified: version 0 until a probe succeeds, which
                 // a later visit retries (see `reconcile_existing_file`).
                 let file = self
-                    .file_repo
-                    .create(CreateMediaFile {
-                        library_id: library.id,
-                        path: path.to_path_buf(),
-                        hash,
-                        size_bytes: size,
-                        mtime,
-                        identity,
-                        mime_type: None,
-                        duration: None,
-                        container_format: None,
-                        content: None,
-                        status: FileStatus::Unknown,
-                        classifier_version: 0,
-                        container_tags: None,
-                    })
+                    .record_new_file(
+                        queued,
+                        CreateMediaFile {
+                            library_id: library.id,
+                            path: path.to_path_buf(),
+                            hash,
+                            size_bytes: size,
+                            mtime,
+                            identity,
+                            mime_type: None,
+                            duration: None,
+                            container_format: None,
+                            content: None,
+                            status: FileStatus::Unknown,
+                            classifier_version: 0,
+                            container_tags: None,
+                        },
+                    )
                     .await?;
                 self.check_and_report_duplicate(&file).await;
                 return Ok(FileOutcome::Added);
@@ -1359,22 +1371,24 @@ impl LocalIndexService {
         };
 
         let file = self
-            .file_repo
-            .create(CreateMediaFile {
-                library_id: library.id,
-                path: path.to_path_buf(),
-                hash,
-                size_bytes: size,
-                mtime,
-                identity,
-                mime_type: Some(container_mime_type(&metadata.format_name, path).to_owned()),
-                duration,
-                container_format: Some(metadata.format_name.clone()),
-                content,
-                status,
-                classifier_version: CLASSIFIER_VERSION,
-                container_tags: Some(tags),
-            })
+            .record_new_file(
+                queued,
+                CreateMediaFile {
+                    library_id: library.id,
+                    path: path.to_path_buf(),
+                    hash,
+                    size_bytes: size,
+                    mtime,
+                    identity,
+                    mime_type: Some(container_mime_type(&metadata.format_name, path).to_owned()),
+                    duration,
+                    container_format: Some(metadata.format_name.clone()),
+                    content,
+                    status,
+                    classifier_version: CLASSIFIER_VERSION,
+                    container_tags: Some(tags),
+                },
+            )
             .await?;
 
         if let Err(err) = self.insert_media_streams(file.id, &metadata).await {
@@ -2222,7 +2236,7 @@ impl LocalIndexService {
         }
 
         match self.file_repo.find_by_path(path).await? {
-            Some(existing) => {
+            Some(existing) if existing.status != FileStatus::Queued => {
                 // New content that another row of the library records, where
                 // that row may have moved: a swap, a rotation, a rename onto
                 // this row's path. Which row is which needs every path at
@@ -2274,9 +2288,17 @@ impl LocalIndexService {
                 )
                 .await
             }
-            None => {
+            // No row, or one that only says a scan has found the file.
+            queued => {
                 let outcome = self
-                    .process_new_file(path, library, RelinkSource::Repository, None, inodes)
+                    .process_new_file(
+                        path,
+                        library,
+                        RelinkSource::Repository,
+                        None,
+                        inodes,
+                        queued.as_ref(),
+                    )
                     .await?;
                 match outcome {
                     FileOutcome::Added => {
@@ -2771,62 +2793,69 @@ impl LocalIndexService {
     }
 }
 
+/// Every walked path whose content may have moved to or from it, when some
+/// row's content may have left its path: a row the walk did not see, or one
+/// whose path changed. That is every indexed path its row no longer records
+/// as it is ([`FileStat::is_recorded_by`]), and every new path of exactly the
+/// size such a row recorded. A new path of any other size cannot hold a row's
+/// content, so it is hashed only when it is indexed: nothing is indexed until
+/// these are hashed, and an interrupted first scan would otherwise hash all
+/// it had left before adding any of it (issue #653). `walked_stats` is each
+/// walked file's stat as [`stat_walked`] read it; a file with none is not
+/// hashed here, and each is hashed on the filesystem its stat was.
+fn paths_to_fingerprint<'a>(
+    walked_files: &'a [PathBuf],
+    walked_stats: &HashMap<PathBuf, FileStat>,
+    rows: &HashMap<PathBuf, MediaFile>,
+    is_shielded: &impl Fn(&Path) -> bool,
+) -> Vec<(&'a PathBuf, Inodes)> {
+    let walked: std::collections::HashSet<&Path> =
+        walked_files.iter().map(PathBuf::as_path).collect();
+    // The sizes of the content that may be at another path now.
+    let mut left_sizes: std::collections::HashSet<u64> = rows
+        .values()
+        .filter(|row| {
+            row.hash != 0 && !walked.contains(row.path.as_path()) && !is_shielded(&row.path)
+        })
+        .map(|row| row.size_bytes)
+        .collect();
+    let mut to_hash: Vec<(&PathBuf, Inodes)> = Vec::new();
+    let mut new_files: Vec<(&PathBuf, &FileStat)> = Vec::new();
+    for path in walked_files {
+        let Some(stat) = walked_stats.get(path) else {
+            continue;
+        };
+        match rows.get(path) {
+            Some(row) if stat.is_recorded_by(row) => {}
+            Some(row) => {
+                // A row never hashed cannot be followed.
+                if row.hash != 0 {
+                    left_sizes.insert(row.size_bytes);
+                }
+                to_hash.push((path, stat.inodes));
+            }
+            None => new_files.push((path, stat)),
+        }
+    }
+    to_hash.extend(
+        new_files
+            .into_iter()
+            .filter(|(_, stat)| left_sizes.contains(&stat.size))
+            .map(|(path, stat)| (path, stat.inodes)),
+    );
+    to_hash
+}
+
 impl LocalIndexService {
-    /// Hash every walked path whose content may have moved to or from it,
-    /// when some row's content may have left its path: a row the walk did not
-    /// see, or one whose path changed. That is every indexed path its row no
-    /// longer records as it is ([`FileStat::is_recorded_by`]), and every new
-    /// path of exactly the size such a row recorded. A new path of any other
-    /// size cannot hold a row's content, so it is hashed only when it is
-    /// indexed: nothing is indexed until this returns, and an interrupted
-    /// first scan would otherwise hash all it had left before adding any of
-    /// it (issue #653). A hash taken here is the one reconciling the file
-    /// reuses. `walked_stats` is
-    /// each walked file's stat as [`stat_walked`] read it; a file with none is
-    /// not hashed here, and each is hashed on the filesystem its stat was.
+    /// Hash each of `to_hash`, the paths [`paths_to_fingerprint`] chose. A
+    /// hash taken here is the one reconciling the file reuses.
     async fn fingerprint_walk(
         &self,
         root: &Path,
-        walked_files: &[PathBuf],
-        walked_stats: &HashMap<PathBuf, FileStat>,
+        to_hash: Vec<(&PathBuf, Inodes)>,
         rows: &HashMap<PathBuf, MediaFile>,
-        is_shielded: &impl Fn(&Path) -> bool,
         ticket: &ScanTicket,
     ) -> Result<HashMap<PathBuf, Fingerprint>, IndexError> {
-        let walked: std::collections::HashSet<&Path> =
-            walked_files.iter().map(PathBuf::as_path).collect();
-        // The sizes of the content that may be at another path now.
-        let mut left_sizes: std::collections::HashSet<u64> = rows
-            .values()
-            .filter(|row| {
-                row.hash != 0 && !walked.contains(row.path.as_path()) && !is_shielded(&row.path)
-            })
-            .map(|row| row.size_bytes)
-            .collect();
-        let mut to_hash: Vec<(&PathBuf, Inodes)> = Vec::new();
-        let mut new_files: Vec<(&PathBuf, &FileStat)> = Vec::new();
-        for path in walked_files {
-            let Some(stat) = walked_stats.get(path) else {
-                continue;
-            };
-            match rows.get(path) {
-                Some(row) if stat.is_recorded_by(row) => {}
-                Some(row) => {
-                    // A row never hashed cannot be followed.
-                    if row.hash != 0 {
-                        left_sizes.insert(row.size_bytes);
-                    }
-                    to_hash.push((path, stat.inodes));
-                }
-                None => new_files.push((path, stat)),
-            }
-        }
-        to_hash.extend(
-            new_files
-                .into_iter()
-                .filter(|(_, stat)| left_sizes.contains(&stat.size))
-                .map(|(path, stat)| (path, stat.inodes)),
-        );
         let mut fingerprints = HashMap::new();
         for (path, inodes) in to_hash {
             if ticket.is_cancelled() {
@@ -2909,10 +2938,14 @@ impl LocalIndexService {
             .file_repo
             .find_all_by_library_including_missing(lib_uuid)
             .await?;
-        let mut existing_map: HashMap<PathBuf, beam_domain::models::MediaFile> = existing_files
-            .into_iter()
-            .map(|f| (f.path.clone(), f))
-            .collect();
+        // A row an earlier scan queued and never indexed records nothing
+        // about its file but that it was there, so its path is new to
+        // everything below, and the row is filled in when its turn comes.
+        let (mut queued, mut existing_map): (HashMap<PathBuf, _>, HashMap<PathBuf, _>) =
+            existing_files
+                .into_iter()
+                .map(|f| (f.path.clone(), f))
+                .partition(|(_, f)| f.status == FileStatus::Queued);
 
         info!("Found {} existing files in DB", existing_map.len());
 
@@ -3014,15 +3047,25 @@ impl LocalIndexService {
                     .iter()
                     .any(|failed| path.starts_with(failed))
         };
+        let to_hash =
+            paths_to_fingerprint(&walked_files, &walked_stats, &existing_map, &is_shielded);
+        // The new files are listed before anything is hashed, so the library
+        // shows them at once (issue #751) -- but for those that may be a
+        // moved one, whose row is already listed.
+        let hashing: std::collections::HashSet<&PathBuf> =
+            to_hash.iter().map(|(path, _)| *path).collect();
+        let new_files = walked_files
+            .iter()
+            .filter(|path| !existing_map.contains_key(*path) && !hashing.contains(path));
+        self.queue_new_files(library, new_files, &walked_stats, &mut queued)
+            .await;
+        // Whoever follows the scan learns there are files to list now, not
+        // when the first of them has been indexed.
+        if !queued.is_empty() && throttle.ready(self.clock.monotonic()) {
+            self.publish_scan_event(library, ticket.job_id(), ScanPhase::Progress, progress);
+        }
         let fingerprints = self
-            .fingerprint_walk(
-                &library.root_path,
-                &walked_files,
-                &walked_stats,
-                &existing_map,
-                &is_shielded,
-                ticket,
-            )
+            .fingerprint_walk(&library.root_path, to_hash, &existing_map, ticket)
             .await?;
         let matches = content_matches(&existing_map, &walked, &fingerprints, is_shielded);
         // The rows that may be paired, and the rows at the paths they may
@@ -3043,6 +3086,8 @@ impl LocalIndexService {
             self.relink_files(&relinks, &displaced, library).await?;
             for (row, path, _) in &relinks {
                 existing_map.remove(&row.path);
+                // The relink took the place of the row queued there.
+                queued.remove(path);
                 relinked_to.insert(path.clone());
             }
             for row in &displaced {
@@ -3052,6 +3097,13 @@ impl LocalIndexService {
                 }
             }
         }
+
+        // The new files held back above that no row was moved to.
+        let new_files = walked_files
+            .iter()
+            .filter(|path| !existing_map.contains_key(*path) && !relinked_to.contains(*path));
+        self.queue_new_files(library, new_files, &walked_stats, &mut queued)
+            .await;
 
         // Phase 3b: Compare with DB, add new files -- what is already indexed
         // first, then the rest in the order someone would browse the library
@@ -3113,12 +3165,14 @@ impl LocalIndexService {
                 }
             } else {
                 // A new file: phase 3a relinked every moved one it found.
+                let queued_row = queued.remove(path);
                 let indexed = contain_panic(self.process_new_file(
                     path,
                     library,
                     RelinkSource::Planned,
                     known,
                     inodes,
+                    queued_row.as_ref(),
                 ))
                 .await;
                 match indexed {
@@ -3205,7 +3259,7 @@ impl LocalIndexService {
         // volume that is away for a moment (issue #179).
         let now = self.clock.now();
         let plan = plan_missing(
-            existing_map.values(),
+            existing_map.values().chain(queued.values()),
             &failed_subtrees,
             unscoped_failure,
             now,
@@ -3375,6 +3429,9 @@ mod walk;
 
 #[path = "index_order.rs"]
 mod order;
+
+#[path = "index_queue.rs"]
+mod queue;
 
 #[path = "index_relink.rs"]
 mod relink;

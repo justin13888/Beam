@@ -82,6 +82,8 @@ pub enum FileStatus {
     Changed,
     #[sea_orm(string_value = "unknown")]
     Unknown,
+    #[sea_orm(string_value = "queued")]
+    Queued,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

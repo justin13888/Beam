@@ -128,6 +128,9 @@ pub enum FileStatus {
     Changed,
     /// File exists but extension is unknown/unsupported
     Unknown,
+    /// File was found by a scan and is waiting to be indexed: its row holds
+    /// its path and size, and nothing a hash or a probe would tell
+    Queued,
 }
 
 // `Display`/`FromStr` used to exist here to move this enum in and out of the
@@ -196,6 +199,14 @@ pub struct CreateMediaFile {
     pub classifier_version: u16,
     /// See [`MediaFile::container_tags`].
     pub container_tags: Option<ContainerTags>,
+}
+
+/// A file a scan has found and not yet indexed, as
+/// [`crate::repositories::FileRepository::queue`] lists it (issue #751).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedFile {
+    pub path: PathBuf,
+    pub size_bytes: u64,
 }
 
 /// A file's classification, replaced as a whole when a scan reclassifies it
@@ -305,6 +316,7 @@ impl From<beam_entity::files::FileStatus> for FileStatus {
             beam_entity::files::FileStatus::Known => FileStatus::Known,
             beam_entity::files::FileStatus::Changed => FileStatus::Changed,
             beam_entity::files::FileStatus::Unknown => FileStatus::Unknown,
+            beam_entity::files::FileStatus::Queued => FileStatus::Queued,
         }
     }
 }
@@ -316,6 +328,7 @@ impl From<FileStatus> for beam_entity::files::FileStatus {
             FileStatus::Known => beam_entity::files::FileStatus::Known,
             FileStatus::Changed => beam_entity::files::FileStatus::Changed,
             FileStatus::Unknown => beam_entity::files::FileStatus::Unknown,
+            FileStatus::Queued => beam_entity::files::FileStatus::Queued,
         }
     }
 }

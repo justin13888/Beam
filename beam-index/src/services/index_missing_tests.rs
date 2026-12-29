@@ -314,6 +314,13 @@ impl FileRepository for FaultableFiles {
     async fn create(&self, create: CreateMediaFile) -> Result<MediaFile, DbErr> {
         self.inner.create(create).await
     }
+    async fn queue(
+        &self,
+        library_id: Uuid,
+        files: Vec<beam_domain::models::file::QueuedFile>,
+    ) -> Result<Vec<MediaFile>, DbErr> {
+        self.inner.queue(library_id, files).await
+    }
     async fn update(&self, update: UpdateMediaFile) -> Result<MediaFile, DbErr> {
         self.inner.update(update).await
     }

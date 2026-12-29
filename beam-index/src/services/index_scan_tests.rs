@@ -248,6 +248,35 @@ impl Harness {
         self.file_repo.find_by_path(path).await.unwrap()
     }
 
+    /// Every listed file, by its path beneath the root, with its status.
+    fn listed(&self) -> Vec<(String, FileStatus)> {
+        let mut listed: Vec<(String, FileStatus)> = self
+            .file_repo
+            .files
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|file| file.missing_since.is_none())
+            .map(|file| {
+                let rel = relative_to(&self.root, &file.path);
+                (rel.display().to_string(), file.status)
+            })
+            .collect();
+        listed.sort_by(|a, b| a.0.cmp(&b.0));
+        listed
+    }
+
+    /// Start a scan on a task of its own.
+    async fn start_scan(&self) -> tokio::task::JoinHandle<Result<ScanProgress, IndexError>> {
+        let ticket = self
+            .service
+            .begin_scan(self.library.id, ScanTrigger::Manual)
+            .await
+            .unwrap();
+        let service = self.service.clone();
+        tokio::spawn(async move { service.run_scan(ticket).await })
+    }
+
     /// Wait -- on the job, not a clock -- until the library's latest job
     /// satisfies `done`.
     async fn wait_for(&self, done: impl FnMut(&Option<ScanJob>) -> bool) -> ScanJob {
@@ -385,8 +414,11 @@ async fn a_cancelled_scan_stops_and_fails_as_cancelled() {
     let job = h.service.scan_job(h.library.id).unwrap();
     assert_eq!(job.state, ScanState::Failed);
     assert_eq!(job.failure.as_deref(), Some(CANCELLED));
-    let indexed =
-        usize::from(h.row(&first).await.is_some()) + usize::from(h.row(&second).await.is_some());
+    let mut indexed = 0;
+    for path in [&first, &second] {
+        let row = h.row(path).await;
+        indexed += usize::from(row.is_some_and(|row| row.status != FileStatus::Queued));
+    }
     assert_eq!(indexed, 1, "the scan stopped after the file it was on");
     assert_eq!(
         h.library_repo
@@ -1022,9 +1054,9 @@ async fn a_watcher_event_reconciles_once_the_scan_has_finished() {
 
 // ─── The settle window ───────────────────────────────────────────────────────
 
-/// A file written moments ago -- a copy still running -- is neither hashed nor
-/// probed nor written; the scan counts it deferred, and a later scan indexes
-/// it once it has settled.
+/// A file written moments ago -- a copy still running -- is listed, but
+/// neither hashed nor probed; the scan counts it deferred, and a later scan
+/// indexes it once it has settled.
 #[tokio::test]
 async fn a_file_still_being_written_is_deferred_until_it_settles() {
     let h = Harness::at(written_at() + chrono::TimeDelta::seconds(10)).await;
@@ -1036,14 +1068,20 @@ async fn a_file_still_being_written_is_deferred_until_it_settles() {
     assert_eq!(first.added, 0);
     assert_eq!(h.hashes(), 0, "a partial file is never hashed");
     assert_eq!(h.probes(), 0);
-    assert!(h.row(&path).await.is_none());
+    let queued = h.row(&path).await.expect("listed");
+    assert_eq!(queued.status, FileStatus::Queued);
 
     h.clock.advance(Duration::from_secs(20));
     let second = h.scan().await;
 
     assert_eq!(second.added, 1);
     assert_eq!(h.hashes(), 1, "hashed once, when it had settled");
-    assert!(h.row(&path).await.is_some());
+    let indexed = h.row(&path).await.unwrap();
+    assert_eq!(
+        (indexed.id, indexed.status),
+        (queued.id, FileStatus::Known),
+        "in the row it was listed under"
+    );
 }
 
 /// A watcher event for a file still being written comes back for the rest of
@@ -1069,8 +1107,8 @@ async fn a_watcher_event_for_an_unsettled_file_is_deferred_for_the_rest_of_the_w
     assert!(h.row(&path).await.is_none());
 }
 
-/// A file that grows while it is hashed describes no whole file: nothing is
-/// written for it, and it is deferred.
+/// A file that grows while it is hashed describes no whole file: it is
+/// deferred, and stays queued.
 #[tokio::test]
 async fn a_file_that_changes_while_it_is_hashed_is_deferred() {
     let h = Harness::settled().await;
@@ -1086,7 +1124,7 @@ async fn a_file_that_changes_while_it_is_hashed_is_deferred() {
         0,
         "a file that moved under the hash is not probed"
     );
-    assert!(h.row(&path).await.is_none());
+    assert_eq!(h.row(&path).await.unwrap().status, FileStatus::Queued);
 }
 
 /// An indexed file rewritten moments ago keeps its row as it was until the
@@ -1425,7 +1463,11 @@ async fn a_new_file_that_panics_costs_only_itself() {
         (2, 1, 1)
     );
     assert!(h.row(&sound).await.is_some());
-    assert!(h.row(&broken).await.is_none());
+    assert_eq!(
+        h.row(&broken).await.unwrap().status,
+        FileStatus::Queued,
+        "still waiting to be indexed"
+    );
     let job = h.service.scan_job(h.library.id).unwrap();
     assert_eq!(job.state, ScanState::Succeeded);
     let named = broken.display().to_string();
@@ -1439,7 +1481,7 @@ async fn a_new_file_that_panics_costs_only_itself() {
 
     *h.prober.panics_on.lock() = None;
     assert_eq!(h.scan().await.added, 1);
-    assert!(h.row(&broken).await.is_some());
+    assert_eq!(h.row(&broken).await.unwrap().status, FileStatus::Known);
 }
 
 /// An indexed file that panics when it is probed again keeps its row, not
@@ -1537,6 +1579,124 @@ async fn an_unhashed_row_is_hashed_when_it_is_probed_again() {
     assert!(matches!(row.content, Some(MediaFileContent::Movie { .. })));
 }
 
+// ─── Queued files (issue #751) ───────────────────────────────────────────────
+
+/// Every file a scan finds is listed before the first of them is hashed, and
+/// each is indexed in the row it was listed under.
+#[tokio::test]
+async fn every_file_found_is_listed_as_queued_before_any_is_indexed() {
+    let h = Harness::settled().await;
+    let heat = h.write("Heat (1995).mkv");
+    h.write("Ronin (1998).mkv");
+    h.close_gate();
+
+    let scan = h.start_scan().await;
+    until("both files to be listed", || h.listed().len() == 2).await;
+
+    assert_eq!(h.hashes(), 0, "nothing has been read yet");
+    assert_eq!(
+        h.listed(),
+        [
+            ("Heat (1995).mkv".to_string(), FileStatus::Queued),
+            ("Ronin (1998).mkv".to_string(), FileStatus::Queued),
+        ]
+    );
+    let queued = h.row(&heat).await.unwrap();
+    assert_eq!(queued.size_bytes, "Heat (1995).mkv".len() as u64);
+
+    h.open_gate();
+    assert_eq!(scan.await.unwrap().unwrap().added, 2);
+    assert!(
+        h.listed()
+            .iter()
+            .all(|(_, status)| *status == FileStatus::Known),
+        "{:?}",
+        h.listed()
+    );
+    let indexed = h.row(&heat).await.unwrap();
+    assert_eq!(indexed.id, queued.id);
+    assert_ne!(indexed.hash, 0);
+    assert!(indexed.is_probed() && indexed.content.is_some());
+    assert_eq!(indexed.classifier_version, CLASSIFIER_VERSION);
+    assert_eq!(h.scan().await.unchanged, 2, "recorded as they are");
+    assert_eq!(h.hashes(), 2, "so a rescan reads neither");
+}
+
+/// A rescan hashes what may have moved before it indexes anything. A new
+/// file is listed before that, unless it may be the moved one, whose row is
+/// already listed.
+#[tokio::test]
+async fn a_new_file_is_listed_before_moved_files_are_followed() {
+    let h = Harness::settled().await;
+    let old = h.write("Heat (1995).mkv");
+    h.scan().await;
+    let moved = h.root.join("Michael Mann/Heat (1995).mkv");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&old, &moved).unwrap();
+    h.write("Thief (1981) of another size.mkv");
+    h.close_gate();
+
+    let scan = h.start_scan().await;
+    until("the new file to be listed", || h.listed().len() == 2).await;
+
+    assert_eq!(h.hashes(), 1, "the first scan's alone");
+    assert_eq!(
+        h.listed(),
+        [
+            ("Heat (1995).mkv".to_string(), FileStatus::Known),
+            (
+                "Thief (1981) of another size.mkv".to_string(),
+                FileStatus::Queued
+            ),
+        ],
+        "the moved file is not listed twice"
+    );
+    h.open_gate();
+    scan.await.unwrap().unwrap();
+}
+
+/// A file a scan left queued is indexed by the watcher event that comes back
+/// to it, in the same row.
+#[tokio::test]
+async fn the_watcher_indexes_a_queued_file_in_its_row() {
+    let h = Harness::at(written_at() + chrono::TimeDelta::seconds(10)).await;
+    let path = h.write("Heat (1995).mkv");
+    h.scan().await;
+    let queued = h.row(&path).await.unwrap();
+    assert_eq!(queued.status, FileStatus::Queued);
+    h.clock.advance(SETTLE);
+
+    let outcome = h
+        .service
+        .reconcile_path(h.library.id, path.clone(), FsEventKind::Created)
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, ReconcileOutcome::Done);
+    let indexed = h.row(&path).await.unwrap();
+    assert_eq!((indexed.id, indexed.status), (queued.id, FileStatus::Known));
+}
+
+/// A queued file gone from disk is no longer listed, does not make an empty
+/// library look unmounted, and is listed again if it comes back.
+#[tokio::test]
+async fn a_queued_file_that_goes_is_unlisted_until_it_is_back() {
+    let h = Harness::at(written_at() + chrono::TimeDelta::seconds(10)).await;
+    let path = h.write("Heat (1995).mkv");
+    h.scan().await;
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(h.scan().await.marked_missing, 1, "the scan is not refused");
+    assert!(h.listed().is_empty());
+
+    h.write("Heat (1995).mkv");
+    assert_eq!(h.scan().await.deferred, 1);
+    assert_eq!(
+        h.listed(),
+        [("Heat (1995).mkv".to_string(), FileStatus::Queued)]
+    );
+}
+
 // ─── Progress events (FR-208) ────────────────────────────────────────────────
 
 /// Every event of a scan names its job; it starts, reports progress, and
@@ -1564,7 +1724,10 @@ async fn a_scan_publishes_started_progress_and_completed_for_its_job() {
         "the clock stood still: one progress event, the first"
     );
     assert!(events.iter().all(|event| event.job_id == job.id));
-    assert_eq!(events[1].progress.processed, 1);
+    assert_eq!(
+        events[1].progress.processed, 0,
+        "sent once the files are listed"
+    );
     assert_eq!(events[1].progress.total, Some(3));
     assert_eq!(events[2].progress, progress);
     assert_eq!(job.progress, progress, "the job holds every file's count");
@@ -1587,15 +1750,16 @@ async fn progress_events_are_throttled_to_one_a_second() {
 
     h.scan().await;
 
-    // Files finish at 0.6 s, 1.2 s, 1.8 s and 2.4 s: the first goes out, the
-    // second is 0.6 s after it, the third 1.2 s, the fourth 0.6 s again.
+    // The files are listed at 0 s, which goes out, and finish at 0.6 s,
+    // 1.2 s, 1.8 s and 2.4 s: the second is 1.2 s after the listing, and the
+    // fourth 1.2 s after the second.
     let processed: Vec<u64> = h
         .scan_events()
         .into_iter()
         .filter(|event| event.phase == ScanPhase::Progress)
         .map(|event| event.progress.processed)
         .collect();
-    assert_eq!(processed, vec![1, 3]);
+    assert_eq!(processed, vec![0, 2, 4]);
 }
 
 #[tokio::test]
@@ -2399,9 +2563,10 @@ mod library_scans {
                 && l.message.contains(&file_path_str)
         }));
 
-        // The file must not have been added to the repo
+        // The file is listed, still waiting to be indexed.
         let files = file_repo.find_all_by_library(library.id).await.unwrap();
-        assert!(files.is_empty());
+        let statuses: Vec<FileStatus> = files.iter().map(|file| file.status).collect();
+        assert_eq!(statuses, [FileStatus::Queued]);
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@ use sea_orm::DbErr;
 use uuid::Uuid;
 
 use crate::models::file::{
-    CreateMediaFile, FileClassification, FileRelink, LibraryFilePosition, MediaFile,
+    CreateMediaFile, FileClassification, FileRelink, LibraryFilePosition, MediaFile, QueuedFile,
     UpdateMediaFile,
 };
 
@@ -87,8 +87,8 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     async fn find_by_movie_entry_id(&self, movie_entry_id: Uuid) -> Result<Vec<MediaFile>, DbErr>;
     /// Visible read.
     async fn find_by_episode_id(&self, episode_id: Uuid) -> Result<Vec<MediaFile>, DbErr>;
-    /// Every write below refuses a row with no content whose status is not
-    /// `Unknown`: a file is `Known` (or `Changed`) only as a movie's or an
+    /// Every write below refuses a row with no content whose status is
+    /// neither `Unknown` nor `Queued`: a file is `Known` (or `Changed`) only as a movie's or an
     /// episode's file. Postgres enforces it with the `files` CHECK
     /// constraint.
     ///
@@ -96,6 +96,15 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     /// whatever its hash: one row per path (issue #181), which Postgres
     /// enforces with `idx_files_path_unique`.
     async fn create(&self, create: CreateMediaFile) -> Result<MediaFile, DbErr>;
+    /// Store a `Queued` row -- unhashed, unprobed, with no content -- for
+    /// each of `files` whose path has no row, and return the rows stored. A
+    /// path that already has one, missing or not and in any library, is
+    /// skipped and its row left as it is. An empty list touches nothing.
+    async fn queue(
+        &self,
+        library_id: Uuid,
+        files: Vec<QueuedFile>,
+    ) -> Result<Vec<MediaFile>, DbErr>;
     async fn update(&self, update: UpdateMediaFile) -> Result<MediaFile, DbErr>;
     /// Replace `id`'s classification -- content, status and classifier
     /// version -- as a whole, clearing the content when `classification`
@@ -126,11 +135,13 @@ pub trait FileRepository: Send + Sync + std::fmt::Debug {
     /// what is keyed on it (playback progress, its movie or episode, its
     /// streams) follows the file to its new path. Rows may trade paths -- a
     /// swap, a rotation -- within one call: one row per path (issue #181)
-    /// holds once the call is done, not step by step.
+    /// holds once the call is done, not step by step. A `Queued` row at a path
+    /// a relink takes is deleted: it only said a file was there, and the
+    /// relinked row now says which (issue #751).
     ///
     /// Fails, changing nothing, when an id has no row or is named twice, when
     /// two relinks name one path, or when a relink's path is held by a row
-    /// neither relinked nor displaced.
+    /// neither relinked, displaced nor `Queued`.
     async fn relink(
         &self,
         relinks: Vec<FileRelink>,
@@ -166,7 +177,7 @@ pub mod in_memory {
         FileIdentity, FileStatus, MediaFileContent, ProbeUpdate, displaced_path, mtime_as_stored,
     };
     use std::collections::HashMap;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
     #[derive(Debug, Default)]
@@ -175,9 +186,11 @@ pub mod in_memory {
     }
 
     /// The `files` CHECK constraint the Postgres schema enforces: a row with
-    /// no content is `Unknown`.
+    /// no content is `Unknown` or `Queued`.
     fn check_status(file: &MediaFile) -> Result<(), DbErr> {
-        if file.content.is_none() && file.status != FileStatus::Unknown {
+        if file.content.is_none()
+            && !matches!(file.status, FileStatus::Unknown | FileStatus::Queued)
+        {
             return Err(DbErr::Custom(format!(
                 "files CHECK: file {} has no content but status {:?}",
                 file.id, file.status
@@ -381,6 +394,45 @@ pub mod in_memory {
             Ok(file)
         }
 
+        async fn queue(
+            &self,
+            library_id: Uuid,
+            queue: Vec<QueuedFile>,
+        ) -> Result<Vec<MediaFile>, DbErr> {
+            let mut files = self.files.lock().unwrap();
+            let mut held: std::collections::HashSet<PathBuf> =
+                files.values().map(|stored| stored.path.clone()).collect();
+            let now = chrono::Utc::now();
+            let mut queued = Vec::new();
+            for QueuedFile { path, size_bytes } in queue {
+                if !held.insert(path.clone()) {
+                    continue;
+                }
+                let file = MediaFile {
+                    id: Uuid::new_v4(),
+                    library_id,
+                    path,
+                    hash: 0,
+                    size_bytes,
+                    mtime: None,
+                    identity: None,
+                    mime_type: None,
+                    duration: None,
+                    container_format: None,
+                    content: None,
+                    status: FileStatus::Queued,
+                    scanned_at: now,
+                    updated_at: now,
+                    missing_since: None,
+                    classifier_version: 0,
+                    container_tags: None,
+                };
+                files.insert(file.id, file.clone());
+                queued.push(file);
+            }
+            Ok(queued)
+        }
+
         async fn update(&self, update: UpdateMediaFile) -> Result<MediaFile, DbErr> {
             let mut files = self.files.lock().unwrap();
             let stored = files
@@ -503,9 +555,11 @@ pub mod in_memory {
             }
             let mut targets = std::collections::HashSet::new();
             for relink in &relinks {
-                let held = files
-                    .values()
-                    .any(|stored| stored.path == relink.path && !moving.contains(&stored.id));
+                let held = files.values().any(|stored| {
+                    stored.path == relink.path
+                        && stored.status != FileStatus::Queued
+                        && !moving.contains(&stored.id)
+                });
                 if held || !targets.insert(relink.path.clone()) {
                     return Err(DbErr::Custom(format!(
                         "idx_files_path_unique: a file is already stored at {}",
@@ -513,6 +567,11 @@ pub mod in_memory {
                     )));
                 }
             }
+            files.retain(|id, stored| {
+                stored.status != FileStatus::Queued
+                    || moving.contains(id)
+                    || !targets.contains(&stored.path)
+            });
             let now = chrono::Utc::now();
             for id in displaced {
                 let stored = files.get_mut(&id).expect("checked above");

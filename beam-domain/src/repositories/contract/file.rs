@@ -12,7 +12,7 @@ macro_rules! file_repository_contract {
         use ::uuid::Uuid;
         use $crate::models::file::{
             CreateMediaFile, FileClassification, FileRelink, FileStatus, MediaFile,
-            MediaFileContent, ProbeUpdate, UpdateMediaFile, displaced_path,
+            MediaFileContent, ProbeUpdate, QueuedFile, UpdateMediaFile, displaced_path,
         };
         use $crate::repositories::contract::fixture::FileRepositoryFixture;
         use $crate::utils::classification::ContainerTags;
@@ -1328,6 +1328,89 @@ macro_rules! file_repository_contract {
                     (row.id == moving.id).then(|| at(0))
                 ));
             }
+        }
+
+        /// Queueing files lists each at once, with nothing but its path and
+        /// size (issue #751); a path that already has a row -- a title's, a
+        /// missing one's, or one queued before -- keeps it untouched.
+        #[tokio::test]
+        async fn queueing_stores_a_bare_row_for_each_path_without_one() {
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let library = fixture.new_library().await;
+            let indexed = movie_file(&fixture, library).await;
+            let gone = movie_file(&fixture, library).await;
+            repo.mark_missing(vec![gone.id], at(0)).await.unwrap();
+            let fresh = PathBuf::from(format!("/videos/{library}/{}.mkv", Uuid::new_v4()));
+            let queue = |path: &PathBuf, size_bytes: u64| QueuedFile {
+                path: path.clone(),
+                size_bytes,
+            };
+
+            let queued = repo
+                .queue(
+                    library,
+                    vec![queue(&indexed.path, 1), queue(&fresh, 77), queue(&gone.path, 1)],
+                )
+                .await
+                .expect("queue the files");
+
+            assert_eq!(queued.len(), 1, "only the path with no row");
+            let row = repo
+                .find_by_id(queued[0].id)
+                .await
+                .unwrap()
+                .expect("a queued file is listed");
+            assert_eq!((&row.path, row.library_id), (&fresh, library));
+            assert_eq!((row.status, row.size_bytes), (FileStatus::Queued, 77));
+            assert_eq!((row.hash, row.classifier_version), (0, 0));
+            assert!(row.content.is_none() && !row.is_probed());
+            for before in [&indexed, &gone] {
+                let after = at_path(&fixture, &before.path).await.unwrap();
+                assert_eq!(
+                    (after.id, after.status, after.size_bytes),
+                    (before.id, before.status, before.size_bytes)
+                );
+            }
+            assert!(at_path(&fixture, &gone.path).await.unwrap().missing_since.is_some());
+
+            let again = repo.queue(library, vec![queue(&fresh, 99)]).await.unwrap();
+            assert!(again.is_empty(), "queued once");
+            assert_eq!(at_path(&fixture, &fresh).await.unwrap().size_bytes, 77);
+            assert!(repo.queue(library, Vec::new()).await.unwrap().is_empty());
+        }
+
+        /// A row moved onto the path a file is queued at takes its place; a
+        /// file queued at any other path stays queued.
+        #[tokio::test]
+        async fn a_relink_replaces_the_row_queued_at_its_path() {
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let library = fixture.new_library().await;
+            let file = movie_file(&fixture, library).await;
+            let paths = [(); 2]
+                .map(|()| PathBuf::from(format!("/videos/{library}/{}.mkv", Uuid::new_v4())));
+            repo.queue(
+                library,
+                paths
+                    .iter()
+                    .map(|path| QueuedFile {
+                        path: path.clone(),
+                        size_bytes: 1,
+                    })
+                    .collect(),
+            )
+            .await
+            .unwrap();
+
+            repo.relink(vec![to(&file, &paths[0], 9, None)], Vec::new(), at(60))
+                .await
+                .expect("a queued row does not hold its path");
+
+            let moved = at_path(&fixture, &paths[0]).await.unwrap();
+            assert_eq!((moved.id, moved.status), (file.id, FileStatus::Known));
+            let other = at_path(&fixture, &paths[1]).await.unwrap();
+            assert_eq!(other.status, FileStatus::Queued);
         }
 
         /// Two rows cannot be relinked to one path, and one row cannot be

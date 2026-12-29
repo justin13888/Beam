@@ -222,6 +222,34 @@ async fn a_page_of_a_library_s_files_seeks_by_path_then_id() {
     assert_bound(page, "101");
 }
 
+/// Files are queued many to a statement, each skipped where its path already
+/// has a row (issue #751).
+#[tokio::test]
+async fn queueing_inserts_in_batches_and_skips_a_held_path() {
+    use beam_domain::models::file::QueuedFile;
+
+    let library = Uuid::from_u128(19);
+    let db = connection(empty_mock());
+    let repo = SqlFileRepository::new(db.clone());
+    let files = (0..1_000)
+        .map(|n| QueuedFile {
+            path: format!("/lib/{n}.mkv").into(),
+            size_bytes: 4_242,
+        })
+        .collect();
+    let _ = repo.queue(library, files).await;
+    drop(repo);
+
+    let sql = statements(db);
+    assert_eq!(sql.len(), 1, "a thousand files are one statement");
+    assert_contains(&sql[0], r#"INSERT INTO "files""#);
+    assert_contains(&sql[0], r#"ON CONFLICT ("file_path") DO NOTHING"#);
+    assert_bound(&sql[0], &library.to_string());
+    assert_bound(&sql[0], "/lib/999.mkv");
+    assert_bound(&sql[0], "4242");
+    assert_bound(&sql[0], "queued");
+}
+
 /// The rows beneath a directory are found by one prefix match scoped to
 /// the library, with the directory's own wildcards escaped, and missing
 /// rows are not filtered out.

@@ -47,6 +47,7 @@ struct CountingFileRepository {
     inner: Arc<InMemoryFileRepository>,
     whole_library_reads: AtomicUsize,
     folder_reads: AtomicUsize,
+    faults: Arc<store_fault_tests::StoreFaults>,
 }
 
 #[async_trait::async_trait]
@@ -118,6 +119,14 @@ impl FileRepository for CountingFileRepository {
     }
     async fn create(&self, create: CreateMediaFile) -> Result<MediaFile, DbErr> {
         self.inner.create(create).await
+    }
+    async fn queue(
+        &self,
+        library_id: Uuid,
+        files: Vec<beam_domain::models::file::QueuedFile>,
+    ) -> Result<Vec<MediaFile>, DbErr> {
+        store_fault_tests::StoreFaults::failing(&self.faults.queue)?;
+        self.inner.queue(library_id, files).await
     }
     async fn update(&self, update: UpdateMediaFile) -> Result<MediaFile, DbErr> {
         self.inner.update(update).await
@@ -226,6 +235,7 @@ impl Harness {
             inner: file_repo.clone(),
             whole_library_reads: AtomicUsize::new(0),
             folder_reads: AtomicUsize::new(0),
+            faults: faults.clone(),
         });
         let admin_log_repo = Arc::new(InMemoryAdminLogRepository::default());
         let library = library_repo

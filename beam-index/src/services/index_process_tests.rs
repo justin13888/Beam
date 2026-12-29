@@ -150,6 +150,7 @@ async fn test_process_file_movie_success() {
             RelinkSource::Repository,
             None,
             Inodes::Stable,
+            None,
         )
         .await;
     assert!(result.is_ok());
@@ -312,6 +313,7 @@ async fn test_process_file_episode_success() {
             RelinkSource::Repository,
             None,
             Inodes::Stable,
+            None,
         )
         .await;
     assert!(result.is_ok());
@@ -339,6 +341,7 @@ async fn test_process_file_missing_path_reports_no_filesystem_path() {
             RelinkSource::Repository,
             None,
             Inodes::Stable,
+            None,
         )
         .await
         .expect_err("a file that cannot be stat'ed must be refused");
@@ -387,6 +390,7 @@ async fn test_process_file_hash_failure_reports_no_filesystem_path() {
             RelinkSource::Repository,
             None,
             Inodes::Stable,
+            None,
         )
         .await
         .expect_err("a file that cannot be hashed must be refused");
