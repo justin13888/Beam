@@ -114,7 +114,7 @@ export POSTGRES_PASSWORD
 export POSTGRES_HOST_PORT=55433
 export BEAM_SERVER_HOST_PORT=8000 WEB_HOST_PORT=8080
 export BEAM_WEB_URL="$origin" BEAM_SERVER_URL="$origin"
-export BEAM_LIBRARIES='[{"name":"Netbench","path":"Films"}]'
+export BEAM_LIBRARIES='[{"name":"Films","path":"Films"}]'
 export BEAM_SCAN_SETTLE_SECS=0 BEAM_WATCH_ENABLED=false
 export BEAM_ANILIST_ENABLED=false BEAM_RATE_LIMIT_ENABLED=false
 export BEAM_TRICKPLAY_ENABLED=false BEAM_MARKERS_ENABLED=false

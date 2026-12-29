@@ -12,11 +12,16 @@ else
     "$ANDROID_SDK_ROOT/emulator/emulator" -avd "$avd" -port 5580 -no-window -no-audio \
         -no-boot-anim -no-snapshot -read-only -gpu "${BEAM_ANDROID_E2E_GPU:-guest}" \
         >"$work/emulator.log" 2>&1 &
+    emulator_pid=$!
     booted=$serial
     tries=0
     until [ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
         tries=$((tries + 1))
-        [ "$tries" -lt 600 ] || { echo "$0: the emulator did not boot" >&2; exit 1; }
+        [ "$tries" -lt 600 ] && kill -0 "$emulator_pid" 2>/dev/null || {
+            tail -n 5 "$work/emulator.log" >&2
+            echo "$0: the emulator did not boot" >&2
+            exit 1
+        }
         sleep 1
     done
 fi

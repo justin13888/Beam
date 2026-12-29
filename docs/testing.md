@@ -622,7 +622,21 @@ a second without a new picture; in the app it is the player running out of film.
 
 ### What was measured
 
-@@WEB@@
+On 2026-12-28, in the Chromium of Playwright 1.66.1, on a host with 14 CPUs (AMD Ryzen 7 7800X3D) and
+Linux 7.3.11, whose load was under 5. Three plays each, in seconds: the median, then the lowest and
+highest, which is how far one run is from the next.
+
+| Network | Protocol | Container | First picture | After a seek | Stalls | Stalled |
+| nearby | h2 | mp4 | 0.33 (0.25-0.40) | 0.12 (0.11-0.12) | 0 (0-0) | 0.00 (0.00-0.00) |
+| nearby | h2 | mkv | 0.49 (0.48-0.56) | 0.26 (0.23-0.33) | 0 (0-0) | 0.00 (0.00-0.00) |
+| nearby | http/1.1 | mp4 | 0.29 (0.25-0.35) | 0.18 (0.11-0.36) | 0 (0-0) | 0.00 (0.00-0.00) |
+| nearby | http/1.1 | mkv | 0.55 (0.47-0.64) | 0.23 (0.22-0.23) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | h2 | mp4 | 1.37 (1.34-1.45) | 0.46 (0.36-0.52) | 0 (0-0) | 0.00 (0.00-0.00) |
+| continent | h2 | mkv | 2.54 (2.53-2.57) | 1.50 (1.02-1.70) | 1 (1-2) | 0.45 (0.37-0.83) |
+
+**Not measured:** `continent` over HTTP/1.1, and `mobile` and `hotel` over either, in the browser. Their
+networks were checked with `verify` and compared in the table below, but no film was played over them.
+`mise run perf:network` without arguments fills the gaps, in about an hour.
 
 @@ANDROID@@
 
@@ -671,7 +685,11 @@ over `continent`. A limit on what is unsent brought a seek on a shared connectio
 the median without it, under one second everywhere, and with BBR to about two round trips. A larger buffer helped only `fast`, where 4 MiB is a ceiling of
 83 Mbit/s, and made seeks slower elsewhere.
 
-@@SYSCTL@@
+The browser was tried with one of these settings on one network: `tcp_notsent_lowat=131072` at the
+proxy, `continent`, HTTP/2, one play each. It took 0.36 seconds to a picture after a seek from MP4 and
+1.74 from Matroska, against 0.46 (0.36-0.52) and 1.50 (1.02-1.70) without: no difference that one play
+can show. The table's sender always has film queued when the seek comes; a browser that has read far
+enough ahead leaves none, which may be why. BBR was not tried in the browser, because the host has no such module loaded.
 
 [`deployment.md`](operations/deployment.md#viewers-far-away) has what to set. Beam itself sets no socket
 option: these belong to the connection the viewer has, which ends at the proxy.

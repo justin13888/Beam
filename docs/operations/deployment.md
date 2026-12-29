@@ -288,7 +288,7 @@ with the bench that measured it.
 | Setting | Worth changing | Cost |
 |---|---|---|
 | `net.ipv4.tcp_congestion_control=bbr` | Yes, wherever viewers are remote. The default, `cubic`, takes every lost packet for a full link. | It takes more than its share of a full link from `cubic` senders, and sends again more of what is lost. |
-| `net.ipv4.tcp_notsent_lowat=131072` | Yes, with HTTP/2. The proxy then holds little that it has not sent, and a seek does not wait behind the film the viewer has left. | The proxy wakes more often, and a nearby viewer on a fast line may get a little less speed. |
+| `net.ipv4.tcp_notsent_lowat=131072` | Yes, with HTTP/2. The proxy then holds little that it has not sent, so a seek while film is still arriving does not wait behind it. A browser that had already read ahead gained nothing. | The proxy wakes more often, and a nearby viewer on a fast line may get a little less speed. |
 | `net.ipv4.tcp_wmem`, its third number | No, unless one viewer is to have more than about 80 Mbit/s at 200 ms, or as much more as they are nearer. The default is 4 MiB. | Memory for each connection, and without the setting above, slower seeks. |
 
 Look at them first, then set them, as root, on the proxy's host. They hold for connections opened
