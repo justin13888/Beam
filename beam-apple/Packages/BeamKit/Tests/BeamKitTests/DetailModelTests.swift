@@ -13,13 +13,15 @@ import Testing
 struct DetailModelTests {
     private func makeModel(
         catalog: FakeCatalogRepository,
-        playback: FakePlaybackRepository
+        playback: FakePlaybackRepository,
+        network: FakeNetwork = FakeNetwork()
     ) -> DetailModel {
         DetailModel(
             mediaId: "movie-1",
             catalog: catalog,
             playback: playback,
-            quality: .best
+            quality: .best,
+            network: network
         )
     }
 
@@ -173,6 +175,101 @@ struct DetailModelTests {
         #expect(
             model.unplayableReason == "No file behind this title can be played on this device."
         )
+    }
+
+    // MARK: - The connection
+
+    /// A film whose best version needs more than the 24 Mbit/s there are.
+    private func film() -> (FakeCatalogRepository, FakePlaybackRepository) {
+        let catalog = FakeCatalogRepository()
+        catalog.setDetail(.movie(summary: Fixtures.movie()), for: "movie-1")
+        let playback = FakePlaybackRepository()
+        let large = Fixtures.source(fileId: "file-1", requiredBps: 75_000_000)
+        let small = Fixtures.source(fileId: "file-2", requiredBps: 10_000_000)
+        playback.setSources([large, small], for: "movie-1")
+        playback.setSelection(
+            Fixtures.selection(
+                source: large,
+                rejected: [Self.setAside("file-2", for: .notBestMatch)]
+            )
+        )
+        playback.setLinkSelection(
+            Fixtures.selection(
+                source: small,
+                rejected: [Self.setAside("file-1", for: .exceedsLink(requiredBps: 75_000_000))],
+                reason: .fitsLink
+            )
+        )
+        playback.setLinkSpeed(measurable: 24_000_000)
+        return (catalog, playback)
+    }
+
+    private static func setAside(_ fileId: String, for cause: RejectionCause) -> RejectedSource {
+        RejectedSource(fileId: fileId, reason: .excludedByPolicy, cause: cause, detail: "")
+    }
+
+    @Test("the page is there before the link is measured, and then plays what fits it")
+    func linkIsMeasuredBehindThePage() async {
+        let (catalog, playback) = film()
+        let model = makeModel(catalog: catalog, playback: playback)
+        var shown: String?
+        playback.setWhileTimingLink { shown = model.effectiveFileId }
+
+        await model.load()
+
+        #expect(shown == "file-1")
+        #expect(model.effectiveFileId == "file-2")
+        #expect(model.selection?.linkBps == 24_000_000)
+        #expect(playback.speedsAsked().map(\.mayMeasure) == [true])
+        #expect(!model.canMeasureLink)
+
+        model.choose(fileId: "file-1")
+        #expect(model.effectiveFileId == "file-1", "what the link cannot carry still plays")
+    }
+
+    @Test("a version picked while the link is measured stays picked")
+    func pickOutlivesTheMeasurement() async {
+        let (catalog, playback) = film()
+        let model = makeModel(catalog: catalog, playback: playback)
+        playback.setWhileTimingLink { model.choose(fileId: "file-1") }
+
+        await model.load()
+
+        #expect(model.selection?.source.fileId == "file-2")
+        #expect(model.playbackRequest()?.fileId == "file-1")
+        #expect(model.isSourcePicked)
+    }
+
+    @Test("a metered link is measured only when the viewer says so")
+    func meteredLinkIsMeasuredOnRequest() async {
+        let (catalog, playback) = film()
+        let model = makeModel(
+            catalog: catalog,
+            playback: playback,
+            network: FakeNetwork(NetworkState(id: "cellular", isMetered: true))
+        )
+
+        await model.load()
+        #expect(playback.speedsAsked().map(\.mayMeasure) == [false])
+        #expect(model.effectiveFileId == "file-1")
+        #expect(model.canMeasureLink)
+
+        await model.measureLink()
+        #expect(playback.speedsAsked().map(\.mayMeasure) == [false, true])
+        #expect(model.effectiveFileId == "file-2")
+        #expect(!model.canMeasureLink)
+    }
+
+    @Test("a title with one version that plays has nothing to measure for")
+    func onlyVersionIsNotMeasuredFor() async {
+        let (catalog, playback) = film()
+        playback.setSelection(
+            Fixtures.selection(rejected: [Fixtures.rejection(fileId: "file-2")])
+        )
+
+        await makeModel(catalog: catalog, playback: playback).load()
+
+        #expect(playback.speedsAsked().isEmpty)
     }
 
     @Test("a show opens on its first season")

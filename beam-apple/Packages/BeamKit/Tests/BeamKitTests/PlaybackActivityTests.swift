@@ -116,6 +116,17 @@ struct PlaybackActivityTests {
         #expect(!PlaybackFailure.from(URLError(.badServerResponse)).isConnectionLoss)
         #expect(!PlaybackFailure.from(NSError(domain: "other", code: -1005)).isConnectionLoss)
     }
+
+    @Test(
+        "what the system's loader says of a read is told apart",
+        arguments: [
+            (URLError.Code.timedOut, ReadFailure.noAnswer), (.badServerResponse, .serverError),
+            (.userAuthenticationRequired, .refused), (.fileDoesNotExist, .missing),
+            (.cannotDecodeContentData, nil),
+        ] as [(URLError.Code, ReadFailure?)])
+    func readFailuresAreToldApart(code: URLError.Code, failure: ReadFailure?) {
+        #expect(PlaybackFailure.from(URLError(code)).readFailure == failure)
+    }
 }
 
 /// How the renderers are fed from a file whose tracks are interleaved.

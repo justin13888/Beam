@@ -47,6 +47,7 @@ struct PlayerModelTests {
                 playback: playback,
                 catalog: catalog,
                 telemetry: telemetry,
+                network: FakeNetwork(),
                 makeEngine: { [app, engine] kind in
                     app.kinds.append(kind)
                     return engine
@@ -917,4 +918,5 @@ private final class ScriptedStalls: RebufferMonitorProtocol, @unchecked Sendable
     func stallEnded(nowMs: UInt64) -> Bool { isSustained }
     func poll(nowMs: UInt64) -> Bool { isSustained }
     func reset() { resets += 1 }
+    func excuseStall() {}
 }

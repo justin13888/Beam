@@ -57,6 +57,7 @@ struct PlayerExtrasTests {
                 playback: playback,
                 catalog: catalog,
                 telemetry: FakeTelemetryRepository(),
+                network: FakeNetwork(),
                 makeEngine: { [engine] _ in engine },
                 loadSheet: { [fetched] address, _ in
                     await fetched.record(address)
@@ -275,6 +276,7 @@ struct PlayerExtrasTests {
                 playback: playback,
                 catalog: catalog,
                 telemetry: FakeTelemetryRepository(),
+                network: FakeNetwork(),
                 makeEngine: { [engine] _ in engine }
             )
         )

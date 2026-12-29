@@ -1,6 +1,5 @@
 import BeamFFI
 import Foundation
-import os
 
 /// Ranged HTTP reads for the demuxer.
 ///
@@ -16,19 +15,22 @@ import os
 /// queue and never from the main actor; calling this from the main thread
 /// would deadlock the UI, which is why nothing above `BeamPlayback` is handed
 /// one of these.
+///
+/// A request that fails throws a ``PlaybackFailure``, which says what became of
+/// it. The core cannot be given that: a `BufferedByteSource` stands between.
 public final class HTTPByteSource: ByteSource, @unchecked Sendable {
     private let url: URL
     private let headers: [String: String]
     private let session: URLSession
     private let delegate: TrustingSessionDelegate
     private let totalLength: UInt64
-    private let lostConnection = OSAllocatedUnfairLock(initialState: false)
 
     /// Open `url`, discovering its length up front.
     ///
-    /// - Throws: the session's error if the server cannot be reached, and
-    ///   ``ByteSourceError`` when it will not say how long the resource is. A demuxer needs a length to seek, and guessing one would
-    ///   turn every seek past the guess into a corrupt-file report.
+    /// - Throws: ``PlaybackFailure`` if the server cannot be reached, or will
+    ///   not say how long the resource is. A demuxer needs a length to seek,
+    ///   and guessing one would turn every seek past the guess into a
+    ///   corrupt-file report.
     public init(url: URL, headers: [String: String], evaluator: CertificateTrustEvaluator) throws {
         self.url = url
         self.headers = headers
@@ -41,29 +43,34 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpShouldSetCookies = false
+        // A server that is gone often says nothing. This is the time between
+        // two packets, not that of the whole answer.
+        configuration.timeoutIntervalForRequest = 15
         self.session = URLSession(
             configuration: configuration,
             delegate: delegate,
             delegateQueue: nil
         )
 
-        self.totalLength = try Self.probeLength(
-            url: url,
-            headers: headers,
-            session: session
-        )
+        do {
+            self.totalLength = try Self.probeLength(
+                url: url,
+                headers: headers,
+                session: session
+            )
+        } catch {
+            session.finishTasksAndInvalidate()
+            throw error
+        }
+    }
+
+    deinit {
+        // A session holds its delegate until it is told to let go.
+        session.finishTasksAndInvalidate()
     }
 
     public func len() -> UInt64 {
         totalLength
-    }
-
-    /// Whether a read has failed because the connection did.
-    ///
-    /// Asked for separately because a read's error crosses into the core and
-    /// back as text.
-    var hasLostConnection: Bool {
-        lostConnection.withLock { $0 }
     }
 
     public func readAt(offset: UInt64, length: UInt32) throws -> Data {
@@ -79,39 +86,29 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
         }
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
 
-        let (data, response): (Data, URLResponse?)
-        do {
-            (data, response) = try Self.perform(request, session: session)
-        } catch {
-            if PlaybackFailure.isConnectionLoss(error) { lostConnection.withLock { $0 = true } }
-            throw ByteSourceError.Unavailable(detail: error.localizedDescription)
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw ByteSourceError.Unavailable(detail: "no HTTP response")
-        }
-        guard http.statusCode == 206 || http.statusCode == 200 else {
-            throw ByteSourceError.Unavailable(detail: "HTTP \(http.statusCode)")
-        }
+        let (data, http) = try Self.perform(request, session: session)
         // A short read is a failure, not a truncated success: the parser reads
         // the returned slice as the bytes it asked for, and quietly returning
         // fewer would be reported as a malformed container rather than as a
         // failed fetch.
         guard data.count == Int(length) else {
-            throw ByteSourceError.Unavailable(
-                detail: "short read: wanted \(length), got \(data.count)"
-            )
+            // The whole file in place of a part of it would be sent again.
+            throw Self.failure(http.statusCode == 206 ? .noAnswer : nil)
         }
         return data
     }
 
     // MARK: - Internals
 
-    /// - Throws: the session's own error, which says what went wrong.
+    private static func failure(_ readFailure: ReadFailure?) -> PlaybackFailure {
+        PlaybackFailure(message: "This file could not be read.", readFailure: readFailure)
+    }
+
+    /// - Throws: ``PlaybackFailure`` for no answer, or one that is not a
+    ///   success.
     private static func perform(
         _ request: URLRequest, session: URLSession
-    ) throws -> (
-        Data, URLResponse?
-    ) {
+    ) throws -> (Data, HTTPURLResponse) {
         let semaphore = DispatchSemaphore(value: 0)
         // A box rather than captured vars: the completion runs on URLSession's
         // own queue, and this is the narrowest thing that can carry the result
@@ -132,8 +129,12 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
         task.resume()
         semaphore.wait()
 
-        if let error = box.error { throw error }
-        return (box.data ?? Data(), box.response)
+        if let error = box.error { throw failure(PlaybackFailure.readFailure(in: error)) }
+        guard let http = box.response as? HTTPURLResponse else { throw failure(nil) }
+        guard http.statusCode == 206 || http.statusCode == 200 else {
+            throw failure(readFailureForStatus(status: UInt16(clamping: http.statusCode)))
+        }
+        return (box.data ?? Data(), http)
     }
 
     /// Ask for one byte and read the total out of `Content-Range`.
@@ -153,17 +154,12 @@ public final class HTTPByteSource: ByteSource, @unchecked Sendable {
         }
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
 
-        let (_, response) = try perform(request, session: session)
-        guard let http = response as? HTTPURLResponse else {
-            throw ByteSourceError.Unavailable(detail: "no HTTP response")
-        }
+        let (_, http) = try perform(request, session: session)
         guard http.statusCode == 206,
             let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
             let total = Self.total(fromContentRange: contentRange)
         else {
-            throw ByteSourceError.Unavailable(
-                detail: "server did not answer a range request with a length"
-            )
+            throw failure(nil)
         }
         return total
     }

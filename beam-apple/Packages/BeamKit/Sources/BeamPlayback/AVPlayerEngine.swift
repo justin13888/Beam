@@ -31,8 +31,17 @@ import SwiftUI
 public final class AVPlayerEngine: NSObject, PlaybackEngine {
     public private(set) var snapshot = PlaybackSnapshot()
     public var onSnapshotChange: (@MainActor (PlaybackSnapshot) -> Void)?
+    public var bufferGoal: BufferGoal? {
+        didSet { applyBufferGoal() }
+    }
+    /// Where the opening of a file may have been read already.
+    public var nextFile: NextFile?
 
     private let player = AVPlayer()
+    /// What was loaded, to be opened again after a read failed.
+    private var source: PlaybackItem?
+    /// Counts what was loaded, which opening it again does not.
+    private var loads = 0
     private var item: AVPlayerItem?
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -45,7 +54,11 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     private var hasLoadedTracks = false
     /// Whether the surface has a frame of the item to show.
     private let surface = PlayerSurface()
-    private var resourceLoaderDelegate: TrustingResourceLoaderDelegate?
+    /// The asset of `item`, with what answers for its server.
+    private var opened: OpenedAsset?
+    /// The tracks in use when the item was given up for another of the same
+    /// file, which chooses its own.
+    private var tracksInUse: (audio: String?, subtitle: String?)?
     // Cached when the item becomes ready. The synchronous accessor is
     // deprecated, and the async one cannot be called from `selectAudioTrack`,
     // which the transport menu invokes without awaiting.
@@ -89,7 +102,9 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     }
 
     public func load(_ item: PlaybackItem) async throws {
-        detach()
+        loads += 1
+        source = item
+        tracksInUse = nil
         snapshot = PlaybackSnapshot()
         activity.load(at: item.startPositionSeconds)
         // A receiver is sent whatever the player holds, its cookies included:
@@ -101,41 +116,36 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
             $0.isExternal = player.isExternalPlaybackActive
         }
 
-        let asset = AVURLAsset(
-            url: item.url,
-            options: Self.assetOptions(headers: item.headers, url: item.url)
-        )
-
-        // Only for a pinned host: installing the delegate unconditionally
-        // would put every request through our own evaluation, and the point of
-        // the trust model is that the platform decides first.
-        if !item.trustedFingerprints.isEmpty {
-            let delegate = TrustingResourceLoaderDelegate(
-                evaluator: CertificateTrustEvaluator(
-                    trustedFingerprints: item.trustedFingerprints,
-                    pinnedHost: item.pinnedHost
-                )
-            )
-            asset.resourceLoader.setDelegate(delegate, queue: .main)
-            resourceLoaderDelegate = delegate
-        }
-
-        let playerItem = AVPlayerItem(asset: asset)
-        self.item = playerItem
-        // Replaced rather than removed first, so the next part of a film can
-        // take over in Picture in Picture instead of closing it.
-        player.replaceCurrentItem(with: playerItem)
+        open(nextFile?.takeAsset(for: item.url) ?? OpenedAsset(item))
         player.allowsExternalPlayback = mayLeave
-        observe(playerItem)
 
         if item.startPositionSeconds > 0 {
             await seek(to: item.startPositionSeconds)
         }
     }
 
+    /// Play what `opened` holds in place of the item before it.
+    private func open(_ opened: OpenedAsset) {
+        detach()
+        let playerItem = AVPlayerItem(asset: opened.asset)
+        self.opened = opened
+        item = playerItem
+        applyBufferGoal()
+        // Replaced rather than removed first, so the next part of a film can
+        // take over in Picture in Picture instead of closing it.
+        player.replaceCurrentItem(with: playerItem)
+        observe(playerItem)
+    }
+
+    private func applyBufferGoal() {
+        guard let bufferGoal else { return }
+        item?.preferredForwardBufferDuration = Double(bufferGoal.aheadMs) / 1000
+    }
+
     public func play() {
         activity.play()
-        player.play()
+        // An item opened again plays once it is back at its position.
+        if snapshot.reading == .going { player.play() }
         update()
     }
 
@@ -147,7 +157,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
 
     public func seek(to seconds: Double) async {
         let target = max(0, seconds)
-        let item = item
+        let current = loads
         activity.beginSeek(to: target)
         update { $0.position = target }
         // Zero tolerance: a viewer who drags to a chapter boundary means that
@@ -157,8 +167,8 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
             toleranceBefore: .zero,
             toleranceAfter: .zero
         )
-        // Another item may have been opened meanwhile, which counts its own.
-        guard item === self.item else { return }
+        // Something else may have been loaded meanwhile, which counts its own.
+        guard current == loads else { return }
         activity.endSeek(at: target)
         update()
     }
@@ -178,7 +188,33 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         select(id: id, in: .legible) { $0.selectedSubtitleTrackID = id }
     }
 
+    /// AVPlayer does not go on with an item whose read failed, and one whose
+    /// connection died with the network can wait on it for minutes. So the file
+    /// is opened again, and what was buffered is lost with the item.
+    public func retry() {
+        guard let source, !activity.status.isOver else { return }
+        if hasLoadedTracks {
+            tracksInUse = (snapshot.selectedAudioTrackID, snapshot.selectedSubtitleTrackID)
+        }
+        // Before the player is paused, which is not the viewer's doing.
+        activity.clock(isRunning: false)
+        update {
+            $0.reading = .retrying
+            $0.bufferedAhead = 0
+        }
+        player.pause()
+        open(OpenedAsset(source))
+    }
+
+    public func giveUp(_ failure: PlaybackFailure) {
+        activity.fail(failure)
+        player.pause()
+        update()
+    }
+
     public func stop() {
+        loads += 1
+        source = nil
         detach()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -200,7 +236,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         bufferObservation = nil
         clockObservation = nil
         receiverObservation = nil
-        resourceLoaderDelegate = nil
+        opened = nil
         audibleGroup = nil
         legibleGroup = nil
         hasLoadedTracks = false
@@ -296,6 +332,7 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
                         $0.duration = item.duration.seconds.isFinite ? item.duration.seconds : nil
                         $0.isSeekable = !item.seekableTimeRanges.isEmpty
                     }
+                    if self.snapshot.reading != .going { self.resume(item) }
                 case .failed:
                     self.fail(with: item.error)
                 default:
@@ -361,15 +398,34 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
                 .map { $0.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error }
                 for await error in notifications {
                     guard !Task.isCancelled else { return }
+                    // It was playing, so the pause this comes with is not the
+                    // viewer's.
+                    self?.activity.play()
                     self?.fail(with: error ?? playerItem.error)
                 }
             },
         ]
     }
 
+    /// An item opened again can be played: go on from where the last one was.
+    private func resume(_ item: AVPlayerItem) {
+        Task { [weak self] in
+            guard let self else { return }
+            _ = await self.player.seek(
+                to: CMTime(seconds: self.snapshot.position, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
+            guard item === self.item, !self.activity.status.isOver else { return }
+            self.update { $0.reading = .going }
+            if self.activity.wantsToPlay { self.player.play() }
+        }
+    }
+
     /// The player's clock started, stopped or began to wait.
     private func clockChanged() {
-        guard item != nil else { return }
+        // An item that failed pauses the player, which nobody asked for.
+        guard let item, item.status != .failed, snapshot.reading == .going else { return }
         // Before anything is made of a wait: one that began where the system's
         // own controls moved to is that seek's.
         let position = observed(position: player.currentTime().seconds)
@@ -402,17 +458,31 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
     /// The caller sets it inside `update`, which announces only what changes
     /// there: on a plain tick the position is all that does.
     private func observed(position seconds: Double) -> Double {
-        guard seconds.isFinite, !activity.isSeeking else { return snapshot.position }
+        // Nor while the file is opened again, when the clock is at its start.
+        guard seconds.isFinite, !activity.isSeeking, snapshot.reading == .going else {
+            return snapshot.position
+        }
         activity.observe(position: seconds)
         return seconds
     }
 
     private func fail(with error: (any Error)?) {
-        activity.fail(
+        guard !activity.status.isOver else { return }
+        let failure =
             error.map(PlaybackFailure.from)
-                ?? PlaybackFailure(message: "This file could not be played on this device.")
-        )
-        update()
+            ?? PlaybackFailure(message: "This file could not be played on this device.")
+        guard let readFailure = failure.readFailure else {
+            activity.fail(failure)
+            update()
+            return
+        }
+        // The item and its notification can both say so.
+        if case .failed = snapshot.reading { return }
+        activity.clock(isRunning: false)
+        update {
+            $0.reading = .failed(readFailure)
+            $0.bufferedAhead = 0
+        }
     }
 
     private func loadTracks(of item: AVPlayerItem) {
@@ -428,6 +498,11 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
                 $0.subtitleTracks = Self.tracks(in: legible)
                 $0.selectedAudioTrackID = Self.selectedTrack(in: audible, of: item)
                 $0.selectedSubtitleTrackID = Self.selectedTrack(in: legible, of: item)
+            }
+            if let tracks = self.tracksInUse {
+                self.tracksInUse = nil
+                if let audio = tracks.audio { self.selectAudioTrack(id: audio) }
+                self.selectSubtitleTrack(id: tracks.subtitle)
             }
         }
     }
@@ -486,6 +561,35 @@ public final class AVPlayerEngine: NSObject, PlaybackEngine {
         snapshot.status = activity.status
         snapshot.hasRenderedFirstFrame = activity.hasRenderedFirstFrame
         if snapshot != before { onSnapshotChange?(snapshot) }
+    }
+}
+
+/// A file as AVFoundation opens it, with what answers for its server's
+/// certificate, which the asset does not keep alive itself.
+@MainActor
+final class OpenedAsset {
+    let asset: AVURLAsset
+    private var trust: TrustingResourceLoaderDelegate?
+
+    /// Open `item`. Nothing is read until something is asked of the asset.
+    init(_ item: PlaybackItem) {
+        asset = AVURLAsset(
+            url: item.url,
+            options: AVPlayerEngine.assetOptions(headers: item.headers, url: item.url)
+        )
+        // Only for a pinned host: installing the delegate unconditionally
+        // would put every request through our own evaluation, and the point of
+        // the trust model is that the platform decides first.
+        if !item.trustedFingerprints.isEmpty {
+            let delegate = TrustingResourceLoaderDelegate(
+                evaluator: CertificateTrustEvaluator(
+                    trustedFingerprints: item.trustedFingerprints,
+                    pinnedHost: item.pinnedHost
+                )
+            )
+            asset.resourceLoader.setDelegate(delegate, queue: .main)
+            trust = delegate
+        }
     }
 }
 

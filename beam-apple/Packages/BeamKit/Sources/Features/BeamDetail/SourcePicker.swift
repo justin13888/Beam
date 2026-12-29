@@ -14,24 +14,34 @@ import SwiftUI
 /// silently omitted it would look like the file was missing.
 ///
 /// A source the core set aside only because another suited the policy better
-/// (`RejectionCause.notBestMatch`) plays here, so it stays choosable: choosing
-/// it pins that file, which is what `QualityPolicy.specific` is for.
+/// (`RejectionCause.notBestMatch`), or because it needs more than the link was
+/// measured to carry (`.exceedsLink`), plays here, so it stays choosable:
+/// choosing it pins that file, which is what `QualityPolicy.specific` is for.
 public struct SourcePicker: View {
     private let sources: [MediaSourceView]
     private let selection: SourceSelection?
     private let chosenFileId: String?
+    private let isMeasuring: Bool
+    private let onMeasure: (() -> Void)?
     private let onChoose: (String) -> Void
 
     /// Build the picker.
+    ///
+    /// - Parameter onMeasure: measures the connection, where that is the
+    ///   viewer's to allow; `nil` where there is nothing to ask them.
     public init(
         sources: [MediaSourceView],
         selection: SourceSelection?,
         chosenFileId: String?,
+        isMeasuring: Bool = false,
+        onMeasure: (() -> Void)? = nil,
         onChoose: @escaping (String) -> Void
     ) {
         self.sources = sources
         self.selection = selection
         self.chosenFileId = chosenFileId
+        self.isMeasuring = isMeasuring
+        self.onMeasure = onMeasure
         self.onChoose = onChoose
     }
 
@@ -39,6 +49,8 @@ public struct SourcePicker: View {
         VStack(alignment: .leading, spacing: BeamTheme.Spacing.compact) {
             Text("Versions")
                 .font(BeamTheme.Typography.sectionTitle)
+
+            link
 
             ForEach(sources, id: \.fileId) { source in
                 let rejection = rejection(for: source)
@@ -54,6 +66,33 @@ public struct SourcePicker: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!RejectedSource.isChoosable(rejection))
+            }
+        }
+    }
+
+    /// What is known of the connection, if anything.
+    @ViewBuilder
+    private var link: some View {
+        if let speed = selection?.linkBps {
+            Text("Your connection: \(BeamFormat.linkSpeed(bitsPerSecond: speed))")
+                .font(.footnote)
+            if selection?.reason == .noneFitsLink {
+                Label(
+                    "No version fits this connection, so playback may stop to load.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.footnote)
+                .foregroundStyle(BeamTheme.Colors.caution)
+            }
+        }
+        if let onMeasure {
+            VStack(alignment: .leading, spacing: BeamTheme.Spacing.tight) {
+                Button("Measure connection speed", action: onMeasure)
+                    .buttonStyle(.glass)
+                    .disabled(isMeasuring)
+                Text("Uses up to 4 MB of data")
+                    .font(.caption)
+                    .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
             }
         }
     }
@@ -80,8 +119,10 @@ extension RejectedSource {
     /// so cannot be played however it is chosen.
     static func isChoosable(_ rejection: RejectedSource?) -> Bool {
         guard let rejection else { return true }
-        if case .notBestMatch = rejection.cause { return true }
-        return false
+        return switch rejection.cause {
+        case .notBestMatch, .exceedsLink: true
+        default: false
+        }
     }
 }
 
@@ -93,7 +134,7 @@ struct SourceRow: View {
     let isChosen: Bool
 
     /// The rejection that keeps this file from playing here, if any; a
-    /// policy's preference for another file is not one.
+    /// policy's preference for another file, or a slow link, is not one.
     private var blockingRejection: RejectedSource? {
         RejectedSource.isChoosable(rejection) ? nil : rejection
     }
@@ -136,6 +177,12 @@ struct SourceRow: View {
                 }
                 .font(.caption)
                 .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
+
+                if let needed = source.requiredBps {
+                    Text("Needs \(BeamFormat.linkSpeed(bitsPerSecond: needed))")
+                        .font(.caption)
+                        .foregroundStyle(BeamTheme.Colors.onGlassSecondary)
+                }
 
                 statusBadge
             }

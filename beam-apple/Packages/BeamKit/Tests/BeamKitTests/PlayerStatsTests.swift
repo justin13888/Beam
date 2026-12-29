@@ -39,6 +39,7 @@ struct PlayerStatsTests {
                 playback: playback,
                 catalog: FakeCatalogRepository(),
                 telemetry: FakeTelemetryRepository(),
+                network: FakeNetwork(),
                 makeEngine: { [engine] _ in engine },
                 now: { [time] in time.now }
             )

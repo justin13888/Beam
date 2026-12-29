@@ -37,11 +37,20 @@ public final class AppModel {
     public let services: ServiceContainer
     /// Offline downloads, which every window shares.
     public let downloads: DownloadCoordinator
+    /// The network the device is on.
+    public let network: any NetworkAvailability
+    /// The opening of the next episode, which outlives the player of this one.
+    private let nextFile = NextFile()
 
     /// Build the shell over a service graph and the app's downloads.
-    public init(services: ServiceContainer, downloads: DownloadCoordinator) {
+    public init(
+        services: ServiceContainer,
+        downloads: DownloadCoordinator,
+        network: any NetworkAvailability = NetworkPath()
+    ) {
         self.services = services
         self.downloads = downloads
+        self.network = network
     }
 
     /// Restore the registry and tell the core what this device is and can
@@ -184,7 +193,8 @@ public final class AppModel {
             isSourcePinned: presentation.isSourcePicked,
             isStatsOpen: presentation.isStatsOpen,
             autoplayNextEpisode: services.currentPreferences.autoplayNextEpisode,
-            skips: services.currentPreferences.skips
+            skips: services.currentPreferences.skips,
+            quality: services.currentPreferences.quality
         )
     }
 
@@ -192,6 +202,8 @@ public final class AppModel {
     /// about it can be read again.
     public func finishedPlaying() {
         playbacksFinished += 1
+        // Unless the next episode is what comes after it.
+        if player == nil { nextFile.drop() }
     }
 
     /// What a player needs from this app: its services, both engines, and
@@ -201,16 +213,24 @@ public final class AppModel {
             playback: services.playback,
             catalog: services.catalog,
             telemetry: services.telemetry,
-            makeEngine: { kind in
+            network: network,
+            makeEngine: { [nextFile] kind in
                 switch kind {
-                case .avPlayer: AVPlayerEngine()
-                case .sampleBuffer: SampleBufferEngine()
+                case .avPlayer:
+                    let engine = AVPlayerEngine()
+                    engine.nextFile = nextFile
+                    return engine
+                case .sampleBuffer:
+                    let engine = SampleBufferEngine()
+                    engine.nextFile = nextFile
+                    return engine
                 }
             },
             // Preferred over the network for the same file, so playing
             // something already on disk never depends on the server -- which is
             // the whole point of having downloaded it.
-            downloadedFile: { [downloads] in downloads.localURL(for: $0) }
+            downloadedFile: { [downloads] in downloads.localURL(for: $0) },
+            nextFile: nextFile
         )
     }
 

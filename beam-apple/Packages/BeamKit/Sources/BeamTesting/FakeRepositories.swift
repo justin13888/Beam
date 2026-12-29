@@ -478,6 +478,14 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         var sources: [String: [MediaSourceView]] = [:]
         var selection: SourceSelection?
         var selectionFailure: BeamFailure?
+        var linkSelection: SourceSelection?
+        var selectionsAsked: [(mediaId: String, linkBps: UInt64?)] = []
+        var rememberedSpeed: UInt64?
+        var measurableSpeed: UInt64?
+        var speedsAsked: [(network: String, mayMeasure: Bool)] = []
+        var whileTimingLink: (@MainActor @Sendable () async -> Void)?
+        var isReachable = true
+        var reachabilityAsked = 0
         var continueWatching: [ContinueWatchingEntry] = []
         var history: [HistoryEntry] = []
         var reports: [(fileId: String, position: Double, forced: Bool)] = []
@@ -568,13 +576,77 @@ public final class FakePlaybackRepository: PlaybackRepository, @unchecked Sendab
         }
     }
 
-    public func selectSource(mediaId: String, policy: QualityPolicy) async throws -> SourceSelection
-    {
+    /// The speed of the link: what a measurement would find, and what one
+    /// found lately.
+    public func setLinkSpeed(measurable: UInt64?, remembered: UInt64? = nil) {
+        state.withLock {
+            $0.measurableSpeed = measurable
+            $0.rememberedSpeed = remembered
+        }
+    }
+
+    /// Do `work` while each speed is being found, before it is answered.
+    public func setWhileTimingLink(_ work: @escaping @MainActor @Sendable () async -> Void) {
+        state.withLock { $0.whileTimingLink = work }
+    }
+
+    /// Every speed asked for, in order.
+    public func speedsAsked() -> [(network: String, mayMeasure: Bool)] {
+        state.withLock { $0.speedsAsked }
+    }
+
+    public func linkSpeed(network: String, mayMeasure: Bool) async -> UInt64? {
+        if let work = state.withLock({ $0.whileTimingLink }) { await work() }
+        return state.withLock { state in
+            state.speedsAsked.append((network, mayMeasure))
+            if state.rememberedSpeed == nil, mayMeasure {
+                state.rememberedSpeed = state.measurableSpeed
+            }
+            return state.rememberedSpeed
+        }
+    }
+
+    /// Whether the server answers.
+    public func setReachable(_ isReachable: Bool) {
+        state.withLock { $0.isReachable = isReachable }
+    }
+
+    /// How many times the server was asked whether it is there.
+    public func reachabilityAsked() -> Int {
+        state.withLock { $0.reachabilityAsked }
+    }
+
+    public func isServerReachable() async -> Bool {
+        state.withLock { state in
+            state.reachabilityAsked += 1
+            return state.isReachable
+        }
+    }
+
+    /// Provide the selection for a link whose speed is known, where it is
+    /// another than without it.
+    public func setLinkSelection(_ selection: SourceSelection?) {
+        state.withLock { $0.linkSelection = selection }
+    }
+
+    /// Every selection asked for, in order.
+    public func selectionsAsked() -> [(mediaId: String, linkBps: UInt64?)] {
+        state.withLock { $0.selectionsAsked }
+    }
+
+    public func selectSource(
+        mediaId: String,
+        policy: QualityPolicy,
+        linkBps: UInt64?
+    ) async throws -> SourceSelection {
         try state.withLock { state in
             try state.check()
-            guard let selection = state.selection else {
+            state.selectionsAsked.append((mediaId, linkBps))
+            let fitting = linkBps == nil ? nil : state.linkSelection
+            guard var selection = fitting ?? state.selection else {
                 throw state.selectionFailure ?? BeamFailure(message: "no playable source")
             }
+            selection.linkBps = linkBps
             return selection
         }
     }

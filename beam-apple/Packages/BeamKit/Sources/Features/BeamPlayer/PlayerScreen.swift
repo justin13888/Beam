@@ -17,6 +17,7 @@ public struct PlayerScreen: View {
     @State private var model: PlayerModel
     /// Where the scrubber is being dragged, until it is let go.
     @State private var scrubbedTo: Double?
+    @State private var hasCopiedReport = false
     @Environment(\.scenePhase) private var scenePhase
     private let onClose: () -> Void
     private let onFinished: () -> Void
@@ -64,7 +65,11 @@ public struct PlayerScreen: View {
                 controls
             }
 
-            if model.shouldOfferUpNext, let next = model.upNext {
+            if let message = model.waitMessage {
+                waitBanner(message)
+            }
+
+            if model.shouldOfferUpNext, let next = model.nextEpisode {
                 upNextCard(next)
             }
 
@@ -405,6 +410,20 @@ public struct PlayerScreen: View {
         return details.compactMap { $0 }.joined(separator: " - ")
     }
 
+    /// Why nothing moves, for as long as nothing does.
+    private func waitBanner(_ message: String) -> some View {
+        HStack(spacing: BeamTheme.Spacing.compact) {
+            ProgressView()
+            Text(message).font(.footnote)
+        }
+        .beamGlassPadding()
+        .beamGlassPanel()
+        // Clear of the play button in the middle.
+        .padding(.top, 160)
+        .accessibilityElement(children: .combine)
+        .allowsHitTesting(false)
+    }
+
     private func noticeBanner(_ notice: PlayerModel.Notice) -> some View {
         VStack {
             HStack(spacing: BeamTheme.Spacing.compact) {
@@ -453,6 +472,11 @@ public struct PlayerScreen: View {
                 Menu("Try another version") { versionButtons }
                     .buttonStyle(.glass)
             }
+            Button(hasCopiedReport ? "Report copied" : "Copy report") {
+                Clipboard.copy(model.playbackReport())
+                hasCopiedReport = true
+            }
+            .buttonStyle(.glass)
             Button("Close", action: onClose).buttonStyle(.glass)
         }
         .foregroundStyle(.white)
@@ -469,8 +493,12 @@ public struct PlayerScreen: View {
                 VStack(alignment: .leading, spacing: BeamTheme.Spacing.small) {
                     Text("Up next").font(.caption)
                     Text(episode.title).font(.headline).lineLimit(1)
-                    Button("Play") { onPlayNext(episode, model.isStatsOpen) }
-                        .buttonStyle(.glassProminent)
+                    HStack(spacing: BeamTheme.Spacing.small) {
+                        Button("Play") { onPlayNext(episode, model.isStatsOpen) }
+                            .buttonStyle(.glassProminent)
+                        Button("Not now") { model.dismissUpNext() }
+                            .buttonStyle(.glass)
+                    }
                 }
                 .beamGlassPadding()
                 .beamGlassPanel()

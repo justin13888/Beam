@@ -16,14 +16,16 @@ struct SourcePickerTests {
         #expect(RejectedSource.isChoosable(nil))
     }
 
-    @Test("a file the policy only ranked below another is choosable")
-    func notBestMatchIsChoosable() {
+    @Test(
+        "a file the policy only ranked below another, or the link is slow for, is choosable",
+        arguments: [RejectionCause.notBestMatch, .exceedsLink(requiredBps: 75_000_000)])
+    func playableIsChoosable(cause: RejectionCause) {
         // The core reports every playable file it did not choose as a
         // rejection, so "has a rejection" is not "cannot play" (#549).
         let rejection = RejectedSource(
             fileId: "file-2",
             reason: .excludedByPolicy,
-            cause: .notBestMatch,
+            cause: cause,
             detail: ""
         )
         #expect(RejectedSource.isChoosable(rejection))

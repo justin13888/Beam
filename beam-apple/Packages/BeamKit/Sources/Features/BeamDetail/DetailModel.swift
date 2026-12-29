@@ -27,6 +27,10 @@ public final class DetailModel {
     /// not on `selection`: the core puts its first one in the `NotFound` it
     /// fails with, and this keeps it.
     private var selectionRejection: String?
+    /// Whether the connection is being timed, for the versions to be judged by.
+    public private(set) var isMeasuringLink = false
+    /// Whether the connection was metered when the page last looked.
+    private var isMetered = false
     /// Set when marking something failed, for a transient banner.
     public var actionMessage: String?
 
@@ -37,18 +41,24 @@ public final class DetailModel {
     @ObservationIgnored private let catalog: any CatalogRepository
     @ObservationIgnored private let playback: any PlaybackRepository
     @ObservationIgnored private let quality: QualityPreference
+    @ObservationIgnored private let network: any NetworkAvailability
+    /// Counts the times the title was read, so a speed that arrives after a
+    /// later one can be told apart.
+    @ObservationIgnored private var reads = 0
 
     /// Build a model for one title.
     public init(
         mediaId: String,
         catalog: any CatalogRepository,
         playback: any PlaybackRepository,
-        quality: QualityPreference
+        quality: QualityPreference,
+        network: any NetworkAvailability
     ) {
         self.mediaId = mediaId
         self.catalog = catalog
         self.playback = playback
         self.quality = quality
+        self.network = network
     }
 
     /// The file that would play if the viewer pressed play now.
@@ -81,6 +91,7 @@ public final class DetailModel {
         detail = .loading
         await read()
         if let first = seasons.first { selectedSeason = first.seasonNumber }
+        await fitToLink()
     }
 
     /// Read the title again, leaving what is on screen there until it arrives.
@@ -90,9 +101,11 @@ public final class DetailModel {
     public func refresh() async {
         guard detail.value != nil else { return await load() }
         await read()
+        await fitToLink()
     }
 
     private func read() async {
+        reads += 1
         async let detailResult = loadDetail()
         async let sourcesResult = loadSources()
         let (loadedDetail, loadedSources) = await (detailResult, sourcesResult)
@@ -104,6 +117,48 @@ public final class DetailModel {
         sources = loadedSources.sources
         selection = loadedSources.selection
         selectionRejection = loadedSources.rejection
+    }
+
+    /// How many of the files play here.
+    private var playableCount: Int {
+        guard let selection else { return 0 }
+        return 1 + selection.rejected.filter { RejectedSource.isChoosable($0) }.count
+    }
+
+    /// Whether to offer the viewer a measurement: on a metered connection the
+    /// bytes it takes are theirs to spend.
+    public var canMeasureLink: Bool {
+        isMetered && playableCount > 1 && selection?.linkBps == nil
+    }
+
+    /// Measure the connection, as the viewer asked, and choose again.
+    public func measureLink() async {
+        await fitToLink(isAllowedByViewer: true)
+    }
+
+    /// Choose again for the speed of the link, once it is known. The page is on
+    /// screen meanwhile, with what was chosen without it.
+    private func fitToLink(isAllowedByViewer: Bool = false) async {
+        guard playableCount > 1, let network = await network.current() else { return }
+        isMetered = network.isMetered
+        let current = reads
+        isMeasuringLink = true
+        let speed = await playback.linkSpeed(
+            network: network.id,
+            mayMeasure: isAllowedByViewer || !network.isMetered
+        )
+        isMeasuringLink = false
+        guard current == reads, speed != selection?.linkBps,
+            let fitting = try? await playback.selectSource(
+                mediaId: mediaId,
+                policy: quality.policy,
+                linkBps: speed
+            ),
+            current == reads
+        else {
+            return
+        }
+        selection = fitting
     }
 
     /// Mark a title, a season or an episode watched or unwatched.
@@ -127,7 +182,8 @@ public final class DetailModel {
     /// Only a source this device can play can be chosen: offering the choice
     /// and then failing to play it would be worse than not offering it, and
     /// the reason is already on screen beside it. A source the core set aside
-    /// only as not the best match does play, so it can be chosen.
+    /// only as not the best match, or as more than the link carries, does play,
+    /// so it can be chosen.
     public func choose(fileId: String) {
         let rejection = selection?.rejected.first { $0.fileId == fileId }
         guard sources.contains(where: { $0.fileId == fileId }),
@@ -218,7 +274,13 @@ public final class DetailModel {
         // plays on this device, which `unplayableReason` explains from the
         // core's first rejection, the detail of the failure it raised.
         do {
-            let picked = try await playback.selectSource(mediaId: mediaId, policy: quality.policy)
+            let picked = try await playback.selectSource(
+                mediaId: mediaId,
+                policy: quality.policy,
+                // As of the last time, so that a page read again does not go
+                // back on its choice until the link has answered.
+                linkBps: selection?.linkBps
+            )
             return (loaded, picked, nil)
         } catch {
             return (loaded, nil, BeamFailure.from(error).detail)

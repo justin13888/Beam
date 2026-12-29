@@ -83,8 +83,19 @@ public protocol PlaybackRepository: Sendable {
     func setDeviceProfile(_ profile: DeviceProfile)
     /// Every file behind a title, playable or not.
     func sources(mediaId: String) async throws -> [MediaSourceView]
-    /// The core's pick among them, with the reasons the rest were rejected.
-    func selectSource(mediaId: String, policy: QualityPolicy) async throws -> SourceSelection
+    /// The speed of the link to the server over `network`, in bits per second:
+    /// the one lately measured or, where `mayMeasure` allows it, one measured
+    /// now, which takes seconds and megabytes. `nil` where there is none.
+    func linkSpeed(network: String, mayMeasure: Bool) async -> UInt64?
+    /// Whether the server answers at all, which it is given seconds to do.
+    func isServerReachable() async -> Bool
+    /// The core's pick among them, with the reasons the rest were rejected:
+    /// for a link of `linkBps`, where that is known.
+    func selectSource(
+        mediaId: String,
+        policy: QualityPolicy,
+        linkBps: UInt64?
+    ) async throws -> SourceSelection
     /// Every part of the source `fileId` belongs to, in order, with the
     /// credential and pinned certificates the player needs. `titleId` is the
     /// movie or the episode; without it, or when its files cannot be listed,

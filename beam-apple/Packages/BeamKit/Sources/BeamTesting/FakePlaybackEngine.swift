@@ -1,3 +1,4 @@
+import BeamFFI
 import BeamModel
 import BeamPlayback
 import Foundation
@@ -21,6 +22,9 @@ public final class FakePlaybackEngine: PlaybackEngine {
     public private(set) var loaded: [PlaybackItem] = []
     /// Every position it was asked to seek to, in order.
     public private(set) var seeks: [Double] = []
+    /// How many times it was told to read again.
+    public private(set) var retries = 0
+    public var bufferGoal: BufferGoal?
     /// Whether ``stop()`` has been called.
     public private(set) var didStop = false
 
@@ -68,6 +72,7 @@ public final class FakePlaybackEngine: PlaybackEngine {
             $0.selectedAudioTrackID = audioTracks.first(where: \.isDefault)?.id
             $0.selectedSubtitleTrackID = nil
             $0.hasRenderedFirstFrame = false
+            $0.reading = .going
         }
     }
 
@@ -90,6 +95,15 @@ public final class FakePlaybackEngine: PlaybackEngine {
 
     public func selectSubtitleTrack(id: String?) {
         update { $0.selectedSubtitleTrackID = id }
+    }
+
+    public func retry() {
+        retries += 1
+        update { $0.reading = .retrying }
+    }
+
+    public func giveUp(_ failure: PlaybackFailure) {
+        update { $0.status = .failed(failure) }
     }
 
     public func stop() {
