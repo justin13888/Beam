@@ -10,6 +10,8 @@ export const ORIGIN = process.env.NETBENCH_ORIGIN;
 /** The origin the server knows itself by, as a client's address bar and a write's
  * origin have it. */
 export const PUBLIC_ORIGIN = process.env.NETBENCH_PUBLIC_ORIGIN;
+/** The bench's own certificate, which run.sh made and nothing else trusts. */
+const CERTIFICATE = readFileSync(`${process.env.NETBENCH_WORK}/tls/cert.pem`);
 export const REPEATS = Number(process.env.BEAM_NETBENCH_REPEATS || 3);
 export const TITLES = { mp4: "Netbench MP4", mkv: "Netbench Matroska" };
 
@@ -46,7 +48,7 @@ export function call(method, path, { session, body, headers = {} } = {}) {
             {
                 method,
                 agent: false,
-                rejectUnauthorized: false, // the bench's own certificate
+                ca: CERTIFICATE,
                 headers: {
                     origin: PUBLIC_ORIGIN,
                     ...(session && { cookie: `__Host-beam_session=${session}` }),

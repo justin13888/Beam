@@ -120,9 +120,21 @@ export BEAM_ANILIST_ENABLED=false BEAM_RATE_LIMIT_ENABLED=false
 export BEAM_TRICKPLAY_ENABLED=false BEAM_MARKERS_ENABLED=false
 unset HOST_VIDEO_DIR HOST_DATA_DIR
 
+# The proxy's own settings, which Compose gives it as it starts, so that nothing
+# needs a capability to change them after. They are JSON, which is YAML too.
+bun -e '
+const settings = (process.env.BEAM_NETBENCH_SYSCTLS ?? "").split("\n").filter((line) => line.trim());
+const sysctls = Object.fromEntries(settings.map((line) => {
+    const [, name, value] = /^\s*([^=\s]+)\s*=\s*(.*?)\s*$/.exec(line) ?? [];
+    if (!name) throw new Error(`BEAM_NETBENCH_SYSCTLS: not name=value: ${line}`);
+    return [name, value];
+}));
+console.log(JSON.stringify({ services: { edge: { sysctls } } }));
+' >"$work/sysctls.yaml"
+
 stack() {
     compose -p beam-netbench --env-file /dev/null \
-        -f compose.yaml -f scripts/netbench/compose.yaml \
+        -f compose.yaml -f scripts/netbench/compose.yaml -f "$work/sysctls.yaml" \
         --profile dev-idp --profile netbench "$@"
 }
 booted=""
@@ -144,11 +156,6 @@ tar -c -C "$work/media" --exclude done . | stack run --rm -T netbench-media
 stack up -d --wait postgres dex
 stack up -d --wait server web
 stack up -d edge shaper
-
-echo "${BEAM_NETBENCH_SYSCTLS:-}" | while IFS= read -r setting; do
-    [ -z "$setting" ] || "$engine" run --rm --privileged --network container:beam-netbench-shaper \
-        localhost/beam-netbench-shaper:latest sysctl -w "$setting"
-done
 
 export NETBENCH_ENGINE="$engine" NETBENCH_ORIGIN="https://localhost:$NETBENCH_PORT"
 export NETBENCH_PUBLIC_ORIGIN="$origin" NETBENCH_WORK="$work"
