@@ -24,6 +24,12 @@ pub enum SelectionReason {
     BestForScreen,
     /// Every playable source exceeds the screen; this is the least of them.
     LowestAboveScreen,
+    /// The best source the link measured can carry, where a better one would
+    /// have been chosen without it.
+    FitsLink,
+    /// The link measured carries no playable source; this one asks the least
+    /// of it.
+    NoneFitsLink,
     /// Playback kept stalling, so it stepped down to this smaller file.
     Downgraded {
         /// The new file's height in pixels, where it is known.
@@ -90,6 +96,11 @@ pub enum RejectionCause {
     NoLongerAvailable,
     /// Playable, but another source suited the policy better.
     NotBestMatch,
+    /// Playable, but more than the link measured can carry.
+    ExceedsLink {
+        /// What it needs of a link, in bits per second.
+        required_bps: u64,
+    },
 }
 
 impl RejectionCause {
@@ -110,7 +121,9 @@ impl RejectionCause {
             Self::HdrUnsupported { .. } => RejectionReason::HdrUnsupported,
             Self::AudioCodecUnsupported { .. } => RejectionReason::AudioCodecUnsupported,
             Self::SoftwareDecodeDisabled { .. } => RejectionReason::SoftwareDecodeDisabled,
-            Self::NoLongerAvailable | Self::NotBestMatch => RejectionReason::ExcludedByPolicy,
+            Self::NoLongerAvailable | Self::NotBestMatch | Self::ExceedsLink { .. } => {
+                RejectionReason::ExcludedByPolicy
+            }
         }
     }
 
@@ -147,6 +160,10 @@ impl RejectionCause {
             }
             Self::NoLongerAvailable => "That version is no longer available".to_owned(),
             Self::NotBestMatch => "Available, but not the best match for this device".to_owned(),
+            Self::ExceedsLink { required_bps } => format!(
+                "Needs a connection of {} Mbps",
+                required_bps.div_ceil(1_000_000)
+            ),
         }
     }
 }

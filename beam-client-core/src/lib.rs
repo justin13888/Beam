@@ -84,7 +84,7 @@ pub use download::{
     TransferReport,
 };
 pub use error::{BeamError, StorageError};
-pub use ffi::{PlaybackHttpConfig, RebufferMonitor, ServerHttpConfig};
+pub use ffi::{PlaybackHttpConfig, RebufferMonitor, RecoveryMonitor, ServerHttpConfig};
 pub use paging::{CursorPager, PageAdvance};
 pub use ports::kv::KeyValueStore;
 pub use ports::platform_tls::{ClientIdentity, ClientKeyScheme, PlatformTls, PlatformTlsError};

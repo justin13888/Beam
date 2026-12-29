@@ -26,12 +26,14 @@ mod progress;
 mod telemetry;
 
 pub use playback::{
-    MediaGrant, PlaybackHttpConfig, PlaybackPlan, RebufferMonitor, ServerHttpConfig,
+    MediaGrant, PlaybackHttpConfig, PlaybackPlan, RebufferMonitor, RecoveryMonitor,
+    ServerHttpConfig,
 };
 
 use crate::api::Client as GeneratedClient;
 use crate::api::{MiddlewareBackend, ReqwestBackend};
 use crate::capability::DeviceProfile;
+use crate::capability::link_speed::LinkSpeeds;
 use crate::catalog::{DeviceSession, ServerHealth};
 use crate::client_auth::{ClientAuth, HandshakeBackend};
 use crate::clock::{Clock, SystemClock};
@@ -331,6 +333,8 @@ pub struct BeamClient {
     servers: RwLock<HashMap<String, ServerContext>>,
     active: RwLock<Option<String>>,
     device_profile: RwLock<Option<DeviceProfile>>,
+    /// How fast each server was found to be, for a while.
+    link_speeds: LinkSpeeds,
     /// Which kind of client playback telemetry reports as.
     client_kind: RwLock<TelemetryClientKind>,
     /// Whether an `http://` server is refused. See [`Self::refuse_plain_http`].
@@ -1044,6 +1048,7 @@ impl BeamClient {
             servers: RwLock::new(HashMap::new()),
             active: RwLock::new(None),
             device_profile: RwLock::new(None),
+            link_speeds: LinkSpeeds::default(),
             client_kind: RwLock::new(TelemetryClientKind::default()),
             plain_http_refused: AtomicBool::new(false),
             abandoned_sessions: RwLock::new(HashSet::new()),

@@ -5,6 +5,7 @@
 //! crate's own: compiled only under `cfg(test)`, and reachable from no other
 //! crate and from no foreign binding.
 
+use super::link_speed::required_bps;
 use super::{DecoderCapability, DeviceProfile};
 use crate::capability::select::{AudioTrackView, DiscStructure, MediaSourceView, SourcePartView};
 
@@ -199,6 +200,7 @@ impl MediaSourceBuilder {
                 subtitle_tracks: Vec::new(),
                 default_audio_track_index: None,
                 default_subtitle_track_index: None,
+                required_bps: None,
             },
         }
     }
@@ -293,9 +295,17 @@ impl MediaSourceBuilder {
         self
     }
 
-    /// Finish.
+    /// Finish. What it needs of a link follows from the rest, as it does for
+    /// a source the server sent.
     #[must_use]
-    pub fn build(self) -> MediaSourceView {
+    pub fn build(mut self) -> MediaSourceView {
+        let MediaSourceView {
+            size_bytes,
+            duration_secs,
+            bit_rate,
+            ..
+        } = self.source;
+        self.source.required_bps = required_bps(size_bytes, duration_secs, bit_rate);
         self.source
     }
 }

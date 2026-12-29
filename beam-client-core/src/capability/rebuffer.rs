@@ -17,6 +17,10 @@
 //! buffer on purpose, not the connection falling behind, and counting it would
 //! make every seek look like a symptom.
 //!
+//! Nor does it count a stall another file would not have spared the viewer: one
+//! that turned out to be an outage or a slow decoder ([`super::recovery`]) is
+//! excused.
+//!
 //! [ADR-0014]: ../../../docs/architecture/decisions/ADR-0014-adaptive-streaming-rejected.md
 
 use std::collections::VecDeque;
@@ -102,6 +106,16 @@ impl RebufferDetector {
     /// events at all, and it is exactly the case that most needs to trip.
     pub fn poll(&mut self, now_ms: u64) -> bool {
         self.evaluate(now_ms)
+    }
+
+    /// The latest stall was not the link falling behind: forget it, and the
+    /// verdict it may have caused.
+    ///
+    /// Asked for after the fact because the cause often takes a question to
+    /// the server to learn, by which time the stall may have been counted.
+    pub fn excuse_stall(&mut self) {
+        self.stalls.pop_back();
+        self.sustained = false;
     }
 
     /// Whether rebuffering has been judged sustained. Tests only: every
@@ -286,6 +300,21 @@ mod tests {
         detector.reset();
         assert!(!detector.is_sustained());
         assert!(!detector.poll(STALLED_MS_TO_TRIP + 10 * WINDOW_MS));
+    }
+
+    #[test]
+    fn a_stall_that_was_not_the_links_fault_is_as_if_it_never_was() {
+        let mut detector = RebufferDetector::new();
+        stall(&mut detector, 0, 1_000);
+        stall(&mut detector, 10_000, 1_000);
+        assert!(detector.stall_started(20_000), "it was the third");
+        detector.excuse_stall();
+        assert!(!detector.poll(30_000));
+        assert!(!detector.stall_ended(40_000), "and may still be going on");
+        assert!(
+            detector.stall_started(41_000),
+            "the two before it still count"
+        );
     }
 
     #[test]

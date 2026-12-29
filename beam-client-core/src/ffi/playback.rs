@@ -3,6 +3,8 @@
 //! with.
 
 use super::{BeamClient, parse_uuid};
+use crate::capability::link_speed::{Arrival, PROBE_BYTES, PROBE_MS, measured_bps};
+use crate::capability::recovery::{ASK_SERVER_MS, ReadFailure, Recovery, RecoveryStep};
 use crate::capability::select::{PlaybackPart, plan_parts};
 use crate::capability::{
     DeviceProfile, MediaSourceView, QualityPolicy, RebufferDetector, SourceSelection,
@@ -209,9 +211,56 @@ impl RebufferMonitor {
         self.detector.lock().expect("detector lock").poll(now_ms)
     }
 
+    /// The latest stall was an outage or a slow decoder: forget it, and the
+    /// verdict it may have caused.
+    pub fn excuse_stall(&self) {
+        self.detector.lock().expect("detector lock").excuse_stall();
+    }
+
     /// Forget everything, because a different file is now playing.
     pub fn reset(&self) {
         self.detector.lock().expect("detector lock").reset();
+    }
+}
+
+/// What to do about failed reads, as the platform player holds it: one per
+/// player, on the same clock as [`RebufferMonitor`]. The rule is
+/// [`Recovery`]'s.
+#[derive(Debug, Default, uniffi::Object)]
+pub struct RecoveryMonitor {
+    recovery: Mutex<Recovery>,
+}
+
+#[uniffi::export]
+impl RecoveryMonitor {
+    /// A monitor that has seen nothing.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// A read failed with `buffered_ms` of film left to play. Says whether to
+    /// try again, and when.
+    pub fn read_failed(&self, now_ms: u64, buffered_ms: u64, failure: ReadFailure) -> RecoveryStep {
+        self.recovery
+            .lock()
+            .expect("recovery lock")
+            .read_failed(now_ms, buffered_ms, failure)
+    }
+
+    /// The device has a network again. Whether a read is waiting to be tried
+    /// again, which it should be at once.
+    pub fn network_returned(&self) -> bool {
+        self.recovery
+            .lock()
+            .expect("recovery lock")
+            .network_returned()
+    }
+
+    /// The film is being read again, or something else is playing.
+    pub fn recovered(&self) {
+        self.recovery.lock().expect("recovery lock").recovered();
     }
 }
 
@@ -278,7 +327,46 @@ impl BeamClient {
         MediaGrant::from_generated(response.into_inner(), &record)
     }
 
-    /// Choose a source for a title, given the device profile and a policy.
+    /// The speed of the link to the active server, in bits per second: the one
+    /// measured on `network` within the last ten minutes, or else, where
+    /// `may_measure` allows it, one measured now by timing up to 4 MiB for up
+    /// to two and a half seconds.
+    ///
+    /// `network` is whatever the platform tells one network from another by.
+    /// `may_measure` is false on a metered connection, unless the viewer
+    /// allows it: the bytes are theirs to pay for.
+    ///
+    /// `None` where nothing was measured or could be. It is never an error: a
+    /// version can be chosen without it.
+    pub async fn link_speed(&self, network: String, may_measure: bool) -> Option<u64> {
+        let server_id = self.require_active().ok()?;
+        let now = self.clock.now_unix();
+        if let Some(bps) = self.link_speeds.find(&server_id, &network, now) {
+            return Some(bps);
+        }
+        if !may_measure {
+            return None;
+        }
+        let bps = measured_bps(&self.time_probe(&server_id).await)?;
+        let now = self.clock.now_unix();
+        self.link_speeds.remember(&server_id, &network, bps, now);
+        Some(bps)
+    }
+
+    /// Whether the active server answers at all, whatever it answers: asked
+    /// when a player has waited long enough to wonder, to tell a server that
+    /// is gone from a link that is slow. Given five seconds.
+    pub async fn is_server_reachable(&self) -> bool {
+        let limit = std::time::Duration::from_millis(ASK_SERVER_MS);
+        match tokio::time::timeout(limit, self.health()).await {
+            Ok(Ok(_)) => true,
+            Ok(Err(error)) => !matches!(error, BeamError::Network { .. }),
+            Err(_elapsed) => false,
+        }
+    }
+
+    /// Choose a source for a title, given the device profile, a policy and the
+    /// speed of the link ([`Self::link_speed`]), where it is known.
     ///
     /// # Errors
     ///
@@ -290,20 +378,23 @@ impl BeamClient {
         &self,
         media_id: String,
         policy: QualityPolicy,
+        link_bps: Option<u64>,
     ) -> Result<SourceSelection, BeamError> {
         let sources = self.media_sources(media_id).await?;
         let profile = self.require_device_profile()?;
 
-        crate::capability::select_source(&sources, &profile, &policy).map_err(|rejections| {
-            let detail = rejections.first().map_or_else(
-                || "This title has no playable files".to_owned(),
-                |first| first.detail.clone(),
-            );
-            BeamError::NotFound {
-                detail,
-                code: ABOUT_BLANK.to_owned(),
-            }
-        })
+        crate::capability::select_source(&sources, &profile, &policy, link_bps).map_err(
+            |rejections| {
+                let detail = rejections.first().map_or_else(
+                    || "This title has no playable files".to_owned(),
+                    |first| first.detail.clone(),
+                );
+                BeamError::NotFound {
+                    detail,
+                    code: ABOUT_BLANK.to_owned(),
+                }
+            },
+        )
     }
 
     /// A smaller file of the same title to fall back to, after the platform's
@@ -552,6 +643,41 @@ fn plan_over(
 }
 
 impl BeamClient {
+    /// When the bytes of a link probe arrived, for as long as one may take.
+    /// Empty where it could not be asked for.
+    async fn time_probe(&self, server_id: &str) -> Vec<Arrival> {
+        let mut arrivals = Vec::new();
+        let Ok(client) = self.client_for(server_id) else {
+            return arrivals;
+        };
+        let read = async {
+            let params = crate::api::ProbeLinkParams {
+                bytes: Some(PROBE_BYTES),
+            };
+            let answer = self.send(server_id, client.probe_link_stream(params)).await;
+            let mut body = match answer {
+                Ok(answer) => answer.into_inner(),
+                Err(error) => {
+                    tracing::info!(%error, "the link could not be measured");
+                    return;
+                }
+            };
+            let mut bytes = 0;
+            // A link that breaks has shown its speed up to there.
+            while let Some(Ok(piece)) = body.next().await {
+                bytes += piece.len() as u64;
+                arrivals.push(Arrival {
+                    at_ms: self.clock.monotonic_ms(),
+                    bytes,
+                });
+            }
+        };
+        let limit = std::time::Duration::from_millis(PROBE_MS);
+        // Running out of time is how a slow link is measured.
+        let _ = tokio::time::timeout(limit, read).await;
+        arrivals
+    }
+
     /// The download with `file_id` among its parts, from whichever server:
     /// that server, the parts to queue, and which of them `file_id` is.
     async fn download_parts(
