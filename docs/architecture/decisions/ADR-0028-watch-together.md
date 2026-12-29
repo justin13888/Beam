@@ -50,7 +50,8 @@ once, the last to arrive decides.
 
 - Within a quarter of a second of the room: leave it alone.
 - Up to a second away: play 5% faster or slower until it is back.
-- Further than that: seek, aiming ahead by as long as the last such seek took.
+- Further than that: seek. Where the others will not wait for it, it aims ahead by as long as its last
+  such seek took.
 
 **One second is the agreed distance** between two viewers in step. Position is measured from the start
 of the title, across the parts of a version that has several, so viewers may play different versions.
