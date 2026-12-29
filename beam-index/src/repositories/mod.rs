@@ -22,6 +22,7 @@ mod show_rehome;
 pub mod sidecar_subtitle;
 pub mod stream;
 pub mod trickplay;
+pub mod upload_limits;
 pub mod user_list;
 pub mod watch_state;
 
@@ -46,6 +47,7 @@ pub use show::SqlShowRepository;
 pub use sidecar_subtitle::SqlSidecarSubtitleRepository;
 pub use stream::SqlMediaStreamRepository;
 pub use trickplay::SqlTrickplayRepository;
+pub use upload_limits::SqlUploadLimitsRepository;
 pub use user_list::SqlUserListRepository;
 pub use watch_state::SqlWatchStateRepository;
 

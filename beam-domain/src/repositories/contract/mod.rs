@@ -40,6 +40,7 @@ mod playback_telemetry;
 mod show;
 mod sidecar_subtitle;
 mod trickplay;
+mod upload_limits;
 mod user_list;
 mod watch_state;
 
