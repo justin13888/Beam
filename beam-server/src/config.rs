@@ -767,9 +767,6 @@ impl ServerConfig {
         self.telemetry_url = empty_to_none(self.telemetry_url.take());
     }
 
-    /// Validates scalar configuration values that confique's type-level
-    /// parsing can't (ranges, mutually-consistent bounds). Pure and
-    /// side-effect-free so it can be unit-tested against a constructed config.
     /// The country `BEAM_CONTENT_RATING_COUNTRY` names, the US when unset. A
     /// code naming no country fails startup rather than matching no rating.
     pub fn rating_country(&self) -> Result<CountryCode, ConfigError> {
@@ -784,6 +781,9 @@ impl ServerConfig {
         })
     }
 
+    /// Validates scalar configuration values that confique's type-level
+    /// parsing can't (ranges, mutually-consistent bounds). Pure and
+    /// side-effect-free so it can be unit-tested against a constructed config.
     fn validate_values(&self) -> Result<(), ConfigError> {
         crate::published_password::check(&self.database_url)
             .map_err(|e| ConfigError::InvalidValue("BEAM_DATABASE_URL".to_string(), e))?;
