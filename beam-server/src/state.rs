@@ -59,6 +59,7 @@ use crate::{
         subtitle::{DbSubtitleService, SubtitleService},
         telemetry::LibraryReportService,
         trickplay::{OsFreeSpace, TrickplayDependencies, TrickplayService},
+        watch_together::WatchTogether,
     },
 };
 
@@ -90,6 +91,8 @@ pub struct AppStateInner {
     /// What a restart forgets: the media-grant key, the running streams, the
     /// logout tokens used.
     pub live: LiveState,
+    /// The rooms people watch together in, which a restart forgets too.
+    pub watch_together: Arc<WatchTogether>,
 }
 
 impl AppState {
@@ -139,6 +142,7 @@ impl AppState {
                 probe,
                 start_instant: clock.monotonic(),
                 live: LiveState::new(clock.clone(), uploads),
+                watch_together: Arc::new(WatchTogether::new(clock.clone())),
                 clock,
                 metrics,
             }),

@@ -200,6 +200,17 @@ viewer goes back or dismisses the offer. Preparing an episode reports no progres
 Android keeps those bytes on disk under the file's URL and size, so that a file replaced at the same
 path, which keeps its URL, does not start with the old one's.
 
+### Watching together
+
+In a room ([ADR-0028](decisions/ADR-0028-watch-together.md)) each viewer still streams a file of their own,
+chosen as above, and may be on another version than the others. Only a position is shared, measured
+from the start of the title. The web player follows it (`lib/watchTogether.ts`): 5% faster or slower while it is
+up to a second away, and a seek beyond that, so two viewers in step are at most **one second** apart. While
+somebody's film stops to load the others wait, for 30 seconds at most, unless the host chose to carry on.
+
+Each version of a title is taken to hold the same film from the same start. One with a longer opening, or
+a part whose length is not known, plays beside the others at the wrong moment.
+
 ### What the server counts
 
 "Observed network conditions" in (c) are now something a server can count. With playback telemetry

@@ -75,6 +75,8 @@ fn every_enum_in_the_contract_decodes_a_value_it_does_not_list() {
         SubtitleMode,
         SubtitleOrigin,
         TitleKind,
+        WatchControls,
+        WatchStallPolicy,
     ];
 
     let document: serde_json::Value =

@@ -1,9 +1,4 @@
-import {
-	queryOptions,
-	useMutation,
-	useQuery,
-	useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { RefreshCw, Star } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -14,11 +9,16 @@ import { EpisodeList } from "@/components/EpisodeList";
 import { ListLoading } from "@/components/ListStatus";
 import { NotFoundPage } from "@/components/NotFoundPage";
 import { RouteError } from "@/components/RouteError";
-import { sourcesQueryOptions, TitlePlayer } from "@/components/TitlePlayer";
+import {
+	mediaQueryOptions,
+	sourcesQueryOptions,
+	TitlePlayer,
+} from "@/components/TitlePlayer";
 import { Button } from "@/components/ui/button";
 import { WatchedButton } from "@/components/WatchedButton";
 import { useAuth } from "@/hooks/auth";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { createWatchRoom, keepPlace } from "@/hooks/useWatchTogether";
 import { apiClient } from "@/lib/apiClient";
 import { artworkSrc } from "@/lib/artwork";
 import {
@@ -33,22 +33,7 @@ import { requireSignIn } from "@/lib/routeGuards";
 import { linkedEpisode, nextPlayableEpisode } from "@/lib/upNext";
 import { watchedOf } from "@/lib/watched";
 
-type MediaMetadata = components["schemas"]["MediaMetadata"];
 type EpisodeMetadata = components["schemas"]["EpisodeMetadata"];
-
-const mediaQueryOptions = (mediaId: string) =>
-	queryOptions({
-		queryKey: ["media", mediaId],
-		queryFn: async (): Promise<MediaMetadata | null> => {
-			const { data, error, response } = await apiClient.GET("/v1/media/{id}", {
-				params: { path: { id: mediaId } },
-				credentials: "include",
-			});
-			if (response.status === 404) return null;
-			if (error) throw apiError(error, "Failed to load media metadata");
-			return data ?? null;
-		},
-	});
 
 /** What a link to a title may name: the file to play and, for a show, the
  * episode it belongs to. */
@@ -185,6 +170,17 @@ function MediaDetailPage({ mediaId }: { mediaId: string }) {
 					}),
 				),
 			]),
+		onError: (error) => {
+			toast.error(error.message);
+		},
+	});
+	const togetherMutation = useMutation({
+		mutationFn: ({ id, atSecs }: { id: string; atSecs: number }) =>
+			createWatchRoom(id, atSecs),
+		onSuccess: (joined) => {
+			keepPlace(joined);
+			return navigate({ to: "/watch/$id", params: { id: joined.room.id } });
+		},
 		onError: (error) => {
 			toast.error(error.message);
 		},
@@ -395,6 +391,11 @@ function MediaDetailPage({ mediaId }: { mediaId: string }) {
 					isEpisode={episode !== null}
 					next={next}
 					onPlayNext={() => next && void playNext(next)}
+					onWatchTogether={(atSecs) => {
+						// A second press would make a second room.
+						if (togetherMutation.isPending) return;
+						togetherMutation.mutate({ id: episode?.id ?? metadata.id, atSecs });
+					}}
 				/>
 			) : (
 				<p className="mb-6 text-muted-foreground">Select an episode to play.</p>

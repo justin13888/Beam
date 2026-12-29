@@ -690,6 +690,13 @@ reused.
   users MUST share what there is equally however many requests each opens. Only the networks the
   operator names may be exempt, and a request whose origin is unclear or tunnelled MUST count as
   remote. A change of limit MUST reach the streams already running.
+- **FR-520**: The server MUST let signed-in users watch a movie or an episode together: one starts a
+  room, others join it by its address, and playing, pausing and seeking reach all of them. Every
+  participant MUST be held to their own access policy (FR-610) for as long as they take part, and a
+  room whose title they may not see MUST answer as one that does not exist. Everyone controls playback
+  unless the host limits it to themselves, and the host chooses whether the others wait when
+  somebody's film stops to load
+  ([ADR-0028](../architecture/decisions/ADR-0028-watch-together.md)).
 
 ## FR-6xx — Administration
 
@@ -796,3 +803,6 @@ reused.
   viewer can copy MUST hold no title, address or credential.
 - **FR-714**: With autoplay on, a player SHOULD prepare the next episode as this one ends, never on a
   metered connection nor at the expense of this episode. Preparing one MUST NOT record progress or a play.
+- **FR-715**: The web player MUST let its viewer start and join a room (FR-520), say before joining that
+  the others will see their name, and keep within one second of the room whichever version it plays.
+  The Android and Apple players do not have rooms yet.

@@ -22,6 +22,7 @@ import { Route as LibrariesIdRouteImport } from './routes/libraries.$id'
 import { Route as MediaIdRouteImport } from './routes/media.$id'
 import { Route as PeopleIndexRouteImport } from './routes/people.index'
 import { Route as PeopleIdRouteImport } from './routes/people.$id'
+import { Route as WatchIdRouteImport } from './routes/watch.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -88,6 +89,11 @@ const PeopleIdRoute = PeopleIdRouteImport.update({
   path: '/people/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WatchIdRoute = WatchIdRouteImport.update({
+  id: '/watch/$id',
+  path: '/watch/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -100,6 +106,7 @@ export interface FileRoutesByFullPath {
   '/libraries/$id': typeof LibrariesIdRoute
   '/media/$id': typeof MediaIdRoute
   '/people/$id': typeof PeopleIdRoute
+  '/watch/$id': typeof WatchIdRoute
   '/collections/': typeof CollectionsIndexRoute
   '/libraries/': typeof LibrariesIndexRoute
   '/people/': typeof PeopleIndexRoute
@@ -115,6 +122,7 @@ export interface FileRoutesByTo {
   '/libraries/$id': typeof LibrariesIdRoute
   '/media/$id': typeof MediaIdRoute
   '/people/$id': typeof PeopleIdRoute
+  '/watch/$id': typeof WatchIdRoute
   '/collections': typeof CollectionsIndexRoute
   '/libraries': typeof LibrariesIndexRoute
   '/people': typeof PeopleIndexRoute
@@ -131,6 +139,7 @@ export interface FileRoutesById {
   '/libraries/$id': typeof LibrariesIdRoute
   '/media/$id': typeof MediaIdRoute
   '/people/$id': typeof PeopleIdRoute
+  '/watch/$id': typeof WatchIdRoute
   '/collections/': typeof CollectionsIndexRoute
   '/libraries/': typeof LibrariesIndexRoute
   '/people/': typeof PeopleIndexRoute
@@ -148,6 +157,7 @@ export interface FileRouteTypes {
     | '/libraries/$id'
     | '/media/$id'
     | '/people/$id'
+    | '/watch/$id'
     | '/collections/'
     | '/libraries/'
     | '/people/'
@@ -163,6 +173,7 @@ export interface FileRouteTypes {
     | '/libraries/$id'
     | '/media/$id'
     | '/people/$id'
+    | '/watch/$id'
     | '/collections'
     | '/libraries'
     | '/people'
@@ -178,6 +189,7 @@ export interface FileRouteTypes {
     | '/libraries/$id'
     | '/media/$id'
     | '/people/$id'
+    | '/watch/$id'
     | '/collections/'
     | '/libraries/'
     | '/people/'
@@ -194,6 +206,7 @@ export interface RootRouteChildren {
   LibrariesIdRoute: typeof LibrariesIdRoute
   MediaIdRoute: typeof MediaIdRoute
   PeopleIdRoute: typeof PeopleIdRoute
+  WatchIdRoute: typeof WatchIdRoute
   CollectionsIndexRoute: typeof CollectionsIndexRoute
   LibrariesIndexRoute: typeof LibrariesIndexRoute
   PeopleIndexRoute: typeof PeopleIndexRoute
@@ -292,6 +305,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PeopleIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/watch/$id': {
+      id: '/watch/$id'
+      path: '/watch/$id'
+      fullPath: '/watch/$id'
+      preLoaderRoute: typeof WatchIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -306,6 +326,7 @@ const rootRouteChildren: RootRouteChildren = {
   LibrariesIdRoute: LibrariesIdRoute,
   MediaIdRoute: MediaIdRoute,
   PeopleIdRoute: PeopleIdRoute,
+  WatchIdRoute: WatchIdRoute,
   CollectionsIndexRoute: CollectionsIndexRoute,
   LibrariesIndexRoute: LibrariesIndexRoute,
   PeopleIndexRoute: PeopleIndexRoute,

@@ -84,6 +84,10 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
   direct-play playback with a source-quality picker, resume playback with a continue-watching row,
   server-side instant search (Postgres `pg_trgm`), full-file download, and an admin area (library
   management, scan progress, enrichment status and manual re-enrich, log viewing).
+- Watching a movie or an episode together from different places, in the web client: signed-in users of
+  one server share play, pause and seek, each streaming their own file
+  ([ADR-0028](../architecture/decisions/ADR-0028-watch-together.md)). Not guests without an account, and
+  no voice, video or chat.
 - In-process per-client token-bucket rate limiting on the OIDC login/callback and device-login
   endpoints and on the browse and people-search endpoints, tunable and switchable via
   `BEAM_RATE_LIMIT_*` (NFR-107). Streaming and download are deliberately excluded, because a player

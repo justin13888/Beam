@@ -189,7 +189,11 @@ export class PlayerController {
 		this.#endStall(false);
 		this.#isFilling = true;
 		this.#isSeeking = true;
-		if (this.#isPositioning) return;
+		if (this.#isPositioning) {
+			// Put somewhere else as it played, it waits for that picture too.
+			if (this.#hasStarted && this.#wantsPlay) this.#awaitPicture();
+			return;
+		}
 		this.#hasSought = true;
 		if (this.#wantsPlay) this.#awaitPicture();
 	}

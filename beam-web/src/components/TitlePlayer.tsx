@@ -1,5 +1,5 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Cast, Download, RefreshCw } from "lucide-react";
+import { Activity, Cast, Download, RefreshCw, Users } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "@/api.gen";
 import { OpenElsewhere } from "@/components/OpenElsewhere";
@@ -12,6 +12,7 @@ import { canCast, useCasting } from "@/hooks/useCasting";
 import { useNativeCaptions } from "@/hooks/useNativeCaptions";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { usePlaybackRecovery } from "@/hooks/usePlaybackRecovery";
+import { useRoomPlayer } from "@/hooks/useWatchTogether";
 import { apiClient } from "@/lib/apiClient";
 import { isMetered, linkSpeed, linkSpeedWhilePlaying } from "@/lib/linkSpeed";
 import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
@@ -46,6 +47,8 @@ import {
 	carryPosition,
 	linkedPoint,
 	type PartPosition,
+	partAbsoluteMs,
+	partLocate,
 	partsOf,
 	type ResumeState,
 	resumePoint,
@@ -72,7 +75,7 @@ import { isSuperseded } from "@/lib/progressQueue";
 import { progressReporterFor } from "@/lib/progressReporter";
 import { browserReceiver, receiverSource } from "@/lib/receiver";
 import { previewImages } from "@/lib/scrubPreviews";
-import { SkipMonitor, type SkipOffer } from "@/lib/skipMarkers";
+import { type SkipModes, SkipMonitor, type SkipOffer } from "@/lib/skipMarkers";
 import {
 	type AudioTrackListLike,
 	embeddedTextTracks,
@@ -84,10 +87,28 @@ import {
 	unofferedSubtitles,
 } from "@/lib/startTracks";
 import { formatDuration } from "@/lib/utils";
+import type { WatchParty } from "@/lib/watchTogether";
 
 type EpisodeMetadata = components["schemas"]["EpisodeMetadata"];
 type MediaSource = components["schemas"]["MediaSource"];
 type UserTitleState = components["schemas"]["UserTitleState"];
+
+/** A movie's or a show's detail document; null where the viewer has none. */
+export const mediaQueryOptions = (mediaId: string) =>
+	queryOptions({
+		queryKey: ["media", mediaId],
+		queryFn: async (): Promise<
+			components["schemas"]["MediaMetadata"] | null
+		> => {
+			const { data, error, response } = await apiClient.GET("/v1/media/{id}", {
+				params: { path: { id: mediaId } },
+				credentials: "include",
+			});
+			if (response.status === 404) return null;
+			if (error) throw apiError(error, "Failed to load media metadata");
+			return data ?? null;
+		},
+	});
 
 /** A title's playable versions. `titleId` is a movie's or an episode's: media
  * can have several pre-existing files, and one is picked rather than
@@ -131,6 +152,9 @@ interface Session {
 	titleId: string;
 	/** Raised by every request to start somewhere, across titles. */
 	startKey: number;
+	/** How many of those were a room moving the film (ADR-0028), which is no
+	 * request of the viewer's: a failure under way is still theirs. */
+	roomMoves: number;
 	/** Raised by a retry, which needs a new media element: the same `src` is
 	 * not loaded twice. */
 	attempt: number;
@@ -166,6 +190,7 @@ function openSession(
 	return {
 		titleId,
 		startKey: (previous?.startKey ?? 0) + 1,
+		roomMoves: previous?.roomMoves ?? 0,
 		attempt: previous?.attempt ?? 0,
 		reloads: 0,
 		placement: null,
@@ -182,6 +207,20 @@ function openSession(
 
 /** An automatic skip this close to where it lands has been made already. */
 const SKIP_MARGIN_SECS = 1;
+
+/** The viewer's settings for a room: to skip by itself would take everyone
+ * along. */
+function askingFirst(modes: SkipModes): SkipModes {
+	const ask = (mode: SkipModes[keyof SkipModes]) =>
+		mode === "automatic" ? "button" : mode;
+	const { recap, intro, credits, preview } = modes;
+	return {
+		recap: ask(recap),
+		intro: ask(intro),
+		credits: ask(credits),
+		preview: ask(preview),
+	};
+}
 
 const NO_STALLS: Stalls = { count: 0, totalMs: 0, causes: {} };
 
@@ -209,6 +248,12 @@ export interface TitlePlayerProps {
 		"id" | "episode_number" | "title" | "user_state"
 	> | null;
 	onPlayNext: () => void;
+	/** The room this is watched in, which says where the film is and whether it
+	 * plays (ADR-0028). The same one for as long as this is mounted, or null
+	 * once it has ended and the viewer goes on alone. */
+	party?: WatchParty | null;
+	/** Start a room at this many seconds into the title. Not offered without. */
+	onWatchTogether?: (positionSecs: number) => void;
 }
 
 /**
@@ -228,6 +273,8 @@ export function TitlePlayer({
 	isEpisode,
 	next,
 	onPlayNext,
+	party = null,
+	onWatchTogether,
 }: TitlePlayerProps) {
 	const { user } = useAuth();
 	const userId = user?.id ?? null;
@@ -253,6 +300,9 @@ export function TitlePlayer({
 		setSession(openSession(titleId, autoPlay, session));
 	}
 
+	/** Where the room was as this opened. It has moved on by the time the film
+	 * can play, and the party sees to that. */
+	const [roomOpeningSecs] = useState(() => party?.positionSecs() ?? null);
 	/** Seconds into the part playing; null until the player has said. */
 	const position = useRef<number | null>(null);
 	const isPlaying = useRef(false);
@@ -479,9 +529,15 @@ export function TitlePlayer({
 	const [startMs, setStartMs] = useState<number | null>(null);
 	useEffect(() => {
 		currentLoad.current = load;
-		hasStarted.current = false;
 		askedAtMs.current = performance.now();
 	}, [load]);
+	/** The same, but for a room moving the film within the file. */
+	const viewing = `${session.startKey - session.roomMoves}/${session.attempt}/${fileId}`;
+	const currentViewing = useRef(viewing);
+	useEffect(() => {
+		currentViewing.current = viewing;
+		hasStarted.current = false;
+	}, [viewing]);
 
 	function patch(changes: Partial<Session>) {
 		setSession((current) => ({ ...current, ...changes }));
@@ -494,6 +550,10 @@ export function TitlePlayer({
 		at: PartPosition;
 		isResuming: boolean;
 	} {
+		if (roomOpeningSecs !== null) {
+			const at = partLocate(partsOf(version), roomOpeningSecs * 1000);
+			return { at, isResuming: false };
+		}
 		const resume = resumePoint(sources ?? [], version, saved);
 		if (resume) return { at: resume, isResuming: true };
 		const linkedFileId = saved?.last_file_id ? null : requestedFileId;
@@ -523,7 +583,14 @@ export function TitlePlayer({
 		changes: Partial<Session> & Pick<Session, "autoPlay">,
 	) {
 		position.current = null;
-		hasStarted.current = false;
+		// Another file starts at its beginning without a seek.
+		const isInPlace = to.file_id === sourceId && at?.index === partIndex;
+		if (!isInPlace || changes.roomMoves === undefined) {
+			hasStarted.current = false;
+		}
+		expectSeek(
+			at && (isInPlace || at.offsetMs > 0) ? at.offsetMs / 1000 : null,
+		);
 		if (changes.reloads === undefined) recovery.recovered();
 		patch({
 			startKey: session.startKey + 1,
@@ -539,6 +606,45 @@ export function TitlePlayer({
 			...changes,
 		});
 	}
+
+	/** Seconds into the title, `fileSecs` into the part playing. */
+	const titleSecs = (fileSecs: number) =>
+		partAbsoluteMs(parts, partIndex, fileSecs * 1000) / 1000;
+	const { expectSeek } = useRoomPlayer(party, element, {
+		positionSecs: (video) => titleSecs(video.currentTime),
+		durationSecs: (video) => {
+			const last = parts.length - 1;
+			const lastSecs =
+				partIndex === last && Number.isFinite(video.duration)
+					? video.duration
+					: parts[last]?.duration_secs;
+			return lastSecs == null
+				? null
+				: partAbsoluteMs(parts, last, lastSecs * 1000) / 1000;
+		},
+		fileSecs: (secs) => {
+			const at = partLocate(parts, secs * 1000);
+			return at.index === partIndex ? at.offsetMs / 1000 : null;
+		},
+		goTo: (secs) => {
+			if (!source) return;
+			// The room moving on mends no connection: a recovery under way goes
+			// on, and loads the film again where the room then is.
+			jump(source, partLocate(parts, secs * 1000), {
+				autoPlay: wantsPlay(),
+				reloads: session.reloads,
+				roomMoves: session.roomMoves + 1,
+			});
+		},
+		onHeld: () => recovery.recovered(),
+		hasFailed: session.failure !== null,
+	});
+	// The start this opens at is the page's doing too.
+	const openingFileSecs = session.placement === null ? openingSecs : null;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: each file that is opened there is put there.
+	useEffect(() => {
+		if (openingFileSecs) expectSeek(openingFileSecs);
+	}, [openingFileSecs, fileId, expectSeek]);
 
 	const { recovery, isReconnecting } = usePlaybackRecovery({
 		url: streamUrl,
@@ -581,7 +687,9 @@ export function TitlePlayer({
 		casting.start();
 	}
 
-	const [skipModes] = useState(readSkipModes);
+	const [skipModes] = useState(() =>
+		party ? askingFirst(readSkipModes()) : readSkipModes(),
+	);
 	const [skips] = useState(() => new SkipMonitor());
 	const markers = part?.markers;
 	useEffect(() => {
@@ -620,6 +728,10 @@ export function TitlePlayer({
 	) {
 		if (!source) return;
 		setOffer(null);
+		if (party) {
+			party.seekTo(titleSecs(landingSecs(offer, durationSecs)));
+			return;
+		}
 		const goesOn = !isLastPart || (next && (isAsked || autoplaysNext));
 		if (offer.reachesEnd && goesOn) {
 			if (isLastPart && isAsked) {
@@ -825,7 +937,7 @@ export function TitlePlayer({
 	async function handleError(mediaErrorCode: number | undefined) {
 		if (!streamUrl || !sourceId) return;
 		const failure = await diagnosePlaybackFailure(streamUrl, mediaErrorCode);
-		if (currentLoad.current !== load) return;
+		if (currentViewing.current !== viewing) return;
 		// The demuxer has tried again for itself, and a television's trouble is
 		// not this browser's.
 		const isRecoverable =
@@ -1046,7 +1158,8 @@ export function TitlePlayer({
 				preferences={preferences}
 				startKey={session.startKey}
 				startTime={isAwaitingGrant ? null : placement.startSecs}
-				autoPlay={session.autoPlay}
+				// In a room it is the party that plays it.
+				autoPlay={session.autoPlay && !party}
 				onStarted={handleStarted}
 				onPlayingChange={handlePlayingChange}
 				onPosition={handlePosition}
@@ -1114,7 +1227,7 @@ export function TitlePlayer({
 						</Notice>
 					)}
 				</div>
-				{offer?.load === load && (
+				{offer?.load === load && (party?.canControl ?? true) && (
 					<div
 						role="status"
 						className="absolute right-4 bottom-24 z-20 text-sm shadow-lg"
@@ -1265,7 +1378,20 @@ export function TitlePlayer({
 						Autoplay next episode
 					</label>
 				)}
-				{canCast() && castSource && (
+				{onWatchTogether && (
+					<button
+						type="button"
+						onClick={() => {
+							const at = here();
+							onWatchTogether(at ? titleSecs(at.offsetMs / 1000) : 0);
+						}}
+						className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent hover:text-foreground"
+					>
+						<Users size={16} />
+						Watch together
+					</button>
+				)}
+				{!party && canCast() && castSource && (
 					<button
 						type="button"
 						onClick={isCasting ? casting.choose : startCasting}

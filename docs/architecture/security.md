@@ -214,6 +214,8 @@ So the longest delay is five seconds.
   ask again. It ends nothing else; revoking the session or disabling the user does.
 - **What was already sent stays sent.** A player goes on with what it buffered, and a finished
   download is the user's.
+- **A watch-together room's event stream** is asked the same every five seconds. It ends at the first
+  check that fails, an outage included: the player goes on alone and asks for its place again.
 
 The list of running streams is in memory only: no history is kept. It shows user, device, address,
 version and start time. It never shows or logs which title, and no setting changes that.
@@ -609,6 +611,15 @@ Beam's deployment model is same-site in dev (different ports on `localhost`) and
 token workaround is needed, and none exists. A cross-site embed of Beam's `<video>` on a third-party
 page does not receive the cookie under `SameSite=Lax`, which is accepted: Beam's media is not meant
 to be hotlinked.
+
+**An invitation to watch together grants nothing**
+([ADR-0028](decisions/ADR-0028-watch-together.md)). It is a room's address: a random id and no title.
+Whoever opens it is held to their own session and access policy (FR-610) on every request, and a room
+that plays what they may not see answers exactly as one that never existed
+(`routes::watch_together` tests). What does cross between users is the display name of everyone in the
+room, which the page says before joining. Somebody in a room who is allowed to control it can disturb
+the others by pausing and seeking; the host can keep that to themselves, but cannot remove anyone.
+Administrators get no list of rooms, and no log names what one plays.
 
 **No server-side transcoding narrows the attack surface.** The playback path is a plain byte-range
 file server — no external process invocation with attacker-influenceable inputs. See
