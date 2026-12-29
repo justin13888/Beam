@@ -758,7 +758,7 @@ strength. Each requirement is independently testable. See `product.md` for narra
   avoid one request per keystroke against the search endpoint (FR-404).
 - **FR-704**: The web client MUST present a source-quality picker in the player UI whenever a title
   has more than one indexed file version (per FR-505), and MUST default to the highest-quality
-  version when no prior selection exists.
+  version, of those the link carries (FR-711), when no prior selection exists.
 - **FR-705**: The web client MUST provide an explicit download action, distinct from the play action,
   that invokes the full-download endpoint (FR-502) rather than the streaming endpoint.
 - **FR-706**: The web client MUST reflect real-time scan and enrichment progress (admin area) by
@@ -784,3 +784,13 @@ strength. Each requirement is independently testable. See `product.md` for narra
   (FR-504) and never the session. A player that casts MUST choose a version the receiver is
   documented to play, say so where there is none, go on reporting progress, and replace the grant
   before it expires. Progress in another player is not followed.
+- **FR-711**: Where a title has several versions a player can play, the players SHOULD time the link
+  before the first film, start the best version it carries, and show what each needs beside what was
+  measured. A version the viewer picked MUST NOT be replaced by a measurement. Nothing may be measured
+  on a metered connection without the viewer's permission.
+- **FR-712**: A player that loses its connection MUST keep the position, try again within bounds, resume
+  by itself when the network returns, and otherwise say why it stopped. It MUST NOT ask again after the
+  server has refused it. A player MUST NOT switch versions over an outage or a slow device. The report a
+  viewer can copy MUST hold no title, address or credential.
+- **FR-713**: With autoplay on, a player SHOULD prepare the next episode as this one ends, never on a
+  metered connection nor at the expense of this episode. Preparing one MUST NOT record progress or a play.
