@@ -12,7 +12,7 @@ import {
 const REFRESH_MS = 1000;
 
 const BUTTON =
-	"rounded p-1 hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-ring";
+	"rounded p-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
 
 /** What playback is doing, over the picture, read anew every second for as
  * long as it is open. */
@@ -55,8 +55,8 @@ export function PlaybackStats({
 	return (
 		<section
 			aria-labelledby={heading}
-			// Black whatever the theme, as it lies on the picture.
-			className="pointer-events-auto absolute top-2 left-2 z-10 max-h-[calc(100%-1rem)] max-w-[calc(100%-1rem)] overflow-auto rounded-md bg-black/75 p-3 text-white text-xs"
+			// Solid, so that it reads over any picture in either theme.
+			className="pointer-events-auto absolute top-2 left-2 z-10 max-h-[calc(100%-1rem)] max-w-[calc(100%-1rem)] overflow-auto rounded-md bg-popover p-3 text-popover-foreground text-xs"
 		>
 			<div className="mb-2 flex items-center gap-2">
 				<h2 id={heading} className="mr-auto font-semibold">
@@ -82,7 +82,7 @@ export function PlaybackStats({
 			<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 tabular-nums">
 				{read().map(({ label, value }) => (
 					<div key={label} className="contents">
-						<dt className="text-white/70">{label}</dt>
+						<dt className="text-muted-foreground">{label}</dt>
 						<dd>{value}</dd>
 					</div>
 				))}
