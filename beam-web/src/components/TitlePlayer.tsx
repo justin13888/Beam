@@ -154,6 +154,9 @@ function openSession(
 	};
 }
 
+/** An automatic skip this close to where it lands has been made already. */
+const SKIP_MARGIN_SECS = 1;
+
 const NONE_REFUSED: RefusedTracks = { audio: new Map(), subtitles: new Map() };
 
 export interface TitlePlayerProps {
@@ -487,13 +490,27 @@ export function TitlePlayer({
 
 	const isLastPart = partIndex >= parts.length - 1;
 
+	/** Where in this file a skip lands. With a next episode, that is the end
+	 * itself, so that the file ends and what follows is offered. */
+	function landingSecs(offer: SkipOffer, durationSecs: number | null): number {
+		const end = durationSecs ?? Number.POSITIVE_INFINITY;
+		return offer.reachesEnd && isLastPart && next
+			? end
+			: Math.min(offer.endMs / 1000, end);
+	}
+
 	/** Go past the span on offer. One that runs to the end goes on to what
-	 * follows this file, where something does. */
-	function skip(offer: SkipOffer, isAsked: boolean) {
+	 * follows this file, where something does and is to play by itself or was
+	 * asked for. */
+	function skip(
+		offer: SkipOffer,
+		durationSecs: number | null,
+		isAsked: boolean,
+	) {
 		if (!source) return;
 		setOffer(null);
-		const durationSecs = element?.duration || part?.duration_secs || null;
-		if (offer.reachesEnd && (!isLastPart || next)) {
+		const goesOn = !isLastPart || (next && (isAsked || autoplaysNext));
+		if (offer.reachesEnd && goesOn) {
 			if (isLastPart && isAsked) {
 				finish(durationSecs ?? 0);
 				onPlayNext();
@@ -502,10 +519,7 @@ export function TitlePlayer({
 			}
 			return;
 		}
-		const endSecs = Math.min(
-			offer.endMs / 1000,
-			durationSecs ?? Number.POSITIVE_INFINITY,
-		);
+		const endSecs = landingSecs(offer, durationSecs);
 		jump(
 			source,
 			{ index: partIndex, offsetMs: endSecs * 1000 },
@@ -556,7 +570,10 @@ export function TitlePlayer({
 			force || isLanding,
 		);
 		if (found?.isAutomatic) {
-			skip(found, false);
+			// A skip can land a moment short of where it was sent, still inside
+			// the span. Taking it again would never let the file end.
+			const left = landingSecs(found, durationSecs) - positionSecs;
+			if (left > SKIP_MARGIN_SECS) skip(found, durationSecs, false);
 		} else if (
 			found?.kind !== offer?.kind ||
 			found?.endMs !== offer?.endMs ||
@@ -874,7 +891,13 @@ export function TitlePlayer({
 					>
 						<button
 							type="button"
-							onClick={() => skip(offer, true)}
+							onClick={() =>
+								skip(
+									offer,
+									element?.duration || part.duration_secs || null,
+									true,
+								)
+							}
 							className="rounded-md border border-border bg-card px-4 py-2 font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 						>
 							{offer.reachesEnd && isLastPart && next

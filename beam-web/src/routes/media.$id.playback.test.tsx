@@ -1026,6 +1026,46 @@ describe("skipping", () => {
 		await waitFor(() => expect(positions()).toContain("file-ep-1@1000"));
 	});
 
+	it.each([
+		["on the end", 1_000],
+		["a moment short of it", 999.9],
+	])(
+		"skips the credits once with autoplay off, landing %s, and asks about the next episode",
+		async (_, landed) => {
+			localStorage.setItem("beam:skip", '{"credits":"automatic"}');
+			const positions = recordPositions();
+			serveMarkedPilot([{ ...CREDITS, end_ms: 1_000_000 }]);
+			renderRoute("/media/show-1?episodeId=ep-1");
+			await starts("file-ep-1", 0);
+			await userEvent.click(
+				screen.getByRole("checkbox", { name: "Autoplay next episode" }),
+			);
+			await elementPlaysTo(905);
+			await starts("file-ep-1", 1_000);
+			expect(stage.element.currentTime).toBe(1_000);
+			const { startKey } = player();
+
+			stage.element.currentTime = landed;
+			await element((controller) => controller.seeked());
+			await element((controller) => controller.timeUpdate());
+			await element((controller) => controller.timeUpdate());
+			expect(player().startKey).toBe(startKey);
+			expect(screen.queryByRole("status")).not.toBeInTheDocument();
+			await element((controller) => controller.ended());
+			await userEvent.click(
+				within(await screen.findByRole("status")).getByRole("button", {
+					name: "Dismiss",
+				}),
+			);
+			await element((controller) => controller.timeUpdate());
+
+			expect(screen.queryByRole("status")).not.toBeInTheDocument();
+			expect(player().src).toContain("/file-ep-1/");
+			expect(player().startKey).toBe(startKey);
+			await waitFor(() => expect(positions().at(-1)).toBe("file-ep-1@1000"));
+		},
+	);
+
 	it("skips a movie's credits to its end, there being nothing after them", async () => {
 		serveMovie([marked("hd", [CREDITS])]);
 		renderRoute("/media/movie-1");
@@ -1197,6 +1237,64 @@ describe("handing a film over", () => {
 		expect(player().startTime).toBe(200);
 		expect(player().autoPlay).toBe(true);
 		expect(screen.getByRole("button", { name: "Casting" })).toBeEnabled();
+	});
+
+	it("asks again a minute later where a grant could not be replaced, and plays on", async () => {
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(100);
+		vi.useFakeTimers({
+			shouldAdvanceTime: true,
+			toFake: ["setTimeout", "clearTimeout", "Date"],
+		});
+		await cast(granted("hd", 1));
+		let refused = 0;
+		server.use(
+			http.post(
+				`${BASE_URL}/v1/files/:fileId/grant`,
+				() => {
+					refused += 1;
+					return problem(503, "The database is away");
+				},
+				{ once: true },
+			),
+		);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(3.5 * HOUR);
+		});
+		await waitFor(() => expect(refused).toBe(1));
+		await playTo(200);
+		expect(player().src).toBe(granted("hd", 1));
+		expect(screen.getByRole("button", { name: "Casting" })).toBeEnabled();
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(60_000);
+		});
+		await isGiven(granted("hd", 2));
+		expect(player().startTime).toBe(200);
+		expect(screen.getByRole("button", { name: "Casting" })).toBeEnabled();
+	});
+
+	it("asks for another press when loading the film outlasted the first", async () => {
+		Object.defineProperty(navigator, "userActivation", {
+			configurable: true,
+			value: { isActive: false },
+		});
+		serveMovie([castable("hd")]);
+		renderRoute("/media/movie-1");
+		await starts("hd", 0);
+		await playTo(100);
+		await cast(granted("hd", 1));
+		expect(remote.offered).toEqual([]);
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Choose a device" }),
+		);
+		expect(remote.offered).toEqual([granted("hd", 1)]);
+		expect(
+			await screen.findByRole("button", { name: "Casting" }),
+		).toBeEnabled();
 	});
 
 	it("gives the next episode a grant of its own, and nothing before it", async () => {
