@@ -764,6 +764,17 @@ reused.
 - **FR-615**: The web and Android admin areas MUST show the upload limits in force (whole server,
   each user) in Mbit/s, and let an administrator change them, remove either, and return to the
   configured ones. A limit the server refuses MUST be reported at its own field.
+- **FR-616**: The server MUST give an administrator the library and the path, relative to that
+  library's root (NFR-108), of the files behind each title, and MUST NOT give a path to anyone else.
+  The web and Android metadata pages MUST show them, and the web title page MUST link an
+  administrator to that title's fix-match page
+  ([#753](https://github.com/justin13888/beam/issues/753)).
+- **FR-617**: The server MUST let any signed-in user report a title they may see, for one of a fixed
+  set of reasons, "wrong title" among them, with an optional note; MUST keep at most one open report
+  per user, title and reason; and MUST let administrators alone list and close reports. The web title
+  page MUST offer this to users who are not administrators, and the web admin area MUST list the
+  reports, each linked to its title's fix-match page
+  ([#753](https://github.com/justin13888/beam/issues/753)).
 
 ## FR-7xx — Client Behavior (Resume, Search, Player)
 

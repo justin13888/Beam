@@ -72,6 +72,7 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/media/{id}/progress` | GET, DELETE | The caller's state for a movie or an episode (`UserTitleState`; all zeros if never played) / forget its resume position, keeping it played. `400` `progress-not-available-for-show` for a show or season id |
 | `/v1/media/{id}/watched` | PUT, DELETE | Mark a movie, episode, season or show watched (each episode of a season or show, idempotently) / unwatched (forgotten entirely); `204` |
 | `/v1/episodes/{id}`, `/v1/seasons/{id}` | GET | One episode (`EpisodeDetail`: its season, show and the episodes either side by next-up's rules: `(season, episode)` order, playable episodes only, the next after the run its primary file holds, and never back from a numbered season into season 0) or one season (`SeasonDetail`), with the caller's state |
+| `/v1/media/{id}/reports` | POST | Report something wrong with a title: `{"reason", "note"}`, where `reason` is `wrong_title`, `wrong_details`, `playback_problem`, `audio_or_subtitles` or `other` (`204`). One open report per user, title and reason: another replaces its note. A season or episode id reports its show. `404` `media-not-found`, `422` `validation-failed` for a note over 1000 characters |
 | `/v1/files/{fileId}/progress` | PUT | Report playback position; kept for the file's title and answered as its `UserTitleState`. `404` `file-not-found` for a file that is no title's, `422` `validation-failed` for a negative position, a non-positive duration or a position past the end (FR-507) |
 | `/v1/continue-watching` | GET | One row per movie to resume and per show at its next-up episode, newest first, with display fields: a `ContinueWatchingConnection` of at most `first` (1-50, default 20) rows, with no cursors: `page_info.has_next_page` says whether candidates were left unexamined -- the rows filled first, or the load reached its 1,000-title ceiling (FR-508) |
 | `/v1/continue-watching/{id}` | DELETE | Hide a title (an episode or season id hides its show) until it is next played (FR-701); `204` |
@@ -100,14 +101,16 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/admin/libraries`, `/v1/admin/libraries/{id}` | POST, DELETE | Library management; deleting a library cancels its scan and waits for it to stop (at most 30 s on the injected clock) before its rows go, then forgets its latest scan job |
 | `/v1/admin/libraries/{id}/scan` | POST, GET | Start a scan: `202` with the scan job, queued, and the scan runs in the background; `409` `library-scan-in-progress` while one is queued or running. `GET` reads the latest job since the server started (`404` `scan-not-found` before one). `{id}` is a UUID (`format: uuid`); a malformed one is the path extractor's `400` `about:blank` |
 | `/v1/admin/media/{id}/refresh` | POST | Queue a title for another enrichment pass, keeping its match, or with `?rematch=true` discarding it to be matched afresh (`204`) |
-| `/v1/admin/enrichment` | GET | Titles by enrichment status (`status`, `kind` filters), newest change first, with the last error (FR-303): a `MediaEnrichmentConnection` paged by `first`/`after` with `total` |
-| `/v1/admin/media/{id}/enrichment` | GET | One title's enrichment: status, match, pin and who set it, locked fields |
+| `/v1/admin/enrichment` | GET | Titles by enrichment status (`status`, `kind` filters), newest change first, with the last error (FR-303) and up to 20 of its `files` -- each the library's name and the path within its folder, never the server's own path (NFR-108) -- beside their `file_count`: a `MediaEnrichmentConnection` paged by `first`/`after` with `total` |
+| `/v1/admin/media/{id}/enrichment` | GET | One title's enrichment: status, match, pin and who set it, locked fields, and every file it came from |
 | `/v1/admin/media/{id}/match-candidates` | GET | The configured providers' candidates for a title, best first, scored as the worker scores them (`query`, `year` override the title's own); `409` `provider-not-configured`, `502` `enrichment-provider-error` |
 | `/v1/admin/media/{id}/match` | POST, DELETE | Fix a title's match: `{"external_ref": "tmdb:603"}` pins it as the administrator's (outranks and is never replaced by an NFO, FR-312) and queues it: `202` with the title; `422` `validation-failed`, `409` `provider-not-configured` / `external-ref-taken`. `DELETE` clears an administrator's pin back to the NFO's pin or to a search and queues the title; on a title no administrator pinned it changes nothing (`204` either way) |
 | `/v1/admin/media/{id}/enrichment/locks` | PUT | Lock exactly the listed fields, so enrichment leaves them alone; `422` for a show's `release_date`/`runtime` |
 | `/v1/admin/files/{fileId}/markers` | GET | A file's skip markers -- the `markers` its sources carry -- each with its `origin`: `admin`, `detected` or `chapter` ([#332](https://github.com/justin13888/beam/issues/332)); `404` `file-not-found` |
 | `/v1/admin/files/{fileId}/markers/{kind}` | PUT, DELETE | Set or correct one kind (`recap`, `intro`, `credits`, `preview`): `{"start_ms", "end_ms"}` replaces a detected marker, overrides the chapter's, and is never replaced by detection; `422` `validation-failed` for a span that does not end after it starts or ends past the file. `DELETE` stops Beam keeping that kind, whoever set it, so the chapters decide it again. Both answer the file's markers after |
 | `/v1/admin/media/refresh`, `/v1/admin/libraries/{id}/refresh` | POST | Queue every title, or one library's -- a title with no enrichment row yet is given one -- for another pass (FR-308), keeping each match unless `?rematch=true`: `202` `{queued_count}` |
+| `/v1/admin/reports` | GET | The open title reports, last filed first: a `TitleReportConnection` paged by `first` (1-100, default 20) and `after`, with `total` |
+| `/v1/admin/reports/{id}` | DELETE | Close a report (`204`), recorded in the operational log; `404` `title-report-not-found` |
 | `/v1/admin/logs` | GET | The operational log, newest first: an `AdminLogConnection` paged by `first` (1-200, default 50) and `after`, with `total`. `level` (`info`, `warning`, `error`) and `category` (`library_scan`, `system`, `auth`, `enrichment`) each narrow it to entries of exactly that value, and `total` counts what matches |
 | `/v1/admin/events` | GET | The most recent admin events, oldest first: an `AdminEventConnection` of at most `first` (1-1000, default 100), with no cursors; `has_next_page` says older events were left out |
 | `/v1/admin/events/stream` | GET | Admin event stream (SSE) |
@@ -274,7 +277,9 @@ width keeps one client from filling the cache with renditions of one poster.
   fixed -- the most recently changed row first, `updated_at` then row id, both descending -- so its
   cursor (`services/cursor/enrichment.rs`) holds just that pair, at full precision, and is valid
   under any `status`/`kind` filter. A page is one keyset statement on
-  `idx_metadata_enrichment_list`, one count and one read by ids per kind to name the titles.
+  `idx_metadata_enrichment_list`, one count, one read by ids per kind to name the titles, and
+  batched reads by those ids for their files and libraries. `GET /v1/admin/reports` pages the same way,
+  by when each report was filed (`services/cursor/title_reports.rs`).
 
   **Every list is a connection** ([#190](https://github.com/justin13888/beam/issues/190), wire
   rule R3): `items` and `page_info`, plus `total` where the list counts itself, never a bare array.

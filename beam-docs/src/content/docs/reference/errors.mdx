@@ -46,7 +46,7 @@ Each heading is the code exactly as it appears after the `#` in `type`.
 
 **404.** No movie or show has this id -- or, on the routes that take any of them, no movie, show,
 season or episode: `/v1/media/{id}/progress`, `/v1/media/{id}/watched`,
-`/v1/continue-watching/{id}`, `/v1/episodes/{id}` and `/v1/seasons/{id}`.
+`/v1/media/{id}/reports`, `/v1/continue-watching/{id}`, `/v1/episodes/{id}` and `/v1/seasons/{id}`.
 
 **What to do.** Check the id. A title can also disappear between a browse and a detail request if a
 rescan removed it, in which case reloading the list is the right response.
@@ -525,6 +525,13 @@ session on this file. It is refused the file for ten minutes; everything else pl
 
 **What to do.** Read `GET /v1/admin/streams` again.
 
+### title-report-not-found
+
+**404.** From `DELETE /v1/admin/reports/{id}`. No open report has this id: it was closed already, or
+went with its title or its user.
+
+**What to do.** Read `GET /v1/admin/reports` again.
+
 ### recent-sign-in-required
 
 **403.** The change needs a sign-in within the last 15 minutes, and this session is older. It
@@ -607,6 +614,8 @@ within the tolerance is taken as the end. `PUT /v1/me/language-preferences`: eac
 `audio_languages` and `subtitle_languages` names a language, as an ISO 639 code, an English name
 or a BCP 47 tag (`/audio_languages/<index>`, `/subtitle_languages/<index>`); its schema's own
 bound, at most 16 entries a list, is checked first, as a 422 with `"type": "about:blank"`.
+`POST /v1/media/{id}/reports`: a `note` is at most 1000 characters (`/note`), once the whitespace
+around it is removed.
 
 **What to do.** Fix the request at each pointer. A client queuing progress reports drops a report
 refused with this code rather than retrying it: the same report is refused every time. A 422 with `"type": "about:blank"` is the other

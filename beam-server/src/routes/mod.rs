@@ -23,6 +23,7 @@ mod origin;
 pub mod people;
 pub mod playback;
 pub mod rate_limit;
+pub mod reports;
 pub mod session_auth;
 pub mod stream;
 pub mod subtitle;
@@ -309,6 +310,11 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             upload_limits::get_upload_limits,
             upload_limits::set_upload_limits,
             upload_limits::clear_upload_limits,
+        ])
+        .mount(kynos::routes![
+            reports::report_title,
+            reports::list_title_reports,
+            reports::close_title_report,
         ])
         .mount(kynos::routes![
             enrichment::list_enrichment,

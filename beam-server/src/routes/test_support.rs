@@ -510,6 +510,15 @@ pub(crate) fn open_access() -> Arc<crate::services::access::AccessService> {
     )
 }
 
+/// No title reported, and a real store to report one in.
+pub(crate) fn idle_title_reports() -> Arc<dyn beam_domain::repositories::TitleReportRepository> {
+    Arc::new(
+        beam_domain::repositories::title_report::in_memory::InMemoryTitleReportRepository::with_clock(
+            Arc::new(beam_domain::services::RealClock),
+        ),
+    )
+}
+
 /// Language preferences nobody has set: every user has the defaults until a
 /// test replaces theirs.
 pub(crate) fn idle_language_preferences()
@@ -716,6 +725,7 @@ fn services_over(
         upload_limits: Arc::new(
             beam_domain::repositories::upload_limits::in_memory::InMemoryUploadLimitsRepository::default(),
         ),
+        title_reports: idle_title_reports(),
         playback,
         genre_repo: Arc::new(
             beam_domain::repositories::genre::in_memory::InMemoryGenreRepository::default(),

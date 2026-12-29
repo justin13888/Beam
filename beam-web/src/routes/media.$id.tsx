@@ -8,6 +8,7 @@ import { Credits } from "@/components/Credits";
 import { EpisodeList } from "@/components/EpisodeList";
 import { ListLoading } from "@/components/ListStatus";
 import { NotFoundPage } from "@/components/NotFoundPage";
+import { ReportIssue } from "@/components/ReportIssue";
 import { RouteError } from "@/components/RouteError";
 import {
 	mediaQueryOptions,
@@ -354,6 +355,7 @@ function MediaDetailPage({ mediaId }: { mediaId: string }) {
 							}
 							onToggle={(next) => setWatched(metadata.id, next)}
 						/>
+						{user && !user.is_admin && <ReportIssue mediaId={metadata.id} />}
 						{user?.is_admin && (
 							<Button
 								variant="outline"
@@ -371,6 +373,21 @@ function MediaDetailPage({ mediaId }: { mediaId: string }) {
 								{refreshMetadataMutation.isSuccess
 									? "Refresh queued"
 									: "Refresh metadata"}
+							</Button>
+						)}
+						{user?.is_admin && (
+							<Button
+								asChild
+								variant="ghost"
+								size="sm"
+								className="text-muted-foreground"
+							>
+								<Link
+									to="/admin"
+									search={{ tab: "metadata", media: metadata.id }}
+								>
+									Fix match
+								</Link>
 							</Button>
 						)}
 					</div>

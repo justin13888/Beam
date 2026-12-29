@@ -45,6 +45,7 @@ mod m20261228_000002_upload_limits;
 mod m20261229_000001_drop_user_lists;
 mod m20261229_000001_files_queued_status;
 mod m20261229_000001_language_filter_indexes;
+mod m20261229_000001_title_reports;
 
 pub use m20261008_000001_tracks_subtitles::RENAMED_FFMPEG_CODECS;
 
@@ -96,6 +97,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261229_000001_drop_user_lists::Migration),
             Box::new(m20261229_000001_files_queued_status::Migration),
             Box::new(m20261229_000001_language_filter_indexes::Migration),
+            Box::new(m20261229_000001_title_reports::Migration),
         ]
     }
 }

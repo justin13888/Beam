@@ -171,6 +171,15 @@ export const handlers = [
 	http.get(`${BASE_URL}/v1/admin/libraries/:id/scan`, () =>
 		problem(404, "No scan since the server started", "#scan-not-found"),
 	),
+	http.post(
+		`${BASE_URL}/v1/media/:id/reports`,
+		() => new HttpResponse(null, { status: 204 }),
+	),
+	http.get(`${BASE_URL}/v1/admin/reports`, () =>
+		HttpResponse.json<Schemas["TitleReportConnection"]>(
+			factory.countedConnection([]),
+		),
+	),
 	http.get(`${BASE_URL}/v1/admin/telemetry/library`, () =>
 		HttpResponse.json<Schemas["LibraryTelemetryPreview"]>(
 			factory.libraryTelemetryPreview(),

@@ -1211,6 +1211,105 @@ describe("/admin metadata tab", () => {
 	});
 });
 
+describe("/admin title reports tab", () => {
+	it("lists what viewers reported, links each title to its fix-match page, and closes one", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		let open = [
+			factory.titleReport({ note: "It is the 2024 film" }),
+			factory.titleReport({
+				id: "report-2",
+				media_id: "media-2",
+				title: "Dark",
+				year: null,
+				kind: "show",
+				reason: "audio_or_subtitles",
+				user_name: null,
+			}),
+		];
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/reports`, () =>
+				HttpResponse.json(factory.countedConnection(open)),
+			),
+			http.delete(`${BASE_URL}/v1/admin/reports/:id`, ({ params }) => {
+				open = open.filter(({ id }) => id !== params.id);
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=reports");
+
+		const list = await screen.findByRole("region", { name: "Title reports" });
+		const [first, second] = await within(list).findAllByRole("listitem");
+		expect(first).toHaveTextContent("Wrong title");
+		expect(first).toHaveTextContent("It is the 2024 film");
+		expect(first).toHaveTextContent("Grace Hopper");
+		expect(
+			within(first).getByRole("link", { name: "20 (2009)" }),
+		).toHaveAttribute("href", "/admin?tab=metadata&media=media-1");
+		expect(second).toHaveTextContent("Audio or subtitles");
+		expect(second).toHaveTextContent("Deleted user");
+
+		await user.click(
+			screen.getByRole("button", { name: "Close report of 20 (2009)" }),
+		);
+		await waitFor(() =>
+			expect(screen.queryByText("20 (2009)")).not.toBeInTheDocument(),
+		);
+		expect(screen.getByText("Dark")).toBeInTheDocument();
+		expect(screen.getByText("1 open")).toBeInTheDocument();
+		expect(
+			requests.matching("DELETE", "/v1/admin/reports/report-1"),
+		).toHaveLength(1);
+	});
+
+	it("says why a report could not be closed, and reads the list again", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/reports`, () =>
+				HttpResponse.json(factory.countedConnection([factory.titleReport()])),
+			),
+			http.delete(`${BASE_URL}/v1/admin/reports/:id`, () =>
+				problem(404, "no open report report-1", "#title-report-not-found"),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=reports");
+
+		await user.click(
+			await screen.findByRole("button", { name: /Close report/ }),
+		);
+		expect(
+			await screen.findByText(
+				"The report could not be closed: no open report report-1",
+			),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(requests.matching("GET", "/v1/admin/reports")).toHaveLength(2),
+		);
+	});
+
+	it("tells a failed read from no reports", async () => {
+		serveAdmin();
+		server.use(
+			http.get(
+				`${BASE_URL}/v1/admin/reports`,
+				() => problem(500, "boom", "#internal"),
+				{ once: true },
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=reports");
+
+		expect(
+			await screen.findByText("Failed to load reports"),
+		).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("No open reports.")).toBeInTheDocument();
+	});
+});
+
 describe("/admin library report tab", () => {
 	it("shows the payload as it would be sent, and what it says", async () => {
 		const payload = '{"resourceMetrics": [ {"a":1} ]}\n';

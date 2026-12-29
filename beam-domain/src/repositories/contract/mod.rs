@@ -39,6 +39,7 @@ mod person;
 mod playback_telemetry;
 mod show;
 mod sidecar_subtitle;
+mod title_report;
 mod trickplay;
 mod upload_limits;
 mod watch_state;
@@ -381,6 +382,24 @@ pub mod fixture {
 
         /// The clock the repository stamps `created_at` from.
         fn clock(&self) -> &TestClock;
+    }
+
+    /// Everything the [`crate::title_report_repository_contract`] suite needs:
+    /// a store of its own -- listing and counting are global -- and rows for
+    /// the user and title foreign keys a real Postgres enforces.
+    #[async_trait::async_trait]
+    pub trait TitleReportFixture: Send + Sync {
+        /// The repository under contract, empty when the fixture is made.
+        fn repo(&self) -> &dyn crate::repositories::TitleReportRepository;
+
+        /// The clock the repository stamps `reported_at` from.
+        fn clock(&self) -> &TestClock;
+
+        async fn new_user(&self) -> Uuid;
+
+        async fn new_movie(&self) -> Uuid;
+
+        async fn new_show(&self) -> Uuid;
     }
 
     /// Everything the [`crate::library_repository_contract`] suite needs: a

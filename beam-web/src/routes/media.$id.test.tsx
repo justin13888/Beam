@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
+import { stubEventSource } from "@/test/eventSource";
 import * as factory from "@/test/factories";
-import { BASE_URL } from "@/test/handlers";
+import { BASE_URL, meAdminHandler } from "@/test/handlers";
 import { renderRoute, waitForRouter } from "@/test/harness";
 import { problem } from "@/test/problem";
 import { recordRequests } from "@/test/requests";
@@ -811,5 +812,116 @@ describe("/media/$id (decoding quality)", () => {
 		await waitFor(() => expect(currentStreamSrc()).toContain("file-4k"));
 		answer();
 		await waitFor(() => expect(currentStreamSrc()).toContain("file-hd"));
+	});
+});
+
+describe("/media/$id corrections", () => {
+	// The fix-match page follows the admin event stream.
+	stubEventSource();
+
+	it("takes an administrator to the title's fix-match page in one step", async () => {
+		server.use(meAdminHandler);
+		serveMedia({ media_type: "movie", ...movie }, [
+			source("file-hd", 1080, "h264"),
+		]);
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/media/movie-1/enrichment`, () =>
+				HttpResponse.json(
+					factory.mediaEnrichment({
+						media_id: "movie-1",
+						title: "Blade Runner",
+						files: [factory.titleFile({ path: "20/20.mkv" })],
+					}),
+				),
+			),
+		);
+		const user = userEvent.setup();
+		const { getLocation } = renderRoute("/media/movie-1");
+
+		await user.click(await screen.findByRole("link", { name: "Fix match" }));
+
+		expect(
+			await screen.findByRole("region", { name: "Title" }),
+		).toHaveTextContent("Films: 20/20.mkv");
+		expect(getLocation()).toBe("/admin?tab=metadata&media=movie-1");
+	});
+
+	it("offers an administrator no report, and anyone else no correction", async () => {
+		serveMedia({ media_type: "movie", ...movie }, [
+			source("file-hd", 1080, "h264"),
+		]);
+		const viewer = renderRoute("/media/movie-1");
+		await screen.findByRole("button", { name: "Report issue" });
+		expect(
+			screen.queryByRole("link", { name: "Fix match" }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Refresh metadata" }),
+		).not.toBeInTheDocument();
+		viewer.unmount();
+
+		server.use(meAdminHandler);
+		renderRoute("/media/movie-1");
+		await screen.findByRole("link", { name: "Fix match" });
+		expect(
+			screen.queryByRole("button", { name: "Report issue" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("sends a viewer's report with its reason and note", async () => {
+		const requests = recordRequests();
+		serveMedia({ media_type: "movie", ...movie }, [
+			source("file-hd", 1080, "h264"),
+		]);
+		const user = userEvent.setup();
+		renderRoute("/media/movie-1");
+
+		await user.click(
+			await screen.findByRole("button", { name: "Report issue" }),
+		);
+		expect(screen.getByRole("radio", { name: "Wrong title" })).toBeChecked();
+		await user.click(screen.getByRole("radio", { name: "Audio or subtitles" }));
+		await user.type(screen.getByLabelText(/More about it/), " No sound ");
+		await user.click(screen.getByRole("button", { name: "Send report" }));
+
+		expect(
+			await screen.findByText("Reported to the administrators"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("form", { name: "Report issue" }),
+		).not.toBeInTheDocument();
+		await waitFor(() =>
+			expect(
+				requests
+					.matching("POST", "/v1/media/movie-1/reports")
+					.map(({ body }) => body),
+			).toEqual([{ reason: "audio_or_subtitles", note: "No sound" }]),
+		);
+	});
+
+	it("keeps a report the server did not take, to send again", async () => {
+		serveMedia({ media_type: "movie", ...movie }, [
+			source("file-hd", 1080, "h264"),
+		]);
+		server.use(
+			http.post(`${BASE_URL}/v1/media/:id/reports`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/media/movie-1");
+
+		await user.click(
+			await screen.findByRole("button", { name: "Report issue" }),
+		);
+		await user.type(screen.getByLabelText(/More about it/), "No sound");
+		await user.click(screen.getByRole("button", { name: "Send report" }));
+
+		expect(
+			await screen.findByText(
+				"The report could not be sent: Try again shortly",
+			),
+		).toBeInTheDocument();
+		expect(screen.getByLabelText(/More about it/)).toHaveValue("No sound");
 	});
 });
