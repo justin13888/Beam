@@ -74,6 +74,45 @@ async fn a_file_moved_to_another_directory_keeps_its_row() {
     assert!(h.row(&old).await.is_none());
 }
 
+/// A file moved to a path already listed as queued -- a scan saw it there
+/// while it was still being copied, say -- is still the moved file: its row
+/// takes the queued one's place, by a scan and by the watcher (issue #751).
+#[tokio::test]
+async fn a_file_moved_to_a_queued_path_keeps_its_row() {
+    for by_scan in [true, false] {
+        let h = Harness::new().await;
+        let old = h.write("Heat (1995).mkv", "heat");
+        h.scan().await;
+        let before = h.present(&old).await;
+        let new = h.mv(&old, "Crime/Heat (1995).mkv");
+        let queued = h
+            .file_repo
+            .queue(
+                h.library.id,
+                vec![beam_domain::models::file::QueuedFile {
+                    path: new.clone(),
+                    size_bytes: 1,
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(queued.len(), 1);
+
+        if by_scan {
+            assert_eq!(h.scan().await.relinked, 1);
+        } else {
+            h.service
+                .reconcile_path(h.library.id, new.clone(), FsEventKind::Created)
+                .await
+                .unwrap();
+        }
+
+        let after = h.present(&new).await;
+        assert_eq!((after.id, after.status), (before.id, before.status));
+        assert_eq!(h.row_count().await, 1, "by_scan: {by_scan}");
+    }
+}
+
 /// Moved out of the library a file is missing, not deleted; moved back --
 /// to its old path or to a new one -- it is the same row again.
 #[tokio::test]

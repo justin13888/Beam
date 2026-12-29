@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api.gen";
 import { FakeEventSource, stubEventSource } from "@/test/eventSource";
 import * as factory from "@/test/factories";
@@ -172,6 +172,88 @@ describe("/libraries/$id", () => {
 				requests.matching("GET", "/v1/libraries/lib-1/files").length,
 			).toBeGreaterThan(reads),
 		);
+	});
+
+	it("lists the files a scan has queued as soon as it reports them", async () => {
+		const requests = recordRequests();
+		const job = factory.scanJob({ id: "job-1", library_id: "lib-1" });
+		serveLibrary();
+		const user = userEvent.setup();
+		renderPage();
+		await screen.findByText("Alpha.mkv");
+		await screen.findByText("Not scanned");
+		server.use(
+			http.get(`${BASE_URL}/v1/libraries/:id/files`, () =>
+				HttpResponse.json(
+					factory.connection([
+						...files,
+						libraryFile({
+							id: "f-d",
+							path: "Delta.mkv",
+							status: "queued",
+							content_type: "unclassified",
+							mime_type: null,
+							container_format: null,
+						}),
+					]),
+				),
+			),
+		);
+
+		const stream = FakeEventSource.current();
+		stream.send(factory.scanEvent(job, "started"));
+		await screen.findByRole("button", { name: "Scanning..." });
+		expect(screen.queryByText("Delta.mkv")).not.toBeInTheDocument();
+		stream.send(factory.scanEvent(job, "progress", { total_count: 4 }));
+
+		expect(await screen.findByText("Delta.mkv")).toBeInTheDocument();
+		const reads = requests.matching("GET", "/v1/libraries/lib-1/files").length;
+
+		// The next report comes while the list is fresh, and reads nothing.
+		stream.send(
+			factory.scanEvent(job, "progress", {
+				total_count: 4,
+				processed_count: 1,
+			}),
+		);
+		await screen.findByText("Scanning 1 of 4 files");
+		expect(requests.matching("GET", "/v1/libraries/lib-1/files")).toHaveLength(
+			reads,
+		);
+
+		await user.click(screen.getByRole("button", { name: "Queued" }));
+		await waitFor(() => expect(filenameOrder()).toEqual(["Delta.mkv"]));
+		expect(
+			screen.getByText("Queued", { selector: "span" }),
+		).toBeInTheDocument();
+	});
+
+	it("reads the files again as a scan goes on, once the list is no longer fresh", async () => {
+		const requests = recordRequests();
+		const job = factory.scanJob({ id: "job-1", library_id: "lib-1" });
+		serveLibrary();
+		renderPage();
+		await screen.findByText("Alpha.mkv");
+		await screen.findByText("Not scanned");
+		const reads = () =>
+			requests.matching("GET", "/v1/libraries/lib-1/files").length;
+		const stream = FakeEventSource.current();
+		stream.send(factory.scanEvent(job, "progress", { total_count: 4 }));
+		await waitFor(() => expect(reads()).toBe(2));
+		await screen.findByText("Scanning 0 of 4 files");
+
+		const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+		try {
+			stream.send(
+				factory.scanEvent(job, "progress", {
+					total_count: 4,
+					processed_count: 1,
+				}),
+			);
+			await waitFor(() => expect(reads()).toBe(3));
+		} finally {
+			now.mockRestore();
+		}
 	});
 
 	it("renders the library name and a row per file with size and status", async () => {

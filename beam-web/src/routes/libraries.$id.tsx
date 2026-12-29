@@ -13,12 +13,13 @@ import {
 	Film,
 	Filter,
 	HardDrive,
+	Hourglass,
 	RefreshCw,
 	Scan,
 	Search,
 	Tv,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "@/api.gen";
 import { useLibraryScans, useStartScan } from "@/components/admin/libraryScans";
 import { ScanBadge, ScanReport } from "@/components/admin/ScanStatus";
@@ -73,6 +74,9 @@ function formatFileSize(bytes: number): string {
 	return `${Number.parseFloat((bytes / k ** i).toFixed(1))} ${sizes[i]}`;
 }
 
+/** The least time between two reads of the files as a scan reports progress. */
+const SCANNING_REFETCH_MS = 5_000;
+
 type SortField = "path" | "sizeBytes" | "status" | "contentType" | "updatedAt";
 type SortDirection = "asc" | "desc";
 
@@ -84,6 +88,8 @@ function StatusIcon({ status }: { status: FileIndexStatus }) {
 			return <AlertTriangle size={16} className="text-warning" />;
 		case "unknown":
 			return <CircleDot size={16} className="text-muted-foreground" />;
+		case "queued":
+			return <Hourglass size={16} className="text-info" />;
 	}
 }
 
@@ -92,12 +98,14 @@ function StatusBadge({ status }: { status: FileIndexStatus }) {
 		known: "bg-success/10 text-success border-success/40",
 		changed: "bg-warning/10 text-warning border-warning/40",
 		unknown: "bg-muted text-muted-foreground border-border",
+		queued: "bg-info/10 text-info border-info/40",
 	};
 
 	const labels: Record<FileIndexStatus, string> = {
 		known: "Indexed",
 		changed: "Changed",
 		unknown: "Unknown",
+		queued: "Queued",
 	};
 
 	return (
@@ -198,11 +206,16 @@ function LibraryDetailPage({
 		enabled: isAuthenticated,
 	});
 
+	const scan = useLibraryScans([id]).get(id);
+	const isScanning = isUnderWay(scan);
+
 	const {
 		data: filesData,
 		isLoading: filesLoading,
 		error: filesError,
 		refetch: refetchFiles,
+		isFetching: filesFetching,
+		dataUpdatedAt: filesReadAt,
 	} = useQuery({
 		queryKey: ["library", id, "files"],
 		// The page filters, sorts and totals the whole library client-side, so
@@ -229,6 +242,27 @@ function LibraryDetailPage({
 		enabled: isAuthenticated,
 	});
 
+	// A scan lists every file it found as queued, then indexes them one by one.
+	// Its first count of them reads the list again at once; each later report,
+	// only when the list is no longer fresh.
+	const reported = isScanning ? scan : null;
+	const total = reported?.progress.total_count ?? null;
+	const processed = reported?.progress.processed_count ?? 0;
+	const listed = useRef<string | null>(null);
+	const reads = useRef({ filesFetching, filesReadAt });
+	reads.current = { filesFetching, filesReadAt };
+	const scanId = reported?.id;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `processed` is what a new report changes
+	useEffect(() => {
+		if (!scanId || total === null) return;
+		const { filesFetching, filesReadAt } = reads.current;
+		const stale =
+			!filesFetching && Date.now() - filesReadAt >= SCANNING_REFETCH_MS;
+		if (listed.current === scanId && !stale) return;
+		listed.current = scanId;
+		refetchFiles();
+	}, [scanId, total, processed, refetchFiles]);
+
 	usePageTitle(library?.name ?? "Library");
 
 	const loading = libraryLoading || filesLoading;
@@ -239,8 +273,6 @@ function LibraryDetailPage({
 	};
 
 	const scanLibraryMutation = useStartScan();
-	const scan = useLibraryScans([id]).get(id);
-	const isScanning = isUnderWay(scan);
 
 	const [scanning, setScanning] = useState(false);
 	const [scanError, setScanError] = useState<string | null>(null);
@@ -329,8 +361,9 @@ function LibraryDetailPage({
 		const known = files.filter((f) => f.status === "known").length;
 		const changed = files.filter((f) => f.status === "changed").length;
 		const unknown = files.filter((f) => f.status === "unknown").length;
+		const queued = files.filter((f) => f.status === "queued").length;
 		const totalSize = files.reduce((sum, f) => sum + f.size_bytes, 0);
-		return { known, changed, unknown, totalSize };
+		return { known, changed, unknown, queued, totalSize };
 	}, [files]);
 
 	return (
@@ -428,8 +461,8 @@ function LibraryDetailPage({
 				{loading ? (
 					<>
 						{/* Skeleton stats cards */}
-						<div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-							{[...Array(4)].map((_, i) => (
+						<div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
+							{[...Array(5)].map((_, i) => (
 								<div
 									// biome-ignore lint/suspicious/noArrayIndexKey: skeleton placeholders have no identity
 									key={i}
@@ -470,7 +503,7 @@ function LibraryDetailPage({
 				) : (
 					<>
 						{/* Stats Cards */}
-						<div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+						<div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
 							<div className="rounded-xl bg-card border border-border p-4">
 								<div className="flex items-center gap-2 text-muted-foreground text-sm mb-1">
 									<FileVideo size={14} />
@@ -487,6 +520,15 @@ function LibraryDetailPage({
 								</div>
 								<div className="text-2xl font-bold text-foreground">
 									{stats.known}
+								</div>
+							</div>
+							<div className="rounded-xl bg-card border border-border p-4">
+								<div className="flex items-center gap-2 text-info text-sm mb-1">
+									<Hourglass size={14} />
+									Queued
+								</div>
+								<div className="text-2xl font-bold text-foreground">
+									{stats.queued}
 								</div>
 							</div>
 							<div className="rounded-xl bg-card border border-border p-4">
@@ -557,6 +599,7 @@ function LibraryDetailPage({
 										[
 											{ label: "All", value: "all" },
 											{ label: "Indexed", value: "known" },
+											{ label: "Queued", value: "queued" },
 											{ label: "Changed", value: "changed" },
 											{ label: "Unknown", value: "unknown" },
 										] as const
