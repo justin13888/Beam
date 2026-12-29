@@ -349,6 +349,21 @@ test("a file that is gone says so, and another version plays instead", async () 
 });
 
 test("a connection that drops is ridden out from the same moment", async () => {
+	// From the beginning, wherever the steps before left it. The page they leave
+	// reports its position as it goes, perhaps after this forgets it.
+	await openTitle(MOVIE);
+	const id = new URL(page.url()).pathname.split("/").at(-1);
+	await expect(async () => {
+		const forgotten = await page.request.delete(
+			`${SERVER}/v1/media/${id}/progress`,
+			{ headers: { origin: "http://localhost:8080" } },
+		);
+		expect(forgotten.ok()).toBe(true);
+		await openTitle(MOVIE);
+		await expect(page.locator("video")).toHaveJSProperty("readyState", 4);
+		expect((await videoState()).time).toBe(0);
+	}).toPass({ timeout: 30_000 });
+
 	const PIECE = 1024 * 1024;
 	const streams = /\/v1\/files\/[^/]+\/stream/;
 	let isDown = false;
@@ -368,16 +383,6 @@ test("a connection that drops is ridden out from the same moment", async () => {
 		};
 		return route.fulfill({ response: await route.fetch({ headers }) });
 	});
-	// From the beginning, wherever the steps before left it.
-	await openTitle(MOVIE);
-	const id = new URL(page.url()).pathname.split("/").at(-1);
-	const forgotten = await page.request.delete(
-		`${SERVER}/v1/media/${id}/progress`,
-		{ headers: { origin: "http://localhost:8080" } },
-	);
-	expect(forgotten.ok()).toBe(true);
-	isDown = false;
-	isBack = false;
 	await page.reload();
 	await press("k");
 	await expectPlaying();

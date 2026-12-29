@@ -74,6 +74,8 @@ function playing(overrides: Partial<PlaybackStart> = {}) {
 	controller.playing();
 	advance(1);
 	heard.onPosition.mockClear();
+	heard.onWaitStarted.mockClear();
+	heard.onWaitEnded.mockClear();
 }
 
 describe("where a source starts", () => {
@@ -371,6 +373,16 @@ describe("what a stall is", () => {
 		controller.playing();
 		expect(heard.onWaitEnded).toHaveBeenCalledTimes(1);
 		expect(heard.onStall).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits for the first picture from when it is asked for", () => {
+		controller.load(start());
+		expect(heard.onWaitStarted).not.toHaveBeenCalled();
+		controller.play();
+		controller.waiting();
+		expect(heard.onWaitStarted.mock.calls).toEqual([[false]]);
+		controller.playing();
+		expect(heard.onWaitEnded).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not wait for a seek while paused, nor go on waiting after a pause", () => {
