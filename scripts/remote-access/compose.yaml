@@ -1,0 +1,70 @@
+# The home, the internet and the rented server of the remote access test, layered
+# over the release's own Compose file. run.sh says what it does with them.
+#
+# `web`'s network stands for the home machine's: what the guide has on that
+# machine -- Caddy, the identity provider, frp's client and WireGuard -- shares
+# it, so each finds the others on 127.0.0.1 as the guide writes it.
+services:
+  web:
+    networks:
+      # What Beam's server looks the names up as.
+      default:
+        aliases: [beam.example.com, id.example.com]
+      outside:
+        ipv4_address: 203.0.113.10
+
+  id:
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    command: ["dex", "serve", "/etc/dex/remote.yaml"]
+    network_mode: "service:web"
+    volumes: ["./dex.yaml:/etc/dex/remote.yaml:ro,z"]
+    depends_on: [web]
+
+  caddy:
+    image: docker.io/caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b
+    network_mode: "service:web"
+    volumes: ["./caddy:/etc/caddy:ro,z"]
+    depends_on: [web]
+
+  # The home end of the VPN. run.sh starts it, on that recipe alone.
+  vpn:
+    image: localhost/beam-remote-access:latest
+    command: ["tail", "-f", "/dev/null"]
+    network_mode: "service:web"
+    cap_add: [NET_ADMIN]
+    volumes: ["./wireguard-home:/etc/wireguard:ro,z"]
+    depends_on: [web]
+
+  # The rented server, on the networks of both sides.
+  frps:
+    image: docker.io/fatedier/frps:v0.72.1@sha256:046bd956b6c3cae4ce0756081536ec09d2fe797b4e55a0dcea3e8b63123a6b1a
+    command: ["-c", "/etc/frp/frps.toml"]
+    volumes: ["./frps.toml:/etc/frp/frps.toml:ro,z"]
+    networks:
+      outside:
+        ipv4_address: 203.0.113.20
+      far:
+        ipv4_address: 192.0.2.20
+
+  frpc:
+    image: docker.io/fatedier/frpc:v0.72.1@sha256:3029c5c8e8bed962eecedcda1d31b42b2be09c056ca33178c2b0c91155d2b3b6
+    command: ["-c", "/etc/frp/frpc.toml"]
+    network_mode: "service:web"
+    volumes: ["./frpc:/etc/frp:ro,z"]
+    depends_on: [web, frps]
+
+# None has a way out, or into another: what is not on one of these cannot be
+# reached, as home cannot be from `far`.
+networks:
+  default:
+    internal: true
+  outside:
+    name: beam-remote-outside
+    internal: true
+    ipam:
+      config: [{ subnet: 203.0.113.0/24 }]
+  far:
+    name: beam-remote-far
+    internal: true
+    ipam:
+      config: [{ subnet: 192.0.2.0/24 }]

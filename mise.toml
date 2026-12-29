@@ -2213,6 +2213,18 @@ arg "[previous]" help="The previous release's, to upgrade from"
 '''
 run = 'scripts/install-test.sh "$usage_compose" ${usage_previous:+"$usage_previous"}'
 
+[tasks."docs:remote-recipes"]
+description = "Try the remote access guide's recipes as they are printed, and its self-check on each (needs a container runtime)"
+# scripts/remote-access/run.sh says what it proves. Like `release:install-test`, by
+# whose comment to build the two images, it stays outside `ci` (NFR-201).
+# `docs:remote-check:test` tries the self-check without containers.
+depends = ["deps:js"]
+usage = '''
+arg "<server>" help="The server's image"
+arg "<web>" help="The web app's image"
+'''
+run = 'scripts/remote-access/run.sh "$usage_server" "$usage_web"'
+
 [tasks."check:release-plan"]
 description = "Assert which tags each kind of release publishes, and that a bump reaches every versioned file"
 run = """

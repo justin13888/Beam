@@ -1,0 +1,22 @@
+# The identity provider of the remote access test (run.sh), on the port of the one
+# the guide assumes. Its user and password are nobody's.
+issuer: https://id.example.com
+storage:
+  type: memory
+web:
+  http: 127.0.0.1:1411
+staticClients:
+  - id: beam
+    secret: remote-access-test
+    name: Beam
+    redirectURIs: ["https://beam.example.com/v1/auth/callback"]
+enablePasswordDB: true
+staticPasswords:
+  # The password is "password", as in dex/config.yaml.
+  - email: ada@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: ada
+    userID: "08a8684b-db88-4b73-90a9-3cd1661f5466"
+    groups: [beam-admin]
+oauth2:
+  skipApprovalScreen: true
