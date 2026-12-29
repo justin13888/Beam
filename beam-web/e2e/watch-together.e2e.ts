@@ -149,6 +149,8 @@ test("one starts a room and the other joins it by its link, on another version",
 	}
 
 	const versions = guest.getByRole("combobox", { name: "Version" });
+	// The page times its link before it shows them.
+	await expect(versions.locator("option")).toHaveCount(2);
 	const hosts = await host
 		.getByRole("combobox", { name: "Version" })
 		.inputValue();
