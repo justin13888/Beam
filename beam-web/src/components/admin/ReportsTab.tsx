@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import type { components } from "@/api.gen";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/apiClient";
-import { useCursorPages } from "@/lib/cursorPages";
+import { useCursorPages, useLeaveEmptiedPage } from "@/lib/cursorPages";
 import { apiError } from "@/lib/problem";
 import { REPORT_REASONS } from "@/lib/titleReports";
 import { KIND_LABELS, titleWithYear } from "./enrichment";
@@ -17,7 +17,7 @@ const REPORTS_KEY = ["admin", "reports"] as const;
 /** What viewers reported wrong with titles, until an administrator closes it. */
 export function ReportsTab() {
 	const pages = useCursorPages();
-	const { data, isLoading, error, refetch } = useQuery({
+	const { data, isLoading, isFetching, error, refetch } = useQuery({
 		queryKey: [...REPORTS_KEY, pages.after ?? null],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/v1/admin/reports", {
@@ -28,6 +28,8 @@ export function ReportsTab() {
 			return data;
 		},
 	});
+
+	const emptied = useLeaveEmptiedPage(pages, data, isFetching);
 
 	if (error && !data) {
 		return (
@@ -49,12 +51,12 @@ export function ReportsTab() {
 				<h2 className="text-lg font-semibold text-foreground">Title reports</h2>
 				<span className="text-sm text-muted-foreground">{total} open</span>
 			</div>
-			{isLoading && (
+			{(isLoading || emptied) && (
 				<div className="px-6 py-12 text-center text-muted-foreground">
 					Loading reports...
 				</div>
 			)}
-			{data?.items.length === 0 && (
+			{data?.items.length === 0 && !emptied && (
 				<div className="px-6 py-12 text-center text-muted-foreground">
 					No open reports.
 				</div>

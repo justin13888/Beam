@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import type { components } from "@/api.gen";
 import { readAgain, useAdminEvents } from "@/hooks/useAdminEventStream";
 import { apiClient } from "@/lib/apiClient";
-import { useCursorPages } from "@/lib/cursorPages";
+import { useCursorPages, useLeaveEmptiedPage } from "@/lib/cursorPages";
 import { apiError } from "@/lib/problem";
 import {
 	ENRICHMENT_KEY,
@@ -114,7 +114,7 @@ function TitleList({
 	onOpenTitle: (mediaId: string) => void;
 }) {
 	const pages = useCursorPages();
-	const { data, isLoading, error } = useQuery({
+	const { data, isLoading, isFetching, error } = useQuery({
 		queryKey: [...LIST_KEY, filter, pages.after ?? null],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/v1/admin/enrichment", {
@@ -132,6 +132,7 @@ function TitleList({
 		},
 	});
 
+	const emptied = useLeaveEmptiedPage(pages, data, isFetching);
 	const total = data?.total ?? 0;
 
 	return (
@@ -150,12 +151,12 @@ function TitleList({
 					<p className="text-danger font-medium">{error.message}</p>
 				</div>
 			)}
-			{isLoading && (
+			{(isLoading || emptied) && (
 				<div className="px-6 py-12 text-center text-muted-foreground">
 					Loading titles...
 				</div>
 			)}
-			{data?.items.length === 0 && (
+			{data?.items.length === 0 && !emptied && (
 				<div className="px-6 py-12 text-center text-muted-foreground">
 					No titles have this status.
 				</div>
