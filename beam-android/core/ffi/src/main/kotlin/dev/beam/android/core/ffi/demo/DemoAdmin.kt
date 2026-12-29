@@ -260,11 +260,15 @@ internal class DemoAdmin(
 
     private fun enrichmentOf(title: DemoTitle): MediaEnrichment {
         val isMatched = title !== unmatched
-        val library = world.libraries.first { it.id == title.libraryId }.name
+        // None once the library is deleted: its titles are no longer listed.
+        val library = world.libraries.firstOrNull { it.id == title.libraryId }
         val files =
-            title.playables.mapIndexed { index, _ ->
-                TitleFile(libraryName = library, path = "${title.title} (${title.year})/${index + 1}.mp4")
-            }
+            library
+                ?.let {
+                    title.playables.mapIndexed { index, _ ->
+                        TitleFile(libraryName = it.name, path = "${title.title} (${title.year})/${index + 1}.mp4")
+                    }
+                }.orEmpty()
         return MediaEnrichment(
             mediaId = title.id,
             kind = title.kind,

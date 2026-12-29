@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import dev.beam.android.core.designsystem.BeamSpacing
 import dev.beam.android.core.model.UiText
+import dev.beam.android.core.model.pluralText
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.ui.asString
@@ -131,10 +132,10 @@ internal fun enrichmentDetail(enrichment: MediaEnrichment): UiText? =
 private fun sourceFiles(enrichment: MediaEnrichment): UiText? {
     val shown = enrichment.files.take(LISTED_FILES)
     if (shown.isEmpty()) return null
-    val more = enrichment.fileCount.toLong() - shown.size
+    val more = enrichment.fileCount.toInt() - shown.size
     return UiText.Joined(
         shown.map { uiText(R.string.admin_source_file, it.libraryName, it.path) } +
-            listOfNotNull(more.takeIf { it > 0 }?.let { uiText(R.string.admin_more_files, it) }),
+            listOfNotNull(more.takeIf { it > 0 }?.let { pluralText(R.plurals.admin_more_files, it) }),
         separator = "\n",
     )
 }
