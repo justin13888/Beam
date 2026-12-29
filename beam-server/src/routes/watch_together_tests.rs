@@ -32,6 +32,7 @@ const MEDIA_NOT_FOUND: &str = "https://beam.justinchung.net/reference/errors/#me
 const HOST_REQUIRED: &str = "https://beam.justinchung.net/reference/errors/#watch-host-required";
 const VALIDATION_FAILED: &str = "https://beam.justinchung.net/reference/errors/#validation-failed";
 const TOO_MANY_ROOMS: &str = "https://beam.justinchung.net/reference/errors/#too-many-watch-rooms";
+const ROOM_FULL: &str = "https://beam.justinchung.net/reference/errors/#watch-room-full";
 
 struct Fixture {
     state: AppState,
@@ -377,6 +378,22 @@ async fn a_user_with_enough_rooms_is_told_so() {
         .await
         .assert_status(StatusCode::CONFLICT)
         .assert_problem_type(TOO_MANY_ROOMS);
+}
+
+#[tokio::test]
+async fn somebody_invited_to_a_full_room_is_told_so() {
+    let fixture = Fixture::new().await;
+    let ana = fixture.sign_in("Ana").await;
+    let ben = fixture.sign_in("Ben").await;
+    let place = ana.host(fixture.movie_id).await;
+    // Each tab without a place takes one of its own.
+    for _ in 1..crate::services::watch_together::MAX_PARTICIPANTS {
+        ana.join(&place.room).await;
+    }
+    ben.try_join(&place.room)
+        .await
+        .assert_status(StatusCode::CONFLICT)
+        .assert_problem_type(ROOM_FULL);
 }
 
 #[tokio::test]
