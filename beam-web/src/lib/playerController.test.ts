@@ -23,6 +23,7 @@ function listener() {
 		onStall: vi.fn<Required<PlaybackListener>["onStall"]>(),
 		onSustainedStall: vi.fn<Required<PlaybackListener>["onSustainedStall"]>(),
 		onPlayingChange: vi.fn<Required<PlaybackListener>["onPlayingChange"]>(),
+		onPaused: vi.fn<Required<PlaybackListener>["onPaused"]>(),
 	};
 }
 
@@ -257,6 +258,24 @@ describe("whether it is playing", () => {
 		playing();
 		controller.load(start({ startKey: 2, startTime: 500 }));
 		expect(heard.onPlayingChange).toHaveBeenCalledExactlyOnceWith(true);
+	});
+
+	it("tells the viewer's pause, picture or not, from every other stop", () => {
+		playing();
+		controller.load(start({ src: "b", startKey: 2 }));
+		controller.canPlay();
+		controller.play();
+		player.currentTime = player.duration;
+		controller.pause();
+		controller.ended();
+		expect(heard.onPaused).not.toHaveBeenCalled();
+
+		player.currentTime = 0;
+		controller.load(start({ src: "c", startKey: 3 }));
+		controller.canPlay();
+		controller.play();
+		controller.pause();
+		expect(heard.onPaused).toHaveBeenCalledOnce();
 	});
 });
 

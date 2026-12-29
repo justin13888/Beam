@@ -858,7 +858,15 @@ export function TitlePlayer({
 
 	function handlePlayingChange(playing: boolean) {
 		isPlaying.current = playing;
-		if (!playing) void telemetry.flush();
+		if (playing) playsOnceLoaded(true);
+		else void telemetry.flush();
+	}
+
+	/** The viewer pressed play or pause before the first picture: whatever is
+	 * loaded in its place does as they last asked. In a room that is the
+	 * party's to say, and its own pauses are no answer of the viewer's. */
+	function playsOnceLoaded(autoPlay: boolean) {
+		if (!party && !hasStarted.current) patch({ autoPlay });
 	}
 
 	function handleEnded(durationSecs: number) {
@@ -1162,6 +1170,7 @@ export function TitlePlayer({
 				autoPlay={session.autoPlay && !party}
 				onStarted={handleStarted}
 				onPlayingChange={handlePlayingChange}
+				onPaused={() => playsOnceLoaded(false)}
 				onPosition={handlePosition}
 				onEnded={handleEnded}
 				onWaitStarted={(isStall) => !isCasting && recovery.waitStarted(isStall)}
