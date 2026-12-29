@@ -116,8 +116,8 @@ implementation. Transport-independent: the HTTP adapter for the flow lives in `b
 
 **beam-index** (library crate)
 Owns library scanning, change detection (size/mtime/inode+ctime/XXH3 hash), classification of each file from its
-path (the pure rules live in `beam-domain`'s `utils::media_path` and `utils::path_policy`), and the async metadata enrichment pipeline built on the `cameo` crate (TMDB + AniList) and its
-own TheTVDB adapter. The only crate in the workspace that calls `ffmpeg-next`, and only in
+path (the pure rules live in `beam-domain`'s `utils::media_path` and `utils::path_policy`), and the async metadata enrichment pipeline built on the `cameo` crate (TMDB, AniList
+and TheTVDB). The only crate in the workspace that calls `ffmpeg-next`, and only in
 background work, never to answer a request: reading technical stream metadata at index time,
 decoding keyframes into scrub-preview (trickplay) sheets, and decoding episode audio for
 skip-marker detection. See

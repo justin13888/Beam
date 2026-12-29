@@ -158,7 +158,8 @@ RPC boundary); `runtime.rs` exposes `spawn_background_indexing` and `spawn_enric
   (`disc_fixtures.rs`), with properties that the parsers stay in bounds on pointers near and past
   the end of their bytes.
 - `providers/cameo.rs` — the `cameo`-backed `EnrichmentProvider` implementation hitting TMDB and
-  AniList ([ADR-0006](decisions/ADR-0006-cameo-enrichment.md)); `providers/tvdb.rs` is TheTVDB's,
+  AniList ([ADR-0006](decisions/ADR-0006-cameo-enrichment.md)); `providers/tvdb.rs` is TheTVDB's, over cameo's
+  TheTVDB client,
   and `providers/composite.rs` combines them behind the one `EnrichmentProvider` the worker
   holds. `providers/artwork.rs` and
   `providers/telemetry.rs` are the `reqwest` adapters for artwork fetching and for delivering the

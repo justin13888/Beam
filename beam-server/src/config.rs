@@ -1,4 +1,5 @@
 use beam_auth::utils::oidc::{ClientAuthMethod, ClientCredential, ClientKey};
+use beam_domain::models::country::CountryCode;
 use confique::Config;
 use kynos::http::forwarded::{Network, ProxyHeader, TrustedProxies};
 use std::fmt;
@@ -6,6 +7,9 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 use crate::bootstrap::{origin_setting, url_origin};
+
+mod redact;
+use redact::{redact_option, redact_url_password};
 
 /// Configuration error type
 #[derive(Debug, Error)]
@@ -188,6 +192,14 @@ pub struct ServerConfig {
     /// `Some("")`).
     #[config(env = "BEAM_METADATA_LANGUAGE")]
     pub metadata_language: Option<String>,
+
+    /// The country whose content rating a title is stored with, as an ISO
+    /// 3166-1 alpha-2 code like `US` or `GB` (issue #723). A title with none
+    /// there takes the US rating; one with neither stays unrated, and is
+    /// hidden from a user under a maximum content rating. TMDB and TheTVDB
+    /// only -- AniList reports no ratings. Unset or empty -> `US`.
+    #[config(env = "BEAM_CONTENT_RATING_COUNTRY")]
+    pub content_rating_country: Option<String>,
 
     /// Ceiling for the on-disk artwork cache, in bytes. Beam serves poster
     /// and backdrop art itself (ADR-0015), caching it under
@@ -434,6 +446,7 @@ impl fmt::Debug for ServerConfig {
             tvdb_api_key,
             tvdb_pin,
             metadata_language,
+            content_rating_country,
             artwork_cache_max_bytes,
             artwork_fetch_timeout_secs,
             artwork_max_image_bytes,
@@ -492,6 +505,7 @@ impl fmt::Debug for ServerConfig {
             .field("tvdb_api_key", &redact_option(tvdb_api_key))
             .field("tvdb_pin", &redact_option(tvdb_pin))
             .field("metadata_language", metadata_language)
+            .field("content_rating_country", content_rating_country)
             .field("artwork_cache_max_bytes", artwork_cache_max_bytes)
             .field("artwork_fetch_timeout_secs", artwork_fetch_timeout_secs)
             .field("artwork_max_image_bytes", artwork_max_image_bytes)
@@ -549,35 +563,6 @@ const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 /// The retention `BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS` accepts: at least a
 /// day, at most ten years.
 pub const PLAYBACK_TELEMETRY_RETENTION_DAYS: std::ops::RangeInclusive<u32> = 1..=3650;
-
-/// Renders an `Option` secret without its value.
-fn redact_option(secret: &Option<String>) -> Option<&'static str> {
-    secret.as_ref().map(|_| "<redacted>")
-}
-
-/// Replaces the password component of a `scheme://user:password@host/...`
-/// URL with `<redacted>`. URLs without a `user:password@` userinfo section
-/// are returned unchanged.
-fn redact_url_password(url: &str) -> String {
-    let Some(scheme_end) = url.find("://") else {
-        return url.to_string();
-    };
-    let rest = &url[scheme_end + 3..];
-    let authority_end = rest.find('/').unwrap_or(rest.len());
-    let Some(at) = rest[..authority_end].rfind('@') else {
-        return url.to_string();
-    };
-    let userinfo = &rest[..at];
-    let Some(colon) = userinfo.find(':') else {
-        return url.to_string();
-    };
-    format!(
-        "{}{}:<redacted>{}",
-        &url[..scheme_end + 3],
-        &userinfo[..colon],
-        &rest[at..]
-    )
-}
 
 /// Startup assessment of the cookie `Secure`-flag configuration; see
 /// [`ServerConfig::cookie_security_verdict`].
@@ -756,6 +741,7 @@ impl ServerConfig {
         }
 
         self.metadata_language = empty_to_none(self.metadata_language.take());
+        self.content_rating_country = empty_to_none(self.content_rating_country.take());
         self.tvdb_api_key = empty_to_none(self.tvdb_api_key.take());
         self.tvdb_pin = empty_to_none(self.tvdb_pin.take());
         // `list_by_comma` splits without trimming: `a, b` is `["a", " b"]`,
@@ -778,6 +764,20 @@ impl ServerConfig {
     /// Validates scalar configuration values that confique's type-level
     /// parsing can't (ranges, mutually-consistent bounds). Pure and
     /// side-effect-free so it can be unit-tested against a constructed config.
+    /// The country `BEAM_CONTENT_RATING_COUNTRY` names, the US when unset. A
+    /// code naming no country fails startup rather than matching no rating.
+    pub fn rating_country(&self) -> Result<CountryCode, ConfigError> {
+        let Some(code) = self.content_rating_country.as_deref() else {
+            return Ok(CountryCode::US);
+        };
+        CountryCode::parse(code).ok_or_else(|| {
+            ConfigError::InvalidValue(
+                "BEAM_CONTENT_RATING_COUNTRY".to_string(),
+                format!("must be an ISO 3166-1 alpha-2 country code, such as US or GB, got {code}"),
+            )
+        })
+    }
+
     fn validate_values(&self) -> Result<(), ConfigError> {
         crate::published_password::check(&self.database_url)
             .map_err(|e| ConfigError::InvalidValue("BEAM_DATABASE_URL".to_string(), e))?;
@@ -798,6 +798,8 @@ impl ServerConfig {
                 ),
             ));
         }
+
+        self.rating_country()?;
 
         for (name, per_minute) in [
             ("AUTH", self.rate_limit_auth_per_minute),

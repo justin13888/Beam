@@ -165,25 +165,30 @@ mod tests {
                 .map(Value::from)
                 .collect::<Vec<_>>()
         );
+        // Every certification within the ceiling, after the one library.
+        let ceiling = (2..=values.len())
+            .map(|n| format!("${n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         assert_eq!(
-            conditions.on_id(TitleKind::Movie, "cm.movie_id").as_deref(),
-            Some(
+            conditions.on_id(TitleKind::Movie, "cm.movie_id"),
+            Some(format!(
                 "EXISTS (SELECT 1 FROM library_movies l WHERE l.movie_id = cm.movie_id \
                  AND l.library_id IN ($1)) AND EXISTS (SELECT 1 FROM movies t \
-                 WHERE t.id = cm.movie_id AND t.content_rating IN ($2, $3, $4))"
-            )
+                 WHERE t.id = cm.movie_id AND t.content_rating IN ({ceiling}))"
+            ))
         );
         assert_eq!(
-            conditions.on_either("c.movie_id", "c.show_id").as_deref(),
-            Some(
+            conditions.on_either("c.movie_id", "c.show_id"),
+            Some(format!(
                 "((c.movie_id IS NOT NULL AND EXISTS (SELECT 1 FROM library_movies l \
                  WHERE l.movie_id = c.movie_id AND l.library_id IN ($1)) AND EXISTS \
                  (SELECT 1 FROM movies t WHERE t.id = c.movie_id AND t.content_rating \
-                 IN ($2, $3, $4))) OR (c.show_id IS NOT NULL AND EXISTS (SELECT 1 FROM \
+                 IN ({ceiling}))) OR (c.show_id IS NOT NULL AND EXISTS (SELECT 1 FROM \
                  library_shows l WHERE l.show_id = c.show_id AND l.library_id IN ($1)) \
                  AND EXISTS (SELECT 1 FROM shows t WHERE t.id = c.show_id AND \
-                 t.content_rating IN ($2, $3, $4))))"
-            )
+                 t.content_rating IN ({ceiling}))))"
+            ))
         );
     }
 

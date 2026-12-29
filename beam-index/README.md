@@ -10,10 +10,10 @@ probing, and metadata-enrichment sweeps. This runs as a set of background tasks 
 - **`probe`** -- the only module in the workspace linking `ffmpeg-next` (technical media probing:
   codecs, resolution, HDR/color metadata, duration, stream flags). Confined here specifically so
   no other crate needs an FFmpeg dependency; `beam-domain`/`beam-server` don't link it at all.
-- **`providers`** -- adapters behind `beam-domain`'s provider traits. `cameo` is the only module
-  depending on the [`cameo`](https://crates.io/crates/cameo) SDK, so nothing else in the workspace
-  sees a `cameo` type; `tvdb` is Beam's own TheTVDB v4 client, and `composite` asks cameo's
-  providers and then TheTVDB (see
+- **`providers`** -- adapters behind `beam-domain`'s provider traits. `cameo` (TMDB, AniList)
+  and `tvdb` (TheTVDB) are the only modules reading the records of the
+  [`cameo`](https://crates.io/crates/cameo) SDK, so nothing else in the workspace maps a `cameo`
+  type, and `composite` asks TMDB and AniList and then TheTVDB (see
   [ADR-0006](../docs/architecture/decisions/ADR-0006-cameo-enrichment.md)). `artwork` fetches
   artwork images for the server's cache, and `telemetry` sends the anonymous library report.
 - **`disc`** and **`library_file`** -- reading DVD/Blu-ray folder structures, and opening files

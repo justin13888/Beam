@@ -43,7 +43,7 @@ async-trait = "0.1"
 # sea-orm-migration's CLI tooling (via sqlx-sqlite, always compiled in
 # regardless of our postgres-only sea-orm feature selection) pins. See
 # docs/architecture/decisions/ADR-0006-cameo-enrichment.md.
-cameo = { version = "0.5.0", default-features = false, features = ["tmdb", "anilist"] }
+cameo = { version = "0.5.0", default-features = false, features = ["tmdb", "anilist", "tvdb"] }
 chrono = "0.4.45"
 confique = "0.5.0"
 # Beam filters nothing and opens no capture device, and the FFmpeg the server

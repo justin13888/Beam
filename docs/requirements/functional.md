@@ -452,9 +452,10 @@ strength. Each requirement is independently testable. See `product.md` for narra
 ## FR-3xx — Metadata Enrichment
 
 - **FR-301**: The server MUST enrich indexed movies and shows with metadata (poster URL, backdrop
-  URL, description, ratings, genres, release date) via the `cameo` crate, which unifies TMDB and
-  AniList sources, and via Beam's own TheTVDB adapter, asked after cameo's providers
-  ([ADR-0006](../architecture/decisions/ADR-0006-cameo-enrichment.md)).
+  URL, description, ratings, genres, release date) via the `cameo` crate, from TMDB and
+  AniList and then TheTVDB ([ADR-0006](../architecture/decisions/ADR-0006-cameo-enrichment.md)).
+  A title's content rating MUST be the one its provider lists for the country the operator
+  configures (`BEAM_CONTENT_RATING_COUNTRY`, default `US`), else the US one, else none.
 - **FR-302**: Metadata enrichment MUST run as a background pipeline that begins after a title has been
   indexed and classified, and MUST NOT block the indexing/classification scan itself.
 - **FR-303**: The server MUST persist enrichment status per title (e.g., pending, enriched, failed)

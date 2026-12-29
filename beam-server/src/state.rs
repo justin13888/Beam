@@ -764,18 +764,21 @@ pub(crate) async fn connect_oidc(
 /// matching the fail-fast precedent of `validate_values` and the
 /// cookie-Secure verdict.
 ///
-/// TheTVDB (issue #267) is Beam's own client beside cameo's, whose TheTVDB
-/// provider is not adopted yet (#723): with `BEAM_TVDB_API_KEY` set the two
-/// are asked together, cameo's providers first.
+/// TheTVDB (issue #267) is an adapter of its own over cameo's TheTVDB client:
+/// with `BEAM_TVDB_API_KEY` set it is asked after TMDB and AniList.
+///
+/// Both store the certification of `BEAM_CONTENT_RATING_COUNTRY`.
 pub(crate) fn build_enrichment_provider(
     config: &ServerConfig,
     clock: Arc<dyn Clock>,
 ) -> eyre::Result<Arc<dyn EnrichmentProvider>> {
+    let rating_country = config.rating_country()?;
     let built = beam_index::providers::cameo::build_client(
         CameoWiringConfig {
             tmdb_api_token: config.tmdb_api_token.clone(),
             anilist_enabled: config.anilist_enabled,
             metadata_language: config.metadata_language.clone(),
+            rating_country,
         },
         clock.clone(),
     );
@@ -784,6 +787,7 @@ pub(crate) fn build_enrichment_provider(
         TvdbWiringConfig {
             api_key: config.tvdb_api_key.clone(),
             pin: config.tvdb_pin.clone(),
+            rating_country,
         },
         clock,
     ) {

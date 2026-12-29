@@ -27,6 +27,27 @@ best-scoring match wins whichever provider it came from; on an exact tie the ear
 TheTVDB metadata is read in English, falling back to the record's own language;
 `BEAM_METADATA_LANGUAGE` applies to TMDB only.
 
+## Content ratings
+
+TMDB and TheTVDB list a rating for each country (`PG-13` in the US, `12A` in the UK). Beam stores
+one per title, chosen in this order:
+
+1. The rating of the country in `BEAM_CONTENT_RATING_COUNTRY`, a two-letter code such as `GB`.
+   It is `US` unless you set it.
+2. The US rating, when that country has none. "Not rated" counts as none.
+3. No rating.
+
+A title with no rating, or with a label Beam does not recognise, is **hidden from every user who has
+a maximum content rating**. AniList reports no ratings, so anime matched there has none.
+
+Ratings are stored when a title is enriched. After an upgrade, or after you change the country,
+refresh the titles you already have with `POST /v1/admin/media/refresh`.
+
+## Cast and crew
+
+Titles matched on TMDB or AniList also get their cast and main crew. For AniList these are the
+Japanese voice actors and the main staff. Titles matched on TheTVDB have no cast or crew.
+
 ## Absolute episode numbers and specials
 
 A file numbered absolutely, such as `[Group] Show - 030.mkv`, is indexed as episode 30 of season 1

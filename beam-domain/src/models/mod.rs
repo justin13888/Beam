@@ -4,6 +4,7 @@ pub mod applied_nfo;
 pub mod catalog;
 pub mod chapter;
 pub mod collection;
+pub mod country;
 pub mod enrichment;
 pub mod file;
 pub mod genre;

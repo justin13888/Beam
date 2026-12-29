@@ -73,7 +73,7 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
   revoked as well as granted (FR-106,
   [ADR-0003](../architecture/decisions/ADR-0003-oidc-bff-auth.md)).
 - Rich metadata enrichment (posters, backdrops, descriptions, ratings, genres, release dates,
-  season/episode titles) via the `cameo` crate (TMDB + AniList) and a TheTVDB adapter, run as an
+  season/episode titles) via the `cameo` crate (TMDB, AniList and TheTVDB), run as an
   asynchronous background pipeline after indexing
   ([ADR-0006](../architecture/decisions/ADR-0006-cameo-enrichment.md)).
 - A web client covering: OIDC login, library browsing, movie and show/season/episode detail pages,

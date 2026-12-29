@@ -107,15 +107,17 @@ the library one of them is in the cast or crew of.
 
 An administrator decides what each user sees. `GET /v1/admin/users/{id}/access` reads a user's
 access and `PUT` replaces it whole: `all_libraries`, or the `library_ids` granted, and a
-`max_content_rating` -- an age band from `all_ages` to `adult` that the US film and TV
-certifications fall into (`parental_guidance` takes `PG` and `TV-PG`, `teen` takes `PG-13` and
-`TV-14`, and so on). A user nobody restricted sees every library with no maximum.
+`max_content_rating` -- an age band from `all_ages` to `adult` that film and TV
+certifications fall into: `parental_guidance` takes `PG` and `TV-PG`, `teen` takes `PG-13` and
+`TV-14`, and another country's label takes the band of the youngest age it is for (`12A` is `teen`,
+`18` is `adult`). A user nobody restricted sees every library with no maximum.
 
 For a restricted user, browse, continue-watching, history and the library list hold only what they
 may see, and any route given the id of something else -- a title, its seasons and episodes, its
 files, subtitles and artwork -- answers `404` exactly as for an id that does not exist. Under a
 maximum rating, a title with no certification Beam recognises is hidden. A movie's or show's
-`content_rating` is the provider's certification, absent while none is known.
+`content_rating` is the provider's certification for the country the server is
+set to (`BEAM_CONTENT_RATING_COUNTRY`), or the US one, absent while none is known.
 
 What hangs off titles follows them. People search finds only people credited on one of them, a person's filmography lists only
 those, and a person credited on none answers `404`. `GET /v1/collections` lists only collections

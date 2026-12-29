@@ -100,6 +100,7 @@ echo "Checking Metadata Enrichment Configuration (cameo -> TMDB/AniList, then Th
 check_var "BEAM_ENRICH_INTERVAL_SECS"
 check_secret "BEAM_TMDB_API_TOKEN"
 check_var "BEAM_ANILIST_ENABLED"
+check_var "BEAM_CONTENT_RATING_COUNTRY"
 check_secret "BEAM_TVDB_API_KEY"
 check_secret "BEAM_TVDB_PIN"
 if [ -n "${BEAM_TVDB_PIN:-}" ] && [ -z "${BEAM_TVDB_API_KEY:-}" ]; then
