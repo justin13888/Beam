@@ -36,8 +36,9 @@ const LIMITS: readonly {
 	},
 ];
 
-/** The bounds are the server's: `UploadLimitKbps` in the API description. */
-const REFUSED = "Enter 0.5 to 100,000, or leave it blank for no limit.";
+/** The bounds are the server's: `UploadLimitKbps` in the API description. Not
+ * grouped, because a field refuses "100,000". */
+const REFUSED = "Enter 0.5 to 100000, or leave it blank for no limit.";
 
 /** `kbps` in megabits per second, as the fields take it: `7500` is `7.5`. */
 function toMbps(kbps: number | null): string {

@@ -1388,11 +1388,9 @@ describe("/admin upload limits tab", () => {
 		await user.click(saveButton());
 
 		await waitFor(async () => expect(await eachUser()).toBeInvalid());
-		// The range it names is the one the API declares.
+		// The range it names is the one the API declares, as a field reads it.
 		expect(await eachUser()).toHaveAccessibleDescription(
-			new RegExp(
-				`Enter ${minimum / 1000} to ${(maximum / 1000).toLocaleString("en-US")}`,
-			),
+			new RegExp(`Enter ${minimum / 1000} to ${maximum / 1000}, or`),
 		);
 		expect(await wholeServer()).toBeValid();
 		expect(requests.matching("PUT", PATH)).toHaveLength(1);
@@ -1400,6 +1398,32 @@ describe("/admin upload limits tab", () => {
 
 		await user.type(await eachUser(), "5");
 		expect(await eachUser()).toBeValid();
+	});
+
+	it("saves the ends of the range a refusal names", async () => {
+		const requests = recordRequests();
+		serveAdmin();
+		serveLimits();
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.clear(await wholeServer());
+		await user.type(await wholeServer(), "fast");
+		await user.click(saveButton());
+		const [, least = "", most = ""] =
+			/Enter (\S+) to (\S+), or/.exec(
+				(await screen.findByRole("alert")).textContent ?? "",
+			) ?? [];
+		await user.clear(await wholeServer());
+		await user.type(await wholeServer(), least);
+		await user.clear(await eachUser());
+		await user.type(await eachUser(), most);
+		await user.click(saveButton());
+
+		expect(await screen.findByText("Upload limits saved")).toBeInTheDocument();
+		expect(requests.matching("PUT", PATH).map((r) => r.body)).toEqual([
+			{ server_kbps: minimum, per_user_kbps: maximum },
+		]);
 	});
 
 	it.each(["fast", "-5", "1,000", "1e3", "9".repeat(400)])(
@@ -1440,6 +1464,33 @@ describe("/admin upload limits tab", () => {
 		expect(await wholeServer()).toHaveValue("9");
 		expect(await wholeServer()).toBeValid();
 		expect(saveButton()).toBeEnabled();
+	});
+
+	it("keeps the limits and what was typed when the server cannot reset them", async () => {
+		serveAdmin();
+		serveLimits();
+		server.use(
+			http.delete(`${BASE_URL}${PATH}`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+		const user = userEvent.setup();
+		renderRoute("/admin?tab=uploads");
+
+		await user.clear(await wholeServer());
+		await user.type(await wholeServer(), "9");
+		await user.click(
+			screen.getByRole("button", { name: "Use the configured limits" }),
+		);
+
+		expect(
+			await screen.findByText(/The upload limits could not be reset/),
+		).toBeInTheDocument();
+		expect(await wholeServer()).toHaveValue("9");
+		expect(await wholeServer()).toHaveAccessibleDescription(
+			/In force: 20 Mbit\/s/,
+		);
+		expect(await eachUser()).toHaveValue("4");
 	});
 
 	it("says so when the limits cannot be loaded", async () => {
