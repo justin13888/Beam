@@ -17,10 +17,12 @@
 //! it is exhaustively testable against hand-built generated values.
 
 mod admin;
+mod collection;
 mod enrichment;
 mod library;
 mod library_report;
 mod media;
+mod people;
 mod preferences;
 mod watching;
 
@@ -28,6 +30,7 @@ pub use admin::{
     AdminCounts, AdminEvent, AdminLogEntry, AdminLogPage, AdminStatus, AdminUser, AdminUserPage,
     DeviceSession, EnrichmentCounts, EventCategory, LogLevel, RecentScan, ServerHealth,
 };
+pub use collection::{CollectionDetail, CollectionPage, CollectionRef, CollectionSummary};
 pub use enrichment::{
     EnrichmentStatus, MatchCandidate, MediaEnrichment, MediaEnrichmentPage, MetadataField,
     PinSource,
@@ -46,6 +49,7 @@ pub use media::{
     BrowseQuery, EpisodeSummary, MediaDetail, MediaKind, MediaPage, MediaSortField, MediaSummary,
     MediaTypeFilter, SeasonSummary, SortOrder, browse_params,
 };
+pub use people::{CreditedPerson, CreditedTitle, PersonDetail, PersonPage, PersonSummary};
 pub use preferences::{LanguagePreferences, SubtitleMode};
 pub use watching::{
     ContinueWatchingEntry, HistoryEntry, HistoryPage, progress_fraction, start_position_secs,

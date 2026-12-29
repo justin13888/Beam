@@ -179,6 +179,12 @@ describe("a title's cast and crew", () => {
 					character: "Neo",
 					billing_order: 0,
 				},
+				{
+					person_id: "keanu",
+					name: "Keanu Reeves",
+					character: "Thomas Anderson",
+					billing_order: 0,
+				},
 			],
 			crew: [
 				{ person_id: "lana", name: "Lana Wachowski", job: "Director" },
@@ -189,7 +195,7 @@ describe("a title's cast and crew", () => {
 
 		const cast = await screen.findByRole("region", { name: "Cast" });
 		const neo = within(cast).getByRole("link", { name: /Keanu Reeves/ });
-		expect(neo).toHaveTextContent("Neo");
+		expect(neo).toHaveTextContent("Neo, Thomas Anderson");
 		const crew = within(screen.getByRole("region", { name: "Crew" }));
 		expect(crew.getAllByRole("link")).toHaveLength(1);
 		expect(crew.getByText("Director, Writer")).toBeVisible();

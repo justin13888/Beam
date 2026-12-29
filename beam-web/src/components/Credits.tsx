@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import type { components } from "@/api.gen";
 import { Poster } from "@/components/TitleCard";
 import { Button } from "@/components/ui/button";
+import { foldRoles } from "@/lib/credits";
 
 type Schemas = components["schemas"];
 
@@ -21,40 +22,47 @@ export function Credits({
 	const [isWhole, setIsWhole] = useState(false);
 	const castHeading = useId();
 	const crewHeading = useId();
-	const shown = isWhole ? cast : cast.slice(0, LEADING_CAST);
+	const people = foldRoles(
+		cast.map((credit) => ({
+			id: credit.person_id,
+			subject: credit,
+			role: credit.character,
+		})),
+	);
+	const shown = isWhole ? people : people.slice(0, LEADING_CAST);
 
 	return (
 		<>
-			{cast.length > 0 && (
+			{people.length > 0 && (
 				<section aria-labelledby={castHeading} className="mt-8">
 					<h2 id={castHeading} className="mb-3 text-xl font-semibold">
 						Cast
 					</h2>
 					<ul className="grid grid-cols-3 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-						{shown.map((credit) => (
-							<li key={`${credit.person_id} ${credit.character}`}>
+						{shown.map(({ id, subject, roles }) => (
+							<li key={id}>
 								<Link
 									to="/people/$id"
-									params={{ id: credit.person_id }}
+									params={{ id }}
 									className="group block rounded-md"
 								>
 									<Poster
-										name={credit.name}
-										path={credit.profile_url}
-										details={credit.character ?? undefined}
+										name={subject.name}
+										path={subject.profile_url}
+										details={roles.join(", ")}
 									/>
 								</Link>
 							</li>
 						))}
 					</ul>
-					{shown.length < cast.length && (
+					{shown.length < people.length && (
 						<Button
 							variant="outline"
 							size="sm"
 							className="mt-4"
 							onClick={() => setIsWhole(true)}
 						>
-							Show all {cast.length}
+							Show all {people.length}
 						</Button>
 					)}
 				</section>
@@ -65,17 +73,23 @@ export function Credits({
 						Crew
 					</h2>
 					<ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-						{byPerson(crew).map(({ id, name, jobs }) => (
+						{foldRoles(
+							crew.map((credit) => ({
+								id: credit.person_id,
+								subject: credit.name,
+								role: credit.job,
+							})),
+						).map(({ id, subject, roles }) => (
 							<li key={id}>
 								<Link
 									to="/people/$id"
 									params={{ id }}
 									className="font-medium text-link hover:underline"
 								>
-									{name}
+									{subject}
 								</Link>
 								<p className="text-sm text-muted-foreground">
-									{jobs.join(", ")}
+									{roles.join(", ")}
 								</p>
 							</li>
 						))}
@@ -84,19 +98,4 @@ export function Credits({
 			)}
 		</>
 	);
-}
-
-/** The crew with each person once, under all their jobs: whoever wrote and
- * directed a film is credited once for each. */
-function byPerson(crew: Schemas["CrewCredit"][]) {
-	const people = new Map<
-		string,
-		{ id: string; name: string; jobs: string[] }
-	>();
-	for (const { person_id: id, name, job } of crew) {
-		const person = people.get(id) ?? { id, name, jobs: [] };
-		if (!person.jobs.includes(job)) person.jobs.push(job);
-		people.set(id, person);
-	}
-	return [...people.values()];
 }

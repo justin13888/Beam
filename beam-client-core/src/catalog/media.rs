@@ -1,6 +1,8 @@
 //! Titles as the catalog lists them: browse pages, a title's detail, and the
 //! query that browses them.
 
+use super::collection::CollectionRef;
+use super::people::CreditedPerson;
 use super::watching::start_position_secs;
 use super::{absolute, rating_percent, unknown_kind};
 use crate::api::types as wire;
@@ -151,6 +153,15 @@ pub enum MediaDetail {
     Movie {
         /// Tile-level fields.
         summary: MediaSummary,
+        /// Its cast, top-billed first; empty while none is known.
+        #[uniffi(default)]
+        cast: Vec<CreditedPerson>,
+        /// Its key crew.
+        #[uniffi(default)]
+        crew: Vec<CreditedPerson>,
+        /// The collection it is in, such as a franchise.
+        #[uniffi(default)]
+        collection: Option<CollectionRef>,
     },
     /// A series, played through one of its episodes.
     Show {
@@ -158,6 +169,12 @@ pub enum MediaDetail {
         summary: MediaSummary,
         /// Seasons in server order.
         seasons: Vec<SeasonSummary>,
+        /// Its cast, top-billed first; empty while none is known.
+        #[uniffi(default)]
+        cast: Vec<CreditedPerson>,
+        /// Its key crew.
+        #[uniffi(default)]
+        crew: Vec<CreditedPerson>,
     },
 }
 
@@ -166,7 +183,7 @@ impl MediaDetail {
     #[must_use]
     pub fn summary(&self) -> &MediaSummary {
         match self {
-            Self::Movie { summary } | Self::Show { summary, .. } => summary,
+            Self::Movie { summary, .. } | Self::Show { summary, .. } => summary,
         }
     }
 }
@@ -253,6 +270,57 @@ impl MediaSummary {
             wire::MediaMetadata::Show(show) => Some(Self::from_show(&show, record)),
             wire::MediaMetadata::Unknown(_) => None,
         }
+    }
+
+    /// Normalise a film a collection lists. The generated client gives the
+    /// bare schema a type of its own, apart from the tagged one browse and
+    /// detail answer with, though the members are the same.
+    pub(super) fn from_collected(movie: wire::MovieMetadata, record: &ServerRecord) -> Self {
+        let wire::MovieMetadata {
+            id,
+            title,
+            description,
+            year,
+            release_date,
+            runtime_mins,
+            duration_secs,
+            poster_url,
+            backdrop_url,
+            genres,
+            ratings,
+            content_rating,
+            identifiers,
+            file_id,
+            source_count,
+            user_state,
+            cast,
+            crew,
+            collection,
+        } = movie;
+        Self::from_movie(
+            &wire::MediaMetadataMovie {
+                id,
+                title,
+                description,
+                year,
+                release_date,
+                runtime_mins,
+                duration_secs,
+                poster_url,
+                backdrop_url,
+                genres,
+                ratings,
+                content_rating,
+                identifiers,
+                file_id,
+                source_count,
+                user_state,
+                cast,
+                crew,
+                collection,
+            },
+            record,
+        )
     }
 
     fn from_movie(movie: &wire::MediaMetadataMovie, record: &ServerRecord) -> Self {
@@ -406,6 +474,15 @@ impl MediaDetail {
         Ok(match node {
             wire::MediaMetadata::Movie(movie) => Self::Movie {
                 summary: MediaSummary::from_movie(&movie, record),
+                cast: CreditedPerson::cast(movie.cast.into_option().unwrap_or_default(), record),
+                crew: CreditedPerson::crew(movie.crew.into_option().unwrap_or_default(), record),
+                collection: movie
+                    .collection
+                    .into_option()
+                    .map(|collection| CollectionRef {
+                        id: collection.id.to_string(),
+                        name: collection.name,
+                    }),
             },
             wire::MediaMetadata::Show(show) => Self::Show {
                 summary: MediaSummary::from_show(&show, record),
@@ -414,6 +491,8 @@ impl MediaDetail {
                     .iter()
                     .map(|season| SeasonSummary::from_generated(season, record))
                     .collect(),
+                cast: CreditedPerson::cast(show.cast.into_option().unwrap_or_default(), record),
+                crew: CreditedPerson::crew(show.crew.into_option().unwrap_or_default(), record),
             },
             wire::MediaMetadata::Unknown(title) => return Err(unknown_kind(title.tag())),
         })
@@ -666,7 +745,10 @@ mod tests {
     #[test]
     fn show_detail_carries_seasons_with_their_episodes() {
         let detail = detail(SHOW);
-        let MediaDetail::Show { seasons, summary } = &detail else {
+        let MediaDetail::Show {
+            seasons, summary, ..
+        } = &detail
+        else {
             panic!("a Show node must lower to a Show detail");
         };
         assert_eq!(summary.id, SHOW_ID);
@@ -721,7 +803,10 @@ mod tests {
             ]
         }"#;
         let detail = detail(WATCHED);
-        let MediaDetail::Show { seasons, summary } = &detail else {
+        let MediaDetail::Show {
+            seasons, summary, ..
+        } = &detail
+        else {
             panic!("a Show node must lower to a Show detail");
         };
         assert!(!summary.played);
@@ -773,7 +858,10 @@ mod tests {
             r#""title":"Return","source_count":1,"user_state":{"played":false,"position_secs":0.0"#,
             r#""title":"Return","source_count":1,"user_state":{"played":false,"position_secs":3100.0"#,
         );
-        let MediaDetail::Show { seasons, summary } = detail(&show) else {
+        let MediaDetail::Show {
+            seasons, summary, ..
+        } = detail(&show)
+        else {
             panic!("a Show node must lower to a Show detail");
         };
         let ret = &seasons[1].episodes[0];

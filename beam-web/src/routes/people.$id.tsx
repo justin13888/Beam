@@ -9,6 +9,7 @@ import { Poster } from "@/components/TitleCard";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { apiClient } from "@/lib/apiClient";
 import { artworkSrc } from "@/lib/artwork";
+import { foldRoles } from "@/lib/credits";
 import { displayTitle, joinDetails } from "@/lib/mediaLabels";
 import { apiError } from "@/lib/problem";
 import { requireSignIn } from "@/lib/routeGuards";
@@ -76,56 +77,45 @@ function PersonPage() {
 			</div>
 			<Filmography
 				heading="Cast"
-				titles={byTitle(
-					person.cast.map(({ title, character }) => ({
-						title,
-						role: character,
-					})),
-				)}
+				credits={person.cast.map(({ title, character }) => ({
+					id: title.id,
+					subject: title,
+					role: character,
+				}))}
 			/>
 			<Filmography
 				heading="Crew"
-				titles={byTitle(
-					person.crew.map(({ title, job }) => ({ title, role: job })),
-				)}
+				credits={person.crew.map(({ title, job }) => ({
+					id: title.id,
+					subject: title,
+					role: job,
+				}))}
 			/>
 		</div>
 	);
 }
 
-/** Each title once, in the order given, with every role the person has on it. */
-function byTitle(
-	credits: { title: CreditedTitle; role: string | null | undefined }[],
-) {
-	const titles = new Map<string, { title: CreditedTitle; roles: string[] }>();
-	for (const { title, role } of credits) {
-		const credited = titles.get(title.id) ?? { title, roles: [] };
-		if (role && !credited.roles.includes(role)) credited.roles.push(role);
-		titles.set(title.id, credited);
-	}
-	return [...titles.values()];
-}
-
 function Filmography({
 	heading,
-	titles,
+	credits,
 }: {
 	heading: string;
-	titles: ReturnType<typeof byTitle>;
+	credits: Parameters<typeof foldRoles<CreditedTitle>>[0];
 }) {
-	const id = useId();
+	const headingId = useId();
+	const titles = foldRoles(credits);
 	if (titles.length === 0) return null;
 	return (
-		<section aria-labelledby={id} className="mt-8">
-			<h2 id={id} className="mb-3 text-xl font-semibold">
+		<section aria-labelledby={headingId} className="mt-8">
+			<h2 id={headingId} className="mb-3 text-xl font-semibold">
 				{heading}
 			</h2>
 			<ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-				{titles.map(({ title, roles }) => (
-					<li key={title.id}>
+				{titles.map(({ id, subject: title, roles }) => (
+					<li key={id}>
 						<Link
 							to="/media/$id"
-							params={{ id: title.id }}
+							params={{ id }}
 							className="group block rounded-md"
 						>
 							<Poster
