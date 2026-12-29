@@ -51,12 +51,17 @@ test("a new install signs in, adds a library and plays a file @install", async (
 		ttl: "10m",
 	});
 	await page.goto(`${IDP}/lc/${token}`);
-	await expect(page).toHaveURL(new RegExp(`^${IDP}/settings`));
+	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+	await page
+		.getByRole("button", { name: "Stay signed in", exact: true })
+		.click();
+	// Signed in, and offered a passkey.
+	await expect(page).toHaveURL(`${IDP}/signup/add-passkey`);
 
 	await page.goto("/login");
 	await page.getByRole("button", { name: "Sign in with SSO" }).click();
 	// It asks once whether Beam may know who this is.
-	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+	await page.getByRole("button", { name: "Continue to Beam" }).click();
 	await expect(
 		page.getByRole("banner").getByRole("link", { name: /Hello, / }),
 	).toBeVisible();

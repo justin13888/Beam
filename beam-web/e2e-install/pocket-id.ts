@@ -8,14 +8,13 @@ import { api } from "./idp";
 
 const callback = `${process.env.BEAM_URL}/v1/auth/callback`;
 
-const client = await api("oidc/clients", {
+const client = await api("clients", {
 	name: "Beam",
 	callbackURLs: [callback],
 	logoutCallbackURLs: [],
 	isPublic: false,
 	pkceEnabled: true,
 });
-const { secret } = await api(`oidc/clients/${client.id}/secret`, {});
 const group = await api("user-groups", {
 	name: "beam-admin",
 	friendlyName: "Beam admins",
@@ -30,4 +29,4 @@ await api("users", {
 	userGroupIds: [group.id],
 });
 
-console.log(`BEAM_OIDC_CLIENT_ID=${client.id}\nBEAM_OIDC_CLIENT_SECRET=${secret}`);
+console.log(`BEAM_OIDC_CLIENT_ID=${client.id}\nBEAM_OIDC_CLIENT_SECRET=${client.createdSecret.secret}`);

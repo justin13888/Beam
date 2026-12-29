@@ -1,7 +1,7 @@
 # A virtual machine to compare TCP settings in: a kernel with BBR and netem as
 # modules, which loads them without touching the host's, and the whole of its
 # userland as the initial ramdisk.
-FROM docker.io/library/alpine:3.25.1@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1
+FROM docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache qemu-system-x86_64 cpio \
     && mkdir -p /vm/etc/apk \
     && cp -r /etc/apk/keys /etc/apk/repositories /vm/etc/apk/ \

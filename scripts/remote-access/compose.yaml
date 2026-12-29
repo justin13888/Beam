@@ -21,7 +21,7 @@ services:
     depends_on: [web]
 
   caddy:
-    image: docker.io/caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b
+    image: docker.io/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     network_mode: "service:web"
     volumes: ["./caddy:/etc/caddy:ro,z"]
     depends_on: [web]
@@ -37,7 +37,7 @@ services:
 
   # The rented server, on the networks of both sides.
   frps:
-    image: docker.io/fatedier/frps:v0.72.1@sha256:046bd956b6c3cae4ce0756081536ec09d2fe797b4e55a0dcea3e8b63123a6b1a
+    image: docker.io/fatedier/frps:v0.73.0@sha256:07e1c34ce9ed1d2255a0124006bb5d2e81dc458179180f29fb4e31ed921bdbfd
     command: ["-c", "/etc/frp/frps.toml"]
     volumes: ["./frps.toml:/etc/frp/frps.toml:ro,z"]
     networks:
@@ -47,7 +47,7 @@ services:
         ipv4_address: 192.0.2.20
 
   frpc:
-    image: docker.io/fatedier/frpc:v0.72.1@sha256:3029c5c8e8bed962eecedcda1d31b42b2be09c056ca33178c2b0c91155d2b3b6
+    image: docker.io/fatedier/frpc:v0.73.0@sha256:b5ae01db8e23a15afc0a72c717a7e5c62ba9ec279fa52b46251f3cb9fc56dc89
     command: ["-c", "/etc/frp/frpc.toml"]
     network_mode: "service:web"
     volumes: ["./frpc:/etc/frp:ro,z"]

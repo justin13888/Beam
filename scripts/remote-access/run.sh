@@ -168,14 +168,19 @@ sign_in() {
         rm -f jar
         ask() {
             [ -z "$MUTUAL" ] || set -- --cert /viewer/device.crt --key /viewer/device.key "$@"
-            curl -sS --cacert /viewer/root.crt -b jar -c jar -L "$@"
+            curl -sS --cacert /viewer/root.crt -b jar -c jar "$@"
         }
         # Caddy, and Beam once it has found the provider, take a moment to be there.
-        ask --retry 40 --retry-delay 2 --retry-all-errors --fail --no-progress-meter -o form -w "%{url_effective}" \
+        ask -L --retry 40 --retry-delay 2 --retry-all-errors --fail --no-progress-meter -o form -w "%{url_effective}" \
             https://beam.example.com/v1/auth/login > at 2> refused || { cat refused >&2; exit 1; }
         action=$(sed -n "s/.*<form[^>]*action=\"\([^\"]*\)\".*/\1/p" form | sed "s/&amp;/\&/g")
-        ask --fail -o /dev/null --data login=ada@example.com --data password=password \
-            "https://id.example.com$action"
+        # Back to Beam one redirect at a time: curl does not show the certificate
+        # to a host it was redirected to, and a browser does.
+        next=$(ask --fail -o /dev/null -w "%{redirect_url}" --data login=ada@example.com \
+            --data password=password "https://id.example.com$action")
+        while [ -n "$next" ]; do
+            next=$(ask --fail -o /dev/null -w "%{redirect_url}" "$next")
+        done
         awk "\$6 == \"__Host-beam_session\" { print \$7 }" jar
     ')
     [ -n "$session" ] || {
