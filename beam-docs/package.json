@@ -19,7 +19,7 @@
     "og:build": "bun run scripts/build-og-image.mjs"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.41.11",
+    "@astrojs/starlight": "^0.43.4",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.5.3",
     "sharp": "^0.35.6",
