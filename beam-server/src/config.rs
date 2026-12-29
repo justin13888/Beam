@@ -400,6 +400,10 @@ pub struct ServerConfig {
     /// Whether Beam may look for newer releases of itself.
     #[config(nested)]
     pub release_check: crate::services::release_check::ReleaseCheckConfig,
+
+    /// How fast files may leave this server.
+    #[config(nested)]
+    pub upload: crate::services::bandwidth::UploadConfig,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -465,6 +469,7 @@ impl fmt::Debug for ServerConfig {
             trickplay,
             markers,
             release_check,
+            upload,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -539,6 +544,7 @@ impl fmt::Debug for ServerConfig {
             .field("trickplay", trickplay)
             .field("markers", markers)
             .field("release_check", release_check)
+            .field("upload", upload)
             .finish()
     }
 }
@@ -825,6 +831,7 @@ impl ServerConfig {
         self.trusted_proxy_policy()?;
         self.response_headers.validate()?;
         self.oidc_credential()?;
+        self.upload.validate()?;
 
         // An expected admin-claim value is meaningless without the claim to
         // read it from -- reject the half-configured combination up front

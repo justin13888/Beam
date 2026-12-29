@@ -15,6 +15,7 @@ pub mod search;
 pub mod streams;
 pub mod telemetry;
 pub(crate) mod time;
+pub mod upload_limits;
 
 pub use admin::*;
 pub use auth::*;
@@ -30,3 +31,4 @@ pub use problems::*;
 pub use search::*;
 pub use streams::*;
 pub use telemetry::*;
+pub use upload_limits::*;

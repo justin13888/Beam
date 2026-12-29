@@ -236,6 +236,31 @@ build their response with Kynos's `Served` range engine (`beam-server/src/routes
   `If-Match` or `If-Unmodified-Since` is `412 Precondition Failed`. Separately, a changed file is
   caught by the indexer's `mtime`/`hash_xxh3` change detection (see `data-model.md`).
 
+## Upload limits
+
+Off by default. `BEAM_UPLOAD_LIMIT_KBPS`, `BEAM_UPLOAD_LIMIT_PER_USER_KBPS` or
+`PUT /v1/admin/upload-limits` set how fast file bytes leave the server
+(`beam-server/src/services/bandwidth.rs`). Kynos reads a response 64 KiB at a time, and under a limit
+each of those pieces waits for its turn before it is read:
+
+- **The limits are token buckets**, one for the server and one for each user, holding a tenth of a
+  second. A piece may put a bucket in debt, and nothing more goes until that is paid, so the average
+  holds whatever the size of a piece.
+- **Playback goes first.** A download's piece is sent only while no playback that could be sent is
+  waiting. A player stops asking once its buffer is full, which is when downloads run. Where playback
+  alone wants more than the limit, downloads stop, and a client or proxy may give up on one; it resumes
+  by range.
+- **Users take equal turns** by bytes (start-time fair queueing over users, not responses), so opening
+  more connections gains nothing. A user below their share leaves the rest to the others.
+- **A change holds at the next piece** of every running response. An administrator's limits are stored,
+  and replace the configured ones until cleared.
+
+A media grant counts against the user who asked for it. A request is exempt only when it certainly
+comes from a network in `BEAM_UPLOAD_EXEMPT_NETWORKS`; everything uncertain is remote. Limits count
+file bytes alone, not artwork, subtitles, the API, or what TLS and TCP add, which is why the limit
+belongs a little under the line's real speed. They are kept in memory by the one server process
+(ADR-0018), and a server with no limit asks one atomic flag for each piece.
+
 ## Subtitles
 
 Subtitles are never burned in or composited server-side, and a subtitle stream inside a video is

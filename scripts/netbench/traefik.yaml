@@ -1,0 +1,41 @@
+# The bench proxy's routes: the API to the server, the rest to the web app, and
+# Dex on a port of its own, where the Android client approves a sign-in.
+http:
+  routers:
+    api:
+      entryPoints: [beam]
+      rule: PathPrefix(`/v1`)
+      service: server
+      tls: {}
+    web:
+      entryPoints: [beam]
+      rule: PathPrefix(`/`)
+      service: web
+      tls: {}
+    dex:
+      entryPoints: [dex]
+      rule: PathPrefix(`/`)
+      service: dex
+      tls: {}
+  services:
+    server:
+      loadBalancer:
+        servers:
+          - url: http://server:8000
+        responseForwarding:
+          flushInterval: -1
+    web:
+      loadBalancer:
+        servers:
+          - url: http://web:8080
+    dex:
+      loadBalancer:
+        servers:
+          - url: http://dex:5556
+
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/cert.pem
+        keyFile: /certs/key.pem

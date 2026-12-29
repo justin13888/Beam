@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use beam_auth::utils::backchannel_logout::UsedLogoutTokens;
 use beam_domain::services::Clock;
 
+use crate::services::bandwidth::UploadBudget;
 use crate::services::media_grant::MediaGrantSigner;
 use crate::services::stream_registry::StreamRegistry;
 
@@ -17,6 +18,7 @@ use crate::services::stream_registry::StreamRegistry;
 pub struct LiveState {
     pub media_grants: MediaGrantSigner,
     pub streams: Arc<StreamRegistry>,
+    pub uploads: Arc<UploadBudget>,
     pub used_logout_tokens: UsedLogoutTokens,
     /// Requests arriving through a proxy Beam was not told to trust, so every
     /// client looks like that proxy (`BEAM_TRUSTED_PROXIES`).
@@ -26,10 +28,11 @@ pub struct LiveState {
 }
 
 impl LiveState {
-    pub fn new(clock: Arc<dyn Clock>) -> Self {
+    pub fn new(clock: Arc<dyn Clock>, uploads: UploadBudget) -> Self {
         Self {
             media_grants: MediaGrantSigner::random(),
             streams: Arc::new(StreamRegistry::new(clock)),
+            uploads: Arc::new(uploads),
             used_logout_tokens: UsedLogoutTokens::default(),
             untrusted_proxy: Sighting::default(),
             public_metrics: Sighting::default(),
@@ -82,7 +85,7 @@ fn is_nearby(address: IpAddr) -> bool {
 }
 
 /// `Ipv4Addr::is_shared`, which is not stable yet.
-fn is_shared(address: Ipv4Addr) -> bool {
+pub(crate) fn is_shared(address: Ipv4Addr) -> bool {
     let [first, second, _, _] = address.octets();
     first == 100 && (64..128).contains(&second)
 }
@@ -117,7 +120,9 @@ mod tests {
     /// Whether the proxy looks untrusted, and the metrics public, after one
     /// request from `peer`.
     fn after(peer: &str, client: &str, was_forwarded: bool, is_for_metrics: bool) -> (bool, bool) {
-        let live = LiveState::new(Arc::new(TestClock::new()));
+        let clock = Arc::new(TestClock::new());
+        let uploads = UploadBudget::new(clock.clone(), Default::default(), Default::default());
+        let live = LiveState::new(clock, uploads);
         let now = Instant::now();
         let arrival = Arrival {
             peer: peer.parse().unwrap(),
