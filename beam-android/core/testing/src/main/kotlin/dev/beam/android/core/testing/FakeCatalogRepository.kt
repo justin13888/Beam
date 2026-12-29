@@ -3,10 +3,16 @@ package dev.beam.android.core.testing
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import uniffi.beam_client_core.BeamException
 import uniffi.beam_client_core.BrowseQuery
+import uniffi.beam_client_core.CollectionDetail
+import uniffi.beam_client_core.CollectionPage
+import uniffi.beam_client_core.CollectionSummary
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.LibrarySummary
 import uniffi.beam_client_core.MediaDetail
 import uniffi.beam_client_core.MediaPage
+import uniffi.beam_client_core.PersonDetail
+import uniffi.beam_client_core.PersonPage
+import uniffi.beam_client_core.PersonSummary
 
 /** A catalog that answers from memory. */
 public class FakeCatalogRepository : CatalogRepository {
@@ -60,6 +66,59 @@ public class FakeCatalogRepository : CatalogRepository {
         failWith?.let { throw it }
         return details[mediaId]
             ?: throw BeamException.NotFound("No title with id $mediaId", "about:blank")
+    }
+
+    /** The collections there are, by id; [collections] lists them in one page. */
+    public var collectionDetails: MutableMap<String, CollectionDetail> = mutableMapOf()
+
+    override suspend fun collections(
+        first: UInt,
+        after: String?,
+    ): CollectionPage {
+        failWith?.let { throw it }
+        val summaries =
+            collectionDetails.values.map {
+                CollectionSummary(it.id, it.name, it.posterUrl, it.movies.size.toUInt())
+            }
+        return CollectionPage(summaries, endCursor = null, hasNextPage = false)
+    }
+
+    override suspend fun collection(collectionId: String): CollectionDetail {
+        failWith?.let { throw it }
+        return collectionDetails[collectionId]
+            ?: throw BeamException.NotFound("No collection with id $collectionId", "about:blank")
+    }
+
+    /** The people there are, by id; [people] finds them by name, [peoplePageSize] at a time. */
+    public var personDetails: MutableMap<String, PersonDetail> = mutableMapOf()
+
+    /** How many people [people] answers with at once, whatever it is asked for. */
+    public var peoplePageSize: Int = Int.MAX_VALUE
+
+    /** Every `(query, after)` [people] was called with, in order. */
+    public val peopleCalls: MutableList<Pair<String?, String?>> = mutableListOf()
+
+    override suspend fun people(
+        query: String?,
+        first: UInt,
+        after: String?,
+    ): PersonPage {
+        peopleCalls += query to after
+        failWith?.let { throw it }
+        val found = personDetails.values.filter { it.name.contains(query.orEmpty(), ignoreCase = true) }
+        val from = after?.let { cursor -> found.indexOfFirst { it.id == cursor } + 1 } ?: 0
+        val page = found.drop(from).take(peoplePageSize)
+        return PersonPage(
+            page.map { PersonSummary(it.id, it.name, it.profileUrl) },
+            endCursor = page.lastOrNull()?.id,
+            hasNextPage = from + page.size < found.size,
+        )
+    }
+
+    override suspend fun person(personId: String): PersonDetail {
+        failWith?.let { throw it }
+        return personDetails[personId]
+            ?: throw BeamException.NotFound("No person with id $personId", "about:blank")
     }
 
     override suspend fun genres(): List<String> {

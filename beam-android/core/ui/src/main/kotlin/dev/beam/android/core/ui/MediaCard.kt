@@ -4,11 +4,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,6 +55,33 @@ public fun MediaCard(
             }
         }
 
+    PosterCard(
+        name = media.title,
+        details = subtitle,
+        artworkUrl = media.posterUrl,
+        onClick = onClick,
+        modifier = modifier,
+        progress = progress,
+    )
+}
+
+/**
+ * A tile of anything with a picture and a name: a title, a collection, a
+ * person. The whole tile is one thing to a screen reader, as [MediaCard]'s is.
+ *
+ * @param details one line under the name, or empty for none.
+ * @param fallbackIcon what stands in for the picture where there is none.
+ */
+@Composable
+public fun PosterCard(
+    name: String,
+    details: String,
+    artworkUrl: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fallbackIcon: ImageVector = Icons.Rounded.Movie,
+    progress: Float? = null,
+) {
     Column(
         // Width is the caller's decision: a row wants a fixed poster width, a
         // grid wants to fill its cell.
@@ -60,27 +90,31 @@ public fun MediaCard(
                 .tileClickable(onClick)
                 .semantics(mergeDescendants = true) {
                     contentDescription =
-                        listOf(media.title, subtitle)
+                        listOf(name, details)
                             .filter { it.isNotBlank() }
                             .joinToString(", ")
                 }.padding(tilePadding()),
     ) {
         Box(contentAlignment = Alignment.BottomStart) {
-            Artwork(url = media.posterUrl, aspectRatio = BeamSizes.PosterAspectRatio)
+            Artwork(
+                url = artworkUrl,
+                aspectRatio = BeamSizes.PosterAspectRatio,
+                fallbackIcon = fallbackIcon,
+            )
             if (progress != null) {
                 WatchProgressBar(progress = progress, modifier = Modifier.fillMaxWidth())
             }
         }
         Text(
-            text = media.title,
+            text = name,
             style = MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = BeamSpacing.Small),
         )
-        if (subtitle.isNotBlank()) {
+        if (details.isNotBlank()) {
             Text(
-                text = subtitle,
+                text = details,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

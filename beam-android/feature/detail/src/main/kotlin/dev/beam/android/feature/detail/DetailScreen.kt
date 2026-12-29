@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Tune
@@ -32,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +64,7 @@ import dev.beam.android.core.model.UiText
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.ui.Format
+import dev.beam.android.core.ui.PosterCard
 import dev.beam.android.core.ui.asString
 import dev.beam.android.core.ui.clearOfNavigationBar
 import dev.beam.android.core.ui.entryFocus
@@ -70,6 +74,7 @@ import dev.beam.android.core.ui.remotePlace
 import dev.beam.android.core.ui.remoteRow
 import dev.beam.android.core.ui.remoteStop
 import dev.beam.android.core.ui.resolve
+import uniffi.beam_client_core.CreditedPerson
 import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.MediaSourceView
 
@@ -78,6 +83,8 @@ import uniffi.beam_client_core.MediaSourceView
 public fun DetailRoute(
     onPlay: (PlaybackRequest) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenPerson: (String) -> Unit = {},
+    onOpenCollection: (String) -> Unit = {},
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -98,6 +105,8 @@ public fun DetailRoute(
         onRetry = viewModel::refresh,
         modifier = modifier,
         onSetWatched = viewModel::setWatched,
+        onOpenPerson = onOpenPerson,
+        onOpenCollection = onOpenCollection,
     )
 }
 
@@ -114,6 +123,8 @@ internal fun DetailScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     onSetWatched: (id: String, watched: Boolean) -> Unit = { _, _ -> },
+    onOpenPerson: (String) -> Unit = {},
+    onOpenCollection: (String) -> Unit = {},
 ) {
     val content = state.valueOrNull
     val snackbarHost = remember { SnackbarHostState() }
@@ -139,6 +150,8 @@ internal fun DetailScreen(
                     onDismissPicker = onDismissPicker,
                     onDownload = onDownload,
                     onSetWatched = onSetWatched,
+                    onOpenPerson = onOpenPerson,
+                    onOpenCollection = onOpenCollection,
                 )
             }
 
@@ -174,6 +187,8 @@ private fun DetailContent(
     onDismissPicker: () -> Unit,
     onDownload: (fileId: String, title: String, subtitle: String?) -> Unit,
     onSetWatched: (id: String, watched: Boolean) -> Unit,
+    onOpenPerson: (String) -> Unit,
+    onOpenCollection: (String) -> Unit,
 ) {
     val summary = state.summary
 
@@ -271,6 +286,17 @@ private fun DetailContent(
             }
         }
 
+        state.collection?.let { collection ->
+            item(key = "collection") {
+                TextButton(
+                    onClick = { onOpenCollection(collection.id) },
+                    modifier = Modifier.padding(horizontal = BeamSpacing.Small),
+                ) {
+                    Text(stringResource(R.string.detail_part_of_collection, collection.name))
+                }
+            }
+        }
+
         if (summary.genres.isNotEmpty()) {
             item(key = "genres") {
                 LazyRow(
@@ -332,6 +358,38 @@ private fun DetailContent(
                     episode = episode,
                     onPlay = { state.playEpisode(episode)?.let(onPlay) },
                     onToggleWatched = { onSetWatched(episode.id, !episode.played) },
+                )
+            }
+        }
+
+        people("cast", R.string.detail_cast, state.cast, onOpenPerson)
+        people("crew", R.string.detail_crew, state.crew, onOpenPerson)
+    }
+}
+
+/** A row of the people a title credits, or nothing where none is known. */
+private fun LazyListScope.people(
+    section: String,
+    heading: Int,
+    people: List<CreditedPerson>,
+    onOpenPerson: (String) -> Unit,
+) {
+    if (people.isEmpty()) return
+    item(key = "$section-header") { SectionHeader(title = stringResource(heading)) }
+    item(key = section) {
+        LazyRow(
+            modifier = Modifier.remoteRow(),
+            contentPadding = PaddingValues(horizontal = BeamSpacing.Medium),
+            horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Compact),
+        ) {
+            items(people, key = { it.personId }) { person ->
+                PosterCard(
+                    name = person.name,
+                    details = person.roles.joinToString(),
+                    artworkUrl = person.profileUrl,
+                    onClick = { onOpenPerson(person.personId) },
+                    modifier = Modifier.width(BeamSizes.PosterWidth),
+                    fallbackIcon = Icons.Rounded.Person,
                 )
             }
         }

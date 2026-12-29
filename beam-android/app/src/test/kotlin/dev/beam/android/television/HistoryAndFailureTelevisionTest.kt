@@ -103,7 +103,8 @@ class HistoryAndFailureTelevisionTest : TelevisionAppTest() {
         onTelevision {
             openTab("Explore")
             press(Key.DirectionUp)
-            press(Key.DirectionRight)
+            // Past collections, people and the sort.
+            repeat(3) { press(Key.DirectionRight) }
             button("Movies").assertIsFocused()
 
             // Nothing matches, so the failure has the screen to itself.

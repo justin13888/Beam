@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -73,8 +74,35 @@ public fun MediaGrid(
     onLoadMore: (() -> Unit)? = null,
     contentPadding: PaddingValues = listContentPadding(PaddingValues(BeamSpacing.Medium)),
 ) {
+    PosterGrid(modifier, state, itemCount = items.size, onLoadMore, contentPadding) {
+        gridItems(items = items, key = { it.id }) { media ->
+            MediaCard(
+                media = media,
+                onClick = { onItemClick(media) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * [MediaGrid]'s layout and paging, for tiles of any kind and headings between
+ * them.
+ *
+ * @param itemCount how many items [content] lays out, which paging is measured
+ *   against; needed only with [onLoadMore].
+ */
+@Composable
+public fun PosterGrid(
+    modifier: Modifier = Modifier,
+    state: LazyGridState = rememberLazyGridState(),
+    itemCount: Int = 0,
+    onLoadMore: (() -> Unit)? = null,
+    contentPadding: PaddingValues = listContentPadding(PaddingValues(BeamSpacing.Medium)),
+    content: LazyGridScope.() -> Unit,
+) {
     if (onLoadMore != null) {
-        val shouldLoadMore by remember(state, items.size) {
+        val shouldLoadMore by remember(state, itemCount) {
             derivedStateOf {
                 val last =
                     state.layoutInfo.visibleItemsInfo
@@ -82,10 +110,10 @@ public fun MediaGrid(
                         ?.index ?: return@derivedStateOf false
                 // Two rows of slack, so the request is in flight before the
                 // user can see that there is nothing below.
-                last >= items.size - PrefetchDistance
+                last >= itemCount - PrefetchDistance
             }
         }
-        LaunchedEffect(state, items.size) {
+        LaunchedEffect(state, itemCount) {
             snapshotFlow { shouldLoadMore }
                 .distinctUntilChanged()
                 .filter { it }
@@ -100,15 +128,8 @@ public fun MediaGrid(
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(BeamSpacing.Compact),
         verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
-    ) {
-        gridItems(items = items, key = { it.id }) { media ->
-            MediaCard(
-                media = media,
-                onClick = { onItemClick(media) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
+        content = content,
+    )
 }
 
 private val TelevisionColumns = GridCells.Adaptive(BeamSizes.GridPosterMinWidth)

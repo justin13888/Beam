@@ -37,6 +37,7 @@ class ExploreScreenshotTest(
                 onLoadMore = {},
                 onRetry = {},
                 onOpenMedia = {},
+                links = CatalogLinks(onOpenCollections = {}, onOpenPeople = {}),
             )
         }
     }
