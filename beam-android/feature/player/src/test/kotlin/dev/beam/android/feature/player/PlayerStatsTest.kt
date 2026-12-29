@@ -17,9 +17,11 @@ import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.assertAccessible
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
+import uniffi.beam_client_core.SourcePartView
 
 /** The stats, on a television: there with the controls the remote has to reach them. */
 class PlayerStatsTest : TelevisionPlayerTest() {
@@ -90,7 +92,8 @@ class PlayerStatsTest : TelevisionPlayerTest() {
         assertEquals("hevc · 3840x2160 · 23.976 fps", rows["Video"])
         assertEquals("eac3 · 6 ch · 48000 Hz", rows["Audio"])
         assertEquals("c2.qti.hevc.decoder", rows["Video decoder"])
-        assertEquals("24.0 Mbps", rows["Average bit rate"])
+        // The size over the length, not the 24 Mbps its video track declares.
+        assertEquals("22.9 Mbps", rows["Average bit rate"])
         assertEquals("1920x1080", rows["Drawn in"])
         assertEquals("28.4 s", rows["Buffer"])
         assertEquals("45.2 Mbps", rows["Connection"])
@@ -101,11 +104,61 @@ class PlayerStatsTest : TelevisionPlayerTest() {
 
     @Test
     fun `while a television plays, only what is known of the file is said, and not which television`() {
-        val rows = rows(PlayerScreenState(playback = playing().copy(castingTo = "Living Room")), stats = null)
+        val state =
+            PlayerScreenState(
+                playback = playing().copy(castingTo = "Living Room"),
+                sources = listOf(Fixtures.source(hdrFormat = "HDR10")),
+            )
+        val rows = rows(state, stats = null)
 
-        assertEquals(setOf("Delivery", "Speed", "Playback position"), rows.keys)
+        assertEquals(
+            setOf("Delivery", "Container", "Video", "Audio", "Average bit rate", "Speed", "Playback position"),
+            rows.keys,
+        )
+        assertEquals("hevc · 3840x2160 · HDR10", rows["Video"])
+        assertEquals("eac3 · 6 ch", rows["Audio"])
         assertFalse(rows.values.any { "Living Room" in it })
     }
+
+    @Test
+    fun `a later part is not given the first one's tracks, and has its own bit rate`() {
+        val source =
+            Fixtures.source(fileId = "part-1", hdrFormat = "HDR10").copy(
+                parts = listOf(part("part-1", 9_000_000_000uL), part("part-2", 3_000_000_000uL)),
+            )
+
+        fun playing(index: Int) =
+            PlayerScreenState(
+                playback =
+                    playing().copy(
+                        partIndex = index,
+                        partCount = 2,
+                        parts = listOf(Fixtures.part("part-1"), Fixtures.part("part-2")),
+                    ),
+                sources = listOf(source),
+            )
+        val first = rows(playing(0), MEASURED)
+        assertEquals("hevc · 3840x2160 · 23.976 fps · HDR10", first["Video"])
+        assertEquals("24.0 Mbps", first["Average bit rate"])
+
+        val second = rows(playing(1), MEASURED)
+        assertEquals("hevc · 3840x2160 · 23.976 fps", second["Video"])
+        assertEquals("8.0 Mbps", second["Average bit rate"])
+        assertNull(rows(playing(1), stats = null)["Video"])
+    }
+
+    /** A part of 3 000 seconds. */
+    private fun part(
+        fileId: String,
+        sizeBytes: ULong,
+    ) = SourcePartView(
+        fileId = fileId,
+        partNumber = null,
+        sizeBytes = sizeBytes,
+        durationSecs = 3_000.0,
+        streamUrl = "https://beam.test/v1/files/$fileId/stream",
+        subtitleTracks = emptyList(),
+    )
 
     private fun open() {
         control("Playback settings").performClick()

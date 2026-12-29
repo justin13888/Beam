@@ -43,6 +43,7 @@ import dev.beam.android.core.ui.Format
 import dev.beam.android.core.ui.joinMetadata
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import uniffi.beam_client_core.MediaSourceView
 import java.util.Locale
 
 /** One line of the stats. */
@@ -70,6 +71,10 @@ internal fun statRows(
     val fileId = playback.part?.fileId ?: playback.request?.fileId
     val source = state.sources.firstOrNull { fileId != null && it.holds(fileId) }
     val delivery = if (playback.castingTo == null) R.string.player_stats_here else R.string.player_stats_elsewhere
+    // The catalogue describes the tracks of a source's first part alone.
+    val described = source?.takeIf { (it.parts.firstOrNull()?.fileId ?: it.fileId) == fileId }
+    // Which of several plays is only known of what this device plays.
+    val onlyAudio = described?.audioTracks?.singleOrNull()
     val video = stats?.video
     val audio = stats?.audio
     return listOfNotNull(
@@ -77,20 +82,20 @@ internal fun statRows(
         R.string.player_stats_container to source?.container,
         R.string.player_stats_video to
             listOfNotNull(
-                video?.codec,
-                size(video?.width, video?.height),
+                video?.codec ?: described?.videoCodec,
+                size(video?.width, video?.height) ?: size(described?.width?.toInt(), described?.height?.toInt()),
                 video?.frameRate?.let { String.format(Locale.US, "%.3f fps", it) },
-                source?.hdrFormat,
+                described?.hdrFormat,
             ).joinMetadata(resources),
         R.string.player_stats_audio to
             listOfNotNull(
-                audio?.codec,
-                audio?.channels?.let { "$it ch" },
+                audio?.codec ?: onlyAudio?.codec,
+                (audio?.channels ?: onlyAudio?.channels)?.let { "$it ch" },
                 audio?.sampleRate?.let { "$it Hz" },
             ).joinMetadata(resources),
         R.string.player_stats_video_decoder to stats?.videoDecoder,
         R.string.player_stats_audio_decoder to stats?.audioDecoder,
-        R.string.player_stats_bit_rate to Format.bitrate(source?.bitRate),
+        R.string.player_stats_bit_rate to Format.bitrate(source?.averageBitRate(fileId)),
         R.string.player_stats_surface to size(stats?.surfaceWidth, stats?.surfaceHeight),
         R.string.player_stats_dropped to
             stats?.droppedFrames?.let {
@@ -114,6 +119,14 @@ internal fun statsReport(
         separator = "\n",
         prefix = resources.getString(R.string.player_stats_report_title) + "\n",
     ) { "${resources.getString(it.label)}: ${it.value}" }
+
+/** The whole of the playing file over its length, rather than what its video track declares. */
+private fun MediaSourceView.averageBitRate(fileId: String?): ULong? {
+    val part = parts.firstOrNull { it.fileId == fileId }
+    val bytes = part?.sizeBytes ?: sizeBytes
+    val seconds = (if (part == null) durationSecs else part.durationSecs)?.takeIf { it > 0.0 } ?: return null
+    return (bytes.toDouble() * BITS_PER_BYTE / seconds).toULong()
+}
 
 private fun size(
     width: Int?,
@@ -205,5 +218,7 @@ internal fun BoxScope.StatsPanel(
 private const val REFRESH_MS = 1_000L
 
 private const val MILLIS_PER_SECOND = 1_000.0
+
+private const val BITS_PER_BYTE = 8
 
 private const val PANEL_ALPHA = 0.75f
