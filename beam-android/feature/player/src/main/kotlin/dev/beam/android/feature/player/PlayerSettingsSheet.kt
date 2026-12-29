@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -39,12 +41,12 @@ import uniffi.beam_client_core.currentChapter
 internal val PLAYBACK_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
 /**
- * Subtitles, audio, version, speed, chapters and the way out to another app, in
- * one sheet over the picture.
+ * Subtitles, audio, version, speed, chapters, the way out to another app and the
+ * stats, in one sheet over the picture.
  *
  * Every row applies at once and the sheet stays open, except those that change
- * what is on screen -- a version, a chapter, another app -- which close it: the
- * viewer then sees that happen. A track the device cannot decode is listed, greyed, rather than
+ * what is on screen -- a version, a chapter, another app, the stats -- which close it:
+ * the viewer then sees that happen. A track the device cannot decode is listed, greyed, rather than
  * hidden (see [TrackOption.isSupported]).
  */
 @Composable
@@ -58,6 +60,8 @@ internal fun PlayerSettingsSheet(
     onChapter: (Chapter) -> Unit,
     onOpenElsewhere: (() -> Unit)?,
     elsewhereFailure: UiText?,
+    isStatsOpen: Boolean,
+    onStats: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     BeamBottomSheet(onDismissRequest = onDismiss) {
@@ -71,6 +75,8 @@ internal fun PlayerSettingsSheet(
             onChapter = onChapter,
             onOpenElsewhere = onOpenElsewhere,
             elsewhereFailure = elsewhereFailure,
+            isStatsOpen = isStatsOpen,
+            onStats = onStats,
         )
     }
 }
@@ -88,6 +94,8 @@ internal fun PlayerSettingsContent(
     onChapter: (Chapter) -> Unit = {},
     onOpenElsewhere: (() -> Unit)? = null,
     elsewhereFailure: UiText? = null,
+    isStatsOpen: Boolean = false,
+    onStats: (Boolean) -> Unit = {},
 ) {
     val playingFile = playback.request?.fileId
     LazyColumn(
@@ -166,6 +174,18 @@ internal fun PlayerSettingsContent(
                     modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenElsewhere),
                 )
             }
+        }
+
+        item(key = "stats") {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.player_stats)) },
+                supportingContent = { Text(stringResource(R.string.player_stats_description)) },
+                trailingContent = { Switch(checked = isStatsOpen, onCheckedChange = null) },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = isStatsOpen, role = Role.Switch, onValueChange = onStats),
+            )
         }
     }
 }

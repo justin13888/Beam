@@ -44,6 +44,32 @@
     <!-- Hands what is playing to another video app on this device. -->
     <string name="player_open_elsewhere">Open in another player</string>
     <string name="player_open_elsewhere_description">Gives the other app a link to this file that works for a few hours. Beam does not see how far you get there.</string>
+    <string name="player_stats">Stats for nerds</string>
+    <string name="player_stats_description">Shows what the player is doing, over the picture. Nothing is sent anywhere.</string>
+
+    <!-- The stats over the picture, each line a label and a value. -->
+    <string name="player_stats_copy">Copy stats</string>
+    <string name="player_stats_close">Close stats</string>
+    <string name="player_stats_copied">Stats copied</string>
+    <!-- The first line of the copied text. -->
+    <string name="player_stats_report_title">Beam playback stats (Android)</string>
+    <string name="player_stats_delivery">Delivery</string>
+    <string name="player_stats_here">Original file, opened by this device</string>
+    <string name="player_stats_elsewhere">Original file, on another device</string>
+    <string name="player_stats_container">Container</string>
+    <string name="player_stats_video">Video</string>
+    <string name="player_stats_audio">Audio</string>
+    <string name="player_stats_video_decoder">Video decoder</string>
+    <string name="player_stats_audio_decoder">Audio decoder</string>
+    <string name="player_stats_bit_rate">Average bit rate</string>
+    <!-- The size in pixels of the area the picture is drawn in. -->
+    <string name="player_stats_surface">Drawn in</string>
+    <string name="player_stats_dropped">Dropped frames</string>
+    <!-- Dropped frames, then all of them: "3 of 2400". -->
+    <string name="player_stats_dropped_of">%1$d of %2$d</string>
+    <string name="player_stats_buffer">Buffer</string>
+    <string name="player_stats_connection">Connection</string>
+    <string name="player_stats_stalls">Stalls</string>
     <plurals name="player_source_parts">
         <item quantity="one">%d part</item>
         <item quantity="other">%d parts</item>

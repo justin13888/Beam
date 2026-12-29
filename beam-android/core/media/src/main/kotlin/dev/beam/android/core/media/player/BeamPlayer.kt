@@ -18,6 +18,9 @@ public interface BeamPlayer {
     /** What the player is doing now. */
     public val state: StateFlow<PlaybackUiState>
 
+    /** What this device measures of the file it plays, as of now; null while it plays none. */
+    public fun stats(): PlaybackStats?
+
     /** Load a title and begin, resuming from [PlaybackRequest.startPositionSecs]. */
     public suspend fun play(request: PlaybackRequest)
 

@@ -61,6 +61,20 @@ class CastingBeamPlayerTest : CastingTestCase() {
         }
 
     @Test
+    fun `this device measures only what it plays itself`() =
+        runTest {
+            val player = player(backgroundScope)
+            assertNull("nothing is loaded", player.stats())
+            player.play(REQUEST)
+            assertNotNull(player.stats())
+
+            connected.value = LIVING_ROOM
+            settle()
+
+            assertNull(player.stats())
+        }
+
+    @Test
     fun `a version the television cannot play is swapped for one it can, at the same moment`() =
         casting(sources = listOf(Fixtures.source(FILE_ID), playable("file-hd"))) { player ->
             assertEquals("file-hd", television.currentMediaItem?.mediaId)

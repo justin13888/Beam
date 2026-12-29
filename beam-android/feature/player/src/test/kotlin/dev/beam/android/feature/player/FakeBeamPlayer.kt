@@ -2,6 +2,7 @@ package dev.beam.android.feature.player
 
 import dev.beam.android.core.media.player.BeamPlayer
 import dev.beam.android.core.media.player.PlaybackFailure
+import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.media.player.PlaybackUiState
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.testing.offlineFailure
@@ -21,6 +22,11 @@ import uniffi.beam_client_core.SwitchTrigger
 internal class FakeBeamPlayer : BeamPlayer {
     private val mutableState = MutableStateFlow(PlaybackUiState())
     override val state: StateFlow<PlaybackUiState> = mutableState
+
+    /** What [stats] answers. */
+    var measured: PlaybackStats? = null
+
+    override fun stats(): PlaybackStats? = measured
 
     /** Every request passed to [play], in order. */
     val played: MutableList<PlaybackRequest> = mutableListOf()

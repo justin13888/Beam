@@ -93,6 +93,8 @@ internal class ExoBeamPlayer(
     /** Starts, start failures, rebuffers and switches, for the server's counts. */
     private val recorder = TelemetryRecorder(telemetry, scope)
 
+    private val collector = PlaybackStatsCollector(exoPlayer)
+
     /** When the open stall began, on [nowMs]'s clock. */
     private var stallStartedAtMs: ULong = 0uL
     private var positionTicker: Job? = null
@@ -151,6 +153,8 @@ internal class ExoBeamPlayer(
             )
         }
     }
+
+    override fun stats(): PlaybackStats? = currentFileId?.let { collector.read() }
 
     override suspend fun play(request: PlaybackRequest) {
         // A new title starts on the tracks the server names for it.
@@ -292,6 +296,7 @@ internal class ExoBeamPlayer(
         positionTicker?.cancel()
         positionTicker = null
         exoPlayer.removeListener(this)
+        exoPlayer.removeAnalyticsListener(collector)
         sessions.close()
         exoPlayer.release()
         // The core's monitor holds a native handle; the interface does not
@@ -355,6 +360,7 @@ internal class ExoBeamPlayer(
         // A different file: whatever the last one's stalls said about it, they
         // say nothing about this one.
         rebuffers.reset()
+        collector.onFileChanged()
         // The part that plays first, not the file the request names: a switch
         // into a later part of a multi-part version names that version's
         // first file, and its first frame and stalls belong to `startPart`.
@@ -642,9 +648,9 @@ internal class ExoBeamPlayer(
         if (!isStalled) return
         isStalled = false
         val endedAtMs = nowMs()
-        recorder.stalled(
-            durationMs = if (endedAtMs > stallStartedAtMs) (endedAtMs - stallStartedAtMs).toLong() else 0L,
-        )
+        val durationMs = if (endedAtMs > stallStartedAtMs) (endedAtMs - stallStartedAtMs).toLong() else 0L
+        recorder.stalled(durationMs = durationMs)
+        collector.onStalled(durationMs)
         publishRebuffering(rebuffers.stallEnded(endedAtMs))
     }
 
@@ -774,6 +780,7 @@ internal class ExoBeamPlayer(
         currentFileId = fileId
         recorder.partChanged(fileId)
         rebuffers.reset()
+        collector.onFileChanged()
         isStalled = false
         val index = exoPlayer.currentMediaItemIndex
         // The subtitle files listed are the part's own, and one that cannot be

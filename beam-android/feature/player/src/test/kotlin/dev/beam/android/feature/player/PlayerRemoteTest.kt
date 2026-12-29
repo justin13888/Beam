@@ -157,7 +157,10 @@ class PlayerRemoteTest : TelevisionPlayerTest() {
     fun `the settings open in full, the remote reaches the last of them, and back closes them`() {
         // By whichever end of the list is on screen: it scrolls.
         val settings =
-            isRoot() and (hasAnyDescendant(hasText("Subtitles")) or hasAnyDescendant(hasText("Speed")))
+            isRoot() and
+                listOf("Subtitles", "Speed", "Open in another player")
+                    .map { hasAnyDescendant(hasText(it)) }
+                    .reduce { any, next -> any or next }
         play()
         press(Key.DirectionUp)
         press(Key.DirectionRight)
@@ -175,6 +178,8 @@ class PlayerRemoteTest : TelevisionPlayerTest() {
         compose.onNodeWithText("${PLAYBACK_SPEEDS.last()}x").assertIsFocused().assertIsDisplayed()
         press(Key.DirectionDown, on = settings)
         compose.onNodeWithText("Open in another player").assertIsFocused().assertIsDisplayed()
+        press(Key.DirectionDown, on = settings)
+        compose.onNodeWithText("Stats for nerds").assertIsFocused().assertIsDisplayed()
 
         // The sheet is a window of its own, and back goes to it.
         compose.runOnUiThread {

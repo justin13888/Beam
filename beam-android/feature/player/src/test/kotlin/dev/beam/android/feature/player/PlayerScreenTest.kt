@@ -7,9 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.beam.android.core.media.player.PlaybackFailure
+import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.testing.Fixtures
 import dev.beam.android.core.testing.LargestFontScale
@@ -67,6 +69,14 @@ class PlayerScreenTest {
 
         composeRule.assertAccessible()
         composeRule.onRoot().captureRoboImage("src/test/screenshots/player-up-next-font-scale-2.png")
+    }
+
+    @Test
+    fun `the stats pass the accessibility checks at the largest font scale`() {
+        composeRule.setScreen(fontScale = LargestFontScale) { Controls(state = playing.copy(isStatsOpen = true)) }
+
+        composeRule.onNodeWithText("Dropped frames").assertExists()
+        composeRule.assertAccessible()
     }
 
     @Test
@@ -193,6 +203,7 @@ class PlayerScreenTest {
                 onPlayNext = {},
                 onDismissNext = {},
                 onUndoDowngrade = {},
+                readStats = { PlaybackStats(droppedFrames = 3, totalFrames = 2_400) },
             )
         }
     }
