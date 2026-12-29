@@ -44,6 +44,7 @@ internal class DemoPlaybackRepository
         override suspend fun selectSource(
             mediaId: String,
             policy: QualityPolicy,
+            linkBps: ULong?,
         ): SourceSelection =
             SourceSelection(
                 source = sources(mediaId).single(),
@@ -58,6 +59,14 @@ internal class DemoPlaybackRepository
                     },
                 rejected = emptyList(),
             )
+
+        /** The clips are on this device: there is no link to measure. */
+        override suspend fun linkSpeed(
+            network: String,
+            mayMeasure: Boolean,
+        ): ULong? = null
+
+        override suspend fun isServerReachable(): Boolean = true
 
         /** Each title has one file, so there is nothing smaller to fall back to. */
         override suspend fun downgradeSource(

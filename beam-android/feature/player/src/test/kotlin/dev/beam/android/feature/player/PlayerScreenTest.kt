@@ -4,13 +4,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.beam.android.core.media.player.PlaybackFailure
+import dev.beam.android.core.media.player.PlaybackInterruption
 import dev.beam.android.core.media.player.PlaybackStats
 import dev.beam.android.core.model.verbatim
 import dev.beam.android.core.testing.Fixtures
@@ -127,7 +132,7 @@ class PlayerScreenTest {
 
         val read = composeRule.screenReaderOrder()
 
-        assertEquals(listOf(FAILURE, "Choose another source", "Close the player"), read.take(3))
+        assertEquals(listOf(FAILURE, "Choose another source", "Copy report", "Close the player"), read.take(4))
     }
 
     @Test
@@ -149,6 +154,23 @@ class PlayerScreenTest {
         // Drawn, the row sat under the message in the centre of the screen.
         assertEquals(emptyList<String>(), read.filter { it in TRANSPORT })
         assertEquals(true, FAILURE in read)
+    }
+
+    @Test
+    fun `what the player is waiting for is said over the picture`() {
+        val notices =
+            mapOf(
+                PlaybackInterruption.Reconnecting to "Reconnecting…",
+                PlaybackInterruption.ServerUnreachable to "The server cannot be reached. Still trying…",
+            )
+        var shown by mutableStateOf(playing)
+        composeRule.setScreen(fontScale = LargestFontScale) { Controls(shown) }
+        for ((interruption, words) in notices) {
+            shown = playing.copy(playback = playing.playback.copy(interruption = interruption))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(words).assertIsDisplayed()
+            composeRule.assertAccessible()
+        }
     }
 
     @Test

@@ -1,6 +1,5 @@
 package dev.beam.android.feature.player
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,7 +32,6 @@ import dev.beam.android.core.designsystem.BeamVideoColors
 import dev.beam.android.core.designsystem.LocalIsTelevision
 import dev.beam.android.core.designsystem.TelevisionOverscan
 import dev.beam.android.core.media.player.PlaybackStats
-import dev.beam.android.core.ui.asString
 
 /**
  * The transport controls, over whatever surface is rendering the video.
@@ -62,6 +59,8 @@ internal fun PlayerControls(
     castButton: @Composable () -> Unit = {},
     readStats: () -> PlaybackStats? = { null },
     onCloseStats: () -> Unit = {},
+    onRetry: () -> Unit = {},
+    onCopyReport: () -> Unit = {},
 ) {
     val isTelevision = LocalIsTelevision.current
     // A picture-in-picture window shows the picture and nothing else: it is
@@ -108,6 +107,8 @@ internal fun PlayerControls(
                 castButton = castButton,
                 readStats = readStats,
                 onCloseStats = onCloseStats,
+                onRetry = onRetry,
+                onCopyReport = onCopyReport,
             )
         }
     }
@@ -131,38 +132,18 @@ private fun BoxScope.PlayerOverlay(
     castButton: @Composable () -> Unit,
     readStats: () -> PlaybackStats?,
     onCloseStats: () -> Unit,
+    onRetry: () -> Unit,
+    onCopyReport: () -> Unit,
 ) {
     val playback = state.playback
     // Before the controls, so that they lie over it where the screen is small.
-    if (state.isStatsOpen) StatsPanel(state, readStats, areControlsVisible, onCloseStats)
+    if (state.isStatsOpen) StatsPanel(state, readStats, areControlsVisible, onCloseStats, onCopyReport)
     if (playback.isBuffering) {
         CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
     }
 
-    playback.error?.let { failure ->
-        Column(
-            modifier =
-                Modifier
-                    .align(Alignment.Center)
-                    .padding(BeamSpacing.Large)
-                    .semantics {
-                        isTraversalGroup = true
-                        traversalIndex = PlayerTraversal.ERROR
-                    },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(BeamSpacing.Medium),
-        ) {
-            Text(text = failure.message.asString(), style = MaterialTheme.typography.bodyLarge)
-            if (failure.suggestsAnotherSource) {
-                // The only useful action for a decoder failure: Beam never
-                // transcodes, so retrying the same file fails identically.
-                Button(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.focusRequester(focus.failureAction),
-                ) { Text(stringResource(R.string.player_choose_another_source)) }
-            }
-        }
-    }
+    playback.interruption?.let { InterruptionNotice(it) }
+    playback.error?.let { FailureNotice(it, focus, onRetry, onOpenSettings, onCopyReport) }
 
     if (areControlsVisible) {
         IconButton(

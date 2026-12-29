@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.test.utils.robolectric.RobolectricUtil.runMainLooperUntil
 import androidx.test.core.app.ApplicationProvider
+import dev.beam.android.core.media.player.FilmLoadControl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -24,7 +25,7 @@ class PlayerAudioFocusTest {
     @Test
     fun `the first play takes audio focus as a film without the service`() {
         val application: Application = ApplicationProvider.getApplicationContext()
-        val player = MediaModule.exoPlayer(application)
+        val player = MediaModule.exoPlayer(application, FilmLoadControl())
         try {
             player.setMediaItem(MediaItem.fromUri("https://beam.test/film.mkv"))
             player.prepare()

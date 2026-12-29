@@ -66,3 +66,16 @@ internal class GoogleCastReceivers(
         mutableConnected.value = null
     }
 }
+
+/** [there] on the television's player while one is connected, else [here]. */
+internal inline fun CastReceiver?.driving(
+    here: () -> Unit,
+    there: (Player) -> Unit,
+) {
+    if (this == null) here() else there(player)
+}
+
+internal fun Player.empty() {
+    stop()
+    clearMediaItems()
+}

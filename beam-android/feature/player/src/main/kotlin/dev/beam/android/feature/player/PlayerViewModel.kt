@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beam.android.core.ffi.asUiText
+import dev.beam.android.core.ffi.network.NetworkAvailability
 import dev.beam.android.core.ffi.preferences.PreferencesRepository
 import dev.beam.android.core.ffi.repository.CatalogRepository
 import dev.beam.android.core.ffi.repository.PlaybackRepository
@@ -28,6 +29,7 @@ import uniffi.beam_client_core.EpisodeSummary
 import uniffi.beam_client_core.MediaSourceView
 import uniffi.beam_client_core.SkipOffer
 import uniffi.beam_client_core.SwitchTrigger
+import uniffi.beam_client_core.describePlaybackReport
 import javax.inject.Inject
 
 /** What the player screen shows, beyond the player's own state. */
@@ -99,7 +101,8 @@ public class PlayerViewModel
         private val playerProvider: PlayerProvider,
         private val playback: PlaybackRepository,
         private val catalog: CatalogRepository,
-        private val preferences: PreferencesRepository,
+        preferences: PreferencesRepository,
+        private val network: NetworkAvailability,
         savedStateHandle: SavedStateHandle,
     ) : ViewModel() {
         private val fileId: String =
@@ -122,6 +125,14 @@ public class PlayerViewModel
         private var downgradeAttemptedFrom: String? = null
 
         private val skips = SkipFollower()
+
+        private val following = NextEpisode(viewModelScope, player, playback, preferences, network)
+
+        /** Whether the viewer turned the next episode down. */
+        private var isNextDismissed = false
+
+        /** Taken for metered until the platform says otherwise. */
+        private var isMetered = true
 
         /**
          * What was playing when the next episode was asked for. It goes on
@@ -153,12 +164,26 @@ public class PlayerViewModel
                     mutableState.update {
                         it.copy(playback = playbackState, skip = offer?.takeUnless { found -> found.isAutomatic })
                     }
+                    readyNext()
                     if (offer?.isAutomatic == true) seekPast(offer)
                     if (playbackState.hasEnded && playbackState.request !== leaving) onEnded()
                     if (playbackState.isRebufferingSustained) onSustainedRebuffering(playbackState)
                 }
             }
+            viewModelScope.launch {
+                network.network.collect {
+                    isMetered = it?.isMetered != false
+                    readyNext()
+                }
+            }
             loadTitle()
+        }
+
+        private fun readyNext() {
+            val current = mutableState.value
+            // An episode that has ended, or been left, is moved on from, not prepared for.
+            if (current.playback.hasEnded || current.playback.request === leaving) return
+            following.follow(current.upNext, current.preloadFacts(isNextDismissed, isMetered))
         }
 
         /**
@@ -172,6 +197,7 @@ public class PlayerViewModel
         private fun loadTitle() {
             val episode = episodeId
             val titleId = episode ?: mediaId
+            isNextDismissed = false
             mutableState.update { it.copy(sources = emptyList(), upNext = null) }
             viewModelScope.launch {
                 titleId?.let { id ->
@@ -213,6 +239,24 @@ public class PlayerViewModel
 
         /** Play, whether or not it already is. */
         public fun resume(): Unit = player.resume()
+
+        /** Try again after a failure, from where playback stopped. */
+        public fun retry() {
+            viewModelScope.launch { player.retry() }
+        }
+
+        /** How playback went, as text to copy to whoever runs the server; [client] is this app and its version. */
+        public suspend fun report(client: String): String {
+            val over = network.network.first()
+            return describePlaybackReport(
+                mutableState.value.report(
+                    history = player.history(),
+                    client = client,
+                    linkBps = over?.let { playback.linkSpeed(it.id, mayMeasure = false) },
+                    isMetered = over?.isMetered == true,
+                ),
+            )
+        }
 
         /** Pause, whether or not it already is. */
         public fun pause(): Unit = player.pause()
@@ -269,13 +313,15 @@ public class PlayerViewModel
 
         /** Dismiss the up-next prompt without playing it. */
         public fun dismissUpNext() {
+            isNextDismissed = true
             mutableState.update { it.copy(isOfferingNext = false) }
+            readyNext()
         }
 
         /** Play the queued episode now. */
         public fun playNext() {
             val next = mutableState.value.upNext ?: return
-            val nextFile = next.fileId ?: return
+            if (next.fileId == null) return
             // A different title: a pin on this episode's file says nothing about
             // which file of the next one the viewer wants.
             mutableState.update { it.copy(isOfferingNext = false, isSourcePinned = false, downgrade = null) }
@@ -286,6 +332,7 @@ public class PlayerViewModel
             // advances to the one after it rather than replaying it.
             loadTitle()
             viewModelScope.launch {
+                val nextFile = following.take(next)
                 player.play(
                     PlaybackRequest(
                         mediaId = mediaId.orEmpty(),
@@ -406,7 +453,7 @@ public class PlayerViewModel
             // a prompt with nothing behind it, or auto-playing into an episode
             // whose file this server does not have, is worse than simply stopping.
             if (next?.fileId == null) return
-            if (mutableState.value.autoPlayNext) {
+            if (mutableState.value.autoPlayNext && !isNextDismissed) {
                 playNext()
             } else {
                 mutableState.update { it.copy(isOfferingNext = true) }

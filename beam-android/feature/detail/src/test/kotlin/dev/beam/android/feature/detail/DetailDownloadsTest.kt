@@ -3,6 +3,7 @@ package dev.beam.android.feature.detail
 import androidx.lifecycle.SavedStateHandle
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.testing.FakeCatalogRepository
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.FakeServerRepository
@@ -87,6 +88,7 @@ class DetailDownloadsTest {
                 downloads,
                 FakePreferencesRepository(),
                 FakeServerRepository(listOf(Fixtures.server()), restored = true),
+                FakeNetwork(),
                 SavedStateHandle(mapOf("mediaId" to MEDIA_ID)),
             )
         testScheduler.advanceUntilIdle()

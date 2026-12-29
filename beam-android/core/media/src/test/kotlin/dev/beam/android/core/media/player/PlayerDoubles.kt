@@ -11,6 +11,8 @@ internal object NeverSustained : RebufferMonitorInterface {
 
     override fun poll(nowMs: ULong): Boolean = false
 
+    override fun excuseStall() = Unit
+
     override fun reset() = Unit
 }
 

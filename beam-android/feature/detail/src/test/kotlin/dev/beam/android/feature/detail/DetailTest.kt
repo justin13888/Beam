@@ -9,6 +9,7 @@ import dev.beam.android.core.model.UserPreferences
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.valueOrNull
 import dev.beam.android.core.testing.FakeCatalogRepository
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakePreferencesRepository
 import dev.beam.android.core.testing.FakeServerRepository
@@ -62,6 +63,7 @@ class DetailTest {
         downloads,
         preferences,
         servers,
+        FakeNetwork(),
         SavedStateHandle(mapOf("mediaId" to MEDIA_ID)),
     )
 

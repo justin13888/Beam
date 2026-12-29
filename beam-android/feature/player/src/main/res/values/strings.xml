@@ -2,6 +2,14 @@
 <resources>
     <!-- Player controls. -->
     <string name="player_choose_another_source">Choose another source</string>
+    <!-- On the failure screen, where the connection or the server was at fault. -->
+    <string name="player_try_again">Try again</string>
+    <!-- Copies how playback went as text for whoever runs the server: no title, no address. -->
+    <string name="player_copy_report">Copy report</string>
+    <string name="player_report_copied">Report copied</string>
+    <!-- Over the picture while the player gets its connection back by itself. -->
+    <string name="player_reconnecting">Reconnecting…</string>
+    <string name="player_server_unreachable">The server cannot be reached. Still trying…</string>
     <string name="player_close">Close the player</string>
     <string name="player_settings">Playback settings</string>
     <string name="player_part_of">Part %1$d of %2$d</string>

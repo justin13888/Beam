@@ -91,12 +91,13 @@ class PlaybackUiStateTest {
 
     @Test
     fun `a file the viewer can no longer reach is access lost, not an expired session`() {
-        for (status in listOf(403, 404)) {
+        val messages = mapOf(403 to R.string.media_playback_access_lost, 404 to R.string.media_playback_missing)
+        for ((status, message) in messages) {
             val failure = httpFailure(status).asPlaybackFailure()
 
             assertFalse("$status: the session was accepted", failure.requiresSignIn)
             assertFalse("$status: asking again is refused again", failure.isRetryable)
-            assertEquals(uiText(R.string.media_playback_access_lost), failure.message)
+            assertEquals(uiText(message), failure.message)
         }
     }
 
@@ -111,13 +112,13 @@ class PlaybackUiStateTest {
     }
 
     @Test
-    fun `any other refusal stays a retryable server failure`() {
-        for (status in listOf(400, 416, 500, 503)) {
+    fun `a server that fails to answer is one to try again`() {
+        for (status in listOf(429, 500, 503)) {
             val failure = httpFailure(status).asPlaybackFailure()
 
             assertFalse("$status", failure.requiresSignIn)
             assertTrue("$status", failure.isRetryable)
-            assertEquals(uiText(R.string.media_playback_server_refused), failure.message)
+            assertEquals(uiText(R.string.media_playback_server_failing), failure.message)
         }
     }
 

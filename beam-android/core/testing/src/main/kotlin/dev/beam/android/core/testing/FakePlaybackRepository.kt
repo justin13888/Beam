@@ -96,14 +96,48 @@ public class FakePlaybackRepository : PlaybackRepository {
     public var selectionPolicy: QualityPolicy? = null
         private set
 
+    /** Every `(title, link speed)` [selectSource] was asked for, in order. */
+    public val selectionRequests: MutableList<Pair<String, ULong?>> = mutableListOf()
+
+    /** What [selectSource] answers where the link's speed is known; [selection] otherwise. */
+    public var measuredSelection: SourceSelection? = null
+
     override suspend fun selectSource(
         mediaId: String,
         policy: QualityPolicy,
+        linkBps: ULong?,
     ): SourceSelection {
         selectionPolicy = policy
+        selectionRequests += mediaId to linkBps
         failWith?.let { throw it }
+        if (linkBps != null) measuredSelection?.let { return it }
         return selection ?: throw BeamException.NotFound("This title has no playable files", "about:blank")
     }
+
+    /** The speed of each network's link, once measured. */
+    public val linkSpeeds: MutableMap<String, ULong> = mutableMapOf()
+
+    /** What measuring a link finds; null where it finds nothing. */
+    public var measuredBps: ULong? = null
+
+    /** Every network measured, in order. */
+    public val measurements: MutableList<String> = mutableListOf()
+
+    /** When set, a measurement holds its answer until this completes. */
+    public var measureHold: CompletableDeferred<Unit>? = null
+
+    override suspend fun linkSpeed(
+        network: String,
+        mayMeasure: Boolean,
+    ): ULong? {
+        linkSpeeds[network]?.let { return it }
+        if (!mayMeasure) return null
+        measurements += network
+        measureHold?.await()
+        return measuredBps?.also { linkSpeeds[network] = it }
+    }
+
+    override suspend fun isServerReachable(): Boolean = unreachableBecause == null
 
     /** The fallback returned by [downgradeSource]; null means nothing smaller plays. */
     public var downgrade: SourceSelection? = null
@@ -276,15 +310,3 @@ public class FakePlaybackRepository : PlaybackRepository {
         )
     }
 }
-
-/** One position report captured by [FakePlaybackRepository]. */
-public data class ProgressReport(
-    /** The file the position belongs to. */
-    val fileId: String,
-    /** Where the viewer had got to, in seconds. */
-    val positionSecs: Double,
-    /** The title's length, where the player knew it. */
-    val durationSecs: Double?,
-    /** Whether the core was asked to bypass its throttle. */
-    val force: Boolean,
-)

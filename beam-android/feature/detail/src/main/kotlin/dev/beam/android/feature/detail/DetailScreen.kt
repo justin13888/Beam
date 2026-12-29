@@ -85,7 +85,7 @@ public fun DetailRoute(
     // the background -- so Play starts from the server's current resume point.
     LifecycleResumeEffect(viewModel) {
         viewModel.onShown()
-        onPauseOrDispose {}
+        onPauseOrDispose { viewModel.onHidden() }
     }
     DetailScreen(
         state = state,
@@ -98,6 +98,7 @@ public fun DetailRoute(
         onRetry = viewModel::refresh,
         modifier = modifier,
         onSetWatched = viewModel::setWatched,
+        onMeasureLink = viewModel::measureLink,
     )
 }
 
@@ -114,6 +115,7 @@ internal fun DetailScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     onSetWatched: (id: String, watched: Boolean) -> Unit = { _, _ -> },
+    onMeasureLink: () -> Unit = {},
 ) {
     val content = state.valueOrNull
     val snackbarHost = remember { SnackbarHostState() }
@@ -139,6 +141,7 @@ internal fun DetailScreen(
                     onDismissPicker = onDismissPicker,
                     onDownload = onDownload,
                     onSetWatched = onSetWatched,
+                    onMeasureLink = onMeasureLink,
                 )
             }
 
@@ -174,6 +177,7 @@ private fun DetailContent(
     onDismissPicker: () -> Unit,
     onDownload: (fileId: String, title: String, subtitle: String?) -> Unit,
     onSetWatched: (id: String, watched: Boolean) -> Unit,
+    onMeasureLink: () -> Unit,
 ) {
     val summary = state.summary
 
@@ -188,6 +192,9 @@ private fun DetailContent(
                 onPlay(state.playPicked(source))
             },
             onDismiss = onDismissPicker,
+            offersMeasuring = state.offersMeasuring,
+            isMeasuring = state.isMeasuring,
+            onMeasure = onMeasureLink,
         )
     }
 

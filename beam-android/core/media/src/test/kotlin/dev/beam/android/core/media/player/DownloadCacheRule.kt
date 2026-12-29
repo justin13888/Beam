@@ -26,14 +26,20 @@ class DownloadCacheRule : ExternalResource() {
     lateinit var cache: SimpleCache
         private set
 
+    /** Where the openings of episodes made ready go. */
+    lateinit var openings: SimpleCache
+        private set
+
     override fun before() {
         folder.create()
         database = StandaloneDatabaseProvider(RuntimeEnvironment.getApplication())
         cache = SimpleCache(folder.newFolder("downloads"), NoOpCacheEvictor(), database)
+        openings = SimpleCache(folder.newFolder("openings"), NoOpCacheEvictor(), database)
     }
 
     override fun after() {
         cache.release()
+        openings.release()
         database.close()
         folder.delete()
     }

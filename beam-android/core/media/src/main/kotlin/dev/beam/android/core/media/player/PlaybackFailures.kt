@@ -6,6 +6,9 @@ import dev.beam.android.core.ffi.BeamFailure
 import dev.beam.android.core.media.R
 import dev.beam.android.core.model.uiText
 import dev.beam.android.core.model.verbatim
+import uniffi.beam_client_core.ReadFailure
+import uniffi.beam_client_core.StopCause
+import uniffi.beam_client_core.readFailureForStatus
 
 internal fun BeamFailure.asPlaybackFailure(): PlaybackFailure =
     PlaybackFailure(message = message, isRetryable = retryable, requiresSignIn = requiresSignIn)
@@ -15,55 +18,64 @@ internal fun PlaybackException.asPlaybackFailure(): PlaybackFailure {
     // device cannot decode (ADR-0004), so a decoder failure is offered as
     // "try another source" rather than as "retry", which would fail the same
     // way every time.
-    val decoderProblem = errorCode in DECODER_ERRORS
+    if (errorCode in DECODER_ERRORS) {
+        return PlaybackFailure(
+            message = uiText(R.string.media_playback_cannot_decode),
+            isRetryable = false,
+            suggestsAnotherSource = true,
+        )
+    }
     // Media3 collapses every refusal into one error code; the status is what
     // tells a session the server no longer honours from a file this viewer
     // may no longer see, and both from a server that is merely failing.
-    val status = if (errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) httpStatus() else null
-    val sessionRefused = status == HTTP_UNAUTHORIZED
-    val accessLost = status in ACCESS_LOST_STATUSES
-    val stoppedByAdmin = status == HTTP_CONFLICT
+    if (errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+        val status = httpStatus() ?: return streamRefusedWithSessionHonoured()
+        return stopCauseOf(status).asPlaybackFailure(this)
+    }
+    if (errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
+        return PlaybackFailure(message = uiText(R.string.media_playback_connection_lost), isRetryable = true)
+    }
+    return PlaybackFailure(
+        message = localizedMessage?.verbatim() ?: uiText(R.string.media_playback_stopped_unexpectedly),
+        isRetryable = true,
+    )
+}
+
+/** Why the core's recovery rule gave up, where [error] was the last failure. */
+internal fun StopCause.asPlaybackFailure(error: Throwable): PlaybackFailure {
+    val status = error.httpStatus()
     return PlaybackFailure(
         message =
             when {
-                decoderProblem -> {
-                    uiText(R.string.media_playback_cannot_decode)
-                }
-
-                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> {
-                    uiText(R.string.media_playback_connection_lost)
-                }
-
                 // The API's own expiry message (`BeamErrors.kt`): it is the
                 // same event, reached through the player's own connection
                 // rather than through the core.
-                sessionRefused -> {
-                    uiText(dev.beam.android.core.ffi.R.string.error_session_expired)
-                }
+                status == HTTP_UNAUTHORIZED -> uiText(dev.beam.android.core.ffi.R.string.error_session_expired)
 
-                accessLost -> {
-                    uiText(R.string.media_playback_access_lost)
-                }
+                status == HTTP_CONFLICT -> uiText(R.string.media_playback_stopped_by_admin)
 
-                stoppedByAdmin -> {
-                    uiText(R.string.media_playback_stopped_by_admin)
-                }
+                this == StopCause.UNREACHABLE -> uiText(R.string.media_playback_unreachable)
 
-                errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
-                    uiText(R.string.media_playback_server_refused)
-                }
+                this == StopCause.SERVER_ERROR -> uiText(R.string.media_playback_server_failing)
 
-                else -> {
-                    localizedMessage?.verbatim() ?: uiText(R.string.media_playback_stopped_unexpectedly)
-                }
+                this == StopCause.REFUSED -> uiText(R.string.media_playback_access_lost)
+
+                else -> uiText(R.string.media_playback_missing)
             },
         // A refused session, a withdrawn file and a stopped stream all answer
         // the same request the same way again.
-        isRetryable = !decoderProblem && !sessionRefused && !accessLost && !stoppedByAdmin,
-        suggestsAnotherSource = decoderProblem,
-        requiresSignIn = sessionRefused,
+        isRetryable = status !in FINAL_STATUSES,
+        requiresSignIn = status == HTTP_UNAUTHORIZED,
     )
 }
+
+private fun stopCauseOf(status: Int): StopCause =
+    when (readFailureForStatus(status.toUShort())) {
+        ReadFailure.NO_ANSWER -> StopCause.UNREACHABLE
+        ReadFailure.SERVER_ERROR -> StopCause.SERVER_ERROR
+        ReadFailure.REFUSED -> StopCause.REFUSED
+        ReadFailure.MISSING -> StopCause.MISSING
+    }
 
 /**
  * A stream refused with `401` while the core found the session still
@@ -92,12 +104,14 @@ private val IO_ERRORS =
  * a 401 back into a generic refusal. Bounded, because nothing guarantees a
  * cause chain is acyclic.
  */
-private fun PlaybackException.httpStatus(): Int? =
-    generateSequence(cause) { it.cause }
-        .take(MAX_CAUSE_DEPTH)
+internal fun Throwable.httpStatus(): Int? =
+    causes()
         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
         .firstOrNull()
         ?.responseCode
+
+/** This, then what caused it, and so on. */
+internal fun Throwable.causes(): Sequence<Throwable> = generateSequence(this) { it.cause }.take(MAX_CAUSE_DEPTH)
 
 private const val MAX_CAUSE_DEPTH = 8
 
@@ -106,12 +120,8 @@ private const val HTTP_UNAUTHORIZED = 401
 /** `stream-stopped`, the only conflict a stream answers with. */
 private const val HTTP_CONFLICT = 409
 
-/**
- * The statuses that mean this viewer can no longer reach this file: refused
- * it outright, or no longer served it. The session was accepted, so signing in
- * again would not help.
- */
-private val ACCESS_LOST_STATUSES = setOf(403, 404)
+/** The statuses that would answer the same request the same way again. */
+private val FINAL_STATUSES = setOf(HTTP_UNAUTHORIZED, 403, 404, HTTP_CONFLICT)
 
 /**
  * The failures that are the connection rather than the file or the server: a

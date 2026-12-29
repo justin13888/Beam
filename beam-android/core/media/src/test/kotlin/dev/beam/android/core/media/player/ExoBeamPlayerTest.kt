@@ -14,6 +14,7 @@ import dev.beam.android.core.media.R
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
 import dev.beam.android.core.model.uiText
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import dev.beam.android.core.testing.Fixtures
@@ -66,6 +67,9 @@ class ExoBeamPlayerTest {
             scope = scope,
             sessions = NoPlaybackSession,
             rebuffers = NeverSustained,
+            network = FakeNetwork(),
+            loadControl = FilmLoadControl(),
+            openings = Openings(downloads.openings),
         )
 
     @Test

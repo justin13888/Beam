@@ -2,6 +2,8 @@ package dev.beam.android.sync
 
 import dev.beam.android.core.ffi.demo.DemoMode
 import dev.beam.android.core.ffi.demo.RealServers
+import dev.beam.android.core.ffi.network.NetworkAvailability
+import dev.beam.android.core.ffi.network.isAvailable
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.ServerRepository
 import kotlinx.coroutines.NonCancellable

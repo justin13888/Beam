@@ -12,6 +12,7 @@ import dev.beam.android.core.media.download.CompletedDownload
 import dev.beam.android.core.media.download.CompletedDownloads
 import dev.beam.android.core.media.http.BeamHttpClientFactory
 import dev.beam.android.core.model.PlaybackRequest
+import dev.beam.android.core.testing.FakeNetwork
 import dev.beam.android.core.testing.FakePlaybackRepository
 import dev.beam.android.core.testing.FakeTelemetryRepository
 import dev.beam.android.core.testing.Fixtures
@@ -93,6 +94,9 @@ class OfflinePlaybackTest {
         completedDownloads = completed,
         scope = scope,
         sessions = NoPlaybackSession,
+        network = FakeNetwork(),
+        loadControl = FilmLoadControl(),
+        openings = Openings(downloads.openings),
     )
 
     @Test

@@ -87,7 +87,7 @@ class DemoContentTest {
                 }
             assertTrue(ids.isNotEmpty())
             ids.forEach { id ->
-                val source = playback.selectSource(id, QualityPolicy.Highest).source
+                val source = playback.selectSource(id, QualityPolicy.Highest, linkBps = null).source
                 val plan = playback.playbackPlan(id, source.fileId)
                 val uri = Uri.parse(plan.parts.single().url)
                 assertEquals("android.resource", uri.scheme)

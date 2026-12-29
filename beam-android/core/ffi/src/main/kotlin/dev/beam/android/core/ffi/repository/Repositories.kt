@@ -172,11 +172,29 @@ public interface PlaybackRepository {
     /** Every file behind a title, playable or not. */
     public suspend fun sources(mediaId: String): List<MediaSourceView>
 
-    /** The file to play, plus why, plus why each other file was rejected. */
+    /**
+     * The file to play, plus why, plus why each other file was rejected.
+     *
+     * [linkBps] is the speed of the link ([linkSpeed]), where it is known.
+     */
     public suspend fun selectSource(
         mediaId: String,
         policy: QualityPolicy,
+        linkBps: ULong?,
     ): SourceSelection
+
+    /**
+     * The speed of [network]'s link to the active server, in bits per second:
+     * the one measured lately, or else one measured now where [mayMeasure]
+     * allows the few megabytes that takes. Null where neither says.
+     */
+    public suspend fun linkSpeed(
+        network: String,
+        mayMeasure: Boolean,
+    ): ULong?
+
+    /** Whether the active server answers at all, asked when a player has waited long enough to wonder. */
+    public suspend fun isServerReachable(): Boolean
 
     /**
      * A smaller file of [titleId] (a movie or an episode) to fall back to after

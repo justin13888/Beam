@@ -1,7 +1,9 @@
 package dev.beam.android.core.ffi
 
 import dev.beam.android.core.model.UiText
+import dev.beam.android.core.testing.Fixtures
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +49,7 @@ class SourceTextsTest {
                 RejectionCause.SoftwareDecodeDisabled(codec = "HEVC") to listOf("HEVC"),
                 RejectionCause.NoLongerAvailable to emptyList(),
                 RejectionCause.NotBestMatch to emptyList(),
+                RejectionCause.ExceedsLink(requiredBps = 40_000_000uL) to listOf("40 Mbit/s"),
             )
 
         for ((cause, figures) in cases) {
@@ -56,6 +59,14 @@ class SourceTextsTest {
                 assertTrue("$cause names $figure: $sentence", sentence.contains(figure))
             }
         }
+    }
+
+    @Test
+    fun `a version is never said to need less than it does`() {
+        val source = Fixtures.source().copy(requiredBps = 10_000_001uL)
+
+        assertEquals("Needs 11 Mbit/s", source.requiredSpeed()!!.read())
+        assertNull(source.copy(requiredBps = null).requiredSpeed())
     }
 
     private fun UiText.read(): String {

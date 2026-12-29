@@ -2,6 +2,7 @@ package dev.beam.android.feature.detail
 
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,12 +36,13 @@ class SourcePickerTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val uhd = Fixtures.source(fileId = "uhd")
+    private var uhd = Fixtures.source(fileId = "uhd")
     private val hd = Fixtures.source(fileId = "hd", width = 1920u, height = 1080u, videoCodec = "h264")
     private val vc1 = Fixtures.source(fileId = "vc1", width = 1920u, height = 1080u, videoCodec = "vc1")
     private val gone = Fixtures.source(fileId = "gone", width = 1280u, height = 720u, videoCodec = "h264")
 
     private val played = mutableListOf<PlaybackRequest>()
+    private var measured = 0
 
     @Test
     fun `a version the policy did not pick can be picked, and plays pinned`() {
@@ -55,6 +57,37 @@ class SourcePickerTest {
         // Pinned is how the client asks for that one file and no other: the
         // player never swaps it for the policy's choice.
         assertTrue("a picked version must be pinned", played.single().isSourcePicked)
+    }
+
+    @Test
+    fun `a version the link is too slow for can be picked, and plays pinned`() {
+        show(hdCause = RejectionCause.ExceedsLink(requiredBps = 30_000_000uL))
+
+        composeRule.onNodeWithText("30 Mbit/s", substring = true).assertHasClickAction().performClick()
+
+        assertEquals(listOf("hd"), played.map { it.fileId })
+        assertTrue("a picked version must be pinned", played.single().isSourcePicked)
+    }
+
+    @Test
+    fun `the picker says what each version needs, and what there is`() {
+        uhd = uhd.copy(requiredBps = 9_100_000uL)
+        show(linkBps = 24_300_000uL)
+
+        composeRule.onNodeWithText("Your connection: 24 Mbit/s").assertIsDisplayed()
+        composeRule.onNodeWithText("Needs 10 Mbit/s", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Measure connection speed").assertDoesNotExist()
+    }
+
+    @Test
+    fun `measuring a metered connection is offered with its cost, and starts on a press`() {
+        show(offersMeasuring = true)
+        composeRule.onNodeWithText("Uses up to 4 MB of data").assertIsDisplayed()
+        assertEquals(0, measured)
+
+        composeRule.onNodeWithText("Measure connection speed").performClick()
+
+        assertEquals(1, measured)
     }
 
     @Test
@@ -83,7 +116,11 @@ class SourcePickerTest {
         assertEquals(emptyList<PlaybackRequest>(), played)
     }
 
-    private fun show() {
+    private fun show(
+        hdCause: RejectionCause = RejectionCause.NotBestMatch,
+        linkBps: ULong? = null,
+        offersMeasuring: Boolean = false,
+    ) {
         composeRule.setScreen {
             DetailScreen(
                 state =
@@ -102,7 +139,7 @@ class SourcePickerTest {
                                             RejectedSource(
                                                 fileId = hd.fileId,
                                                 reason = RejectionReason.EXCLUDED_BY_POLICY,
-                                                cause = RejectionCause.NotBestMatch,
+                                                cause = hdCause,
                                                 detail = "",
                                             ),
                                             RejectedSource(
@@ -118,8 +155,10 @@ class SourcePickerTest {
                                                 detail = "",
                                             ),
                                         ),
+                                    linkBps = linkBps,
                                 ),
                             isPickingSource = true,
+                            offersMeasuring = offersMeasuring,
                         ),
                     ),
                 onPlay = { played += it },
@@ -129,6 +168,7 @@ class SourcePickerTest {
                 onDownload = { _, _, _ -> },
                 onMessageShown = {},
                 onRetry = {},
+                onMeasureLink = { measured++ },
             )
         }
     }

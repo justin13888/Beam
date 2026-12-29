@@ -18,9 +18,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.ExoPlayer
 import dev.beam.android.core.ffi.isAboutClientCertificate
+import dev.beam.android.core.ffi.network.DeviceNetwork
+import dev.beam.android.core.ffi.network.NetworkAvailability
 import dev.beam.android.core.ffi.repository.PlaybackRepository
 import dev.beam.android.core.ffi.repository.TelemetryRepository
 import dev.beam.android.core.ffi.toFailure
@@ -48,11 +51,16 @@ import uniffi.beam_client_core.PlaybackPart
 import uniffi.beam_client_core.PlaybackPlan
 import uniffi.beam_client_core.RebufferMonitor
 import uniffi.beam_client_core.RebufferMonitorInterface
+import uniffi.beam_client_core.RecoveryMonitor
+import uniffi.beam_client_core.RecoveryMonitorInterface
 import uniffi.beam_client_core.ServerHttpConfig
+import uniffi.beam_client_core.StopCause
 import uniffi.beam_client_core.SwitchTrigger
 import uniffi.beam_client_core.TelemetryClientKind
 import uniffi.beam_client_core.partAbsoluteMs
 import uniffi.beam_client_core.partLocate
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * [BeamPlayer] over Media3's [ExoPlayer].
@@ -83,6 +91,13 @@ internal class ExoBeamPlayer(
      * the native core; production always takes the core's own monitor.
      */
     private val rebuffers: RebufferMonitorInterface = RebufferMonitor(),
+    network: NetworkAvailability,
+    /** The one [exoPlayer] was built with, sized here for each file and connection. */
+    private val loadControl: FilmLoadControl,
+    /** The beginnings of episodes made ready, read before anything is fetched. */
+    private val openings: Openings,
+    /** What to do about failed reads. The rule is the core's; a parameter for the reason [rebuffers] is. */
+    private val recoveries: RecoveryMonitorInterface = RecoveryMonitor(),
 ) : BeamPlayer,
     Player.Listener {
     private val mutableState = MutableStateFlow(PlaybackUiState())
@@ -95,8 +110,81 @@ internal class ExoBeamPlayer(
 
     private val collector = PlaybackStatsCollector(exoPlayer)
 
-    /** When the open stall began, on [nowMs]'s clock. */
-    private var stallStartedAtMs: ULong = 0uL
+    private val recovery =
+        ReadRecovery(
+            monitor = recoveries,
+            looper = exoPlayer.applicationLooper,
+            nowMs = ::nowMs,
+            listener =
+                object : ReadRecovery.Listener {
+                    override fun onReadsChanged() = this@ExoBeamPlayer.onReadsChanged()
+
+                    override fun onGaveUp(
+                        cause: StopCause,
+                        error: IOException,
+                    ) = this@ExoBeamPlayer.onGaveUp(cause, error)
+                },
+        )
+
+    private val stalls =
+        StallWatch(
+            rebuffers = rebuffers,
+            scope = scope,
+            player =
+                object : StallWatch.Player {
+                    override fun nowMs(): Long = this@ExoBeamPlayer.nowMs()
+
+                    override fun bufferedMs(): Long = this@ExoBeamPlayer.bufferedMs()
+
+                    override fun isCutOff(): Boolean = recovery.isRetrying || isOffline
+
+                    override suspend fun isServerReachable(): Boolean = repository.isServerReachable()
+                },
+            listener =
+                object : StallWatch.Listener {
+                    override fun onSustained() = publishRebuffering()
+
+                    override fun onReachabilityChanged() = this@ExoBeamPlayer.onReachabilityChanged()
+
+                    override fun onStallEnded(durationMs: Long) {
+                        recorder.stalled(durationMs = durationMs)
+                        collector.onStalled(durationMs)
+                    }
+                },
+        )
+
+    /** The network films come over, once the platform has said; null while there is none. */
+    private var currentNetwork: DeviceNetwork? = null
+    private var isOffline = false
+
+    /** The network came back while a read waits for its next attempt, and the film has yet to run out. */
+    private var isRetryDue = false
+
+    /** Whether the core has been asked, since reads last went through, if a certificate is why they fail. */
+    private var hasAskedWhy = false
+
+    /** Whether the last title asked for could not be planned, so nothing of it is loaded. */
+    private var hasNoPlan = false
+
+    /** How long each file is in bytes, as its server said. Written by the thread that reads it. */
+    private val lengths = ConcurrentHashMap<String, Long>()
+
+    /** When playback of this title was asked for, and how long its first picture took. */
+    private var askedForAtMs = 0L
+    private var firstPictureMs: Long? = null
+
+    private val reads =
+        object : ReadListener {
+            override fun onLength(
+                url: String,
+                totalBytes: Long,
+            ) {
+                lengths[url] = totalBytes
+            }
+
+            override fun onRead(url: String) = recovery.onRead(url)
+        }
+
     private var positionTicker: Job? = null
 
     /** The file playing: the source's own, or the part of it the player is in. */
@@ -114,9 +202,6 @@ internal class ExoBeamPlayer(
      * connection falling behind, and is never reported as a stall.
      */
     private var isFillingOnPurpose = false
-
-    /** Whether a reported stall is still open. */
-    private var isStalled = false
 
     /**
      * The part whose server-named start tracks have been applied, so they are
@@ -152,11 +237,30 @@ internal class ExoBeamPlayer(
                 if (isTelevision) TelemetryClientKind.ANDROID_TV else TelemetryClientKind.ANDROID,
             )
         }
+        scope.launch {
+            var isFirst = true
+            network.network.collect { now ->
+                onNetworkChanged(now, isFirst)
+                isFirst = false
+            }
+        }
     }
 
     override fun stats(): PlaybackStats? = currentFileId?.let { collector.read() }
 
+    override fun history(): PlaybackHistory =
+        PlaybackHistory(
+            firstPictureMs = firstPictureMs,
+            stalls = stalls.report(askedForAtMs),
+            retries = recovery.retries,
+            stopped = recovery.stopped,
+        )
+
     override suspend fun play(request: PlaybackRequest) {
+        askedForAtMs = nowMs()
+        firstPictureMs = null
+        stalls.titleChanged()
+        recovery.forgetRetries()
         // A new title starts on the tracks the server names for it.
         viewerPickedAudio = false
         viewerPickedSubtitle = false
@@ -189,15 +293,44 @@ internal class ExoBeamPlayer(
         }
     }
 
+    override suspend fun retry() {
+        val request = mutableState.value.request ?: return
+        if (hasNoPlan) return play(request)
+        mutableState.update { it.copy(error = null) }
+        recorder.retried()
+        recovery.resume()
+        hasAskedWhy = false
+        // A stopped player keeps its place.
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    override suspend fun readOpening(
+        titleId: String,
+        fileId: String,
+    ) {
+        val plan =
+            try {
+                repository.playbackPlan(titleId, fileId)
+            } catch (_: BeamException) {
+                // Its start asks again, and says what is wrong.
+                return
+            }
+        val part = plan.parts.getOrNull(plan.startPartIndex.toInt()) ?: return
+        if (completedDownloads.completed(part.fileId) == null) openings.read(part.url, dataSources(plan))
+    }
+
+    override suspend fun isOnDevice(fileId: String): Boolean = completedDownloads.completed(fileId) != null
+
     override fun pause() {
         exoPlayer.playWhenReady = false
         // A paused viewer is not waiting on the network.
-        endStall()
+        stalls.waitEnded()
         recorder.flush()
     }
 
     override fun seekTo(positionMs: Long) {
-        endStall()
+        stalls.waitEnded()
         isFillingOnPurpose = true
         exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
         refreshPosition()
@@ -286,6 +419,9 @@ internal class ExoBeamPlayer(
         currentFileId = null
         loadedParts = null
         startTracksAppliedTo = null
+        recovery.begin(emptySet())
+        stalls.fileChanged()
+        isRetryDue = false
         mutableState.value = PlaybackUiState()
         recorder.end()
     }
@@ -302,6 +438,7 @@ internal class ExoBeamPlayer(
         // The core's monitor holds a native handle; the interface does not
         // declare `close`, which UniFFI puts on the object itself.
         (rebuffers as? RebufferMonitor)?.close()
+        (recoveries as? RecoveryMonitor)?.close()
     }
 
     /**
@@ -322,6 +459,7 @@ internal class ExoBeamPlayer(
                 // Signed out, the session expired, or no server: what is
                 // downloaded in full still plays, from disk.
                 downloadedPlan(request.fileId) ?: run {
+                    hasNoPlan = true
                     mutableState.update {
                         it.copy(request = request, error = failure.toFailure().asPlaybackFailure())
                     }
@@ -329,23 +467,13 @@ internal class ExoBeamPlayer(
                 }
             }
         if (plan.parts.isEmpty()) return false
+        hasNoPlan = false
 
+        val upstream = openings.over(dataSources(plan))
         val factory =
-            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
-                beamDataSourceFactory(
-                    context,
-                    clients,
-                    ServerHttpConfig(
-                        baseUrl = plan.baseUrl,
-                        headers = plan.headers,
-                        trustedFingerprints = plan.trustedFingerprints,
-                        host = plan.pinnedHost,
-                        clientCertificateAlias = plan.clientCertificateAlias,
-                        clientCertificateNeedsTls12 = plan.clientCertificateNeedsTls12,
-                    ),
-                    downloadCache,
-                ),
-            )
+            androidx.media3.exoplayer.source
+                .DefaultMediaSourceFactory(DataSource.Factory { WatchedDataSource(upstream.createDataSource(), reads) })
+                .setLoadErrorHandlingPolicy(recovery)
         // One item per part (issue #233): the player moves to the next as one
         // ends, and each is a direct play of its own file.
         val sources =
@@ -359,13 +487,16 @@ internal class ExoBeamPlayer(
 
         // A different file: whatever the last one's stalls said about it, they
         // say nothing about this one.
-        rebuffers.reset()
+        stalls.fileChanged()
+        recovery.begin(plan.parts.mapTo(mutableSetOf()) { it.url })
+        isRetryDue = false
+        hasAskedWhy = false
+        lengths.clear()
         if (startPart.fileId != currentFileId) collector.onFileChanged()
         // The part that plays first, not the file the request names: a switch
         // into a later part of a multi-part version names that version's
         // first file, and its first frame and stalls belong to `startPart`.
         recorder.begin(startPart.fileId)
-        isStalled = false
         isFillingOnPurpose = true
         // Set before the items, so the transition the new playlist reports is
         // recognised as this start rather than a move to the next part.
@@ -373,6 +504,7 @@ internal class ExoBeamPlayer(
         loadedParts = plan.parts
         startTracksAppliedTo = null
         reporter.stop()
+        sizeBuffer()
         exoPlayer.setMediaSources(sources, startIndex, startOffsetMs)
         exoPlayer.prepare()
 
@@ -390,9 +522,26 @@ internal class ExoBeamPlayer(
                 parts = plan.parts,
             )
         followWithReports()
+        followWait()
         startPositionTicker()
         return true
     }
+
+    /** Where the bytes of [plan] come from: the downloads, then its server. */
+    private fun dataSources(plan: PlaybackPlan): DataSource.Factory =
+        beamDataSourceFactory(
+            context,
+            clients,
+            ServerHttpConfig(
+                baseUrl = plan.baseUrl,
+                headers = plan.headers,
+                trustedFingerprints = plan.trustedFingerprints,
+                host = plan.pinnedHost,
+                clientCertificateAlias = plan.clientCertificateAlias,
+                clientCertificateNeedsTls12 = plan.clientCertificateNeedsTls12,
+            ),
+            downloadCache,
+        )
 
     /**
      * The core's [plan], with each part downloaded in full played from its
@@ -606,9 +755,12 @@ internal class ExoBeamPlayer(
                     // ever leaving READY: the flag must not outlive the fill it
                     // was set for, or every later stall would go unreported.
                     if (exoPlayer.playbackState == Player.STATE_READY) isFillingOnPurpose = false
+                    followWait()
                     // A stall that never ends produces no further player
                     // events, and it is the one that most needs to trip.
-                    if (isStalled) publishRebuffering(rebuffers.poll(nowMs()))
+                    stalls.tick()
+                    sizeBuffer()
+                    refreshInterruption()
                     delay(POSITION_POLL_MS)
                 }
             }
@@ -635,23 +787,126 @@ internal class ExoBeamPlayer(
         )
     }
 
-    private fun nowMs(): ULong = exoPlayer.clock.elapsedRealtime().toULong()
+    private fun nowMs(): Long = exoPlayer.clock.elapsedRealtime()
 
-    private fun startStall() {
-        if (isStalled || isFillingOnPurpose || !exoPlayer.playWhenReady) return
-        isStalled = true
-        stallStartedAtMs = nowMs()
-        publishRebuffering(rebuffers.stallStarted(stallStartedAtMs))
+    private fun bufferedMs(): Long = exoPlayer.totalBufferedDuration.coerceAtLeast(0L)
+
+    /** Whether the film has run out, or nothing of it has come yet. */
+    private fun isWaiting(playbackState: Int = exoPlayer.playbackState): Boolean =
+        exoPlayer.playWhenReady && playbackState == Player.STATE_BUFFERING
+
+    private fun followWait(playbackState: Int = exoPlayer.playbackState) {
+        recovery.publishBuffered(bufferedMs(), exoPlayer.isPlaying)
+        if (isWaiting(playbackState)) {
+            stalls.waitStarted()
+            if (!isFillingOnPurpose) stalls.stallStarted()
+            // It came back while there was film left to play; there is none now.
+            if (isRetryDue) readAgain()
+        } else {
+            stalls.waitEnded()
+        }
+        refreshInterruption()
     }
 
-    private fun endStall() {
-        if (!isStalled) return
-        isStalled = false
-        val endedAtMs = nowMs()
-        val durationMs = if (endedAtMs > stallStartedAtMs) (endedAtMs - stallStartedAtMs).toLong() else 0L
-        recorder.stalled(durationMs = durationMs)
-        collector.onStalled(durationMs)
-        publishRebuffering(rebuffers.stallEnded(endedAtMs))
+    private fun onNetworkChanged(
+        now: DeviceNetwork?,
+        isFirst: Boolean,
+    ) {
+        val before = currentNetwork
+        currentNetwork = now
+        isOffline = now == null
+        sizeBuffer()
+        refreshInterruption()
+        // The first answer is the network playback starts on. Another one than
+        // before is a return too: what was open on the last one is lost.
+        if (isFirst || now == null || now.id == before?.id) return
+        val isWaitingToRetry = recovery.networkReturned()
+        if (isWaiting() && bufferedMs() < EMPTY_BUFFER_MS) {
+            readAgain()
+        } else {
+            isRetryDue = isWaitingToRetry
+        }
+    }
+
+    /**
+     * Read on at once from where the viewer is, rather than when the next
+     * attempt is due or a dead connection is given up on. ExoPlayer has no way
+     * to hurry a load, and stopping it drops the buffer, so this is only for
+     * when there is nothing in it.
+     */
+    private fun readAgain() {
+        isRetryDue = false
+        recovery.resume()
+        exoPlayer.stop()
+        exoPlayer.prepare()
+    }
+
+    /** Reads of the film began to fail, or go through again. */
+    private fun onReadsChanged() {
+        if (!recovery.isRetrying) {
+            isRetryDue = false
+            hasAskedWhy = false
+        } else if (recovery.isVisible && !hasAskedWhy) {
+            hasAskedWhy = true
+            // No number of attempts gets past a certificate the server will not have.
+            askCoreAboutClientCertificate { refusal ->
+                if (recovery.isRetrying) {
+                    exoPlayer.stop()
+                    recovery.resume()
+                    recorder.failed(isNetwork = true, audioTrackIndex = selectedAudioTrackIndex())
+                    mutableState.update { it.copy(error = refusal, interruption = null) }
+                }
+            }
+        }
+        refreshInterruption()
+    }
+
+    /** The core's rule is that trying again is no use: stop, keeping the place, and say why. */
+    private fun onGaveUp(
+        cause: StopCause,
+        error: IOException,
+    ) {
+        exoPlayer.stop()
+        fail(cause.asPlaybackFailure(error), isNetwork = cause == StopCause.UNREACHABLE, isConnection = true)
+    }
+
+    private fun onReachabilityChanged() {
+        // The server is back, and the read it left hanging may yet hang for a minute.
+        if (!stalls.isServerGone && isWaiting() && bufferedMs() < EMPTY_BUFFER_MS) readAgain()
+        refreshInterruption()
+    }
+
+    private fun refreshInterruption() {
+        mutableState.update {
+            it.copy(
+                interruption =
+                    when {
+                        it.error != null -> null
+
+                        (recovery.isRetrying && (recovery.isVisible || isWaiting())) ||
+                            (isOffline && isWaiting()) -> PlaybackInterruption.Reconnecting
+
+                        stalls.isServerGone -> PlaybackInterruption.ServerUnreachable
+
+                        else -> null
+                    },
+                isStruggling = recovery.isRetrying || stalls.isStalled || it.isRebufferingSustained,
+            )
+        }
+    }
+
+    /** Read as far ahead as suits the part playing and the connection. */
+    private fun sizeBuffer() {
+        val length =
+            loadedParts
+                ?.getOrNull(exoPlayer.currentMediaItemIndex)
+                ?.let { lengths[it.url] }
+        val durationMs = exoPlayer.duration
+        loadControl.sizeFor(
+            averageBps =
+                length?.takeIf { durationMs > 0L }?.let { (it * BITS_PER_BYTE * MILLIS / durationMs).toULong() },
+            isMetered = currentNetwork?.isMetered == true,
+        )
     }
 
     /**
@@ -667,10 +922,8 @@ internal class ExoBeamPlayer(
             .takeIf { it >= 0 }
             ?.toUInt()
 
-    private fun publishRebuffering(sustained: Boolean) {
-        if (sustained && !mutableState.value.isRebufferingSustained) {
-            mutableState.update { it.copy(isRebufferingSustained = true) }
-        }
+    private fun publishRebuffering() {
+        mutableState.update { it.copy(isRebufferingSustained = true) }
     }
 
     private fun forceReport() {
@@ -717,11 +970,7 @@ internal class ExoBeamPlayer(
         // The media session (notification, headset, audio focus) flips
         // playWhenReady on the player directly, bypassing pause() and
         // resume(), so the stall follows the flag here rather than there.
-        if (!playWhenReady) {
-            endStall()
-        } else if (exoPlayer.playbackState == Player.STATE_BUFFERING) {
-            startStall()
-        }
+        followWait()
         followWithReports()
     }
 
@@ -733,25 +982,14 @@ internal class ExoBeamPlayer(
             )
         }
         when (playbackState) {
-            Player.STATE_BUFFERING -> {
-                startStall()
-            }
+            Player.STATE_READY -> isFillingOnPurpose = false
 
-            Player.STATE_READY -> {
-                isFillingOnPurpose = false
-                endStall()
-            }
+            // Whoever prepares it next, that buffering is the first fill.
+            Player.STATE_IDLE -> isFillingOnPurpose = true
 
-            Player.STATE_IDLE -> {
-                // Whoever prepares it next, that buffering is the first fill.
-                isFillingOnPurpose = true
-                endStall()
-            }
-
-            else -> {
-                endStall()
-            }
+            else -> Unit
         }
+        followWait(playbackState)
         if (playbackState == Player.STATE_READY) {
             refreshPosition()
         }
@@ -779,9 +1017,8 @@ internal class ExoBeamPlayer(
         reporter.stop()
         currentFileId = fileId
         recorder.partChanged(fileId)
-        rebuffers.reset()
+        stalls.fileChanged()
         collector.onFileChanged()
-        isStalled = false
         val index = exoPlayer.currentMediaItemIndex
         // The subtitle files listed are the part's own, and one that cannot be
         // drawn is no track the player would announce a change of.
@@ -794,26 +1031,40 @@ internal class ExoBeamPlayer(
                 isRebufferingSustained = false,
             )
         }
+        followWait()
         followWithReports()
     }
 
     override fun onRenderedFirstFrame() {
+        if (firstPictureMs == null) firstPictureMs = nowMs() - askedForAtMs
         recorder.firstFrame(selectedAudioTrackIndex())
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        recorder.failed(
+        // ExoPlayer's own account of what the recovery has already given up on.
+        if (recovery.stopped != null) return
+        fail(
+            error.asPlaybackFailure(),
             isNetwork = error.errorCode in NETWORK_ERRORS,
-            audioTrackIndex = selectedAudioTrackIndex(),
+            isConnection = error.isFromTheConnection(),
         )
+    }
+
+    private fun fail(
+        failure: PlaybackFailure,
+        isNetwork: Boolean,
+        isConnection: Boolean,
+    ) {
+        recorder.failed(isNetwork = isNetwork, audioTrackIndex = selectedAudioTrackIndex())
         reporter.stop()
         forceReport()
-        val failure = error.asPlaybackFailure()
-        mutableState.update { it.copy(error = failure, isBuffering = false) }
+        mutableState.update { it.copy(error = failure, isBuffering = false, interruption = null) }
         if (failure.requiresSignIn) {
             confirmSessionWithCore(failure)
-        } else if (error.isFromTheConnection()) {
-            askCoreAboutClientCertificate(failure)
+        } else if (isConnection) {
+            askCoreAboutClientCertificate { refusal ->
+                mutableState.update { state -> if (state.error === failure) state.copy(error = refusal) else state }
+            }
         }
     }
 
@@ -823,17 +1074,14 @@ internal class ExoBeamPlayer(
      * Media3 sees a server that would not have the device's certificate as a
      * lost connection or a bare refusal. The core reads the same refusal for
      * what it is, so one call to the server through it settles which this
-     * was. Any other answer leaves [failure] as Media3 told it.
+     * was. Any other answer says nothing, and [onRefused] is not called.
      */
-    private fun askCoreAboutClientCertificate(failure: PlaybackFailure) {
+    private fun askCoreAboutClientCertificate(onRefused: (PlaybackFailure) -> Unit) {
         scope.launch {
             try {
                 repository.probeActiveServer()
             } catch (refusal: BeamException) {
-                if (!refusal.isAboutClientCertificate()) return@launch
-                mutableState.update { state ->
-                    if (state.error === failure) state.copy(error = refusal.toFailure().asPlaybackFailure()) else state
-                }
+                if (refusal.isAboutClientCertificate()) onRefused(refusal.toFailure().asPlaybackFailure())
             }
         }
     }
@@ -897,5 +1145,12 @@ internal class ExoBeamPlayer(
 
         /** One row: the call is asked for its session check, not its answer. */
         const val SESSION_PROBE_LIMIT: UInt = 1u
+
+        /** The core's `EMPTY_BUFFER_MS`, which it does not export. */
+        const val EMPTY_BUFFER_MS: Long = 500L
+
+        private const val BITS_PER_BYTE = 8L
+
+        private const val MILLIS = 1_000L
     }
 }

@@ -1,4 +1,4 @@
-package dev.beam.android.feature.detail
+package dev.beam.android.core.ffi
 
 import dev.beam.android.core.model.QualityPreference
 import uniffi.beam_client_core.QualityPolicy

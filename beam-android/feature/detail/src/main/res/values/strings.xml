@@ -47,6 +47,12 @@
         <item quantity="one">%d audio track</item>
         <item quantity="other">%d audio tracks</item>
     </plurals>
+    <!-- The connection's measured speed in megabits per second: "Your connection: 24 Mbit/s". -->
+    <string name="detail_link_speed">Your connection: %1$s Mbit/s</string>
+    <!-- On a connection paid for by the byte, with the line under the button that says what pressing it costs. -->
+    <string name="detail_measure_link">Measure connection speed</string>
+    <string name="detail_measuring_link">Measuring…</string>
+    <string name="detail_measure_link_cost">Uses up to 4 MB of data</string>
     <string name="detail_source_playable">Playable</string>
     <string name="detail_source_software">Plays in software on this device, which uses more battery</string>
     <string name="detail_source_hardware">Plays with hardware decoding</string>
