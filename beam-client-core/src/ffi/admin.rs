@@ -90,7 +90,12 @@ impl BeamClient {
         after: Option<String>,
     ) -> Result<AdminLogPage, BeamError> {
         let (server_id, client, _) = self.active_context()?;
-        let params = crate::api::GetAdminLogsParams { first, after };
+        let params = crate::api::GetAdminLogsParams {
+            level: None,
+            category: None,
+            first,
+            after,
+        };
         let response = self.send(&server_id, client.get_admin_logs(params)).await?;
         Ok(AdminLogPage::from_generated(response.into_inner()))
     }

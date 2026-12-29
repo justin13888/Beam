@@ -1,7 +1,17 @@
 use async_trait::async_trait;
 use sea_orm::DbErr;
 
-use crate::models::admin_log::{AdminLog, AdminLogCategory, CreateAdminLog};
+use crate::models::admin_log::{AdminLog, AdminLogCategory, AdminLogLevel, CreateAdminLog};
+
+/// Which log entries to read: those that match every field set. The default
+/// sets none, and so selects the whole log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdminLogFilter {
+    /// Only entries of exactly this level.
+    pub level: Option<AdminLogLevel>,
+    /// Only entries of this category.
+    pub category: Option<AdminLogCategory>,
+}
 
 /// The administrator-facing event log: append-only, read newest first.
 ///
@@ -11,20 +21,38 @@ pub trait AdminLogRepository: Send + Sync + std::fmt::Debug {
     /// Appends `entry` and returns it as stored: a fresh id, stamped from
     /// the store's clock.
     async fn create(&self, entry: CreateAdminLog) -> Result<AdminLog, DbErr>;
-    /// At most `limit` entries, newest first, after skipping the `offset`
-    /// newest; empty once `offset` passes the end.
-    async fn list(&self, limit: u64, offset: u64) -> Result<Vec<AdminLog>, DbErr>;
-    /// Like [`list`](Self::list) (newest first) but restricted to a single
-    /// category -- e.g. `LibraryScan` for the admin status endpoint's recent
-    /// scan history (issue #85).
+    /// At most `limit` of the entries `filter` selects, newest first, after
+    /// skipping the `offset` newest of them; empty once `offset` passes the
+    /// last.
+    async fn list_matching(
+        &self,
+        filter: &AdminLogFilter,
+        limit: u64,
+        offset: u64,
+    ) -> Result<Vec<AdminLog>, DbErr>;
+    /// How many entries `filter` selects, across all pages.
+    async fn count_matching(&self, filter: &AdminLogFilter) -> Result<u64, DbErr>;
+
+    /// [`list_matching`](Self::list_matching) over the whole log.
+    async fn list(&self, limit: u64, offset: u64) -> Result<Vec<AdminLog>, DbErr> {
+        self.list_matching(&AdminLogFilter::default(), limit, offset)
+            .await
+    }
+    /// [`list_matching`](Self::list_matching) over a single category -- e.g.
+    /// `LibraryScan` for the admin status endpoint's recent scan history
+    /// (issue #85).
     async fn list_by_category(
         &self,
         category: AdminLogCategory,
         limit: u64,
         offset: u64,
-    ) -> Result<Vec<AdminLog>, DbErr>;
-    /// How many entries the log holds, of every category.
-    async fn count(&self) -> Result<u64, DbErr>;
+    ) -> Result<Vec<AdminLog>, DbErr> {
+        let filter = AdminLogFilter {
+            level: None,
+            category: Some(category),
+        };
+        self.list_matching(&filter, limit, offset).await
+    }
 }
 
 #[mutants::skip]
@@ -60,6 +88,14 @@ pub mod in_memory {
         }
     }
 
+    fn selects(filter: &AdminLogFilter, log: &AdminLog) -> bool {
+        let AdminLogFilter { level, category } = filter;
+        level.as_ref().is_none_or(|level| *level == log.level)
+            && category
+                .as_ref()
+                .is_none_or(|category| *category == log.category)
+    }
+
     #[async_trait]
     impl AdminLogRepository for InMemoryAdminLogRepository {
         async fn create(&self, entry: CreateAdminLog) -> Result<AdminLog, DbErr> {
@@ -75,25 +111,16 @@ pub mod in_memory {
             Ok(log)
         }
 
-        async fn list(&self, limit: u64, offset: u64) -> Result<Vec<AdminLog>, DbErr> {
-            let logs = self.logs.read();
-            let mut sorted: Vec<AdminLog> = logs.clone();
-            sorted.sort_by_key(|entry| std::cmp::Reverse(entry.created_at));
-            let start = offset as usize;
-            let end = (offset + limit) as usize;
-            Ok(sorted.into_iter().skip(start).take(end - start).collect())
-        }
-
-        async fn list_by_category(
+        async fn list_matching(
             &self,
-            category: AdminLogCategory,
+            filter: &AdminLogFilter,
             limit: u64,
             offset: u64,
         ) -> Result<Vec<AdminLog>, DbErr> {
             let logs = self.logs.read();
             let mut matching: Vec<AdminLog> = logs
                 .iter()
-                .filter(|log| log.category == category)
+                .filter(|log| selects(filter, log))
                 .cloned()
                 .collect();
             matching.sort_by_key(|entry| std::cmp::Reverse(entry.created_at));
@@ -104,8 +131,9 @@ pub mod in_memory {
                 .collect())
         }
 
-        async fn count(&self) -> Result<u64, DbErr> {
-            Ok(self.logs.read().len() as u64)
+        async fn count_matching(&self, filter: &AdminLogFilter) -> Result<u64, DbErr> {
+            let logs = self.logs.read();
+            Ok(logs.iter().filter(|log| selects(filter, log)).count() as u64)
         }
     }
 }

@@ -14530,9 +14530,27 @@
           "admin"
         ],
         "summary": "A page of the operational log, newest first.",
-        "description": "Pass `page_info.end_cursor` as `after` for the next page. `total` counts\nevery entry; an entry written while paging shifts the pages after it by\none, since the log is read by position.",
+        "description": "`level` and `category` narrow it to the entries that match both.\n\nPass `page_info.end_cursor` as `after`, with the same `level` and\n`category`, for the next page. `total` counts every entry that matches; a\nmatching entry written while paging shifts the pages after it by one,\nsince the log is read by position.",
         "operationId": "getAdminLogs",
         "parameters": [
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Only entries of exactly this level; every level when absent.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LogLevel"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Only entries of this category; every category when absent.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AdminLogCategory"
+            }
+          },
           {
             "name": "first",
             "in": "query",
@@ -27789,7 +27807,7 @@
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "Every entry in the log, across all pages."
+            "description": "Every entry that matches the filters, across all pages."
           }
         },
         "type": "object",
@@ -27798,7 +27816,7 @@
           "page_info",
           "total"
         ],
-        "description": "One page of the operational log, newest first: what\n`GET /v1/admin/logs` returns.\n\nPass `page_info.end_cursor` as `after` for the next page. `total` counts\nevery entry the log holds."
+        "description": "One page of the operational log, newest first: what\n`GET /v1/admin/logs` returns.\n\nPass `page_info.end_cursor` as `after`, with the same filters, for the next\npage."
       },
       "AdminEventCategory": {
         "type": "string",

@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Info } from "lucide-react";
+import { useState } from "react";
+import type { components } from "@/api.gen";
 import { useAuth } from "@/hooks/auth";
 import { apiClient } from "@/lib/apiClient";
 import { useCursorPages } from "@/lib/cursorPages";
 import { apiError } from "@/lib/problem";
 import { LiveActivity } from "./LiveActivity";
 import {
+	CATEGORY_LABELS,
 	CategoryBadge,
 	formatTimestamp,
 	LevelBadge,
@@ -14,9 +17,60 @@ import {
 	RefreshButton,
 } from "./shared";
 
+type LogLevel = components["schemas"]["LogLevel"];
+type LogCategory = components["schemas"]["AdminLogCategory"];
+
+// Records, so a level or category the server adds cannot be left out.
+const LEVEL_OPTIONS: Record<LogLevel, string> = {
+	error: "Error",
+	warning: "Warning",
+	info: "Info",
+};
+const CATEGORY_OPTIONS: Record<LogCategory, string> = {
+	library_scan: CATEGORY_LABELS.library_scan,
+	enrichment: CATEGORY_LABELS.enrichment,
+	auth: CATEGORY_LABELS.auth,
+	system: CATEGORY_LABELS.system,
+};
+
+/** Picks one of `options`, or all of them with `undefined`. */
+function FilterSelect<T extends string>({
+	label,
+	all,
+	options,
+	value,
+	onChange,
+}: {
+	label: string;
+	/** What the choice that filters nothing is called. */
+	all: string;
+	options: Record<T, string>;
+	value: T | undefined;
+	onChange: (value: T | undefined) => void;
+}) {
+	return (
+		<select
+			aria-label={label}
+			value={value ?? ""}
+			onChange={(e) => onChange((e.target.value || undefined) as T | undefined)}
+			className="rounded-md border border-border bg-muted px-2 py-1.5 text-xs text-foreground"
+		>
+			<option value="">{all}</option>
+			{(Object.keys(options) as T[]).map((option) => (
+				<option key={option} value={option}>
+					{options[option]}
+				</option>
+			))}
+		</select>
+	);
+}
+
 export function LogsTab() {
 	const { isAuthenticated } = useAuth();
 	const pages = useCursorPages();
+	const [level, setLevel] = useState<LogLevel>();
+	const [category, setCategory] = useState<LogCategory>();
+	const isFiltered = level !== undefined || category !== undefined;
 
 	const {
 		data,
@@ -25,10 +79,18 @@ export function LogsTab() {
 		refetch,
 		isFetching,
 	} = useQuery({
-		queryKey: ["admin", "logs", pages.after ?? null],
+		queryKey: [
+			"admin",
+			"logs",
+			level ?? null,
+			category ?? null,
+			pages.after ?? null,
+		],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/v1/admin/logs", {
-				params: { query: { first: PAGE_SIZE, after: pages.after } },
+				params: {
+					query: { level, category, first: PAGE_SIZE, after: pages.after },
+				},
 				credentials: "include",
 			});
 			if (error) throw apiError(error, "Failed to load admin logs");
@@ -37,8 +99,9 @@ export function LogsTab() {
 		enabled: isAuthenticated,
 	});
 
-	// The connection carries the whole log's size, so the count the stats card
-	// shows arrives with the page rather than from a request of its own.
+	// The connection carries the size of everything the filters select, so the
+	// count the stats card shows arrives with the page rather than from a
+	// request of its own.
 	const logs = data?.items;
 	const totalCount = data?.total ?? 0;
 	const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
@@ -53,7 +116,7 @@ export function LogsTab() {
 				<div className="rounded-xl bg-card border border-border p-5 text-center">
 					<div className="text-3xl font-bold text-foreground">{totalCount}</div>
 					<div className="text-sm text-muted-foreground mt-1">
-						Total Log Entries
+						{isFiltered ? "Matching Log Entries" : "Total Log Entries"}
 					</div>
 				</div>
 				<div className="rounded-xl bg-card border border-border p-5 text-center">
@@ -78,9 +141,31 @@ export function LogsTab() {
 
 			{/* Logs Table */}
 			<div className="rounded-xl bg-card border border-border overflow-hidden">
-				<div className="px-6 py-4 border-b border-border flex items-center justify-between">
+				<div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
 					<h2 className="text-lg font-semibold text-foreground">System Logs</h2>
-					<div className="flex items-center gap-3">
+					<div className="flex flex-wrap items-center gap-3">
+						{/* A cursor belongs to the filters it was read under, so
+						    changing one starts again from the first page. */}
+						<FilterSelect
+							label="Level"
+							all="All levels"
+							options={LEVEL_OPTIONS}
+							value={level}
+							onChange={(picked) => {
+								setLevel(picked);
+								pages.reset();
+							}}
+						/>
+						<FilterSelect
+							label="Category"
+							all="All categories"
+							options={CATEGORY_OPTIONS}
+							value={category}
+							onChange={(picked) => {
+								setCategory(picked);
+								pages.reset();
+							}}
+						/>
 						<span className="text-sm text-muted-foreground">
 							Page {pages.page + 1} of {totalPages} ({totalCount} total)
 						</span>
@@ -107,10 +192,16 @@ export function LogsTab() {
 				{!loading && !error && (logs ?? []).length === 0 && (
 					<div className="px-6 py-12 text-center">
 						<Info className="mx-auto text-muted-foreground mb-3" size={32} />
-						<p className="text-muted-foreground">No log entries yet.</p>
-						<p className="text-muted-foreground text-sm mt-1">
-							Logs will appear here when administrative tasks run.
+						<p className="text-muted-foreground">
+							{isFiltered
+								? "No log entries match these filters."
+								: "No log entries yet."}
 						</p>
+						{!isFiltered && (
+							<p className="text-muted-foreground text-sm mt-1">
+								Logs will appear here when administrative tasks run.
+							</p>
+						)}
 					</div>
 				)}
 

@@ -19,12 +19,12 @@ use kynos::response::stream::sse::{Event, KeepAlive, Sse};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::models::time;
+use crate::models::{self, time};
 use crate::models::{
     AdminEvent, AdminEventConnection, AdminLogConnection, AdminLogEntry, AdminStatus,
     AdminStatusCounts, AdminUser, AdminUserConnection, CreateLibraryRequest, EnrichmentQueueCounts,
     FieldError, Library, LibraryConnection, LibraryFile, LibraryFileConnection,
-    LibraryTelemetryPreview, PageInfo, PlaybackTelemetryReport, RecentScan, ScanJob,
+    LibraryTelemetryPreview, LogLevel, PageInfo, PlaybackTelemetryReport, RecentScan, ScanJob,
     UpdateAdminUserRequest, UserAccess, WatcherStatus,
 };
 use crate::routes::access::caller_access;
@@ -44,7 +44,8 @@ use crate::services::paging::page_size;
 use crate::services::playback_telemetry::ReportError;
 use crate::services::telemetry::LibraryReportPreview;
 use crate::state::AppState;
-use beam_domain::models::AdminLogCategory;
+use beam_domain::models::{AdminLogCategory, AdminLogLevel};
+use beam_domain::repositories::admin_log::AdminLogFilter;
 use beam_index::services::admin_log::record_admin_action;
 use beam_index::services::enrichment::control::{ControlError, RefreshScope};
 
@@ -267,14 +268,39 @@ const USERS_DEFAULT: u32 = 50;
 const FILES_MAX: u32 = 500;
 const FILES_DEFAULT: u32 = 100;
 
-/// How the admin log list is paged.
+/// Which admin log entries are listed, and which page of them.
 #[derive(Debug, Serialize, Deserialize, Schema, QueryParams)]
 pub struct LogsQuery {
+    /// Only entries of exactly this level; every level when absent.
+    pub level: Option<LogLevel>,
+    /// Only entries of this category; every category when absent.
+    pub category: Option<models::AdminLogCategory>,
     /// This many entries (1-200, default 50).
     #[schema(minimum = 1, maximum = 200)]
     pub first: Option<u32>,
     /// An opaque cursor -- a page's `end_cursor` -- to page on from.
     pub after: Option<String>,
+}
+
+impl From<LogLevel> for AdminLogLevel {
+    fn from(level: LogLevel) -> Self {
+        match level {
+            LogLevel::Info => Self::Info,
+            LogLevel::Warning => Self::Warning,
+            LogLevel::Error => Self::Error,
+        }
+    }
+}
+
+impl From<models::AdminLogCategory> for AdminLogCategory {
+    fn from(category: models::AdminLogCategory) -> Self {
+        match category {
+            models::AdminLogCategory::LibraryScan => Self::LibraryScan,
+            models::AdminLogCategory::System => Self::System,
+            models::AdminLogCategory::Auth => Self::Auth,
+            models::AdminLogCategory::Enrichment => Self::Enrichment,
+        }
+    }
 }
 
 /// How the admin event snapshot is bounded.
@@ -584,9 +610,12 @@ pub async fn delete_library(
 
 /// A page of the operational log, newest first.
 ///
-/// Pass `page_info.end_cursor` as `after` for the next page. `total` counts
-/// every entry; an entry written while paging shifts the pages after it by
-/// one, since the log is read by position.
+/// `level` and `category` narrow it to the entries that match both.
+///
+/// Pass `page_info.end_cursor` as `after`, with the same `level` and
+/// `category`, for the next page. `total` counts every entry that matches; a
+/// matching entry written while paging shifts the pages after it by one,
+/// since the log is read by position.
 #[kynos::get("/admin/logs", tag = Admin, operation_id = "getAdminLogs")]
 pub async fn get_admin_logs(
     _auth: AdminAuth,
@@ -594,7 +623,16 @@ pub async fn get_admin_logs(
     Inject(state): Inject<AppState>,
 ) -> Result<Json<AdminLogConnection>, AdminListError> {
     let internal = |e: sea_orm::DbErr| AdminListError::Internal(ServerFault::new(e));
-    let LogsQuery { first, after } = query;
+    let LogsQuery {
+        level,
+        category,
+        first,
+        after,
+    } = query;
+    let filter = AdminLogFilter {
+        level: level.map(Into::into),
+        category: category.map(Into::into),
+    };
     let first = page_size(first, LOGS_DEFAULT, LOGS_MAX, "items")
         .map_err(AdminListError::InvalidPagination)?;
     let offset = cursor::offset::start_after(OffsetList::AdminLogs, after.as_deref())
@@ -605,12 +643,17 @@ pub async fn get_admin_logs(
         Ok(offset) => state
             .services
             .admin_log
-            .list(u64::from(first.get()), u64::from(offset))
+            .list_matching(&filter, u64::from(first.get()), u64::from(offset))
             .await
             .map_err(internal)?,
         Err(_) => Vec::new(),
     };
-    let total = state.services.admin_log.count().await.map_err(internal)?;
+    let total = state
+        .services
+        .admin_log
+        .count_matching(&filter)
+        .await
+        .map_err(internal)?;
 
     Ok(Json(AdminLogConnection {
         page_info: cursor::offset::page_info(OffsetList::AdminLogs, offset, logs.len(), total),

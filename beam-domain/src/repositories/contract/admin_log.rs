@@ -1,8 +1,8 @@
 /// Behavioural contract for [`crate::repositories::AdminLogRepository`]
 /// (issue #349): an entry reads back as written -- every level and category
 /// included, which Postgres stores as enums -- stamped from the injected
-/// clock; the log lists newest first and pages by offset, a category lists
-/// only its own entries, and the count is of every entry.
+/// clock; the log lists newest first and pages by offset, and a filter by
+/// level, category or both lists and counts only the entries it selects.
 ///
 /// `$setup` names an `async fn() -> impl AdminLogFixture` whose log starts
 /// empty.
@@ -12,6 +12,7 @@ macro_rules! admin_log_repository_contract {
         use $crate::models::admin_log::{
             AdminLog, AdminLogCategory, AdminLogLevel, CreateAdminLog,
         };
+        use $crate::repositories::admin_log::AdminLogFilter;
         use $crate::repositories::contract::fixture::AdminLogFixture;
         use $crate::services::Clock as _;
 
@@ -98,7 +99,7 @@ macro_rules! admin_log_repository_contract {
                     .unwrap()
                     .is_empty()
             );
-            assert_eq!(repo.count().await.unwrap(), 0);
+            assert_eq!(repo.count_matching(&AdminLogFilter::default()).await.unwrap(), 0);
         }
 
         #[tokio::test]
@@ -135,7 +136,7 @@ macro_rules! admin_log_repository_contract {
                 assert_eq!(read_details.as_ref(), Some(&details));
                 assert_eq!(*created_at, fixture.clock().now());
             }
-            assert_eq!(repo.count().await.unwrap(), 1);
+            assert_eq!(repo.count_matching(&AdminLogFilter::default()).await.unwrap(), 1);
         }
 
         #[tokio::test]
@@ -163,7 +164,7 @@ macro_rules! admin_log_repository_contract {
                 .collect();
             read.reverse();
             assert_eq!(read, written, "oldest first once reversed");
-            assert_eq!(repo.count().await.unwrap(), written.len() as u64);
+            assert_eq!(repo.count_matching(&AdminLogFilter::default()).await.unwrap(), written.len() as u64);
             for category in every_category() {
                 let only: Vec<_> = repo
                     .list_by_category(category.clone(), 100, 0)
@@ -193,7 +194,7 @@ macro_rules! admin_log_repository_contract {
             assert_eq!(messages(&repo.list(2, 4).await.unwrap()), ["entry 0"]);
             assert!(repo.list(2, 5).await.unwrap().is_empty());
             assert!(repo.list(0, 0).await.unwrap().is_empty());
-            assert_eq!(repo.count().await.unwrap(), 5);
+            assert_eq!(repo.count_matching(&AdminLogFilter::default()).await.unwrap(), 5);
         }
 
         #[tokio::test]
@@ -237,7 +238,58 @@ macro_rules! admin_log_repository_contract {
                     .unwrap()
                     .is_empty()
             );
-            assert_eq!(repo.count().await.unwrap(), 5, "the count is of every category");
+            assert_eq!(repo.count_matching(&AdminLogFilter::default()).await.unwrap(), 5, "the count is of every category");
+        }
+
+        /// Each level and category alone, and each pair of them, against two
+        /// rounds of one entry per pair.
+        #[tokio::test]
+        async fn a_filter_lists_counts_and_pages_only_what_matches_all_of_it() {
+            let fixture = $setup().await;
+            let repo = fixture.repo();
+            let mut newest_first = Vec::new();
+            for round in 0..2 {
+                for level in every_level() {
+                    for category in every_category() {
+                        fixture.clock().advance(::std::time::Duration::from_secs(1));
+                        let message = format!("{level:?} {category:?} {round}");
+                        repo.create(entry(level.clone(), category.clone(), &message))
+                            .await
+                            .unwrap();
+                        newest_first.insert(0, (message, level.clone(), category));
+                    }
+                }
+            }
+
+            let levels = || ::std::iter::once(None).chain(every_level().into_iter().map(Some));
+            let categories =
+                || ::std::iter::once(None).chain(every_category().into_iter().map(Some));
+            for level in levels() {
+                for category in categories() {
+                    let filter = AdminLogFilter {
+                        level: level.clone(),
+                        category: category.clone(),
+                    };
+                    let expected: Vec<&str> = newest_first
+                        .iter()
+                        .filter(|(_, l, c)| {
+                            level.as_ref().is_none_or(|level| level == l)
+                                && category.as_ref().is_none_or(|category| category == c)
+                        })
+                        .map(|(message, _, _)| message.as_str())
+                        .collect();
+
+                    let all = repo.list_matching(&filter, 100, 0).await.unwrap();
+                    assert_eq!(messages(&all), expected, "{filter:?}");
+                    assert_eq!(
+                        repo.count_matching(&filter).await.unwrap(),
+                        expected.len() as u64,
+                        "{filter:?}"
+                    );
+                    let second = repo.list_matching(&filter, 1, 1).await.unwrap();
+                    assert_eq!(messages(&second), expected[1..2], "{filter:?}");
+                }
+            }
         }
     };
 }
