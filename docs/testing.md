@@ -683,6 +683,27 @@ seconds.
 A seek takes up to a second and a half longer while the link is full, since what the proxy has already
 sent arrives first.
 
+### Choosing by link speed
+
+On 2026-12-29, on that host at a load under 2, three plays each over HTTP/2: the browser client before
+it timed the link ([#695](https://github.com/justin13888/beam/issues/695)) and after. The film is the MP4
+at 3 Mbit/s with a second version at 0.5 Mbit/s added by hand, so the better one needs 3.9 Mbit/s.
+`slow` is not in `profiles.json`: 80 ms, 2.5 Mbit/s, 0.5% loss and a queue of 300 ms.
+
+| Network | Client | Measured | First picture | After a seek | Stalls | Stalled |
+|---|---|---|---|---|---|---|
+| slow | before | | 1.56 (1.55-1.78) | 23.61 (20.19-25.13) | 4 (4-5) | 14.19 (13.99-14.56) |
+| slow | after | 2.5 Mbit/s | 2.38 (2.35-4.85) | 10.77 (10.66-13.10) | 0 (0-0) | 0.00 (0.00-0.00) |
+| mobile | before | | 0.73 (0.71-0.73) | 0.61 (0.41-0.99) | 0 (0-1) | 0.00 (0.00-1.88) |
+| mobile | after | 12.2-12.3 Mbit/s | 1.75 (1.74-1.77) | 0.55 (0.42-0.64) | 0 (0-0) | 0.00 (0.00-0.00) |
+| hotel | before | | 1.28 (1.27-1.28) | 8.19 (4.38-10.53) | 0 (0-0) | 0.00 (0.00-0.00) |
+| hotel | after | 4.4-4.8 Mbit/s | 2.44 (2.02-4.70) | 6.12 (4.29-6.68) | 1 (0-1) | 0.60 (0.00-0.68) |
+
+On `slow` the old client began the better version, stalled, and stepped down. The new one began the
+lighter. Where the link carries the better version, timing it only costs: about a second before the
+first picture, once in ten minutes for each network and only for a title with several versions. On
+`hotel` the reading leaves little to spare, and the film still stalled there.
+
 ### Player buffers
 
 The same evening and film, with the reader that asks ahead, holding thirty and sixty seconds:
