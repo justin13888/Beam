@@ -173,6 +173,18 @@ export class WatchParty {
 		);
 	}
 
+	/** Whether this player is to play, now or once the room holds it for nobody
+	 * any more. */
+	get wantsPlay(): boolean {
+		return this.#state.absence === null && this.#target().isPlaying;
+	}
+
+	/** Whether the room holds this player for somebody. Not so for a pause of
+	 * the viewer's own, even before the party is told of it. */
+	get isHeld(): boolean {
+		return this.wantsPlay && !this.#target().isMoving;
+	}
+
 	/** Where the film should be now. */
 	positionSecs(): number {
 		return this.#target().secs;

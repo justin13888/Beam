@@ -652,10 +652,13 @@ export function TitlePlayer({
 		reload: () => {
 			if (!source) return false;
 			if (matroska?.readAgain()) return true;
-			const autoPlay = wantsPlay();
+			// The room may be holding everyone for this very player, which is then
+			// paused and yet to play.
+			const autoPlay = wantsPlay() || (party?.wantsPlay ?? false);
 			jump(source, here(), { autoPlay, reloads: session.reloads + 1 });
 			return autoPlay;
 		},
+		isHeld: () => party?.isHeld ?? false,
 		stop: fail,
 	});
 

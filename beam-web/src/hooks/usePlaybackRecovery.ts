@@ -14,6 +14,7 @@ export function usePlaybackRecovery(player: {
 	url: string | null;
 	video: HTMLVideoElement | null;
 	reload: () => boolean;
+	isHeld: () => boolean;
 	stop: (failure: PlaybackFailure) => void;
 }): { recovery: PlaybackRecovery; isReconnecting: boolean } {
 	const [isReconnecting, setIsReconnecting] = useState(false);
@@ -37,6 +38,7 @@ export function usePlaybackRecovery(player: {
 				),
 			onReconnecting: setIsReconnecting,
 			reload: () => latest.current.reload(),
+			isHeld: () => latest.current.isHeld(),
 			stop: (failure) => latest.current.stop(failure),
 		};
 		return new PlaybackRecovery(host);
