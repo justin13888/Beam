@@ -42,6 +42,7 @@ class AdminPageLinksTest {
                 "Fix matches and lock fields" to AdminPage.Metadata,
                 "Logs" to AdminPage.Logs,
                 "Events" to AdminPage.Events,
+                "Upload limits" to AdminPage.UploadLimits,
                 "Library telemetry" to AdminPage.LibraryTelemetry,
             )
         for ((label, _) in rows) {

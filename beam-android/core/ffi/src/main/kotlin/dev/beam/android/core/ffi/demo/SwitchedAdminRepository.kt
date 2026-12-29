@@ -15,6 +15,8 @@ import uniffi.beam_client_core.MetadataField
 import uniffi.beam_client_core.PlaybackTelemetrySummary
 import uniffi.beam_client_core.ScanJob
 import uniffi.beam_client_core.ServerHealth
+import uniffi.beam_client_core.UploadLimits
+import uniffi.beam_client_core.UploadLimitsChange
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -95,4 +97,10 @@ internal class SwitchedAdminRepository
         ): MediaEnrichment = shown.setFieldLocks(mediaId, fields)
 
         override suspend fun libraryTelemetryPreview(): LibraryTelemetryPreview = shown.libraryTelemetryPreview()
+
+        override suspend fun uploadLimits(): UploadLimits = shown.uploadLimits()
+
+        override suspend fun setUploadLimits(limits: UploadLimits): UploadLimitsChange = shown.setUploadLimits(limits)
+
+        override suspend fun clearUploadLimits(): UploadLimits = shown.clearUploadLimits()
     }

@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
  * bounds.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w400dp-h800dp-mdpi")
+@Config(qualifiers = "w400dp-h880dp-mdpi")
 class AdminSnackbarTest {
     @get:Rule
     val compose = createComposeRule()

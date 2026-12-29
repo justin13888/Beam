@@ -15,6 +15,8 @@ import uniffi.beam_client_core.MetadataField
 import uniffi.beam_client_core.PlaybackTelemetrySummary
 import uniffi.beam_client_core.ScanJob
 import uniffi.beam_client_core.ServerHealth
+import uniffi.beam_client_core.UploadLimits
+import uniffi.beam_client_core.UploadLimitsChange
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -124,6 +126,18 @@ public interface AdminRepository {
 
     /** The anonymous library report the server would send now, and where. Sends nothing. */
     public suspend fun libraryTelemetryPreview(): LibraryTelemetryPreview
+
+    /** The upload limits in force. */
+    public suspend fun uploadLimits(): UploadLimits
+
+    /**
+     * Put both [limits] in force, for what is already streaming too; a rate the
+     * server does not take is [UploadLimitsChange.Refused], and changes nothing.
+     */
+    public suspend fun setUploadLimits(limits: UploadLimits): UploadLimitsChange
+
+    /** Return to the upload limits the server was configured with, answering those. */
+    public suspend fun clearUploadLimits(): UploadLimits
 }
 
 @Singleton
@@ -198,4 +212,10 @@ internal class BeamAdminRepository
         ): MediaEnrichment = client.setMediaFieldLocks(mediaId, fields)
 
         override suspend fun libraryTelemetryPreview(): LibraryTelemetryPreview = client.libraryTelemetryPreview()
+
+        override suspend fun uploadLimits(): UploadLimits = client.uploadLimits()
+
+        override suspend fun setUploadLimits(limits: UploadLimits): UploadLimitsChange = client.setUploadLimits(limits)
+
+        override suspend fun clearUploadLimits(): UploadLimits = client.clearUploadLimits()
     }

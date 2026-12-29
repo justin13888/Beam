@@ -24,6 +24,8 @@ import uniffi.beam_client_core.MediaTypeFilter
 import uniffi.beam_client_core.QualityPolicy
 import uniffi.beam_client_core.ScanJobState
 import uniffi.beam_client_core.SortOrder
+import uniffi.beam_client_core.UploadLimits
+import uniffi.beam_client_core.UploadLimitsChange
 import java.nio.ByteBuffer
 
 /** What a visit to the demo shows and remembers, asked the way the screens ask it. */
@@ -174,6 +176,24 @@ class DemoContentTest {
             assertEquals(library.id, desk.events.first().libraryId)
             assertEquals(job?.finishedAtUnix, desk.events.first().timestampUnix)
             assertEquals(logsBefore.size + 1, desk.logs().size)
+        }
+
+    @Test
+    fun `the upload limits are changed, refused and reset as a server's are`() =
+        runTest {
+            val configured = admin.uploadLimits()
+            val chosen = UploadLimits(serverKbps = null, perUserKbps = 500u)
+            assertEquals(UploadLimitsChange.Made(chosen), admin.setUploadLimits(chosen))
+
+            val outOfBounds = UploadLimits(serverKbps = 100_000_001u, perUserKbps = 499u)
+            assertEquals(
+                UploadLimitsChange.Refused(server = true, perUser = true),
+                admin.setUploadLimits(outOfBounds),
+            )
+            assertEquals(chosen, admin.uploadLimits())
+
+            assertEquals(configured, admin.clearUploadLimits())
+            assertEquals(configured, admin.uploadLimits())
         }
 
     @Test

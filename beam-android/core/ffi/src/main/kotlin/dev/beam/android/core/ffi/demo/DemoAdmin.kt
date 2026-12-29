@@ -23,6 +23,8 @@ import uniffi.beam_client_core.ScanJobState
 import uniffi.beam_client_core.SourceSwitchRow
 import uniffi.beam_client_core.SwitchTrigger
 import uniffi.beam_client_core.TotalSizeRange
+import uniffi.beam_client_core.UploadLimits
+import uniffi.beam_client_core.UploadLimitsChange
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -41,6 +43,8 @@ internal class DemoAdmin(
             user("${DEMO_ID_PREFIX}user-family", R.string.demo_user_family, isAdmin = false),
             user("${DEMO_ID_PREFIX}user-guest", R.string.demo_user_guest, isAdmin = false),
         )
+
+    var uploadLimits: UploadLimits = CONFIGURED_UPLOAD_LIMITS
 
     /** When each library was last asked to be scanned, by its id. */
     private val scans = mutableMapOf<String, Long>()
@@ -222,6 +226,15 @@ internal class DemoAdmin(
         isAdmin: Boolean,
     ) = AdminUser(id, world.resources.getString(name), null, null, isAdmin, false, world.daysAgo(UPTIME_DAYS))
 
+    /** Refuses the rates a server does. */
+    fun setUploadLimits(limits: UploadLimits): UploadLimitsChange {
+        val server = limits.serverKbps?.let { it !in UPLOAD_KBPS } ?: false
+        val perUser = limits.perUserKbps?.let { it !in UPLOAD_KBPS } ?: false
+        if (server || perUser) return UploadLimitsChange.Refused(server, perUser)
+        uploadLimits = limits
+        return UploadLimitsChange.Made(limits)
+    }
+
     private fun scanEvent(
         libraryId: String,
         name: String,
@@ -265,10 +278,14 @@ internal class DemoAdmin(
         )
     }
 
-    private companion object {
-        const val SCAN_SECS = 4L
-        const val UPTIME_DAYS = 45L
-        const val DEFAULT_RANGE_DAYS = 30L
-        const val MATCH_CONFIDENCE = 0.98
+    companion object {
+        /** What the demo's server is configured with. */
+        val CONFIGURED_UPLOAD_LIMITS = UploadLimits(serverKbps = 40_000u, perUserKbps = null)
+
+        private val UPLOAD_KBPS = 500u..100_000_000u
+        private const val SCAN_SECS = 4L
+        private const val UPTIME_DAYS = 45L
+        private const val DEFAULT_RANGE_DAYS = 30L
+        private const val MATCH_CONFIDENCE = 0.98
     }
 }
