@@ -55,7 +55,8 @@ test("a new install signs in, adds a library and plays a file @install", async (
 	await page
 		.getByRole("button", { name: "Stay signed in", exact: true })
 		.click();
-	await expect(page).toHaveURL(new RegExp(`^${IDP}/settings`));
+	// Signed in, and offered a passkey.
+	await expect(page).toHaveURL(`${IDP}/signup/add-passkey`);
 
 	await page.goto("/login");
 	await page.getByRole("button", { name: "Sign in with SSO" }).click();
