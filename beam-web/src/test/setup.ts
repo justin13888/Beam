@@ -74,6 +74,23 @@ if (!("ResizeObserver" in globalThis)) {
 	});
 }
 
+// jsdom's `textTracks` is a bare array, which is no event target.
+if (!("addEventListener" in document.createElement("video").textTracks)) {
+	class EmptyTextTrackList extends EventTarget {
+		readonly length = 0;
+		*[Symbol.iterator]() {}
+	}
+	const lists = new WeakMap<HTMLMediaElement, EmptyTextTrackList>();
+	Object.defineProperty(HTMLMediaElement.prototype, "textTracks", {
+		get(this: HTMLMediaElement) {
+			const list = lists.get(this) ?? new EmptyTextTrackList();
+			lists.set(this, list);
+			return list;
+		},
+		configurable: true,
+	});
+}
+
 // The same kind of gap, for web storage, and the one that actually bit.
 //
 // On Node >= 26 the bare `localStorage` global is Node's own experimental one,

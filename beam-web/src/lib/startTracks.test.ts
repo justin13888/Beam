@@ -8,6 +8,7 @@ import {
 	refusedSubtitles,
 	sidecarTextTracks,
 	subtitleLabel,
+	unofferedSubtitles,
 } from "./startTracks";
 
 type SubtitleTrack = components["schemas"]["SubtitleTrack"];
@@ -162,6 +163,76 @@ describe("subtitles inside the file", () => {
 		const dvb = track({ ...inFile, codec: "dvb_subtitle", is_text: false });
 		expect(imageSubtitles([...tracks, dvb], true)).toEqual(["English (DVB)"]);
 	});
+});
+
+describe("unofferedSubtitles", () => {
+	const inFile = { origin: "embedded" as const, sidecar_id: null, url: null };
+	const pgs = { codec: "hdmv_pgs_subtitle", is_text: false };
+	const tracks = [
+		track({ ...inFile, title: "SubRip" }),
+		track({ ...inFile, title: "Styled", codec: "ass" }),
+		track({ ...inFile, title: "MP4", codec: "mov_text" }),
+		track({ ...inFile, title: "Pictures", ...pgs }),
+		track({ title: "File" }),
+		track({ title: "Picture file", ...pgs }),
+	];
+
+	it.each([
+		{ isRepackaged: false, canDraw: false },
+		{ isRepackaged: true, canDraw: false },
+		{ isRepackaged: true, canDraw: true },
+	])(
+		"leaves every track offered or named, and none both: %o",
+		({ isRepackaged, canDraw }) => {
+			const offered = [
+				...(isRepackaged
+					? embeddedTextTracks(tracks, null, "file", new Map(), canDraw)
+					: []),
+				...sidecarTextTracks(tracks, null, absolute),
+			].map(({ label }) => label);
+			const named = [
+				...imageSubtitles(tracks, canDraw),
+				...unofferedSubtitles(tracks, isRepackaged, canDraw, []),
+			].map((name) => name.replace(/ \(.*\)$/, ""));
+
+			expect([...offered, ...named].sort()).toEqual(
+				tracks.map(({ title }) => title).sort(),
+			);
+		},
+	);
+
+	it("says which format each is in", () => {
+		expect(unofferedSubtitles(tracks, false, false, [])).toEqual([
+			"SubRip (SubRip)",
+			"Styled (ASS)",
+			"MP4 (MP4 text)",
+			"Picture file (PGS)",
+		]);
+	});
+
+	it.each([
+		{ native: ["en-US"], named: ["Commentary", "Deutsch", "Unknown"] },
+		{ native: ["en", "en"], named: ["Deutsch", "Unknown"] },
+		{ native: ["und", "de"], named: ["Main", "Commentary"] },
+		{ native: ["", "fr"], named: ["Main", "Commentary", "Deutsch"] },
+	])(
+		"does not name what the browser offers itself: $native",
+		({ native, named }) => {
+			const inMp4 = { ...inFile, codec: "mov_text" };
+			const names = unofferedSubtitles(
+				[
+					track({ ...inMp4, title: "Main" }),
+					track({ ...inMp4, title: "Commentary" }),
+					track({ ...inMp4, title: "Deutsch", language: "ger" }),
+					track({ ...inMp4, title: "Unknown", language: null }),
+				],
+				false,
+				false,
+				native.map((language) => ({ language })),
+			);
+			expect(names).toEqual(named.map((name) => `${name} (MP4 text)`));
+		},
+	);
 });
 
 describe("subtitleLabel", () => {

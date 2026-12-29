@@ -8,6 +8,7 @@ import { VideoPlayer } from "@/components/VideoPlayer";
 import { env } from "@/env";
 import { useAuth } from "@/hooks/auth";
 import { canCast, useCasting } from "@/hooks/useCasting";
+import { useNativeCaptions } from "@/hooks/useNativeCaptions";
 import { usePlaybackBeacon } from "@/hooks/usePlaybackBeacon";
 import { apiClient } from "@/lib/apiClient";
 import { canDrawSubtitles } from "@/lib/matroska/drawnSubtitles";
@@ -64,6 +65,7 @@ import {
 	languageName,
 	refusedSubtitles,
 	sidecarTextTracks,
+	unofferedSubtitles,
 } from "@/lib/startTracks";
 import { formatDuration } from "@/lib/utils";
 
@@ -305,6 +307,7 @@ export function TitlePlayer({
 		],
 	);
 	const [element, setElement] = useState<HTMLVideoElement | null>(null);
+	const nativeCaptions = useNativeCaptions(element);
 	const [isCasting, setIsCasting] = useState(false);
 	/** Off until asked for, and kept from one episode to the next. */
 	const [isStatsOpen, setIsStatsOpen] = useState(false);
@@ -787,6 +790,12 @@ export function TitlePlayer({
 		refused.subtitles,
 		canDraw,
 	);
+	const unofferedSubtitleNames = unofferedSubtitles(
+		part.subtitle_tracks,
+		isRepackaged,
+		canDraw,
+		nativeCaptions,
+	);
 	// The pick plays, but this browser decodes it in software: the core's
 	// `Playability::Software` case, which is said rather than hidden.
 	// A quality is reported only for a source with a first video track (the
@@ -984,6 +993,13 @@ export function TitlePlayer({
 				<p className="mb-4 text-sm text-muted-foreground">
 					Subtitles in this file that can't be read:{" "}
 					{refusedSubtitleNames.join(", ")}
+				</p>
+			)}
+
+			{unofferedSubtitleNames.length > 0 && (
+				<p className="mb-4 text-sm text-muted-foreground">
+					Subtitles that can't be shown here:{" "}
+					{unofferedSubtitleNames.join(", ")}. Another player may show them.
 				</p>
 			)}
 

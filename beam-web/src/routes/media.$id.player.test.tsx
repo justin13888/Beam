@@ -26,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
 
@@ -57,6 +58,47 @@ function serveMovie(overrides: Partial<MediaSource> = {}) {
 			),
 		),
 	);
+}
+
+/** The names of the text tracks the player's menu lists, kept current. */
+function recordListedTracks() {
+	const listed = new Set<string>();
+	const { add, remove } = TextTrackList.prototype;
+	vi.spyOn(TextTrackList.prototype, "add").mockImplementation(function (
+		this: TextTrackList,
+		track,
+	) {
+		listed.add(track.label ?? "");
+		return add.call(this, track);
+	});
+	vi.spyOn(TextTrackList.prototype, "remove").mockImplementation(function (
+		this: TextTrackList,
+		track,
+	) {
+		listed.delete(track.label);
+		return remove.call(this, track);
+	});
+	return listed;
+}
+
+function subtitle(
+	overrides: Partial<components["schemas"]["SubtitleTrack"]>,
+): components["schemas"]["SubtitleTrack"] {
+	return {
+		origin: "embedded",
+		index: null,
+		sidecar_id: null,
+		codec: "subrip",
+		language: null,
+		title: null,
+		is_default: false,
+		is_forced: false,
+		is_hearing_impaired: false,
+		is_text: true,
+		url: null,
+		webvtt_url: null,
+		...overrides,
+	};
 }
 
 describe("/media/$id (player element)", () => {
@@ -185,6 +227,92 @@ describe("/media/$id (player element)", () => {
 		});
 	});
 
+	it("lists the subtitle files beside a file it plays as it is, and names the subtitles inside it", async () => {
+		const listed = recordListedTracks();
+		serveMovie({
+			subtitle_tracks: [
+				subtitle({ index: 2, codec: "mov_text", language: "eng" }),
+				subtitle({
+					index: 3,
+					codec: "mov_text",
+					language: "ger",
+					is_forced: true,
+				}),
+				subtitle({
+					origin: "sidecar",
+					sidecar_id: "s1",
+					language: "fra",
+					url: "/v1/files/file-hd/subtitles/s1",
+					webvtt_url: "/v1/files/file-hd/subtitles/s1/webvtt",
+				}),
+			],
+		});
+		renderRoute("/media/movie-1");
+
+		await waitFor(() => expect([...listed]).toEqual(["French"]));
+		expect(
+			screen.getByText(/^Subtitles that can't be shown here:/),
+		).toHaveTextContent(
+			"English (MP4 text), German (Forced) (MP4 text). Another player may show them.",
+		);
+	});
+
+	it("does not call a subtitle inside the file unavailable once the browser offers it", async () => {
+		// Stands in for a browser that exposes the text tracks of an MP4, as
+		// jsdom reads no file.
+		const native = Object.assign(new EventTarget(), {
+			tracks: [] as object[],
+			onaddtrack: null as ((event: Event) => void) | null,
+			[Symbol.iterator]() {
+				return this.tracks[Symbol.iterator]();
+			},
+		});
+		native.addEventListener("addtrack", (event) => native.onaddtrack?.(event));
+		vi.spyOn(HTMLMediaElement.prototype, "textTracks", "get").mockReturnValue(
+			native as unknown as globalThis.TextTrackList,
+		);
+		// jsdom has none, and the seek bar makes one once the player is set up.
+		vi.stubGlobal("VTTCue", class {});
+		const listed = recordListedTracks();
+		serveMovie({
+			subtitle_tracks: ["eng", "ger"].map((language, index) =>
+				subtitle({ index: index + 2, codec: "mov_text", language }),
+			),
+		});
+		renderRoute("/media/movie-1");
+		const notice = await screen.findByText(/^Subtitles that can't be shown/);
+		expect(notice).toHaveTextContent("English (MP4 text), German (MP4 text)");
+		// The player sets its element up only once it is on screen, which
+		// nothing is in jsdom, so it is asked to.
+		await waitFor(() => {
+			document
+				.querySelector("[data-media-player]")
+				?.dispatchEvent(new Event("media-start-loading"));
+			expect(native.onaddtrack).not.toBeNull();
+		});
+
+		const track = {
+			id: "1",
+			kind: "subtitles",
+			label: "English",
+			language: "en",
+			mode: "disabled",
+			cues: [],
+		};
+		native.tracks.push(track);
+		native.dispatchEvent(Object.assign(new Event("addtrack"), { track }));
+
+		await waitFor(() => expect(notice).not.toHaveTextContent("English"));
+		expect(notice).toHaveTextContent("German (MP4 text)");
+		expect([...listed]).toEqual(["English"]);
+
+		// Another file loads: its element forgets the track, with no
+		// `removetrack` to say so.
+		native.tracks.length = 0;
+		document.querySelector("video")?.dispatchEvent(new Event("emptied"));
+		await waitFor(() => expect(notice).toHaveTextContent("English (MP4 text)"));
+	});
+
 	describe("with a Matroska file the browser cannot open", () => {
 		/** What the page sent the demuxer's worker, which jsdom cannot run. */
 		let sent: { id: number; call: string; args: unknown[] }[];
@@ -248,20 +376,9 @@ describe("/media/$id (player element)", () => {
 					{ ...track, index: 4, codec: "dts", language: "fra" },
 				],
 				default_audio_track_index: 0,
-				subtitle_tracks: ["eng", "ger"].map((language, index) => ({
-					origin: "embedded" as const,
-					index: index + 5,
-					sidecar_id: null,
-					codec: "subrip",
-					language,
-					title: null,
-					is_default: false,
-					is_forced: false,
-					is_hearing_impaired: false,
-					is_text: true,
-					url: null,
-					webvtt_url: null,
-				})),
+				subtitle_tracks: ["eng", "ger"].map((language, index) =>
+					subtitle({ index: index + 5, language }),
+				),
 			});
 		});
 
@@ -339,25 +456,11 @@ describe("/media/$id (player element)", () => {
 		});
 
 		it("stops offering the tracks the demuxer cannot read, and says why", async () => {
-			const listed = new Set<string>();
-			const { add, remove } = TextTrackList.prototype;
-			vi.spyOn(TextTrackList.prototype, "add").mockImplementation(function (
-				this: TextTrackList,
-				track,
-			) {
-				listed.add(track.label ?? "");
-				return add.call(this, track);
-			});
-			vi.spyOn(TextTrackList.prototype, "remove").mockImplementation(function (
-				this: TextTrackList,
-				track,
-			) {
-				listed.delete(track.label);
-				return remove.call(this, track);
-			});
+			const listed = recordListedTracks();
 			renderRoute("/media/movie-1");
 			await waitFor(() => expect(opened.length).toBeGreaterThan(0));
 			await waitFor(() => expect([...listed]).toEqual(["English", "German"]));
+			expect(screen.queryByText(/^Subtitles that can't be shown/)).toBeNull();
 			opened.at(-1)?.dispatchEvent(new Event("sourceopen"));
 			await waitFor(() => expect(sent).toHaveLength(1));
 
