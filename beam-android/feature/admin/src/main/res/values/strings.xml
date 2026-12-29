@@ -294,8 +294,8 @@
     <!-- The limit now applied, under its field. %1$s is a number, e.g. "7.5". -->
     <string name="admin_upload_limit_in_force">In force: %1$s Mbit/s.</string>
     <string name="admin_upload_limit_none_in_force">In force: no limit.</string>
-    <!-- Under a field whose value is refused, in place of its help. -->
-    <string name="admin_upload_limit_refused">Enter 0.5 to 100,000, or leave it blank for no limit.</string>
+    <!-- Under a field whose value is refused, in place of its help. %1$s and %2$s are the least and most it takes, written as the field reads them, e.g. "0.5" and "100000". -->
+    <string name="admin_upload_limit_refused">Enter %1$s to %2$s, or leave it blank for no limit.</string>
     <string name="admin_upload_limits_save">Save limits</string>
     <string name="admin_upload_limit_server_remove">Remove the whole-server limit</string>
     <string name="admin_upload_limit_per_user_remove">Remove the per-user limit</string>

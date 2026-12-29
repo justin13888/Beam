@@ -154,7 +154,8 @@ private fun UploadLimitField(
     onType: (String) -> Unit,
     onRemove: () -> Unit,
 ) {
-    val refusal = stringResource(R.string.admin_upload_limit_refused)
+    val refusal =
+        stringResource(R.string.admin_upload_limit_refused, formatMbps(LEAST_KBPS), formatMbps(MOST_KBPS))
     Column {
         OutlinedTextField(
             value = text,

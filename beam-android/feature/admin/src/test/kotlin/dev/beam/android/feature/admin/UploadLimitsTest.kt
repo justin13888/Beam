@@ -73,8 +73,11 @@ class UploadLimitsTest {
         compose.waitForIdle()
     }
 
-    private fun assertRefused(field: String) {
-        node(field).assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, REFUSED))
+    private fun assertRefused(
+        field: String,
+        refusal: String = REFUSED,
+    ) {
+        node(field).assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, refusal))
     }
 
     private fun assertNotRefused(field: String) {
@@ -191,6 +194,22 @@ class UploadLimitsTest {
     }
 
     @Test
+    fun `the range a refusal names can be typed as it is written`() {
+        Locale.setDefault(Locale.GERMANY)
+        open()
+
+        type(SERVER, "0.5")
+        tap("Save limits")
+        assertRefused(SERVER, "Enter 0,5 to 100000, or leave it blank for no limit.")
+
+        type(SERVER, "0,5")
+        type(PER_USER, "100000")
+        tap("Save limits")
+
+        assertEquals(UploadLimits(500u, 100_000_000u), admin.uploadLimitsInForce)
+    }
+
+    @Test
     fun `a change that fails says so and keeps what was typed`() {
         open()
         type(SERVER, "9")
@@ -219,7 +238,7 @@ class UploadLimitsTest {
     private companion object {
         const val SERVER = "Whole server (Mbit/s)"
         const val PER_USER = "Each user (Mbit/s)"
-        const val REFUSED = "Enter 0.5 to 100,000, or leave it blank for no limit."
+        const val REFUSED = "Enter 0.5 to 100000, or leave it blank for no limit."
         val OFFLINE = BeamException.Network("offline", retryable = true)
     }
 }

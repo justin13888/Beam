@@ -226,6 +226,10 @@ public class UploadLimitsViewModel
         }
     }
 
+/** The least and most a refusal says to enter. The server's bounds, which it alone enforces. */
+internal const val LEAST_KBPS: UInt = 500u
+internal const val MOST_KBPS: UInt = 100_000_000u
+
 /** What a field asks for. */
 internal sealed interface AskedRate {
     /** [kbps] kilobits per second; null for no limit. */
@@ -250,7 +254,7 @@ internal fun parseMbps(text: String): AskedRate {
     return kbps.toPlainString().toUIntOrNull()?.let(AskedRate::Rate) ?: AskedRate.Invalid
 }
 
-/** [kbps] in megabits per second, as a field takes it: 7500 is "7.5". */
+/** [kbps] in megabits per second, as [parseMbps] reads it: 7500 is "7.5", and nothing is grouped. */
 internal fun formatMbps(kbps: UInt): String =
     BigDecimal(kbps.toLong())
         .movePointLeft(KBPS_DIGITS)
