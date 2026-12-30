@@ -5,6 +5,60 @@ Conventional Commit messages on `master`. Do not edit it by hand — write a goo
 instead, and `convco` will hold you to the grammar. See
 [ADR-0009](docs/architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
+## [0.2.0-rc.3](https://github.com/justin13888/Beam/compare/v0.2.0-rc.2...v0.2.0-rc.3) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* `/v1/watchlist`, `/v1/favourites` and the `in_watchlist` and `in_favourites` fields of `user_state` are removed. Upgrading deletes every saved watchlist and favourites entry, and scripts that use these operations stop working.
+* there is no default database password, and the server refuses to start on any password an example of Beam's has published, on existing installations too. To change one, with Postgres running: set the new password with `ALTER ROLE beam WITH PASSWORD '...'`, then put it in `.env` as POSTGRES_PASSWORD, and in BEAM_DATABASE_URL if you set one (docs/operations/deployment.md, "Changing the database password"). The bundled Traefik now starts only with COMPOSE_PROFILES=traefik. The server image no longer holds the ffmpeg program.
+* **deps:** PostgreSQL 19 does not start on a version 18 data directory. Dump the Compose database before updating, and restore it into a new volume: docs/operations/backup-restore.md has the steps. The Helm chart runs no database, so a Kubernetes install keeps its own; its scheduled backup now runs pg_dump 19.
+
+### Features
+
+* add admin pages for the upload limits ([#776](https://github.com/justin13888/Beam/issues/776)) ([d8f9c8a](https://github.com/justin13888/Beam/commit/d8f9c8afcf8c977a42054c23870e84ca1702a6a4))
+* add an on-device playback stats panel to every player ([#761](https://github.com/justin13888/Beam/issues/761)) ([fd93a5c](https://github.com/justin13888/Beam/commit/fd93a5ccf748dae0bc4bbf3cfa32d87a09821e80))
+* choose by link speed, recover from drops and prepare the next episode ([#772](https://github.com/justin13888/Beam/issues/772)) ([9ab4e5e](https://github.com/justin13888/Beam/commit/9ab4e5ef552ce61ff77d972e2128fed8bce6cb31))
+* end revoked sessions and streams, name devices, and list problems for admins ([#734](https://github.com/justin13888/Beam/issues/734)) ([615363a](https://github.com/justin13888/Beam/commit/615363a9ed64a48903eb6fc4a6aa5c99d09c970e))
+* filter libraries and Explore by audio and subtitle language ([#782](https://github.com/justin13888/Beam/issues/782)) ([14a5871](https://github.com/justin13888/Beam/commit/14a58712eccfc797d214b7bb7ef3a66262fc0e8f))
+* filter system logs by level and category ([#758](https://github.com/justin13888/Beam/issues/758)) ([1e2714c](https://github.com/justin13888/Beam/commit/1e2714cc767bc460f8ef13c206ec24385eee74f8)), refs [#748](https://github.com/justin13888/Beam/issues/748)
+* measure long-distance playback and share a limited upload speed ([#760](https://github.com/justin13888/Beam/issues/760)) ([1585c40](https://github.com/justin13888/Beam/commit/1585c40384cf5234a4dbd5ce4231bd94751189df))
+* remove watchlist and favourites, store ratings and credits, and add collections and people to the apps ([#769](https://github.com/justin13888/Beam/issues/769)) ([a7b82eb](https://github.com/justin13888/Beam/commit/a7b82eb864cb7ea8a166f9e1b48c3e8cae221e94))
+* show a title's source files and let viewers report it ([#783](https://github.com/justin13888/Beam/issues/783)) ([b1d32bc](https://github.com/justin13888/Beam/commit/b1d32bcb18cd75cb5abafc03fe55a958ee48b9f2))
+* sign releases, slim the server image and install from published images ([#746](https://github.com/justin13888/Beam/issues/746)) ([5c0df85](https://github.com/justin13888/Beam/commit/5c0df85de66913b53c7a9490d88c5d4fef9cec3c))
+* skip buttons, chapters, scrub previews and casting in every player ([#747](https://github.com/justin13888/Beam/issues/747)) ([4864c14](https://github.com/justin13888/Beam/commit/4864c14ca5e874293ecf010fa35ffa8ec258ddd1))
+* watch a title together from different places ([#711](https://github.com/justin13888/Beam/issues/711)) ([#774](https://github.com/justin13888/Beam/issues/774)) ([6e6d5e4](https://github.com/justin13888/Beam/commit/6e6d5e473a48639c8b782e194b1e0b35d33c0452))
+* **web:** draw styled and picture subtitles, and decode DTS and AC-3 ([#735](https://github.com/justin13888/Beam/issues/735)) ([1387836](https://github.com/justin13888/Beam/commit/13878368e7bbc45ecae1b8a16fec5ab6042b1bee))
+
+
+### Bug Fixes
+
+* batch the ids a scan marks, purges or deletes ([#781](https://github.com/justin13888/Beam/issues/781)) ([4657ca3](https://github.com/justin13888/Beam/commit/4657ca3701ceff0e4413b5b8702898f9faf4ea61)), refs [#778](https://github.com/justin13888/Beam/issues/778)
+* list a scan's files as queued before indexing them ([#777](https://github.com/justin13888/Beam/issues/777)) ([c644667](https://github.com/justin13888/Beam/commit/c644667ec027185c87948bf4529ec65c7df0d01e))
+* **web:** blame only the audio track that was tried ([#743](https://github.com/justin13888/Beam/issues/743)) ([3c86f93](https://github.com/justin13888/Beam/commit/3c86f93a7ae51ffdd195fe0374224f9afb5c3396)), refs [#736](https://github.com/justin13888/Beam/issues/736)
+* **web:** keep a pause before the first picture through recovery ([#779](https://github.com/justin13888/Beam/issues/779)) ([e6c5bf6](https://github.com/justin13888/Beam/commit/e6c5bf65970aa105d3e95b75d1e660aac63448f6))
+* **web:** keep recovering a stream that fails while the room holds ([#780](https://github.com/justin13888/Beam/issues/780)) ([064c62d](https://github.com/justin13888/Beam/commit/064c62d056dcac2599946582b6e9d25d94502fae))
+* **web:** name the subtitles the player cannot offer ([#763](https://github.com/justin13888/Beam/issues/763)) ([0febff4](https://github.com/justin13888/Beam/commit/0febff4460194e7a7c143ebe226f704ab41ca62b))
+
+
+### Documentation
+
+* correct public claims, add a security policy and a remote access guide ([#768](https://github.com/justin13888/Beam/issues/768)) ([3c3ebdb](https://github.com/justin13888/Beam/commit/3c3ebdb3b939924364cdb8afc3191bd2270bd04f))
+
+
+### Build System
+
+* **deps:** bump every dependency to its latest version ([#730](https://github.com/justin13888/Beam/issues/730)) ([9e2b882](https://github.com/justin13888/Beam/commit/9e2b8820e46b60fac994addd3f00b3c2bc0a1c16))
+* **deps:** move Dex to 2.46.1 and register its new device callback ([#739](https://github.com/justin13888/Beam/issues/739)) ([5277484](https://github.com/justin13888/Beam/commit/52774847e456f36a21cb683e59037015d365f32c))
+* **deps:** update every outdated dependency ([#787](https://github.com/justin13888/Beam/issues/787)) ([d9223eb](https://github.com/justin13888/Beam/commit/d9223eb9f78bc054eee27cc56f92878a22c35e39))
+
+
+### Continuous Integration
+
+* move the Apple jobs to Xcode 27 ([#740](https://github.com/justin13888/Beam/issues/740)) ([f02561e](https://github.com/justin13888/Beam/commit/f02561e2bac5570bb4af959db181229dafa8adb3))
+* pin vibe-check to v0.3.0 and stop building it from source ([#742](https://github.com/justin13888/Beam/issues/742)) ([3c4a0dd](https://github.com/justin13888/Beam/commit/3c4a0dd1a433487d9b20ea187818fd9a7f557615))
+* scan Swift, Kotlin and Rust with CodeQL every week ([#737](https://github.com/justin13888/Beam/issues/737)) ([294fa6d](https://github.com/justin13888/Beam/commit/294fa6da62109b19eb9c3cf7f3087553b1407d94))
+
 ## [0.2.0-rc.2](https://github.com/justin13888/Beam/compare/v0.2.0-rc.1...v0.2.0-rc.2) (2026-12-28)
 
 

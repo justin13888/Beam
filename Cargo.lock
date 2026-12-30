@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "beam-auth"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "beam-client-core"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "beam-demux"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "matroska-demuxer",
  "mutants",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "beam-domain"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "async-trait",
  "beam-entity",
@@ -679,14 +679,14 @@ dependencies = [
 
 [[package]]
 name = "beam-entity"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "sea-orm",
 ]
 
 [[package]]
 name = "beam-index"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "async-trait",
  "beam-domain",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "beam-migration"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "async-trait",
  "beam-test-support",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "beam-server"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "beam-test-support"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "beam-client-core",
  "beam-domain",
