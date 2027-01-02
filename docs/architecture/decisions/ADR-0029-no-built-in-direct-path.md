@@ -13,16 +13,17 @@ to each other. #703 cites [Silo](https://github.com/Silo-Server/silo-server) as 
 
 The question is who that would be for:
 
-- **A server meant for the public** is on a network that accepts connections. It has an address and serves
-  HTTPS there, so it has nothing to get around.
+- **A server meant for the public** is on a network that accepts connections. It has an address and is
+  reached over HTTPS there, so it has nothing to get around.
 - **A server at home for a few people** can be reached over an overlay VPN, a private network between its
   owner's devices. Many of these already find a direct path through NAT, for every application and not
   only for Beam.
 
 ## Decision
 
-**Beam will not build a direct path through NAT.** It serves HTTPS, and how that is reached from outside
-belongs to whoever runs the server: a public address, an overlay VPN or a tunnel.
+**Beam will not build a direct path through NAT.** Beam is reached over HTTPS through the operator's
+proxy, which terminates TLS. How that proxy is reached from outside belongs to whoever runs the server: a public
+address, an overlay VPN or a tunnel.
 [Reaching Beam from outside your home](../../../beam-docs/src/content/docs/operate/remote-access.mdx)
 describes all three.
 
@@ -44,9 +45,12 @@ The answers to the questions #703 asked:
 
 ## Consequences
 
-- Somebody who can neither forward a port nor ask each viewer to run a VPN needs a tunnel.
-- Plain WireGuard, as in the recipe, still needs one forwarded port. Behind carrier-grade NAT, the choice is an
-  overlay VPN that finds the path itself, or a tunnel. Beam has no tested recipe for such an overlay VPN.
+- Somebody who has no public address that accepts connections, and cannot ask each viewer to run a VPN, needs a
+  tunnel.
+- Plain WireGuard, as in the recipe, still needs one forwarded port. Behind carrier-grade NAT, forwarding one
+  does not help. What is left is a public address, asked of the provider or over IPv6 where both the home and the
+  devices have it, an overlay VPN that finds the path itself, or a tunnel. Beam has a tested
+  recipe for the tunnel, but has tried neither IPv6 nor such an overlay VPN.
 - Devices that cannot run a VPN, such as a Chromecast, need a public address or a tunnel. A direct path in Beam's
   own apps would not have helped them, nor a browser.
 - HTTPS stays the only way in from outside, so there is one thing to secure, measure and describe.
