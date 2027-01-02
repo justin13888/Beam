@@ -1,6 +1,7 @@
 //! Wire types of the connected Stacks server (ADR-0030): the administrator's
 //! view of it, and a user's link with their account there (issue #725).
 
+use beam_domain::models::stacks_link::StacksAccountLink;
 use jiff::Timestamp;
 use kynos::Schema;
 use serde::{Deserialize, Serialize};
@@ -70,8 +71,12 @@ pub struct StacksAccountStatus {
     /// The address of the connected Stacks server, or `null` when none is
     /// connected, and there is nothing to link with.
     pub server_url: Option<String>,
-    /// The Stacks account the caller's is linked to, if any.
+    /// The Stacks account the caller's is linked to, if any. A pending link
+    /// comes before the one it replaces.
     pub link: Option<LinkedStacksAccount>,
+    /// The link that `link`, which is pending, replaces once Stacks answers.
+    /// It stays in use until then, and if Stacks never does.
+    pub replaces: Option<LinkedStacksAccount>,
 }
 
 /// The Stacks account a Beam account is linked to.
@@ -106,23 +111,35 @@ impl StacksAccountStatus {
         Self {
             server_url: None,
             link: None,
+            replaces: None,
         }
     }
 
     pub fn new(server: &StacksLink, state: StacksLinkState) -> Self {
-        Self {
-            server_url: Some(origin(server.address())),
-            link: match state {
-                StacksLinkState::Unlinked => None,
-                StacksLinkState::Pending(account) => Some(LinkedStacksAccount {
+        let (link, replaces) = match state {
+            StacksLinkState::Unlinked => (None, None),
+            StacksLinkState::Pending { account, replaces } => {
+                let pending = LinkedStacksAccount {
                     account_name: account.name,
                     linked_at: None,
-                }),
-                StacksLinkState::Linked(link) => Some(LinkedStacksAccount {
-                    account_name: link.account.name,
-                    linked_at: Some(timestamp(link.linked_at)),
-                }),
-            },
+                };
+                (Some(pending), replaces.map(Into::into))
+            }
+            StacksLinkState::Linked(link) => (Some(link.into()), None),
+        };
+        Self {
+            server_url: Some(origin(server.address())),
+            link,
+            replaces,
+        }
+    }
+}
+
+impl From<StacksAccountLink> for LinkedStacksAccount {
+    fn from(link: StacksAccountLink) -> Self {
+        Self {
+            account_name: link.account.name,
+            linked_at: Some(timestamp(link.linked_at)),
         }
     }
 }

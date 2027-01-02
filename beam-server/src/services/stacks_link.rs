@@ -412,6 +412,8 @@ pub mod in_memory {
     struct PeerState {
         /// The status it answers everything with, when it is not up.
         failing: Option<StatusCode>,
+        /// The link whose end it answers with a final error.
+        refused: Option<Uuid>,
         /// The confirmations it gave out, by link and hash.
         confirmations: Vec<(Uuid, [u8; 32])>,
         /// The links it was told ended.
@@ -423,6 +425,11 @@ pub mod in_memory {
         /// Answer everything with `status` from now on; `None` is to work.
         pub fn fail(&self, status: Option<StatusCode>) {
             self.0.lock().unwrap().failing = status;
+        }
+
+        /// Answer the end of `link`, and of no other, with `400` from now on.
+        pub fn refuse_end_of(&self, link: Option<Uuid>) {
+            self.0.lock().unwrap().refused = link;
         }
 
         /// The confirmation a user who approved `link` leaves with.
@@ -462,7 +469,11 @@ pub mod in_memory {
         }
 
         async fn end(&self, link: &EndLink) -> Result<(), ClientError> {
-            self.called()?.ended.push(link.link);
+            let mut state = self.called()?;
+            if state.refused == Some(link.link) {
+                return Err(ClientError::Status(StatusCode::BAD_REQUEST));
+            }
+            state.ended.push(link.link);
             Ok(())
         }
     }

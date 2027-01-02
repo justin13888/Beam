@@ -87,6 +87,14 @@ pub mod in_memory {
         pairings: Vec<(String, StacksPairing)>,
         links: Vec<StacksAccountLink>,
         ended: Vec<Uuid>,
+        activation_fails: bool,
+    }
+
+    impl InMemoryStacksLinkRepository {
+        /// Whether `activate` fails from now on, as when the database is down.
+        pub fn fail_activation(&self, fails: bool) {
+            self.0.lock().activation_fails = fails;
+        }
     }
 
     impl State {
@@ -193,6 +201,9 @@ pub mod in_memory {
 
         async fn activate(&self, link: Uuid, linked_at: DateTime<Utc>) -> Result<bool, DbErr> {
             let mut state = self.0.lock();
+            if state.activation_fails {
+                return Err(DbErr::Custom("the database is down".to_owned()));
+            }
             let held = state
                 .pairings
                 .iter()
@@ -243,6 +254,7 @@ pub mod in_memory {
                 pairings,
                 links,
                 ended,
+                activation_fails: _,
             } = &mut *state;
             let held = |pairings: &Vec<_>, links: &Vec<_>, ended: &Vec<_>| {
                 pairings.len() + links.len() + ended.len()

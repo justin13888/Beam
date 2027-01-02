@@ -35387,7 +35387,18 @@
                 "type": "null"
               }
             ],
-            "description": "The Stacks account the caller's is linked to, if any."
+            "description": "The Stacks account the caller's is linked to, if any. A pending link\ncomes before the one it replaces."
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedStacksAccount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The link that `link`, which is pending, replaces once Stacks answers.\nIt stays in use until then, and if Stacks never does."
           }
         },
         "type": "object",

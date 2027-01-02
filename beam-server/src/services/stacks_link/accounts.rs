@@ -84,7 +84,11 @@ fn is_unanswered(error: &ClientError) -> bool {
 pub enum StacksLinkState {
     Unlinked,
     /// The user approved it, and Stacks has yet to answer the confirmation.
-    Pending(StacksAccount),
+    /// The link it `replaces` stays in use until then.
+    Pending {
+        account: StacksAccount,
+        replaces: Option<StacksAccountLink>,
+    },
     Linked(StacksAccountLink),
 }
 
@@ -409,15 +413,18 @@ impl StacksAccounts {
         // The pairing first: one that becomes a link in between is then found
         // as the link.
         let pairing = self.links.pairing_of_user(user_id).await?;
-        if let Some(link) = self.links.find_by_user(user_id).await? {
-            return Ok(StacksLinkState::Linked(link));
-        }
-        Ok(pairing
+        let link = self.links.find_by_user(user_id).await?;
+        let pending = pairing
             .filter(|pairing| pairing.expires_at > self.clock.now())
             .and_then(|pairing| pairing.redeemed)
-            .map_or(StacksLinkState::Unlinked, |redeemed| {
-                StacksLinkState::Pending(redeemed.account)
-            }))
+            .filter(|redeemed| link.as_ref().is_none_or(|link| link.id != redeemed.link));
+        Ok(match (pending, link) {
+            (Some(RedeemedPairing { link: _, account }), replaces) => {
+                StacksLinkState::Pending { account, replaces }
+            }
+            (None, Some(link)) => StacksLinkState::Linked(link),
+            (None, None) => StacksLinkState::Unlinked,
+        })
     }
 
     /// The link a request of the Stacks server names, if it may be acted on.

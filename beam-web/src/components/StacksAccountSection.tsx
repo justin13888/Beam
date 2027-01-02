@@ -30,10 +30,12 @@ export const stacksAccountQuery = queryOptions({
 
 function LinkedAccount({
 	link,
+	replaces,
 	isBusy,
 	onDisconnect,
 }: {
 	link: LinkedStacksAccount;
+	replaces: LinkedStacksAccount | null | undefined;
 	isBusy: boolean;
 	onDisconnect: () => void;
 }) {
@@ -49,6 +51,11 @@ function LinkedAccount({
 						? `Connected since ${new Date(linked_at).toLocaleDateString(undefined, { dateStyle: "medium" })}`
 						: "Waiting for Stacks to confirm the connection"}
 				</p>
+				{replaces && (
+					<p className="text-xs text-muted-foreground break-words">
+						Until then, {replaces.account_name} stays connected
+					</p>
+				)}
 			</div>
 			<Button
 				variant="outline"
@@ -56,7 +63,7 @@ function LinkedAccount({
 				disabled={isBusy}
 				className="shrink-0"
 			>
-				{linked_at ? "Disconnect" : "Cancel"}
+				{linked_at || replaces ? "Disconnect" : "Cancel"}
 			</Button>
 		</div>
 	);
@@ -90,7 +97,7 @@ export function StacksAccountSection() {
 
 	const disconnect = async () => {
 		if (
-			data?.link?.linked_at &&
+			(data?.link?.linked_at || data?.replaces) &&
 			!confirm(
 				"Disconnect Stacks? The two accounts stop sharing anything at once.",
 			)
@@ -136,6 +143,7 @@ export function StacksAccountSection() {
 					{data.link ? (
 						<LinkedAccount
 							link={data.link}
+							replaces={data.replaces}
 							isBusy={isBusy}
 							onDisconnect={disconnect}
 						/>

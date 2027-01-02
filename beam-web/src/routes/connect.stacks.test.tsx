@@ -17,6 +17,7 @@ function status(linked_at: string | null): StacksAccountStatus {
 	return {
 		server_url: "https://stacks.example.com",
 		link: { account_name: "ada reads", linked_at },
+		replaces: null,
 	};
 }
 
@@ -59,6 +60,15 @@ describe("/connect/stacks", () => {
 		renderRoute(BACK);
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			"Stacks did not answer in time",
+		);
+	});
+
+	it("tells a link that was kept from the new one that came to nothing", async () => {
+		const kept = status("2023-11-14T22:13:20Z");
+		answerWith({ ...status(null), replaces: kept.link }, kept);
+		renderRoute(BACK);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"The new account is not connected",
 		);
 	});
 

@@ -98,15 +98,26 @@ impl World {
         link
     }
 
-    /// What Ada's profile shows.
+    /// The link Ada's profile shows.
     async fn shown(&self) -> Option<LinkedStacksAccount> {
+        self.status().await.link
+    }
+
+    async fn status(&self) -> StacksAccountStatus {
         let response = self.browser.get("/v1/me/stacks").send().await;
         let status: StacksAccountStatus = response.json();
         assert_eq!(
             status.server_url.as_deref(),
             Some("https://stacks.example.com")
         );
-        status.link
+        status
+    }
+
+    /// Wait until the background made `link` active.
+    async fn activated(&self, link: Uuid) {
+        while self.servers.links.find(link).await.unwrap().is_none() {
+            tokio::task::yield_now().await;
+        }
     }
 
     /// What Stacks is answered when it asks something of `link`.
@@ -338,9 +349,29 @@ async fn a_confirmation_stacks_did_not_answer_is_repeated_until_it_does() {
 
     world.servers.peer.fail(None);
     world.servers.clock.advance(MINUTE);
-    while world.servers.links.find(link).await.unwrap().is_none() {
-        tokio::task::yield_now().await;
-    }
+    world.activated(link).await;
+    assert!(world.shown().await.unwrap().linked_at.is_some());
+}
+
+/// Stacks holds the link by then, so Beam must come to hold it too.
+#[tokio::test]
+async fn a_link_stacks_confirmed_is_made_once_the_database_is_back() {
+    let world = World::new().await;
+    let (link, confirmation) = world.approved().await;
+    world.servers.links.fail_activation(true);
+    let waiting: StacksAccountStatus = confirm(&world.browser, &confirmation).await.json();
+    assert_eq!(waiting.link.unwrap().linked_at, None);
+    world.settled().await;
+    assert_protocol(
+        &world.used(link).await,
+        StatusCode::CONFLICT,
+        problems::LINK_PENDING,
+    );
+
+    world.servers.links.fail_activation(false);
+    world.servers.clock.advance(MINUTE);
+    world.activated(link).await;
+    world.used(link).await.assert_status(StatusCode::NO_CONTENT);
     assert!(world.shown().await.unwrap().linked_at.is_some());
 }
 
@@ -405,6 +436,29 @@ async fn a_disconnect_holds_at_once_and_stacks_hears_of_it_when_it_is_back() {
     assert_eq!(world.servers.peer.ended(), [link]);
 }
 
+/// One link Stacks will not hear of does not keep it from hearing of others.
+#[tokio::test]
+async fn a_refused_end_is_kept_and_the_other_links_are_told() {
+    let world = World::new().await;
+    let refused = world.linked().await;
+    let other = world.linked().await;
+    world.browser.delete("/v1/me/stacks/link").send().await;
+    assert_eq!(world.untold().await, [refused, other]);
+
+    world.servers.peer.refuse_end_of(Some(refused));
+    world.run_in_background();
+    world.settled().await;
+    assert_eq!(world.servers.peer.ended(), [other]);
+    assert_eq!(world.untold().await, [refused]);
+
+    world.servers.peer.refuse_end_of(None);
+    while !world.untold().await.is_empty() {
+        world.servers.clock.advance(MINUTE);
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(world.servers.peer.ended(), [other, refused]);
+}
+
 #[tokio::test]
 async fn disconnecting_ends_a_pending_link_too() {
     let world = World::new().await;
@@ -451,6 +505,28 @@ async fn linking_again_replaces_the_link_once_it_is_confirmed() {
         .assert_status(StatusCode::NO_CONTENT);
     assert_ended(&world.used(first).await);
     assert_eq!(world.untold().await, [first]);
+}
+
+#[tokio::test]
+async fn a_replacement_stacks_has_yet_to_answer_is_shown_as_pending() {
+    let world = World::new().await;
+    let first = world.linked().await;
+    let held = world.status().await;
+    let (_, confirmation) = world.approved().await;
+    world.servers.peer.fail(Some(StatusCode::BAD_GATEWAY));
+
+    let waiting: StacksAccountStatus = confirm(&world.browser, &confirmation).await.json();
+    assert_eq!(waiting.link.as_ref().unwrap().linked_at, None);
+    assert_eq!(waiting.replaces, held.link);
+    assert_eq!(world.status().await, waiting);
+    world
+        .used(first)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    // Stacks never answers, and the first link is what is left.
+    world.servers.clock.advance(10 * MINUTE);
+    assert_eq!(world.status().await, held);
 }
 
 #[tokio::test]

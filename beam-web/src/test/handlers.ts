@@ -132,6 +132,7 @@ export const handlers = [
 		HttpResponse.json<Schemas["StacksAccountStatus"]>({
 			server_url: null,
 			link: null,
+			replaces: null,
 		}),
 	),
 	http.get(`${BASE_URL}/v1/admin/stacks`, () =>

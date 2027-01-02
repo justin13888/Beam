@@ -323,18 +323,19 @@ describe("/profile", () => {
 		/** Serve `link` until a test ends it. */
 		function serveStacks(
 			link: components["schemas"]["LinkedStacksAccount"] | null,
+			replaces: typeof link = null,
 		) {
 			serveSessions();
-			let current = link;
+			let current = { link, replaces };
 			server.use(
 				http.get(`${BASE_URL}/v1/me/stacks`, () =>
 					HttpResponse.json<components["schemas"]["StacksAccountStatus"]>({
 						server_url: SERVER,
-						link: current,
+						...current,
 					}),
 				),
 				http.delete(`${BASE_URL}/v1/me/stacks/link`, () => {
-					current = null;
+					current = { link: null, replaces: null };
 					return new HttpResponse(null, { status: 204 });
 				}),
 			);
@@ -413,6 +414,21 @@ describe("/profile", () => {
 			expect(
 				await screen.findByRole("button", { name: "Connect Stacks" }),
 			).toBeInTheDocument();
+		});
+
+		it("asks before it gives up a pending link and the one it replaces", async () => {
+			serveStacks({ account_name: "ada writes", linked_at: null }, linked);
+			const agree = vi.fn().mockReturnValue(false);
+			vi.stubGlobal("confirm", agree);
+			const requests = recordRequests();
+			renderRoute("/profile");
+			expect(await screen.findByText("ada writes")).toBeInTheDocument();
+			expect(
+				screen.getByText("Until then, ada reads stays connected"),
+			).toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+			expect(agree).toHaveBeenCalledOnce();
+			expect(requests.matching("DELETE", "/v1/me/stacks/link")).toEqual([]);
 		});
 
 		it("can be asked for again when it does not load", async () => {

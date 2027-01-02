@@ -40,6 +40,8 @@ function readFragment(
 /** How the link stands once the server has taken the confirmation. */
 function Outcome() {
 	const { data } = useQuery(stacksAccountQuery);
+	// What is left when the new link comes to nothing is the one before it.
+	const [before] = useState(data?.replaces?.linked_at);
 	if (!data?.link) {
 		return (
 			<p role="alert" className="text-danger">
@@ -48,6 +50,14 @@ function Outcome() {
 		);
 	}
 	const { account_name, linked_at } = data.link;
+	if (linked_at && linked_at === before) {
+		return (
+			<p role="alert" className="text-danger">
+				The new account is not connected: Stacks did not answer in time. You are
+				still connected to <strong>{account_name}</strong>.
+			</p>
+		);
+	}
 	return linked_at ? (
 		<p>
 			Your account is connected to <strong>{account_name}</strong> on Stacks.
