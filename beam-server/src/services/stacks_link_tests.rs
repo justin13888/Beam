@@ -1,11 +1,13 @@
 //! How the link keeps track of the Stacks server. What a request must be to be
 //! accepted is tested through the routes, in `routes/peers_tests.rs`.
 
+use beam_auth::utils::repository::in_memory::InMemoryUserRepository;
 use beam_domain::repositories::link_nonce::in_memory::InMemoryLinkNonceRepository;
+use beam_domain::repositories::stacks_link::in_memory::InMemoryStacksLinkRepository;
 use beam_domain::services::TestClock;
 use stacks_link::SecretKey;
 
-use super::in_memory::InMemoryStacksKeySource;
+use super::in_memory::{InMemoryStacksKeySource, InMemoryStacksPeer};
 use super::*;
 
 struct Fixture {
@@ -32,9 +34,14 @@ fn fixture() -> Fixture {
     Fixture {
         link: Arc::new(StacksLink::new(
             settings,
-            source.clone(),
-            nonces.clone(),
-            clock.clone(),
+            StacksDependencies {
+                source: source.clone(),
+                peer: Arc::new(InMemoryStacksPeer::default()),
+                nonces: nonces.clone(),
+                links: Arc::new(InMemoryStacksLinkRepository::default()),
+                users: Arc::new(InMemoryUserRepository::default()),
+                clock: clock.clone(),
+            },
         )),
         source,
         nonces,

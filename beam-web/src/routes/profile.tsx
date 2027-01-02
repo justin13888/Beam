@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import type { components } from "@/api.gen";
 import { LanguagePreferencesForm } from "@/components/LanguagePreferencesForm";
 import { SkipSettingsForm } from "@/components/SkipSettingsForm";
+import { StacksAccountSection } from "@/components/StacksAccountSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/auth";
@@ -308,6 +309,8 @@ export function ProfilePage() {
 				</p>
 				<SkipSettingsForm />
 			</div>
+
+			<StacksAccountSection />
 
 			{/* Active sessions */}
 			<div className="mt-8 rounded-xl bg-muted p-8 shadow-2xl border border-border">

@@ -5,18 +5,21 @@
 //! signatures and the bodies of the operations. Here is this server's side of
 //! it. Who the peer is comes from the configuration ([`settings`]), its key
 //! from itself ([`key_source`]), held to the configured fingerprint, and the
-//! nonces it has spent from the database.
+//! nonces it has spent from the database. The links between users' accounts and
+//! accounts there are [`accounts`]'s.
 //!
 //! A Stacks server that is down, or that answers with another key, is recorded
 //! and asked again. It never stops Beam from starting or playing.
 
+pub mod accounts;
 mod key_source;
 mod settings;
 
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use beam_domain::repositories::LinkNonceRepository;
+use beam_auth::utils::repository::UserRepository;
+use beam_domain::repositories::{LinkNonceRepository, StacksLinkRepository};
 use beam_domain::services::Clock;
 use chrono::{DateTime, Utc};
 use jiff::Timestamp;
@@ -24,11 +27,12 @@ use kynos::http::HeaderMap;
 use sea_orm::DbErr;
 use stacks_link::verify::NonceStore;
 use stacks_link::{
-    Fingerprint, KeyError, PeerAddress, PendingRequest, PublicKey, RequestHead, SecretKey,
-    Verifier, VerifyError,
+    Client, Fingerprint, KeyError, PeerAddress, PendingRequest, PublicKey, RequestHead, SecretKey,
+    StacksServer, Verifier, VerifyError,
 };
 use tokio::sync::Mutex;
 
+use accounts::{StacksAccounts, StacksPeer};
 pub use key_source::{Answer, CheckError, HttpStacksKeySource, StacksKeySource};
 pub use settings::{StacksConfig, StacksSettings};
 
@@ -87,10 +91,22 @@ pub struct StacksStatus {
     pub last_failure: Option<(DateTime<Utc>, CheckError)>,
 }
 
+/// What a [`StacksLink`] is built on.
+#[derive(Debug)]
+pub struct StacksDependencies {
+    pub source: Arc<dyn StacksKeySource>,
+    pub peer: Arc<dyn StacksPeer>,
+    pub nonces: Arc<dyn LinkNonceRepository>,
+    pub links: Arc<dyn StacksLinkRepository>,
+    pub users: Arc<dyn UserRepository>,
+    pub clock: Arc<dyn Clock>,
+}
+
 /// See the module documentation.
 #[derive(Debug)]
 pub struct StacksLink {
     settings: StacksSettings,
+    accounts: Arc<StacksAccounts>,
     source: Arc<dyn StacksKeySource>,
     nonces: Arc<dyn LinkNonceRepository>,
     clock: Arc<dyn Clock>,
@@ -125,14 +141,26 @@ impl NonceStore for Nonces<'_> {
 
 impl StacksLink {
     /// Nothing is contacted until [`Self::run`] or a signed request.
-    pub fn new(
-        settings: StacksSettings,
-        source: Arc<dyn StacksKeySource>,
-        nonces: Arc<dyn LinkNonceRepository>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
+    pub fn new(settings: StacksSettings, dependencies: StacksDependencies) -> Self {
+        let StacksDependencies {
+            source,
+            peer,
+            nonces,
+            links,
+            users,
+            clock,
+        } = dependencies;
+        let accounts = StacksAccounts::new(
+            settings.key.fingerprint(),
+            settings.address.clone(),
+            peer,
+            links,
+            users,
+            clock.clone(),
+        );
         Self {
             settings,
+            accounts: Arc::new(accounts),
             source,
             nonces,
             clock,
@@ -151,13 +179,32 @@ impl StacksLink {
     pub fn from_config(
         config: &StacksConfig,
         nonces: Arc<dyn LinkNonceRepository>,
+        links: Arc<dyn StacksLinkRepository>,
+        users: Arc<dyn UserRepository>,
         clock: Arc<dyn Clock>,
     ) -> eyre::Result<Option<Arc<Self>>> {
         let Some(settings) = config.settings()? else {
             return Ok(None);
         };
-        let source = Arc::new(HttpStacksKeySource::new()?);
-        Ok(Some(Arc::new(Self::new(settings, source, nonces, clock))))
+        let client: Client<StacksServer> = Client::new(
+            settings.key.clone(),
+            settings.server_address.clone(),
+            settings.fingerprint,
+        )?;
+        let dependencies = StacksDependencies {
+            source: Arc::new(HttpStacksKeySource::new()?),
+            peer: Arc::new(client),
+            nonces,
+            links,
+            users,
+            clock,
+        };
+        Ok(Some(Arc::new(Self::new(settings, dependencies))))
+    }
+
+    /// The links between users' accounts and accounts on the Stacks server.
+    pub fn accounts(&self) -> &Arc<StacksAccounts> {
+        &self.accounts
     }
 
     /// This server's own public key.
@@ -349,7 +396,87 @@ fn clock_difference(theirs: DateTime<Utc>, asked: DateTime<Utc>, answered: DateT
 /// `#[cfg(test)]`.
 #[cfg(test)]
 pub mod in_memory {
+    use kynos::http::StatusCode;
+    use stacks_link::wire::{ConfirmPairing, EndLink};
+    use stacks_link::{ClientError, Token};
+    use uuid::Uuid;
+
     use super::*;
+
+    /// The calls Beam makes to a Stacks server, answered as it was last told
+    /// to.
+    #[derive(Debug, Default)]
+    pub struct InMemoryStacksPeer(StdMutex<PeerState>);
+
+    #[derive(Debug, Default)]
+    struct PeerState {
+        /// The status it answers everything with, when it is not up.
+        failing: Option<StatusCode>,
+        /// The link whose end it answers with a final error.
+        refused: Option<Uuid>,
+        /// The confirmations it gave out, by link and hash.
+        confirmations: Vec<(Uuid, [u8; 32])>,
+        /// The links it was told ended.
+        ended: Vec<Uuid>,
+        calls: usize,
+    }
+
+    impl InMemoryStacksPeer {
+        /// Answer everything with `status` from now on; `None` is to work.
+        pub fn fail(&self, status: Option<StatusCode>) {
+            self.0.lock().unwrap().failing = status;
+        }
+
+        /// Answer the end of `link`, and of no other, with `400` from now on.
+        pub fn refuse_end_of(&self, link: Option<Uuid>) {
+            self.0.lock().unwrap().refused = link;
+        }
+
+        /// The confirmation a user who approved `link` leaves with.
+        pub fn approved(&self, link: Uuid) -> Token {
+            let confirmation = Token::generate().unwrap();
+            let mut state = self.0.lock().unwrap();
+            state.confirmations.push((link, confirmation.hash()));
+            confirmation
+        }
+
+        /// How often it was called.
+        pub fn calls(&self) -> usize {
+            self.0.lock().unwrap().calls
+        }
+
+        pub fn ended(&self) -> Vec<Uuid> {
+            self.0.lock().unwrap().ended.clone()
+        }
+
+        fn called(&self) -> Result<std::sync::MutexGuard<'_, PeerState>, ClientError> {
+            let mut state = self.0.lock().unwrap();
+            state.calls += 1;
+            match state.failing {
+                Some(status) => Err(ClientError::Status(status)),
+                None => Ok(state),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StacksPeer for InMemoryStacksPeer {
+        async fn confirm(&self, pairing: &ConfirmPairing) -> Result<(), ClientError> {
+            let state = self.called()?;
+            let given = (pairing.link, pairing.confirmation.hash());
+            let known = state.confirmations.contains(&given);
+            known.then_some(()).ok_or(ClientError::PairingRefused)
+        }
+
+        async fn end(&self, link: &EndLink) -> Result<(), ClientError> {
+            let mut state = self.called()?;
+            if state.refused == Some(link.link) {
+                return Err(ClientError::Status(StatusCode::BAD_REQUEST));
+            }
+            state.ended.push(link.link);
+            Ok(())
+        }
+    }
 
     /// A Stacks server that answers as it was last told to.
     #[derive(Debug)]

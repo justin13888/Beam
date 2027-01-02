@@ -514,12 +514,33 @@ that differs from the provider's by more than a minute.
 
 ### link-not-configured
 
-**404.** This server is connected to no Stacks server, so it has no public link key to show. Only the
-administrator can change that: see [Connecting Stacks](/operate/stacks/).
+**404.** This server is connected to no Stacks server, so it has no public link key to show, and
+there is nothing to link an account with. Only the administrator can change that: see
+[Connecting Stacks](/operate/stacks/).
 
-The other operations under `/v1/peer` answer `401` instead, with the type `signature-refused` of the
-[Stacks peer protocol](https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#signature-refused).
-No client calls them.
+**What to do.** Do not offer to connect Stacks while `server_url` in `GET /v1/me/stacks` is `null`.
+
+The other operations under `/v1/peer` answer with the problem types of the
+[Stacks peer protocol](https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#errors),
+such as `signature-refused` and `pairing-refused`. Only the connected Stacks server calls them.
+
+### stacks-pairing-refused
+
+**404.** From `POST /v1/me/stacks/confirmation`. This session began no link that waits for this
+confirmation: it was begun in another browser, it took longer than ten minutes, or it is complete. The
+answer does not say which.
+
+**What to do.** Show the user their link, from `GET /v1/me/stacks`. If there is none, let them begin
+again.
+
+### stacks-pairing-failed
+
+**502.** From `POST /v1/me/stacks/confirmation`. The Stacks server answered with an error of its own, and
+nothing was linked. A Stacks server that does not answer is no error: the link is then pending, and Beam
+keeps trying.
+
+**What to do.** Let the user begin again. If it happens again, the administrator finds the reason in the
+server's log, and the state of the connection on the **Stacks** tab of the admin page.
 
 ### stream-stopped
 

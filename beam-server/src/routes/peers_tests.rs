@@ -2,99 +2,33 @@
 //! that is real but for its key being read without HTTP: every signature is
 //! made and checked by the protocol's own crate.
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
-use beam_auth::utils::models::CreateUser;
-use beam_auth::utils::session_store::SessionData;
 use beam_domain::repositories::LinkNonceRepository;
-use beam_domain::repositories::link_nonce::in_memory::InMemoryLinkNonceRepository;
-use beam_domain::services::{Clock as _, TestClock};
+use beam_domain::services::Clock as _;
 use chrono::{DateTime, Utc};
 use kynos::http::{HeaderMap, StatusCode};
 use kynos::test::{TestClient, TestResponse};
 use sea_orm::DbErr;
 use stacks_link::verify::CLOCK_SKEW_SECS;
 use stacks_link::wire::problems;
-use stacks_link::{Fingerprint, PeerAddress, PublicKeyDocument, RequestHead, SecretKey};
+use stacks_link::{Fingerprint, PublicKeyDocument, RequestHead, SecretKey};
 
 use super::*;
 use crate::models::time::timestamp;
 use crate::models::{StacksConnection, StacksServer, StacksServerState};
 use crate::routes::rate_limit::PEER_REQUESTS_PER_MINUTE;
-use crate::routes::test_support::{
-    WithSession, make_app_state, make_app_state_with_clock, outage, served_client, signed_in_client,
-};
-use crate::services::stacks_link::in_memory::InMemoryStacksKeySource;
-use crate::services::stacks_link::{Answer, CheckError, StacksLink, StacksSettings};
+use crate::routes::stacks_test_support::{self, Servers};
+use crate::routes::test_support::{make_app_state, outage, served_client, signed_in_client};
+use crate::services::stacks_link::{Answer, CheckError};
 
 const END_LINK: &str = "/v1/peer/links/end";
 const KEY: &str = "/v1/peer/key";
 
-/// A Stacks server, and the Beam server it is connected to.
-struct Servers {
-    beam: Arc<SecretKey>,
-    stacks: SecretKey,
-    source: Arc<InMemoryStacksKeySource>,
-    nonces: Arc<dyn LinkNonceRepository>,
-    clock: Arc<TestClock>,
-}
-
 impl Servers {
-    fn new() -> Self {
-        Self::with_nonces(Arc::new(InMemoryLinkNonceRepository::default()))
-    }
-
-    fn with_nonces(nonces: Arc<dyn LinkNonceRepository>) -> Self {
-        let (beam, _) = SecretKey::generate().unwrap();
-        let (stacks, _) = SecretKey::generate().unwrap();
-        Self {
-            source: Arc::new(InMemoryStacksKeySource::showing(stacks.public_key())),
-            beam: Arc::new(beam),
-            stacks,
-            nonces,
-            clock: Arc::new(TestClock::new()),
-        }
-    }
-
-    /// Beam, just started: it knows what the database remembers, and nothing
-    /// else.
-    fn start(&self) -> AppState {
-        let address = PeerAddress::new("https://stacks.example.com").unwrap();
-        let server_address = PeerAddress::new("https://10.0.0.2:3000").unwrap();
-        let settings = StacksSettings {
-            key: self.beam.clone(),
-            address,
-            server_address,
-            fingerprint: self.stacks.fingerprint(),
-        };
-        let link = StacksLink::new(
-            settings,
-            self.source.clone(),
-            self.nonces.clone(),
-            self.clock.clone(),
-        );
-        let base = make_app_state_with_clock(|_| {}, self.clock.clone());
-        let mut services = base.services.clone();
-        services.stacks_link = Some(Arc::new(link));
-        AppState::with_clock(
-            base.config.clone(),
-            services,
-            base.probe.clone(),
-            self.clock.clone(),
-            None,
-        )
-    }
-
     /// `body` for `POST /v1/peer/links/end`, signed now by `key` for the
     /// server `receiver` names.
     fn signed(&self, key: &SecretKey, receiver: &Fingerprint, body: &[u8]) -> HeaderMap {
-        let head = RequestHead {
-            method: &Method::POST,
-            uri: &Uri::from_static(END_LINK),
-        };
-        key.sign_request(head, body, receiver, timestamp(self.clock.now()))
-            .unwrap()
+        self.sign(key, receiver, END_LINK, body)
     }
 
     /// `body` signed as the protocol says.
@@ -111,14 +45,7 @@ fn end_link() -> Vec<u8> {
 }
 
 async fn send(client: &TestClient<AppState>, headers: &HeaderMap, body: &[u8]) -> TestResponse {
-    headers
-        .iter()
-        .fold(client.post(END_LINK), |request, (name, value)| {
-            request.header(name.as_str(), value.to_str().unwrap())
-        })
-        .body("application/json", body.to_vec())
-        .send()
-        .await
+    stacks_test_support::send(client, END_LINK, headers, body).await
 }
 
 /// The protocol's 401, for `reason`.
@@ -389,29 +316,8 @@ async fn without_a_stacks_server_there_is_no_key_and_nobody_is_trusted() {
 
 /// The client of an administrator of `state`.
 async fn administrator(state: AppState) -> TestClient<AppState> {
-    let services = &state.services;
-    let user = services
-        .user_repo
-        .create(CreateUser {
-            oidc_issuer: "https://idp.test".to_owned(),
-            oidc_subject: "admin".to_owned(),
-            email: None,
-            display_name: "Admin".to_owned(),
-            avatar_url: None,
-            is_admin: true,
-        })
-        .await
-        .unwrap();
-    let session = SessionData {
-        user_id: user.id.to_string(),
-        ..SessionData::default()
-    };
-    let token = services
-        .session_store
-        .create(&session, 86_400, 86_400)
-        .await
-        .unwrap();
-    served_client(state).with_session(&token)
+    let admin = stacks_test_support::account(&state, "Admin", true).await;
+    stacks_test_support::browser(&state, &admin).await
 }
 
 async fn shown(client: &TestClient<AppState>) -> StacksConnection {

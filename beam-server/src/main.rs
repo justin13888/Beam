@@ -161,8 +161,11 @@ async fn main() -> Result<()> {
         tokio::spawn(async move { release_check.run().await });
     }
     // Checks the connected Stacks server once a minute, beside the server: one
-    // that is down delays nothing (ADR-0030).
+    // that is down delays nothing (ADR-0030). Nor does telling it which links
+    // between accounts have ended.
     if let Some(stacks_link) = services.stacks_link.clone() {
+        let accounts = stacks_link.accounts().clone();
+        tokio::spawn(async move { accounts.run().await });
         tokio::spawn(async move { stacks_link.run().await });
     }
     // Trickplay sheets are made in the background for every file that needs

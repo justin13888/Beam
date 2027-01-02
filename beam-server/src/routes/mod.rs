@@ -26,6 +26,7 @@ pub mod playback;
 pub mod rate_limit;
 pub mod reports;
 pub mod session_auth;
+pub mod stacks_link;
 pub mod stream;
 pub mod subtitle;
 pub mod tags;
@@ -54,6 +55,10 @@ use crate::state::AppState;
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+#[path = "stacks_test_support.rs"]
+pub(crate) mod stacks_test_support;
 
 #[cfg(test)]
 #[path = "log_capture.rs"]
@@ -363,6 +368,12 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
         .mount(kynos::routes![
             me::get_language_preferences,
             me::set_language_preferences,
+        ])
+        .mount(kynos::routes![
+            stacks_link::get_stacks_account,
+            stacks_link::begin_stacks_pairing,
+            stacks_link::confirm_stacks_pairing,
+            stacks_link::end_stacks_link,
         ])
 }
 

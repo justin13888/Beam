@@ -85,9 +85,8 @@ budget. The Stacks server batches what it sends, so this is no setting.
 
 ## Consequences
 
-- `GET /v1/peer/key` and `POST /v1/peer/links/end` exist. There are no links between accounts yet
-  ([#725](https://github.com/justin13888/beam/issues/725)), so ending one does nothing and succeeds, as
-  the protocol says for a link that never existed.
+- `GET /v1/peer/key` and `POST /v1/peer/links/end` exist. Users link their accounts since
+  [#725](https://github.com/justin13888/beam/issues/725), which added the pairing operations.
 - The crate brings `aws-lc-rs`, which Beam already links for TLS.
 - The protocol changes in the Stacks repository. Beam follows by moving the pin.
 - Replacing either key means configuring both servers again. The links between accounts are not affected.

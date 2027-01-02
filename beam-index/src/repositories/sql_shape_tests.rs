@@ -128,6 +128,9 @@ mod link_nonce;
 #[path = "sql_shape/library_shape.rs"]
 mod library_shape;
 
+#[path = "sql_shape/stacks_link.rs"]
+mod stacks_link;
+
 #[path = "sql_shape/stream.rs"]
 mod stream;
 

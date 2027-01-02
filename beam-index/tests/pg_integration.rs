@@ -57,6 +57,8 @@ mod schema;
 mod show_repository;
 #[path = "pg_integration/sidecar_subtitle.rs"]
 mod sidecar_subtitle;
+#[path = "pg_integration/stacks_link.rs"]
+mod stacks_link;
 #[path = "pg_integration/stream.rs"]
 mod stream;
 #[path = "pg_integration/title_report.rs"]

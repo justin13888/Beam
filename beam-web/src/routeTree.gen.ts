@@ -17,6 +17,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as CollectionsIndexRouteImport } from './routes/collections.index'
 import { Route as CollectionsIdRouteImport } from './routes/collections.$id'
+import { Route as ConnectStacksRouteImport } from './routes/connect.stacks'
 import { Route as LibrariesIndexRouteImport } from './routes/libraries.index'
 import { Route as LibrariesIdRouteImport } from './routes/libraries.$id'
 import { Route as MediaIdRouteImport } from './routes/media.$id'
@@ -64,6 +65,11 @@ const CollectionsIdRoute = CollectionsIdRouteImport.update({
   path: '/collections/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectStacksRoute = ConnectStacksRouteImport.update({
+  id: '/connect/stacks',
+  path: '/connect/stacks',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LibrariesIndexRoute = LibrariesIndexRouteImport.update({
   id: '/libraries/',
   path: '/libraries/',
@@ -103,6 +109,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/profile': typeof ProfileRoute
   '/collections/$id': typeof CollectionsIdRoute
+  '/connect/stacks': typeof ConnectStacksRoute
   '/libraries/$id': typeof LibrariesIdRoute
   '/media/$id': typeof MediaIdRoute
   '/people/$id': typeof PeopleIdRoute
@@ -119,6 +126,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/profile': typeof ProfileRoute
   '/collections/$id': typeof CollectionsIdRoute
+  '/connect/stacks': typeof ConnectStacksRoute
   '/libraries/$id': typeof LibrariesIdRoute
   '/media/$id': typeof MediaIdRoute
   '/people/$id': typeof PeopleIdRoute
@@ -136,6 +144,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/profile': typeof ProfileRoute
   '/collections/$id': typeof CollectionsIdRoute
+  '/connect/stacks': typeof ConnectStacksRoute
   '/libraries/$id': typeof LibrariesIdRoute
   '/media/$id': typeof MediaIdRoute
   '/people/$id': typeof PeopleIdRoute
@@ -154,6 +163,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/profile'
     | '/collections/$id'
+    | '/connect/stacks'
     | '/libraries/$id'
     | '/media/$id'
     | '/people/$id'
@@ -170,6 +180,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/profile'
     | '/collections/$id'
+    | '/connect/stacks'
     | '/libraries/$id'
     | '/media/$id'
     | '/people/$id'
@@ -186,6 +197,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/profile'
     | '/collections/$id'
+    | '/connect/stacks'
     | '/libraries/$id'
     | '/media/$id'
     | '/people/$id'
@@ -203,6 +215,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ProfileRoute: typeof ProfileRoute
   CollectionsIdRoute: typeof CollectionsIdRoute
+  ConnectStacksRoute: typeof ConnectStacksRoute
   LibrariesIdRoute: typeof LibrariesIdRoute
   MediaIdRoute: typeof MediaIdRoute
   PeopleIdRoute: typeof PeopleIdRoute
@@ -270,6 +283,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CollectionsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/connect/stacks': {
+      id: '/connect/stacks'
+      path: '/connect/stacks'
+      fullPath: '/connect/stacks'
+      preLoaderRoute: typeof ConnectStacksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/libraries/': {
       id: '/libraries/'
       path: '/libraries'
@@ -323,6 +343,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ProfileRoute: ProfileRoute,
   CollectionsIdRoute: CollectionsIdRoute,
+  ConnectStacksRoute: ConnectStacksRoute,
   LibrariesIdRoute: LibrariesIdRoute,
   MediaIdRoute: MediaIdRoute,
   PeopleIdRoute: PeopleIdRoute,
