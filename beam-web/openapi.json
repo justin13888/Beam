@@ -33812,7 +33812,7 @@
         "type": "apiKey",
         "name": "Signature",
         "in": "header",
-        "description": "The Stacks server's hybrid Ed25519 and ML-DSA-65 signatures over the request (HTTP Message Signatures, RFC 9421), as the Stacks peer protocol specifies (ADR-0029). Only the server the administrator connected is accepted. Not for clients: they present a session."
+        "description": "The Stacks server's hybrid Ed25519 and ML-DSA-65 signatures over the request (HTTP Message Signatures, RFC 9421), as the Stacks peer protocol specifies (ADR-0030). Only the server the administrator connected is accepted. Not for clients: they present a session."
       }
     }
   },

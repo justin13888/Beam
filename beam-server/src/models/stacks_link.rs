@@ -1,5 +1,5 @@
 //! Wire types of the administrator's view of the connected Stacks server
-//! (ADR-0029). None holds a secret.
+//! (ADR-0030). None holds a secret.
 
 use jiff::Timestamp;
 use kynos::Schema;

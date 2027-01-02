@@ -90,7 +90,7 @@ optional variables unset/commented rather than blank.
 ### Stacks
 
 Beam can be connected to one [Stacks](https://github.com/justin13888/Stacks) server
-([ADR-0029](../architecture/decisions/ADR-0029-stacks-link.md)). Each server has a key of its own, and
+([ADR-0030](../architecture/decisions/ADR-0030-stacks-link.md)). Each server has a key of its own, and
 each administrator gives the other a fingerprint, over a channel the two already trust.
 
 1. `beam-server generate-link-key` prints a secret and its fingerprint. It reads no configuration and

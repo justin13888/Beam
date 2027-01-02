@@ -51,7 +51,7 @@ services:
       - BEAM_PLAYBACK_TELEMETRY_ENABLED=${BEAM_PLAYBACK_TELEMETRY_ENABLED:-false}
       - BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS=${BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS:-365}
 
-      # The Stacks server Beam is connected to (ADR-0029): a key from
+      # The Stacks server Beam is connected to (ADR-0030): a key from
       # `beam-server generate-link-key`, the address people open Stacks at and
       # its fingerprint. All three or none. BEAM_STACKS_SERVER_URL is for
       # where Beam calls Stacks at another address.

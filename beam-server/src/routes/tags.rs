@@ -42,7 +42,7 @@ pub struct Playback;
 pub struct Admin;
 
 /// What the connected Stacks server calls, signed with its link key
-/// (ADR-0029).
+/// (ADR-0030).
 #[derive(Tag)]
 #[tag(
     name = "peer",

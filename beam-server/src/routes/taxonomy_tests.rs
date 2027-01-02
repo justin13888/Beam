@@ -6,7 +6,7 @@
 //!
 //! * every code shares [`ERROR_BASE`], so one typo cannot publish an
 //!   identifier under an origin nobody serves -- but on `/v1/peer`, whose
-//!   caller acts on the types of the Stacks peer protocol (ADR-0029);
+//!   caller acts on the types of the Stacks peer protocol (ADR-0030);
 //! * every code has a section on the error reference, and the reference
 //!   describes no code the server cannot emit.
 //!

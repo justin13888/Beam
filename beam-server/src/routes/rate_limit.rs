@@ -24,7 +24,7 @@
 //! * **link_probe** — `GET /v1/link-probe`. Each answer is megabytes the server
 //!   makes for the asking. Not a setting: a client measures once for each
 //!   network it is on, and one refused plays as if it had never asked.
-//! * **peer** — `/v1/peer`, what the connected Stacks server calls (ADR-0029):
+//! * **peer** — `/v1/peer`, what the connected Stacks server calls (ADR-0030):
 //!   one budget for its signed operations, another for the public key. Not a
 //!   setting: Stacks batches what it sends and stays far below it. What it caps
 //!   is how many signatures a stranger can have checked.

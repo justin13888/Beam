@@ -161,7 +161,7 @@ async fn main() -> Result<()> {
         tokio::spawn(async move { release_check.run().await });
     }
     // Checks the connected Stacks server once a minute, beside the server: one
-    // that is down delays nothing (ADR-0029).
+    // that is down delays nothing (ADR-0030).
     if let Some(stacks_link) = services.stacks_link.clone() {
         tokio::spawn(async move { stacks_link.run().await });
     }

@@ -1,4 +1,4 @@
-//! `/v1/peer`: what the connected Stacks server calls (ADR-0029). This
+//! `/v1/peer`: what the connected Stacks server calls (ADR-0030). This
 //! server's public key, and the operations of the Stacks peer protocol, each
 //! signed with the Stacks server's link key.
 //!
@@ -77,7 +77,7 @@ pub struct SignatureHeaders {
 #[security(
     description = "The Stacks server's hybrid Ed25519 and ML-DSA-65 signatures over the request \
                    (HTTP Message Signatures, RFC 9421), as the Stacks peer protocol specifies \
-                   (ADR-0029). Only the server the administrator connected is accepted. Not for \
+                   (ADR-0030). Only the server the administrator connected is accepted. Not for \
                    clients: they present a session."
 )]
 pub struct PeerSignature;

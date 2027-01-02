@@ -1,4 +1,4 @@
-//! The Stacks server the administrator connected (ADR-0029): whether a request
+//! The Stacks server the administrator connected (ADR-0030): whether a request
 //! is its, and how it is doing.
 //!
 //! The `stacks-link` crate is the protocol, shared with Stacks: keys, request

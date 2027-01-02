@@ -228,7 +228,7 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
                 .mount(kynos::routes![link_probe::probe_link])
                 .intercept(BeamRateLimit::interceptor(Class::LinkProbe)),
         )
-        // What the connected Stacks server calls (ADR-0029): its own rate
+        // What the connected Stacks server calls (ADR-0030): its own rate
         // limit, and its own credential where it signs.
         .group(peers::key_group())
         .group(peers::signed_group())

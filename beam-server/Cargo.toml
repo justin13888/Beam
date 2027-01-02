@@ -42,7 +42,7 @@ metrics-process = { workspace = true }
 mutants = { workspace = true }
 # The link probe's bytes (routes/link_probe.rs). Already in the tree through beam-auth.
 rand = { workspace = true }
-# Reads the connected Stacks server's public key (ADR-0029), whose answer's
+# Reads the connected Stacks server's public key (ADR-0030), whose answer's
 # `Date` stacks-link's own client does not return.
 reqwest = { workspace = true }
 # `statvfs(3)`, for the free space scrub previews must leave

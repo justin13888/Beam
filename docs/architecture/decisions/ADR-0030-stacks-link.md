@@ -1,4 +1,4 @@
-# ADR-0029: A link with one Stacks server, signed by the servers themselves
+# ADR-0030: A link with one Stacks server, signed by the servers themselves
 
 ## Status
 

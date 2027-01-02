@@ -14,7 +14,7 @@ const SERVER_URL: &str = "BEAM_STACKS_SERVER_URL";
 const FINGERPRINT: &str = "BEAM_STACKS_FINGERPRINT";
 const ALLOW_HTTP: &str = "BEAM_STACKS_ALLOW_HTTP";
 
-/// The Stacks server this one is linked with (ADR-0029), all of it or none.
+/// The Stacks server this one is linked with (ADR-0030), all of it or none.
 ///
 /// Nested in [`crate::config::ServerConfig`] as `stacks`.
 #[derive(Clone, Default, confique::Config)]

@@ -808,7 +808,7 @@ its reports.
 
 ### `link_nonces`
 The nonces that the linked Stacks server's signed requests have spent
-([ADR-0029](decisions/ADR-0029-stacks-link.md)). Kept here and not in memory, so that a request
+([ADR-0030](decisions/ADR-0030-stacks-link.md)). Kept here and not in memory, so that a request
 cannot be replayed across a restart.
 
 | Column | Type | Nullable | Notes |

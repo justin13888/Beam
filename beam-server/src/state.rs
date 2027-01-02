@@ -312,7 +312,7 @@ pub struct AppServices {
     /// by `/v1/admin/files/{file_id}/markers`, and detected in the
     /// background by the pass loop `main` always runs.
     pub markers: Arc<MarkerService>,
-    /// The Stacks server the operator connected (ADR-0029), if any.
+    /// The Stacks server the operator connected (ADR-0030), if any.
     pub stacks_link: Option<Arc<StacksLink>>,
 }
 

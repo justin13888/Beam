@@ -241,7 +241,7 @@ ends all of that user's. No session or origin check applies, because the IdP has
 
 ### The Stacks server
 
-One other server may be connected ([ADR-0029](decisions/ADR-0029-stacks-link.md)). It presents no session:
+One other server may be connected ([ADR-0030](decisions/ADR-0030-stacks-link.md)). It presents no session:
 it signs each request with its link key (`PeerSignature`), and only under `/v1/peer` is that read. Nor is
 a session read there. `beam-server/src/routes/peers.rs` is the seam.
 

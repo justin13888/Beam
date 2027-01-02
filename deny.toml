@@ -252,7 +252,7 @@ unknown-git = "warn"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # List of URLs for allowed Git repositories
 allow-git = [
-    # stacks-link, the protocol shared with the sister project (ADR-0029).
+    # stacks-link, the protocol shared with the sister project (ADR-0030).
     "https://github.com/justin13888/Stacks",
 ]
 
