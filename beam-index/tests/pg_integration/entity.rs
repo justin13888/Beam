@@ -59,6 +59,8 @@ pub(crate) fn entity_table_names() -> Vec<&'static str> {
         Show.table_name(),
         ShowGenre.table_name(),
         SidecarSubtitle.table_name(),
+        StacksLink.table_name(),
+        StacksPairing.table_name(),
         TitleReport.table_name(),
         UploadLimits.table_name(),
         User.table_name(),
@@ -162,6 +164,8 @@ async fn every_entity_reads_and_writes_against_the_migrated_schema() {
     selects(db, Show).await;
     selects(db, ShowGenre).await;
     selects(db, SidecarSubtitle).await;
+    selects(db, StacksLink).await;
+    selects(db, StacksPairing).await;
     selects(db, TitleReport).await;
     selects(db, UploadLimits).await;
     selects(db, User).await;

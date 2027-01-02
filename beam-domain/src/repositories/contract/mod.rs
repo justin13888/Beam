@@ -40,6 +40,7 @@ mod person;
 mod playback_telemetry;
 mod show;
 mod sidecar_subtitle;
+mod stacks_link;
 mod title_report;
 mod trickplay;
 mod upload_limits;
@@ -401,6 +402,18 @@ pub mod fixture {
         async fn new_movie(&self) -> Uuid;
 
         async fn new_show(&self) -> Uuid;
+    }
+
+    /// Everything the [`crate::stacks_link_repository_contract`] suite needs:
+    /// a store of its own -- the links to be told and the expired pairings are
+    /// global -- and rows for the foreign keys a real Postgres enforces.
+    #[async_trait::async_trait]
+    pub trait StacksLinkFixture: Send + Sync {
+        /// The repository under contract, empty when the fixture is made.
+        fn repo(&self) -> &dyn crate::repositories::StacksLinkRepository;
+
+        /// A new user, and a session of theirs.
+        async fn new_session(&self) -> (Uuid, Uuid);
     }
 
     /// Everything the [`crate::library_repository_contract`] suite needs: a
