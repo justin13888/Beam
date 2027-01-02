@@ -24,6 +24,11 @@ accepts and a client presenting a session itself should send; and `BeamSessionPl
 `beam_session`, which only a server serving plain HTTP (`BEAM_COOKIE_SECURE=false`) sets or
 accepts, because a `__Host-` cookie requires `Secure`.
 
+The operations under `/v1/peer` are for one caller, the [connected Stacks server](/operate/stacks/), which
+authenticates by signing its requests: the `PeerSignature` scheme. It was added beside the session, and
+changes nothing for a client. What those operations mean is set by the
+[Stacks peer protocol](https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md).
+
 <Aside type="caution" title="Changed in place: the cookie names">
 Before [ADR-0023](https://github.com/justin13888/beam/blob/master/docs/architecture/decisions/ADR-0023-host-prefixed-cookies.md)
 (issue [#539](https://github.com/justin13888/beam/issues/539)) the session cookie was always

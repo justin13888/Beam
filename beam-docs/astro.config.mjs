@@ -150,6 +150,7 @@ export default defineConfig({
 						{ slug: "operate/monitoring", label: "Monitoring and logs" },
 						{ slug: "operate/problems", label: "Problems Beam reports" },
 						{ slug: "operate/telemetry", label: "Telemetry" },
+						{ slug: "operate/stacks", label: "Connecting Stacks" },
 						{ slug: "operate/backup-and-upgrade" },
 						{ slug: "operate/remote-access", label: "Access from outside" },
 						{ slug: "operate/production" },

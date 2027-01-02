@@ -80,7 +80,36 @@ optional variables unset/commented rather than blank.
 | `BEAM_RELEASE_CHECK_ENABLED` | `false` | **Opt-in.** Whether to ask GitHub at start and then daily which releases of Beam exist, and list a newer one under the admin problems (`GET /v1/admin/problems`). The request says nothing about this server, its version included, but GitHub sees its address. A pre-release is offered only to a server running one. Nothing is downloaded. |
 | `BEAM_PLAYBACK_TELEMETRY_ENABLED` | `false` | **Opt-in** operator-local playback telemetry (issue #143, [ADR-0019](../architecture/decisions/ADR-0019-telemetry-posture.md)). When `true`, `POST /v1/telemetry/playback` counts clients' playback starts, start failures (by reason and stage), rebuffers (with a duration histogram) and source switches, per UTC day, per client kind, container, codec, resolution class and bitrate class -- never a user, file or title. When `false`, that endpoint answers 409 `playback-telemetry-disabled` and counts nothing. Read the counts at `GET /v1/admin/telemetry/playback`. Nothing leaves the server: these counts are not part of the `BEAM_TELEMETRY_URL` report. |
 | `BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS` | `365` | How many days playback counts are kept after the day they count; must be 1 to 3650 or startup fails. Pruned at start and daily, whether or not collection is enabled -- turning collection off keeps what was counted until it ages out. |
+| `BEAM_STACKS_LINK_KEY` | unset | This server's secret link key, as `beam-server generate-link-key` prints it: see [Stacks](#stacks). Required with the next two or not at all: part of the set, or a value that cannot be used, fails startup and names the variable. |
+| `BEAM_STACKS_URL` | unset | The address people open the Stacks server at: scheme, host and port only. |
+| `BEAM_STACKS_FINGERPRINT` | unset | The fingerprint of the Stacks server's link key, `sha256:` and 64 hex digits. No other key is accepted from that address. |
+| `BEAM_STACKS_SERVER_URL` | `BEAM_STACKS_URL` | The address Beam itself calls Stacks at, where that is another one: a private network, a tunnel, a Service in the cluster. |
+| `BEAM_STACKS_ALLOW_HTTP` | `false` | Whether the two addresses may start with `http://`. Anybody on the way can then read what the servers tell each other and forge the answers, so set it only on a network that encrypts by itself. |
 | `RUST_LOG` | every Beam crate at `info` | Standard `tracing` filter. The default, `beam_server=info,beam_auth=info,beam_domain=info,beam_entity=info,beam_index=info,beam_migration=info,kynos=info`, is the same in the binary, `compose.beam.yaml` and the Helm chart's `server.logLevel`, and shows the events NFR-403 requires: scan and enrichment lifecycle, sign-in outcomes, and administrators' changes. A filter that names only `beam_server` hides scans and enrichment, which `beam_index` emits. |
+
+### Stacks
+
+Beam can be connected to one [Stacks](https://github.com/justin13888/Stacks) server
+([ADR-0029](../architecture/decisions/ADR-0029-stacks-link.md)). Each server has a key of its own, and
+each administrator gives the other a fingerprint, over a channel the two already trust.
+
+1. `beam-server generate-link-key` prints a secret and its fingerprint. It reads no configuration and
+   needs no database: `docker compose run --rm --no-deps server beam-server generate-link-key` from a
+   checkout or a release's `compose.yaml`.
+2. Set `BEAM_STACKS_LINK_KEY` to the secret, and `BEAM_STACKS_URL` and `BEAM_STACKS_FINGERPRINT` to what
+   the Stacks administrator gives. The Helm chart has `stacks.*` for these, and keeps the key in a
+   Secret.
+3. Give the Stacks administrator this server's address (`BEAM_SERVER_URL`) and fingerprint.
+4. Restart, and read **Admin → Stacks**: whether Stacks answers with the right key, when it last did,
+   and how far apart the clocks are. Over 30 seconds, each server refuses the other's requests: keep both
+   on NTP.
+
+Prefer a private network or a tunnel (WireGuard, Tailscale) between the servers, with
+`BEAM_STACKS_SERVER_URL` naming the Stacks server's address on it. Neither then needs to reach the other
+over the internet. Stacks calls Beam under `/v1/peer` and nowhere else.
+
+To replace this server's key, make a new one and give its fingerprint to the Stacks administrator. To
+disconnect, unset all of it. Stacks being down never delays startup or affects playback.
 
 ## beam-web (build-time)
 

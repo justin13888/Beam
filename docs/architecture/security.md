@@ -239,6 +239,26 @@ ends all of that user's. No session or origin check applies, because the IdP has
   `BEAM_SESSION_MAX_DAYS` bound how long a session outlives the account. Beam keeps no IdP token to ask with
   ([ADR-0003](decisions/ADR-0003-oidc-bff-auth.md)).
 
+### The Stacks server
+
+One other server may be connected ([ADR-0029](decisions/ADR-0029-stacks-link.md)). It presents no session:
+it signs each request with its link key (`PeerSignature`), and only under `/v1/peer` is that read. Nor is
+a session read there. `beam-server/src/routes/peers.rs` is the seam.
+
+- **Who it is** is configured: an address and a key fingerprint. Its public key is fetched from the
+  address and refused unless it has that fingerprint. No other server is trusted.
+- **A request** is accepted when it names this server as its receiver, was made within the last moments
+  (the clocks may differ by 30 seconds), has a valid Ed25519 *and* ML-DSA-65 signature, and its body has
+  the signed digest. A stranger's is refused before its body is read, and a body over 256 KiB is not read.
+- **Once only.** Its nonce is kept in `link_nonces` until the request is too old to be accepted, so a
+  restart does not let one be replayed. Where the nonce cannot be recorded the answer is `503`.
+- **It is rate-limited** at 300 a minute per address. A stranger claiming to be it can have Beam fetch the
+  key at most once in ten seconds, from the configured address only, redirects not followed.
+- **The secret** is in `BEAM_STACKS_LINK_KEY` and nowhere else. No log, error or page shows it; the admin
+  area shows the fingerprints. `GET /v1/peer/key` gives anybody the public half.
+- **The way between them** needs TLS, as the signatures hide nothing and answers carry none. Plain HTTP
+  takes a setting of its own. We recommend a private network or a tunnel besides.
+
 ### Recent sign-in
 
 Deleting a library, changing a user's access or disabling them, and ending another user's sessions
@@ -480,7 +500,7 @@ longer than an honest file of the same size.
 - Rate limiting: in-process token buckets (see `beam-server/src/routes/rate_limit.rs`) guard the auth
   endpoints (`/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`, `/v1/auth/app/confirm`,
   `/v1/auth/app/token`), device-login polls
-  (`/v1/auth/device/token`, their own class), the link probe (`GET /v1/link-probe`, 30 a minute and not a setting) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
+  (`/v1/auth/device/token`, their own class), the link probe (`GET /v1/link-probe`, 30 a minute and not a setting), the peer operations (`/v1/peer`, 300 a minute and not a setting) and the search class (`GET /v1/media`, browse and search, and `GET /v1/people`, people search),
   keyed per client IP, returning `429` with a `Retry-After` header when exceeded. Streaming/download
   paths are excluded on purpose. Enforced since [#69](https://github.com/justin13888/beam/issues/69);
   tunable via `BEAM_RATE_LIMIT_*` (see [configuration](../operations/configuration.md)).
@@ -591,6 +611,16 @@ Take media only from sources you trust, and upgrade when a release updates FFmpe
 | A stolen administrator cookie deletes libraries or locks people out | A recent sign-in for the riskiest changes | `admin_sessions_tests` |
 | An administrator watches what people watch | The stream list has no title, file or library | `admin_sessions_tests` |
 | The problems list tells an attacker where to look | Administrators only; no secret, path or address in it | `problems_tests` |
+
+### Added for issue #724
+
+| Threat | What stands against it | Evidence |
+|---|---|---|
+| A stranger calls a peer operation, or answers at the Stacks server's address | Both signatures against a key held to the configured fingerprint | `peers_tests`, `stacks_link_tests` |
+| A request is altered, sent to another server or sent again, also after a restart | The signed digest, receiver and time, and the nonce in PostgreSQL | `peers_tests`, the `LinkNonceRepository` contract |
+| A stolen session calls a peer operation, or a signature reads a user's data | Two schemes, neither read where the other is expected | `peers_tests` |
+| A flood of signatures or large bodies exhausts the server | Its own rate limit, the head checked before the body, 256 KiB at most | `peers_tests` |
+| The link key leaks through a log or a page | Redacted in `Debug` and in errors; only fingerprints are shown | `settings_tests` |
 
 Filed as follow-up:
 
