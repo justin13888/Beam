@@ -6,11 +6,12 @@ strength. Each requirement is independently testable. See `product.md` for narra
 
 ## FR-1xx — Authentication & Session
 
-- **FR-101**: The server MUST support authentication exclusively via OpenID Connect (OIDC). No
+- **FR-101**: The server MUST authenticate users exclusively via OpenID Connect (OIDC). No
   password-based login, registration, or "forgot password" flow exists
   ([ADR-0003](../architecture/decisions/ADR-0003-oidc-bff-auth.md)). The identity provider is
   always the operator's own; Beam ships no IdP for deployment
-  ([ADR-0016](../architecture/decisions/ADR-0016-bring-your-own-idp.md)).
+  ([ADR-0016](../architecture/decisions/ADR-0016-bring-your-own-idp.md)). The connected Stacks server
+  is no user: it signs its requests instead (FR-618).
 - **FR-102**: The server MUST implement the OIDC Authorization Code flow with PKCE, performed
   entirely server-side. The browser MUST NOT receive, store, or handle ID tokens, access tokens, or
   refresh tokens at any point. The same holds for a native client signing in by the device
@@ -775,6 +776,18 @@ reused.
   page MUST offer this to users who are not administrators, and the web admin area MUST list the
   reports, each linked to its title's fix-match page
   ([#753](https://github.com/justin13888/beam/issues/753)).
+- **FR-618**: The server MUST let the operator connect one Stacks server, by its address and the
+  fingerprint of its link key, and MUST refuse to start with part of that configuration. It MUST
+  accept a request on a signed peer operation (under `/v1/peer`) only when that server's key signed
+  it for this server, and only once, a restart included. It MUST NOT accept a session there, nor a
+  signature on any other operation. A Stacks server that is down MUST NOT affect startup or playback
+  ([ADR-0030](../architecture/decisions/ADR-0030-stacks-link.md),
+  [#724](https://github.com/justin13888/beam/issues/724)).
+- **FR-619**: The server MUST give administrators alone the state of the connected Stacks server: both
+  link fingerprints, its addresses, whether it answers with the configured key, the last check and
+  contact, the clock difference and the last failure. It MUST NOT give the secret link key to anyone.
+  The web admin area MUST show this state
+  ([#724](https://github.com/justin13888/beam/issues/724)).
 
 ## FR-7xx — Client Behavior (Resume, Search, Player)
 
