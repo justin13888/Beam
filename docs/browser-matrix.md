@@ -42,10 +42,17 @@ itself ([ADR-0027](architecture/decisions/ADR-0027-browser-audio-decoders-and-dr
 more plays in Beam than the tables show.
 
 Under each browser is where its answers to `canPlayType`, `MediaSource.isTypeSupported` and
-`MediaCapabilities.decodingInfo` differ from what it then did. `beam-web` chooses a source by those
-answers, and asks about the types `scripts/browser-matrix/cases.mjs` names. Every answer is in
+`MediaCapabilities.decodingInfo` differ from what it then did. Every answer is in
 `scripts/browser-matrix/results/`, among them what the browser says of each Matroska file repackaged
 as MP4 (`repackaged`).
+
+`beam-web` chooses a source by asking the same functions, but these are not the answers it gets. The
+probe asks about each file's own profile and level (`scripts/browser-matrix/cases.mjs`). `beam-web` asks
+about the same container types and audio codecs, but always about a higher level of the video codec, and
+about a 10-bit profile only for a file marked as HDR (`VIDEO_CODECS` in
+`beam-web/src/lib/playback-capability.ts`). So it asks about 10-bit H.264 that is not HDR as ordinary
+H.264, and Firefox's refusal below is not the answer it gets. What the browsers answer to `beam-web`'s own
+video strings was not recorded.
 
 A file with one undecodable track gave no error in either browser: the other track played. Only
 *nothing* came with one. That is why a viewer sees a silent film and not a message.
@@ -69,10 +76,10 @@ It needs podman or Docker on an x86-64 machine. To measure newer releases, chang
 checksums there.
 
 For any other browser, run `mise run browser:matrix serve` and open the address it prints on that
-device, with a name for the result: `http://<this machine>:8139/?name=safari-macos`. Press **Start** and
-keep the page in front until it says it is done. Its result is saved and its tables added below; update
-the table at the top by hand, and say there which device it was and whether it decodes in hardware,
-which the page cannot tell.
+device, with a name for the result in a-z, 0-9 and -: `http://<this machine>:8139/?name=safari-macos`.
+Press **Start** and keep the page in front until it says it is done. Its result is saved and its tables
+added below; update the table at the top by hand, and say there which device it was and whether it
+decodes in hardware, which the page cannot tell.
 
 ## Results
 
