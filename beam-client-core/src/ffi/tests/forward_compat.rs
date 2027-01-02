@@ -72,6 +72,7 @@ fn every_enum_in_the_contract_decodes_a_value_it_does_not_list() {
         ScanState,
         ScanTrigger,
         SortOrder,
+        StacksServerState,
         SubtitleMode,
         SubtitleOrigin,
         TitleKind,
