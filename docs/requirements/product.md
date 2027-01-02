@@ -113,8 +113,9 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
   `aarch64-apple-tvos` being a Tier 3 Rust target.
 - Administration and downloads on a television, which the Android TV form factor leaves out
   ([#65](https://github.com/justin13888/beam/issues/65)).
-- Browser playback reach beyond what the browser decodes natively: a per-browser capability matrix
-  for direct play ([#139](https://github.com/justin13888/beam/issues/139)), and TrueHD and DTS-HD
+- Browser playback reach beyond what the browser decodes natively: the rest of the
+  [browser matrix](../browser-matrix.md), which so far covers Linux without a GPU
+  ([#792](https://github.com/justin13888/beam/issues/792)), and TrueHD and DTS-HD
   sound, whose patent position is not clear
   ([ADR-0027](../architecture/decisions/ADR-0027-browser-audio-decoders-and-drawn-subtitles.md)).
   `beam-web` plays Matroska the browser cannot open ([ADR-0025](../architecture/decisions/ADR-0025-browser-matroska-playback.md)), decodes DTS and

@@ -14,7 +14,7 @@ several people can watch without a powerful server, nothing is lost to re-encodi
 soon as its file can be read.
 
 The players do more than the browser or device does by itself. In a browser, Beam opens Matroska (`.mkv`) files
-that the browser refuses, and decodes DTS and AC-3 (Dolby Digital) sound. It does not decode E-AC-3 (Dolby
+that the browser refuses, and decodes their DTS and AC-3 (Dolby Digital) sound. It does not decode E-AC-3 (Dolby
 Digital Plus), TrueHD, or DTS-HD without a plain DTS core: those play only where the browser decodes them
 itself. The Apple app opens Matroska as well. This happens on your device, and the file is still sent as it is.
 
@@ -28,11 +28,36 @@ video or audio.
 |---|---|
 | Video plays, no audio | The container is fine; the **audio** codec is not supported |
 | Audio plays, black screen | The **video** codec is not supported |
-| Nothing plays at all | The **container** itself is not supported |
+| Nothing plays at all | The **container** itself is not supported, or neither the video nor the audio codec is |
 | Plays in one browser, not another | Codec support differs between browsers — this is normal |
 
-That last row is the quickest diagnostic: try the same title in a different browser. Safari and
-Chrome support noticeably different sets of codecs, and Firefox differs again.
+That last row is the quickest diagnostic: try the same title in a different browser.
+
+## Which browser plays what
+
+These are the browsers on their own, without the help described above. We gave each one the files and
+watched what came out, in Chrome 159 and Firefox 162 on a Linux computer with no graphics card. **Nobody has
+measured Safari, phones and tablets, Windows or macOS yet**, and a browser there can differ.
+
+| In the file | Chrome on Linux | Firefox on Linux |
+|---|---|---|
+| H.264, VP9 or AV1 video | Plays | Plays |
+| HEVC (H.265) video | Sound, but no picture | Plays |
+| AAC, Opus or FLAC audio | Plays | Plays |
+| AC-3, E-AC-3, DTS or TrueHD audio | Picture, but no sound | Picture, but no sound |
+| HEVC video with any of those four kinds of audio | Nothing at all | Picture, but no sound |
+
+- MP4 and Matroska (`.mkv`) gave the same results in both, and so did WebM, which holds only some of
+  these codecs.
+- 10-bit and HDR versions of a video codec did the same as its ordinary version. That says there was a
+  picture, not that it was shown in HDR.
+- Firefox on Linux needs the FFmpeg libraries installed on the computer. Without them it played no H.264 or
+  HEVC file at all, and no AAC sound.
+
+Beam asks your browser before it plays a file, so you will often see a version greyed out with the
+reason where this table says something is missing.
+[Every combination, and how it was measured](https://github.com/justin13888/beam/blob/master/docs/browser-matrix.md),
+is in the engineering documentation.
 
 ## What you can do
 
@@ -47,7 +72,8 @@ Chrome support noticeably different sets of codecs, and Firefox differs again.
 <Aside type="tip" title="If you run the server">
 Add a browser-friendly version alongside the original: Beam indexes both as sources of the same
 movie or episode and lets viewers choose. Practically that means H.264 video with AAC audio in an
-MP4 container, which every current browser plays. See
+MP4 container. It played in both browsers we measured, as long as Firefox on Linux had the FFmpeg
+libraries. See
 [Managing libraries](/operate/libraries/#multiple-versions).
 </Aside>
 

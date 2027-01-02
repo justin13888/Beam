@@ -30,6 +30,8 @@ responsibility.
      (see its [README](architecture/decisions/README.md), which indexes every ADR).
 3. **[`testing.md`](testing.md)** — zero-dependency unit testing, fakes over mocks, subcutaneous
    e2e, coverage tooling.
+   - [`browser-matrix.md`](browser-matrix.md) — which containers and codecs each browser was measured
+     to play, and how to measure another.
 4. **[`operations/`](operations/)** — how to run the system.
    - [`configuration.md`](operations/configuration.md) — full environment variable reference.
    - [`deployment.md`](operations/deployment.md) — compose topology and production guidance.
