@@ -788,6 +788,14 @@ reused.
   contact, the clock difference and the last failure. It MUST NOT give the secret link key to anyone.
   The web admin area MUST show this state
   ([#724](https://github.com/justin13888/beam/issues/724)).
+- **FR-620**: The server MUST let a user link their own account with one on the connected Stacks server,
+  approved there in the browser, and MUST complete the link only for the session that began it, once,
+  within ten minutes. It MUST NOT match accounts by email, name or identity provider. A user has at most
+  one link. Either side MAY end it; ending it MUST take effect here at once, and the server MUST tell
+  Stacks later when Stacks cannot be reached. Disabling the user MUST suspend the link. The web profile
+  MUST offer to connect and disconnect, and show the linked account and the state of the link, and MUST
+  show none of it without a Stacks server
+  ([#725](https://github.com/justin13888/beam/issues/725)).
 
 ## FR-7xx — Client Behavior (Resume, Search, Player)
 

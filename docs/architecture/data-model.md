@@ -820,6 +820,34 @@ cannot be replayed across a restart.
 Index: `keep_until`, for deleting the rows that have passed it, once a minute. Only a request whose
 signatures and body were verified adds a row.
 
+### `stacks_pairings`
+The link each user has begun and not completed
+([#725](https://github.com/justin13888/beam/issues/725)). At most one, and it goes with the session.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `user_id` | UUID | no | PK, FK → `users.id` CASCADE |
+| `session_id` | UUID | no | FK → `sessions.id` CASCADE; the only session that can complete it |
+| `code_hash` | TEXT | no | unique; SHA-256 of the code, in hex |
+| `expires_at` | TIMESTAMPTZ | no | ten minutes after the code was made, and again after it was spent |
+| `link_id` | UUID | yes | unique; the link Stacks spent the code for, pending from then on |
+| `account_id`, `account_name` | TEXT | yes | the Stacks account; a CHECK has both set with `link_id` or none |
+
+### `stacks_links`
+The links between users' accounts and accounts on the connected Stacks server. A row outlives its link only
+until Stacks has heard that it ended.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | UUID | no | PK; the link's id in both servers |
+| `user_id` | UUID | no | FK → `users.id` CASCADE |
+| `account_id`, `account_name` | TEXT | no | the Stacks account's id, opaque here, and its name when it was linked |
+| `linked_at` | TIMESTAMPTZ | yes | NULL for one that ended while it was pending |
+| `ended_at` | TIMESTAMPTZ | yes | NULL while active; a CHECK has one of the two set |
+
+Indexes: unique on `user_id` and on `account_id` where `ended_at IS NULL`, so an account on either side has one
+active link.
+
 ## Invariants
 
 - **Files dual-FK CHECK:** a `files` row has `movie_entry_id` XOR `episode_id` set, unless

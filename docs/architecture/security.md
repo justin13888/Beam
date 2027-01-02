@@ -259,6 +259,24 @@ a session read there. `beam-server/src/routes/peers.rs` is the seam.
 - **The way between them** needs TLS, as the signatures hide nothing and answers carry none. Plain HTTP
   takes a setting of its own. We recommend a private network or a tunnel besides.
 
+A user links their own account with theirs on Stacks, in their browser
+([#725](https://github.com/justin13888/beam/issues/725), `beam-server/src/services/stacks_link/accounts.rs`).
+Two secrets pass through it, each 256 random bits in the fragment of an address, which no server or proxy
+receives:
+
+- **The code** goes to Stacks. Beam keeps its hash, with the user and the session that asked. It can be
+  spent once, within ten minutes. Spending it links nothing.
+- **The confirmation** comes back. Beam takes it from the session that asked and from no other, and asks
+  Stacks whether it is right. So whoever is sent somebody else's address cannot be made to complete it. The
+  web app takes it out of the address at once, keeps it out of the sign-in's, and the server keeps it in
+  memory only.
+- **Accounts are never matched** by email, name or identity provider.
+- **A link that is not active** is acted on for nothing: one that ended is answered `link-ended`, which has
+  Stacks end its side; one whose user is disabled `link-suspended`; one Stacks has yet to confirm
+  `link-pending`.
+- **Ending one** holds at once, whether or not Stacks can be reached. Beam tells it each minute until it
+  hears. Signing out does not end a link.
+
 ### Recent sign-in
 
 Deleting a library, changing a user's access or disabling them, and ending another user's sessions
@@ -620,6 +638,15 @@ Take media only from sources you trust, and upgrade when a release updates FFmpe
 | A request is altered, sent to another server or sent again, also after a restart | The signed digest, receiver and time, and the nonce in PostgreSQL | `peers_tests`, the `LinkNonceRepository` contract |
 | A stolen session calls a peer operation, or a signature reads a user's data | Two schemes, neither read where the other is expected | `peers_tests` |
 | A flood of signatures or large bodies exhausts the server | Its own rate limit, the head checked before the body, 256 KiB at most | `peers_tests` |
+
+### Added for issue #725
+
+| Threat | What stands against it | Evidence |
+|---|---|---|
+| A user is sent an address that links an attacker's account to theirs | The confirmation counts only in the session that asked for the code | `a_confirmation_counts_only_in_the_session_that_began` |
+| A code or confirmation is guessed, or used again | 256 random bits, one use, ten minutes, only the code's hash stored | `a_code_that_is_unknown_expired_or_used_is_refused`, the `StacksLinkRepository` contract |
+| A confirmation leaks from the browser's address or history | It is in the fragment, and removed before anything is sent | `connect.stacks.test.tsx` |
+| Stacks keeps reading after a user disconnected or was disabled | The link is looked up for every request, and ends here first | `a_disconnect_holds_at_once_and_stacks_hears_of_it_when_it_is_back`, `disabling_a_user_suspends_their_link` |
 | The link key leaks through a log or a page | Redacted in `Debug` and in errors; only fingerprints are shown | `settings_tests` |
 
 Filed as follow-up:
