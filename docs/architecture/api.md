@@ -440,8 +440,8 @@ section describes them; when the two disagree, the test is right:
   continue-watching and history `media_type`, and an enrichment row's `kind`);
 - **R4** every identifier -- a value named `id` or `*_id` -- is `format: uuid`, in a body and in a
   path or query parameter alike, so a malformed path id is the framework's plain `400` on every
-  route. `ExternalIdentifiers` is outside it: its `imdb_id`, `tmdb_id` and `tvdb_id` are other
-  systems' identifiers, in their shapes;
+  route. `ExternalIdentifiers` is outside it: its `imdb_id`, `tmdb_id`, `tvdb_id` and
+  `anilist_id` are other systems' identifiers, in their shapes;
 - **R5** a value is named `*_at` if and only if it is an instant (`format: date-time`); a value
   naming a day (`date`, `*_date`, `*_on`, `*_aired`) is `format: date`, not a date-time at a
   made-up midnight; nothing is an integer epoch or named like one (`timestamp`, `*_time`,

@@ -50,6 +50,8 @@ pub struct ExternalIdentifiers {
     pub tmdb_id: Option<u32>,
     /// TVDb ID (e.g., 12345)
     pub tvdb_id: Option<u32>,
+    /// AniList ID (e.g., 12345)
+    pub anilist_id: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize, Schema)]

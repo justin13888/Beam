@@ -23,7 +23,7 @@ mod browse {
 
     use beam_domain::models::catalog::{CatalogPosition, SortKey, TitleKind};
     use beam_domain::models::{CreateEpisode, CreateMovie, CreateShow};
-    use beam_domain::providers::enrichment::ShowEnrichment;
+    use beam_domain::providers::enrichment::{MovieEnrichment, ShowEnrichment};
     use beam_domain::repositories::catalog::MockCatalogRepository;
     use beam_domain::repositories::catalog::in_memory::InMemoryCatalogRepository;
     use beam_domain::repositories::genre::in_memory::InMemoryGenreRepository;
@@ -811,6 +811,35 @@ mod browse {
             "browse carries counts, not seasons"
         );
         assert_eq!(detail.seasons.len(), 2);
+    }
+
+    /// An anime may be known by its AniList id alone (issue #726).
+    #[tokio::test]
+    async fn a_title_known_only_to_anilist_carries_that_identifier() {
+        let library = Library::new();
+        let id = library.movie("Redline").await;
+        library
+            .movies
+            .apply_enrichment(
+                id,
+                &MovieEnrichment {
+                    title: "Redline".to_string(),
+                    anilist_id: Some(6675),
+                    ..Default::default()
+                },
+                &beam_domain::models::enrichment::FieldLocks::none(),
+            )
+            .await
+            .unwrap();
+
+        let Some(MediaMetadata::Movie(movie)) =
+            library.service().get_media_metadata(id).await.unwrap()
+        else {
+            panic!("the movie resolves");
+        };
+        let identifiers = movie.identifiers.expect("identified");
+        assert_eq!(identifiers.anilist_id, Some(6675));
+        assert_eq!(identifiers.tmdb_id, None);
     }
 
     #[tokio::test]

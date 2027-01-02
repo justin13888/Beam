@@ -30196,6 +30196,16 @@
             "minimum": 0.0,
             "format": "uint32",
             "description": "TVDb ID (e.g., 12345)"
+          },
+          "anilist_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "AniList ID (e.g., 12345)"
           }
         },
         "type": "object"

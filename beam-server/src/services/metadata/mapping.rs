@@ -35,11 +35,14 @@ fn identifiers(
     imdb_id: Option<String>,
     tmdb_id: Option<u32>,
     tvdb_id: Option<u32>,
+    anilist_id: Option<u32>,
 ) -> Option<ExternalIdentifiers> {
-    (imdb_id.is_some() || tmdb_id.is_some() || tvdb_id.is_some()).then_some(ExternalIdentifiers {
+    let any = imdb_id.is_some() || tmdb_id.is_some() || tvdb_id.is_some() || anilist_id.is_some();
+    any.then_some(ExternalIdentifiers {
         imdb_id,
         tmdb_id,
         tvdb_id,
+        anilist_id,
     })
 }
 
@@ -95,7 +98,7 @@ pub(super) fn movie_metadata(
         tmdb_id,
         imdb_id,
         tvdb_id,
-        anilist_id: _,
+        anilist_id,
         rating_tmdb,
         rating_imdb: _,
         content_rating,
@@ -127,7 +130,7 @@ pub(super) fn movie_metadata(
         genres,
         ratings: ratings(rating_tmdb),
         content_rating,
-        identifiers: identifiers(imdb_id, tmdb_id, tvdb_id),
+        identifiers: identifiers(imdb_id, tmdb_id, tvdb_id, anilist_id),
         file_id,
         source_count,
         user_state: UserTitleState::default(),
@@ -158,7 +161,7 @@ pub(super) fn show_metadata(
         tmdb_id,
         imdb_id,
         tvdb_id,
-        anilist_id: _,
+        anilist_id,
         rating_tmdb,
         content_rating,
         created_at: _,
@@ -184,7 +187,7 @@ pub(super) fn show_metadata(
         genres,
         ratings: ratings(rating_tmdb),
         content_rating,
-        identifiers: identifiers(imdb_id, tmdb_id, tvdb_id),
+        identifiers: identifiers(imdb_id, tmdb_id, tvdb_id, anilist_id),
         season_count,
         episode_count,
         seasons,
