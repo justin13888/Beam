@@ -41,6 +41,8 @@ mod language_preferences;
 mod library;
 #[path = "pg_integration/library_shape.rs"]
 mod library_shape;
+#[path = "pg_integration/link_nonce.rs"]
+mod link_nonce;
 #[path = "pg_integration/markers.rs"]
 mod markers;
 #[path = "pg_integration/movie_repository.rs"]

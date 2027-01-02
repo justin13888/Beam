@@ -122,6 +122,9 @@ mod library;
 #[path = "sql_shape/enrichment.rs"]
 mod enrichment;
 
+#[path = "sql_shape/link_nonce.rs"]
+mod link_nonce;
+
 #[path = "sql_shape/library_shape.rs"]
 mod library_shape;
 

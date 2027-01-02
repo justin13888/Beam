@@ -43,6 +43,7 @@ pub(crate) fn entity_table_names() -> Vec<&'static str> {
         Library.table_name(),
         LibraryMovie.table_name(),
         LibraryShow.table_name(),
+        LinkNonce.table_name(),
         MediaStream.table_name(),
         MetadataEnrichment.table_name(),
         Movie.table_name(),
@@ -145,6 +146,7 @@ async fn every_entity_reads_and_writes_against_the_migrated_schema() {
     selects(db, Library).await;
     selects(db, LibraryMovie).await;
     selects(db, LibraryShow).await;
+    selects(db, LinkNonce).await;
     selects(db, MediaStream).await;
     selects(db, MetadataEnrichment).await;
     selects(db, Movie).await;
