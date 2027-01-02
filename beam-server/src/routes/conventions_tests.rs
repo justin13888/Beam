@@ -347,16 +347,22 @@ mod tests {
             .any(|leaf| format_of(leaf) == Some(format))
     }
 
-    /// The schema whose properties are other systems' identifiers, in their
-    /// own shapes (see R4 above).
-    const EXTERNAL_IDENTIFIERS: &str = "ExternalIdentifiers";
+    /// The schemas whose properties are other systems' identifiers, in their
+    /// own shapes (see R4 above): the metadata providers', and an account as
+    /// the Stacks peer protocol names it, opaque to the other server.
+    const EXTERNAL_IDENTIFIERS: [&str; 2] = ["ExternalIdentifiers", "LinkAccount"];
 
     /// R4: every `id` or `*_id` that is not always `format: uuid`.
     fn r4_violations(document: &Value) -> Vec<String> {
         named_values(document)
             .into_iter()
             .filter(|named| named.name == "id" || named.name.ends_with("_id"))
-            .filter(|named| named.component.as_deref() != Some(EXTERNAL_IDENTIFIERS))
+            .filter(|named| {
+                !named
+                    .component
+                    .as_deref()
+                    .is_some_and(|component| EXTERNAL_IDENTIFIERS.contains(&component))
+            })
             .filter(|named| !always_formatted(document, named, "uuid"))
             .map(|named| named.pointer)
             .collect()

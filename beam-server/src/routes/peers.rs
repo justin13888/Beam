@@ -35,13 +35,14 @@ use kynos::schema::registry::Registry;
 use kynos::security::auth::Auth;
 use kynos::security::carrier::Carries;
 use kynos::security::{Authenticates, Authenticator, SecurityScheme as _};
-use stacks_link::wire::EndLink;
+use stacks_link::wire::{EndLink, LookUpPairing, PairingRequest, RedeemPairing, RedeemedPairing};
 use stacks_link::{PendingRequest, PublicKeyDocument, RequestHead};
 
-use crate::routes::api_error::ERROR_BASE;
+use crate::routes::api_error::{ERROR_BASE, INTERNAL_DETAIL, InternalError, ServerFault};
 use crate::routes::rate_limit::{BeamLimiter, BeamRateLimit, Class};
 use crate::routes::tags::Peer;
 use crate::routes::{SameOriginOnWrites, v1_group};
+use crate::services::stacks_link::accounts::{LinkUnusable, PairingError, StacksAccounts};
 use crate::services::stacks_link::{CHECK_COOLDOWN, Refusal};
 use crate::state::AppState;
 
@@ -50,7 +51,7 @@ use crate::state::AppState;
 pub(crate) const MAX_BODY: u64 = 256 * 1024;
 
 /// The problem `detail` where no Stacks server is connected.
-const NOT_CONNECTED: &str = "no Stacks server is connected to this server";
+pub(super) const NOT_CONNECTED: &str = "no Stacks server is connected to this server";
 
 // ------------------------------------------------------------------ the scheme
 
@@ -369,18 +370,140 @@ pub async fn get_link_key(
     Ok(Json(link.public_key().document()))
 }
 
+/// Why a pairing code was not accepted. The 404 is the protocol's type and not
+/// one of Beam's, like [`SignatureRefused`].
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum PeerPairingError {
+    /// Unknown, expired or used, or the link id is taken. It does not say
+    /// which.
+    #[error("the pairing code is unknown, expired or used")]
+    #[problem(
+        type = "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#pairing-refused",
+        status = 404,
+        title = "Pairing refused"
+    )]
+    PairingRefused,
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
+impl From<PairingError> for PeerPairingError {
+    fn from(error: PairingError) -> Self {
+        match error {
+            PairingError::Refused => Self::PairingRefused,
+            PairingError::Db(error) => Self::Internal(ServerFault::new(error)),
+        }
+    }
+}
+
+/// Why an operation on a link is not carried out, for every operation that
+/// names one but `links/end`: what [`StacksAccounts::usable`] answers, as the
+/// problems the Stacks server acts on.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = ERROR_BASE)]
+pub enum LinkRefused {
+    /// The Stacks server ends its side.
+    #[error("the link was ended or does not exist")]
+    #[problem(
+        type = "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#link-ended",
+        status = 410,
+        title = "Link ended"
+    )]
+    Ended,
+
+    /// The Stacks server keeps what it has to send, and tries again later.
+    #[error("the account of the link is disabled")]
+    #[problem(
+        type = "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#link-suspended",
+        status = 403,
+        title = "Link suspended"
+    )]
+    Suspended,
+
+    /// The Stacks server keeps what it has to send, and tries again soon.
+    #[error("the link is not confirmed yet")]
+    #[problem(
+        type = "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#link-pending",
+        status = 409,
+        title = "Link pending"
+    )]
+    Pending,
+
+    #[error("{}", INTERNAL_DETAIL)]
+    #[problem(status = 500, title = "Internal server error")]
+    Internal(#[source] ServerFault),
+}
+
+impl From<LinkUnusable> for LinkRefused {
+    fn from(unusable: LinkUnusable) -> Self {
+        match unusable {
+            LinkUnusable::Ended => Self::Ended,
+            LinkUnusable::Suspended => Self::Suspended,
+            LinkUnusable::Pending => Self::Pending,
+            LinkUnusable::Db(error) => Self::Internal(ServerFault::new(error)),
+        }
+    }
+}
+
+/// The links between accounts. A request that passed [`SignedPeer`] came from
+/// a connected server, so there always are.
+fn accounts(state: &AppState) -> Result<&Arc<StacksAccounts>, ServerFault> {
+    let link = state.services.stacks_link.as_ref();
+    link.map(|link| link.accounts())
+        .ok_or_else(|| ServerFault::new(NOT_CONNECTED))
+}
+
+/// Say whose pairing code this is, for the user to check on Stacks. Does not
+/// spend it.
+#[kynos::post("/peer/pairings/lookup", tag = Peer, operation_id = "lookUpPeerPairing")]
+pub async fn look_up_pairing(
+    Auth(_head): SignedPeer,
+    Inject(state): Inject<AppState>,
+    Signed(Json(asked)): Signed<Json<LookUpPairing>>,
+) -> Result<Json<PairingRequest>, PeerPairingError> {
+    let accounts = accounts(&state).map_err(PeerPairingError::Internal)?;
+    Ok(Json(accounts.look_up(&asked.code).await?))
+}
+
+/// Spend a pairing code, because its user approved it on Stacks.
+///
+/// The link is pending until the browser session that began brings the
+/// confirmation back. Repeating this for the same link answers the same.
+#[kynos::post("/peer/pairings/redeem", tag = Peer, operation_id = "redeemPeerPairing")]
+pub async fn redeem_pairing(
+    Auth(_head): SignedPeer,
+    Inject(state): Inject<AppState>,
+    Signed(Json(approved)): Signed<Json<RedeemPairing>>,
+) -> Result<Json<RedeemedPairing>, PeerPairingError> {
+    let RedeemPairing {
+        code,
+        link,
+        account,
+    } = approved;
+    let accounts = accounts(&state).map_err(PeerPairingError::Internal)?;
+    let account = accounts.redeem(&code, link, account).await?;
+    Ok(Json(RedeemedPairing { account }))
+}
+
 /// End a link between two accounts, because the Stacks server ended its side.
 ///
-/// Succeeds for a link that has already ended or never existed. This server
-/// keeps no links between accounts yet, so every link is one that never
-/// existed.
+/// Succeeds for a link that has already ended or never existed, and ends one
+/// that is still pending.
 #[kynos::post("/peer/links/end", tag = Peer, operation_id = "endPeerLink")]
 pub async fn end_peer_link(
     Auth(_head): SignedPeer,
+    Inject(state): Inject<AppState>,
     Signed(Json(ended)): Signed<Json<EndLink>>,
-) -> NoContent {
-    tracing::info!(link = %ended.link, "Stacks ended a link this server does not have");
-    NoContent
+) -> Result<NoContent, InternalError> {
+    accounts(&state)
+        .map_err(InternalError::Internal)?
+        .ended_by_stacks(ended.link)
+        .await
+        .map_err(|error| InternalError::Internal(ServerFault::new(error)))?;
+    Ok(NoContent)
 }
 
 /// A `v1_group` with a [`Class::Peer`] limit, as [`key_group`] returns it.
@@ -400,7 +523,11 @@ pub(crate) fn key_group() -> Group<AppState, Propagate, KeyScopes> {
 /// The signed operations.
 pub(crate) fn signed_group() -> Group<AppState, Propagate, SignedScopes> {
     v1_group()
-        .mount(kynos::routes![end_peer_link])
+        .mount(kynos::routes![
+            look_up_pairing,
+            redeem_pairing,
+            end_peer_link
+        ])
         .intercept(Signatures)
         .intercept(BeamRateLimit::interceptor(Class::Peer))
 }

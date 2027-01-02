@@ -1,13 +1,14 @@
-//! Wire types of the administrator's view of the connected Stacks server
-//! (ADR-0030). None holds a secret.
+//! Wire types of the connected Stacks server (ADR-0030): the administrator's
+//! view of it, and a user's link with their account there (issue #725).
 
 use jiff::Timestamp;
 use kynos::Schema;
 use serde::{Deserialize, Serialize};
-use stacks_link::PeerAddress;
 use stacks_link::verify::CLOCK_SKEW_SECS;
+use stacks_link::{PeerAddress, Token};
 
 use crate::models::time::timestamp;
+use crate::services::stacks_link::accounts::StacksLinkState;
 use crate::services::stacks_link::{StacksLink, StacksStatus};
 
 /// The Stacks server this one is connected to, if any.
@@ -61,6 +62,69 @@ pub struct StacksFailure {
     pub failed_at: Timestamp,
     /// Why, in a sentence for the administrator.
     pub reason: String,
+}
+
+/// What the caller's account has to do with Stacks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub struct StacksAccountStatus {
+    /// The address of the connected Stacks server, or `null` when none is
+    /// connected, and there is nothing to link with.
+    pub server_url: Option<String>,
+    /// The Stacks account the caller's is linked to, if any.
+    pub link: Option<LinkedStacksAccount>,
+}
+
+/// The Stacks account a Beam account is linked to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub struct LinkedStacksAccount {
+    /// What Stacks calls it. Text from another server.
+    pub account_name: String,
+    /// When they were linked. `null` while the link is pending: the user
+    /// approved it, and Stacks has yet to answer. It then links within ten
+    /// minutes, or is gone.
+    pub linked_at: Option<Timestamp>,
+}
+
+/// A link that was begun.
+#[derive(Clone, Serialize, Deserialize, Schema)]
+pub struct StacksPairingStart {
+    /// Where the browser goes for the user to approve it on Stacks. It holds a
+    /// secret, works once, and for ten minutes.
+    pub approval_url: String,
+}
+
+/// What Stacks sent the browser back with.
+#[derive(Clone, Debug, Serialize, Deserialize, Schema)]
+pub struct StacksPairingConfirmation {
+    /// The `confirmation` in the fragment of the address.
+    pub confirmation: Token,
+}
+
+impl StacksAccountStatus {
+    /// Without a connected server.
+    pub fn unconnected() -> Self {
+        Self {
+            server_url: None,
+            link: None,
+        }
+    }
+
+    pub fn new(server: &StacksLink, state: StacksLinkState) -> Self {
+        Self {
+            server_url: Some(origin(server.address())),
+            link: match state {
+                StacksLinkState::Unlinked => None,
+                StacksLinkState::Pending(account) => Some(LinkedStacksAccount {
+                    account_name: account.name,
+                    linked_at: None,
+                }),
+                StacksLinkState::Linked(link) => Some(LinkedStacksAccount {
+                    account_name: link.account.name,
+                    linked_at: Some(timestamp(link.linked_at)),
+                }),
+            },
+        }
+    }
 }
 
 /// An address as an administrator writes it, without the final slash.

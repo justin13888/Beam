@@ -312,7 +312,8 @@ pub struct AppServices {
     /// by `/v1/admin/files/{file_id}/markers`, and detected in the
     /// background by the pass loop `main` always runs.
     pub markers: Arc<MarkerService>,
-    /// The Stacks server the operator connected (ADR-0030), if any.
+    /// The Stacks server the operator connected (ADR-0030), if any, and the
+    /// links between accounts here and there (issue #725).
     pub stacks_link: Option<Arc<StacksLink>>,
 }
 
@@ -673,6 +674,18 @@ impl AppServices {
             .with_stream_grants(Arc::new(BoundedStreamGrantCache::new(clock.clone()))),
         );
 
+        let stacks_link = StacksLink::from_config(
+            &config.stacks,
+            Arc::new(beam_index::repositories::SqlLinkNonceRepository::new(
+                db.clone(),
+            )),
+            Arc::new(beam_index::repositories::SqlStacksLinkRepository::new(
+                db.clone(),
+            )),
+            user_repo.clone(),
+            clock.clone(),
+        )?;
+
         let services = Self {
             access,
             library: Arc::new(LocalLibraryService::new(LibraryServiceDependencies {
@@ -739,11 +752,7 @@ impl AppServices {
             trickplay,
             release_check,
             markers: Arc::new(markers),
-            stacks_link: StacksLink::from_config(
-                &config.stacks,
-                Arc::new(beam_index::repositories::SqlLinkNonceRepository::new(db)),
-                clock,
-            )?,
+            stacks_link,
         };
 
         Ok(BuiltServices {
