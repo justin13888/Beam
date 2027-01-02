@@ -1,8 +1,9 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $policy := .Values.networkPolicy }}
 # The server: the API port in, and out only DNS, PostgreSQL, HTTPS (the OIDC
-# issuer, the metadata providers, the telemetry collector) and whatever
-# egress.extra adds.
+# issuer, the metadata providers, the telemetry collector, the connected Stacks
+# server) and whatever egress.extra adds: a Stacks server on another port needs
+# a rule there.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

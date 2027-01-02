@@ -220,6 +220,29 @@ spec:
                   key: telemetry-url
                   {{- end }}
             {{- end }}
+            {{- /* All of it or none: beam.validate refuses part of it. */}}
+            {{- if .Values.stacks.url }}
+            - name: BEAM_STACKS_URL
+              value: {{ .Values.stacks.url | quote }}
+            {{- with .Values.stacks.serverUrl }}
+            - name: BEAM_STACKS_SERVER_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: BEAM_STACKS_FINGERPRINT
+              value: {{ .Values.stacks.fingerprint | quote }}
+            - name: BEAM_STACKS_ALLOW_HTTP
+              value: {{ .Values.stacks.allowHttp | quote }}
+            - name: BEAM_STACKS_LINK_KEY
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.stacks.existingSecret }}
+                  name: {{ .Values.stacks.existingSecret }}
+                  key: {{ .Values.stacks.existingSecretKey }}
+                  {{- else }}
+                  name: {{ include "beam.secretName" . }}
+                  key: stacks-link-key
+                  {{- end }}
+            {{- end }}
             {{- if include "beam.extraCaEnabled" . }}
             {{- include "beam.extraCaEnv" . | nindent 12 }}
             {{- end }}

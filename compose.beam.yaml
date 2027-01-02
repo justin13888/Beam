@@ -51,6 +51,16 @@ services:
       - BEAM_PLAYBACK_TELEMETRY_ENABLED=${BEAM_PLAYBACK_TELEMETRY_ENABLED:-false}
       - BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS=${BEAM_PLAYBACK_TELEMETRY_RETENTION_DAYS:-365}
 
+      # The Stacks server Beam is connected to (ADR-0029): a key from
+      # `beam-server generate-link-key`, the address people open Stacks at and
+      # its fingerprint. All three or none. BEAM_STACKS_SERVER_URL is for
+      # where Beam calls Stacks at another address.
+      - BEAM_STACKS_LINK_KEY
+      - BEAM_STACKS_URL
+      - BEAM_STACKS_SERVER_URL
+      - BEAM_STACKS_FINGERPRINT
+      - BEAM_STACKS_ALLOW_HTTP=${BEAM_STACKS_ALLOW_HTTP:-false}
+
       # Schema migrations apply automatically at startup; set to false for
       # operator-managed migrations via the beam-migration CLI.
       - BEAM_AUTO_MIGRATE=${BEAM_AUTO_MIGRATE:-true}

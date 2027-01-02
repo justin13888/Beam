@@ -133,7 +133,8 @@ certificate reaches a running pod.
 
 {{/*
 The Secret the chart creates for values given inline (database.url,
-oidc.clientSecret, tmdb.apiToken, tvdb.apiKey, tvdb.pin, telemetry.url).
+oidc.clientSecret, tmdb.apiToken, tvdb.apiKey, tvdb.pin, telemetry.url,
+stacks.linkKey).
 */}}
 {{- define "beam.secretName" -}}
 {{- include "beam.fullname" . }}
@@ -290,6 +291,18 @@ refuses them as well as `helm install`.
 {{- end }}
 {{- if and .Values.extraCA.existingSecret .Values.extraCA.existingConfigMap }}
 {{- fail "set only one of extraCA.existingSecret and extraCA.existingConfigMap" }}
+{{- end }}
+{{- with .Values.stacks }}
+{{- if and .linkKey .existingSecret }}
+{{- fail "set only one of stacks.linkKey and stacks.existingSecret" }}
+{{- end }}
+{{- $key := or .linkKey .existingSecret }}
+{{- if and (or .url .serverUrl .fingerprint .allowHttp $key) (not (and .url .fingerprint $key)) }}
+{{- fail "stacks needs url, fingerprint and one of linkKey and existingSecret, or none of its values: beam-server refuses to start with part of them" }}
+{{- end }}
+{{- if and (not .allowHttp) (or (hasPrefix "http://" .url) (hasPrefix "http://" .serverUrl)) }}
+{{- fail "stacks.url and stacks.serverUrl must be https:// unless stacks.allowHttp is true, which is only for a network that encrypts by itself" }}
+{{- end }}
 {{- end }}
 {{- $names := dict }}
 {{- range .Values.libraries }}

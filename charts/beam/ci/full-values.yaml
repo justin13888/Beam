@@ -48,6 +48,13 @@ tvdb:
   existingSecret: beam-tvdb
 telemetry:
   existingSecret: beam-telemetry
+# Called inside the cluster, over a network that encrypts by itself.
+stacks:
+  url: https://stacks.example.test
+  serverUrl: http://stacks.stacks.svc:3000
+  fingerprint: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  allowHttp: true
+  existingSecret: beam-stacks
 libraries:
   - name: movies
     volume:
