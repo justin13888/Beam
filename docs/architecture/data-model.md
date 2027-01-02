@@ -843,7 +843,7 @@ until Stacks has heard that it ended.
 | `user_id` | UUID | no | FK → `users.id` CASCADE |
 | `account_id`, `account_name` | TEXT | no | the Stacks account's id, opaque here, and its name when it was linked |
 | `linked_at` | TIMESTAMPTZ | yes | NULL for one that ended while it was pending |
-| `ended_at` | TIMESTAMPTZ | yes | NULL while active; a CHECK has one of the two set |
+| `ended_at` | TIMESTAMPTZ | yes | NULL while active; a CHECK has at least one of the two set |
 
 Indexes: unique on `user_id` and on `account_id` where `ended_at IS NULL`, so an account on either side has one
 active link.
