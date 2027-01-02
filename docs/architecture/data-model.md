@@ -904,7 +904,8 @@ Both sides' changes meet in `beam_domain::models::watch_sync::SyncedTitle`: a pl
 last unwatching counts, and an unwatching that is newer than the last change forgets the title. A whole
 history, as a first link sends it, is taken only by a server where the title is not watched: added to
 another, the same plays could count twice. A position is taken only when it is newer than everything done to
-the title here, and finishing or unwatching a title clears an older one.
+the title here, and finishing or unwatching a title clears an older one. When the two compare a title and
+Stacks still has a position that is older than its clearing here, Beam tells it of the clearing.
 
 Stacks is told a position in the whole title, with the title's length, and answers in the same terms
 (`beam-server/src/services/stacks_link/positions.rs`); for a movie in parts, Beam converts it from and to one

@@ -261,7 +261,8 @@ impl SyncedTitle {
 
     /// Merges what Stacks answered for the title, of a link made at
     /// `linked_at`. Returns the changes Stacks is to be told of, and when each
-    /// was made: what Beam holds that is newer or unknown to it.
+    /// was made: what Beam holds that is newer or unknown to it, which may be
+    /// that a position Stacks still has was cleared since.
     #[must_use]
     pub fn settle(
         &mut self,
@@ -273,9 +274,16 @@ impl SyncedTitle {
         if let Some((at, position)) = position {
             self.receive(at, WatchChange::Progress(position));
         }
-        let ours = self
-            .progress()
-            .filter(|(at, _)| position.is_none_or(|(theirs, _)| theirs < *at));
+        let ours = match position {
+            None => self.progress(),
+            Some((theirs, position)) => self
+                .position_changed()
+                .filter(|ours| *ours > theirs)
+                .and_then(|ours| {
+                    let outdated = position.map(|_| (ours, WatchChange::Progress(None)));
+                    self.progress().or(outdated)
+                }),
+        };
         told.into_iter().chain(ours).collect()
     }
 
@@ -568,6 +576,33 @@ mod tests {
             there.receive(at, change);
         }
         assert_eq!(there.row, rewatching.row);
+    }
+
+    #[test]
+    fn an_older_position_on_stacks_is_told_to_be_outdated() {
+        let linked_at = at(10);
+        let theirs = |minute, secs: u64| {
+            let WatchChange::Progress(position) = stopped(secs * 1000) else {
+                unreachable!("a position");
+            };
+            Some((at(minute), position))
+        };
+        let cleared = after(title(0, 5, 40.0), 8, CLEARED);
+        let told = [(at(8), CLEARED)];
+        assert_eq!({ cleared }.settle(None, theirs(7, 70), linked_at), told);
+        for nothing in [theirs(8, 70), Some((at(7), None)), None] {
+            assert_eq!({ cleared }.settle(None, nothing, linked_at), []);
+        }
+        // Finished since, of which Stacks may know without the position being
+        // gone there.
+        let mut finished = title(2, 8, 0.0);
+        let same = Some(StacksWatchState {
+            plays: 2,
+            last_watched_at: Some(at(8)),
+            changed_at: at(8),
+        });
+        assert_eq!(finished.settle(same, theirs(7, 70), linked_at), told);
+        assert_eq!(finished.row, title(2, 8, 0.0).row);
     }
 
     proptest! {
