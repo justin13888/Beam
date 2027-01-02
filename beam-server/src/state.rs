@@ -23,6 +23,9 @@ use beam_index::providers::cameo::{CameoEnrichmentProvider, CameoWiringConfig};
 use beam_index::providers::composite::CompositeEnrichmentProvider;
 use beam_index::providers::telemetry::ReqwestTelemetrySink;
 use beam_index::providers::tvdb::{TvdbEnrichmentProvider, TvdbWiringConfig};
+use beam_index::repositories::{
+    SqlLinkNonceRepository, SqlMovieRepository, SqlStacksLinkRepository,
+};
 use beam_index::runtime::LibraryWatches;
 use beam_index::services::enrichment::control::{EnrichmentControl, EnrichmentControlDeps};
 use beam_index::services::enrichment::{EnrichmentPolicy, MetadataEnrichmentService};
@@ -312,8 +315,7 @@ pub struct AppServices {
     /// by `/v1/admin/files/{file_id}/markers`, and detected in the
     /// background by the pass loop `main` always runs.
     pub markers: Arc<MarkerService>,
-    /// The Stacks server the operator connected (ADR-0030), if any, and the
-    /// links between accounts here and there (issue #725).
+    /// The Stacks server the operator connected (ADR-0030), if any.
     pub stacks_link: Option<Arc<StacksLink>>,
 }
 
@@ -385,9 +387,8 @@ impl AppServices {
         // below): a data directory inside a library is refused here, because
         // registration can only refuse the library side of that overlap.
         audit_existing_roots(library_repo.as_ref(), &data_dir).await?;
-        let movie_repo: Arc<dyn beam_domain::repositories::MovieRepository> = Arc::new(
-            beam_index::repositories::SqlMovieRepository::new(db.clone()),
-        );
+        let movie_repo: Arc<dyn beam_domain::repositories::MovieRepository> =
+            Arc::new(SqlMovieRepository::new(db.clone()));
         let show_repo: Arc<dyn beam_domain::repositories::ShowRepository> =
             Arc::new(beam_index::repositories::SqlShowRepository::new(db.clone()));
         let stream_repo: Arc<dyn beam_domain::repositories::MediaStreamRepository> = Arc::new(
@@ -674,19 +675,14 @@ impl AppServices {
             .with_stream_grants(Arc::new(BoundedStreamGrantCache::new(clock.clone()))),
         );
 
-        let stacks_link = StacksLink::from_config(
-            &config.stacks,
-            Arc::new(beam_index::repositories::SqlLinkNonceRepository::new(
-                db.clone(),
-            )),
-            Arc::new(beam_index::repositories::SqlStacksLinkRepository::new(
-                db.clone(),
-            )),
-            user_repo.clone(),
-            clock.clone(),
-        )?;
-
         let services = Self {
+            stacks_link: StacksLink::from_config(
+                &config.stacks,
+                Arc::new(SqlLinkNonceRepository::new(db.clone())),
+                Arc::new(SqlStacksLinkRepository::new(db.clone())),
+                user_repo.clone(),
+                clock.clone(),
+            )?,
             access,
             library: Arc::new(LocalLibraryService::new(LibraryServiceDependencies {
                 library_repo: library_repo.clone(),
@@ -752,7 +748,6 @@ impl AppServices {
             trickplay,
             release_check,
             markers: Arc::new(markers),
-            stacks_link,
         };
 
         Ok(BuiltServices {
