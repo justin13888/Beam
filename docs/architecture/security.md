@@ -277,10 +277,12 @@ receives:
 - **Ending one** holds at once, whether or not Stacks can be reached. Beam tells it each minute until it
   hears. Signing out does not end a link.
 
-Over a link, each server tells the other what its user watched
-([#726](https://github.com/justin13888/beam/issues/726), `beam-server/src/services/stacks_link/sync.rs`):
+Over a link, each server tells the other what its user watched and where they stopped
+([#726](https://github.com/justin13888/beam/issues/726),
+[#727](https://github.com/justin13888/beam/issues/727), `beam-server/src/services/stacks_link/sync.rs`):
 
-- **What leaves Beam** is which titles a linked user played or unwatched, when and how often, and the external
+- **What leaves Beam** is which titles a linked user played or unwatched, when and how often, where they
+  stopped, the length of the film or episode they stopped in, and the external
   ids of titles that are added, asked about for each linked user. Never a file, a library or an address.
   Stacks can so learn which titles the server has, including ones the user may not see.
 - **What arrives** changes the watched state of the link's own user only, and never what they may see. It is
@@ -668,6 +670,13 @@ Take media only from sources you trust, and upgrade when a release updates FFmpe
 | An event reveals whether Beam has a title, or gives access to it | One answer for every event, and access is never read or written | `what_beam_cannot_use_is_acknowledged_and_dropped` |
 | An event is sent twice, late, or with a time in the future | Its id is kept, the newest change wins, and no time is later than its arrival | `peer_sync_tests`, the `WatchSyncRepository` contract |
 | Stacks being down loses a change or delays playback | Each is stored with the watched state, and sent from the background | `what_happens_while_stacks_is_down_arrives_later_in_order` |
+
+### Added for issue #727
+
+| Threat | What stands against it | Evidence |
+|---|---|---|
+| A late or wrong position moves where a title resumes | The newest change wins, and a position is kept within a file of the same length | `a_position_on_stacks_resumes_here_unless_something_newer_was_done`, `a_position_is_kept_within_a_file_of_the_same_cut` |
+| Hours of playback while Stacks is down fill the database | One position waits per title and link | `watching_goes_on_while_stacks_is_down_and_only_the_last_position_is_sent` |
 
 Filed as follow-up:
 
