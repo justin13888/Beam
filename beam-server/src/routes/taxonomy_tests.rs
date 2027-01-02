@@ -123,9 +123,15 @@ mod tests {
         use stacks_link::wire::problems;
 
         pointer.starts_with("#/paths/~1v1~1peer~1")
-            && [problems::SIGNATURE_REFUSED, problems::PAIRING_REFUSED]
-                .iter()
-                .any(|slug| uri == format!("{}{slug}", problems::BASE))
+            && [
+                problems::SIGNATURE_REFUSED,
+                problems::PAIRING_REFUSED,
+                problems::LINK_ENDED,
+                problems::LINK_SUSPENDED,
+                problems::LINK_PENDING,
+            ]
+            .iter()
+            .any(|slug| uri == format!("{}{slug}", problems::BASE))
     }
 
     /// One typo would publish an identifier under an origin nobody serves.

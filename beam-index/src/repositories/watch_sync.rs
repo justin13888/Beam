@@ -514,6 +514,23 @@ impl WatchSyncRepository for SqlWatchSyncRepository {
         Ok(())
     }
 
+    async fn postpone(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let sql = format!(
+            "WITH gone AS (DELETE FROM stacks_outbox WHERE id IN ({}) \
+                           RETURNING link_id, movie_id, episode_id) \
+             DELETE FROM stacks_asked_titles AS a USING gone \
+              WHERE a.link_id = gone.link_id \
+                AND (a.movie_id = gone.movie_id OR a.episode_id = gone.episode_id)",
+            placeholders(1, ids.len())
+        );
+        let ids = ids.iter().map(|id| Value::from(*id)).collect();
+        self.db.execute_raw(statement(sql, ids)).await?;
+        Ok(())
+    }
+
     async fn receive(&self, link: Uuid, changes: Vec<ReceivedChange>) -> Result<bool, DbErr> {
         let txn = self.db.begin().await?;
         let Some(owned) = Owned::lock(&txn, link).await? else {

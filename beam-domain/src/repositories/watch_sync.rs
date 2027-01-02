@@ -29,6 +29,11 @@ pub trait WatchSyncRepository: Send + Sync + std::fmt::Debug {
     /// delivered, or never can be.
     async fn forget_waiting(&self, ids: &[Uuid]) -> Result<(), DbErr>;
 
+    /// Forgets those of the waiting changes that `ids` names, whose titles
+    /// have no external id to be told by. Each title is asked for once it has
+    /// one, whatever was known of it, and its history told then.
+    async fn postpone(&self, ids: &[Uuid]) -> Result<(), DbErr>;
+
     /// Applies what the user of `link` did on Stacks, in order, as
     /// [`crate::models::watch_sync::SyncedTitle::receive`] says, and answers
     /// whether the link is active. All of it is kept, or none.
@@ -304,6 +309,18 @@ pub mod in_memory {
 
         async fn forget_waiting(&self, ids: &[Uuid]) -> Result<(), DbErr> {
             self.with(|_, tables, _| tables.waiting.retain(|(_, it)| !ids.contains(&it.id)));
+            Ok(())
+        }
+
+        async fn postpone(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+            self.with(|_, tables, _| {
+                for (link, gone) in tables
+                    .waiting
+                    .extract_if(.., |(_, it)| ids.contains(&it.id))
+                {
+                    tables.asked.remove(&(link, key(gone.target)));
+                }
+            });
             Ok(())
         }
 

@@ -29,7 +29,10 @@ use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::DbErr;
 use stacks_link::client::REQUEST_TIMEOUT;
 use stacks_link::wire::pairing::{PAIRING_LIFETIME_SECS, approval_url};
-use stacks_link::wire::{ConfirmPairing, EndLink, LinkAccount, PairingRequest};
+use stacks_link::wire::{
+    ConfirmPairing, EndLink, LinkAccount, LinkEventBatch, PairingRequest, WatchStateQuery,
+    WatchStates,
+};
 use stacks_link::{Client, ClientError, Fingerprint, KeyError, PeerAddress, StacksServer, Token};
 use tokio::sync::{Notify, oneshot};
 use uuid::Uuid;
@@ -56,6 +59,12 @@ pub trait StacksPeer: Send + Sync + std::fmt::Debug {
 
     /// Tell Stacks that a link was ended here.
     async fn end(&self, link: &EndLink) -> Result<(), ClientError>;
+
+    /// Tell Stacks what a linked user watched and unwatched.
+    async fn deliver(&self, batch: &LinkEventBatch) -> Result<(), ClientError>;
+
+    /// What a linked user's data on Stacks says of some titles.
+    async fn watch_states(&self, query: &WatchStateQuery) -> Result<WatchStates, ClientError>;
 }
 
 #[async_trait]
@@ -67,11 +76,19 @@ impl StacksPeer for Client<StacksServer> {
     async fn end(&self, link: &EndLink) -> Result<(), ClientError> {
         self.end_link(link).await
     }
+
+    async fn deliver(&self, batch: &LinkEventBatch) -> Result<(), ClientError> {
+        self.deliver_events(batch).await
+    }
+
+    async fn watch_states(&self, query: &WatchStateQuery) -> Result<WatchStates, ClientError> {
+        Client::watch_states(self, query).await
+    }
 }
 
 /// Whether the peer may yet answer the same call differently: it gave no
 /// answer, a `429` or a `5xx`.
-fn is_unanswered(error: &ClientError) -> bool {
+pub(super) fn is_unanswered(error: &ClientError) -> bool {
     match error {
         ClientError::Timeout | ClientError::Unreachable(_) => true,
         ClientError::Status(status) => status.as_u16() == 429 || status.is_server_error(),

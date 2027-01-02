@@ -491,6 +491,28 @@ macro_rules! watch_sync_repository_contract {
         }
 
         #[tokio::test]
+        async fn a_title_that_cannot_be_told_by_any_id_is_asked_for_once_it_can() {
+            let fixture = $setup().await;
+            let ada = fixture.new_session().await;
+            let movie = new_movie(&fixture, Some(1)).await;
+            let link = linked(&fixture, ada).await;
+            let WatchTarget::Movie { movie_id } = movie else {
+                panic!("a movie");
+            };
+            identify(&fixture, movie_id, None).await;
+            fixture.watch().mark_played(ada.0, &[movie]).await.unwrap();
+            let sync = fixture.sync();
+            let made = sync.waiting(link, 100).await.unwrap();
+            let ids: Vec<Uuid> = made.iter().map(|change| change.id).collect();
+            sync.postpone(&ids).await.unwrap();
+            assert_eq!(waiting(&fixture, link).await, []);
+            assert_eq!(asked(&fixture, link).await, []);
+
+            identify(&fixture, movie_id, Some(1)).await;
+            assert_eq!(asked(&fixture, link).await, [movie], "the same id again");
+        }
+
+        #[tokio::test]
         async fn an_answer_is_merged_and_what_stacks_lacks_waits() {
             let fixture = $setup().await;
             let ada = fixture.new_session().await;

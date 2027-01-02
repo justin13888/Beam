@@ -14,12 +14,16 @@
 pub mod accounts;
 mod key_source;
 mod settings;
+pub mod sync;
+mod titles;
 
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use beam_auth::utils::repository::UserRepository;
-use beam_domain::repositories::{LinkNonceRepository, StacksLinkRepository};
+use beam_domain::repositories::{
+    LinkNonceRepository, MovieRepository, ShowRepository, StacksLinkRepository, WatchSyncRepository,
+};
 use beam_domain::services::Clock;
 use chrono::{DateTime, Utc};
 use jiff::Timestamp;
@@ -35,6 +39,7 @@ use tokio::sync::Mutex;
 use accounts::{StacksAccounts, StacksPeer};
 pub use key_source::{Answer, CheckError, HttpStacksKeySource, StacksKeySource};
 pub use settings::{StacksConfig, StacksSettings};
+use sync::StacksSync;
 
 use crate::models::time::timestamp;
 
@@ -91,14 +96,23 @@ pub struct StacksStatus {
     pub last_failure: Option<(DateTime<Utc>, CheckError)>,
 }
 
+/// The stores a [`StacksLink`] is built on.
+#[derive(Debug)]
+pub struct StacksRepositories {
+    pub nonces: Arc<dyn LinkNonceRepository>,
+    pub links: Arc<dyn StacksLinkRepository>,
+    pub sync: Arc<dyn WatchSyncRepository>,
+    pub users: Arc<dyn UserRepository>,
+    pub movies: Arc<dyn MovieRepository>,
+    pub shows: Arc<dyn ShowRepository>,
+}
+
 /// What a [`StacksLink`] is built on.
 #[derive(Debug)]
 pub struct StacksDependencies {
     pub source: Arc<dyn StacksKeySource>,
     pub peer: Arc<dyn StacksPeer>,
-    pub nonces: Arc<dyn LinkNonceRepository>,
-    pub links: Arc<dyn StacksLinkRepository>,
-    pub users: Arc<dyn UserRepository>,
+    pub repositories: StacksRepositories,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -107,6 +121,7 @@ pub struct StacksDependencies {
 pub struct StacksLink {
     settings: StacksSettings,
     accounts: Arc<StacksAccounts>,
+    sync: Arc<StacksSync>,
     source: Arc<dyn StacksKeySource>,
     nonces: Arc<dyn LinkNonceRepository>,
     clock: Arc<dyn Clock>,
@@ -145,22 +160,30 @@ impl StacksLink {
         let StacksDependencies {
             source,
             peer,
-            nonces,
-            links,
-            users,
+            repositories,
             clock,
         } = dependencies;
-        let accounts = StacksAccounts::new(
+        let StacksRepositories {
+            nonces,
+            links,
+            sync,
+            users,
+            movies,
+            shows,
+        } = repositories;
+        let accounts = Arc::new(StacksAccounts::new(
             settings.key.fingerprint(),
             settings.address.clone(),
-            peer,
+            peer.clone(),
             links,
             users,
             clock.clone(),
-        );
+        ));
+        let sync = StacksSync::new(accounts.clone(), peer, sync, movies, shows, clock.clone());
         Self {
             settings,
-            accounts: Arc::new(accounts),
+            accounts,
+            sync: Arc::new(sync),
             source,
             nonces,
             clock,
@@ -178,9 +201,7 @@ impl StacksLink {
     /// When the configuration cannot be used, or the HTTP client not built.
     pub fn from_config(
         config: &StacksConfig,
-        nonces: Arc<dyn LinkNonceRepository>,
-        links: Arc<dyn StacksLinkRepository>,
-        users: Arc<dyn UserRepository>,
+        repositories: StacksRepositories,
         clock: Arc<dyn Clock>,
     ) -> eyre::Result<Option<Arc<Self>>> {
         let Some(settings) = config.settings()? else {
@@ -194,9 +215,7 @@ impl StacksLink {
         let dependencies = StacksDependencies {
             source: Arc::new(HttpStacksKeySource::new()?),
             peer: Arc::new(client),
-            nonces,
-            links,
-            users,
+            repositories,
             clock,
         };
         Ok(Some(Arc::new(Self::new(settings, dependencies))))
@@ -205,6 +224,11 @@ impl StacksLink {
     /// The links between users' accounts and accounts on the Stacks server.
     pub fn accounts(&self) -> &Arc<StacksAccounts> {
         &self.accounts
+    }
+
+    /// What linked users watched, kept the same on both servers.
+    pub fn sync(&self) -> &Arc<StacksSync> {
+        &self.sync
     }
 
     /// This server's own public key.
@@ -397,7 +421,10 @@ fn clock_difference(theirs: DateTime<Utc>, asked: DateTime<Utc>, answered: DateT
 #[cfg(test)]
 pub mod in_memory {
     use kynos::http::StatusCode;
-    use stacks_link::wire::{ConfirmPairing, EndLink};
+    use stacks_link::wire::{
+        ConfirmPairing, EndLink, LinkEvent, LinkEventBatch, LinkTitle, WatchState, WatchStateQuery,
+        WatchStates,
+    };
     use stacks_link::{ClientError, Token};
     use uuid::Uuid;
 
@@ -418,13 +445,31 @@ pub mod in_memory {
         confirmations: Vec<(Uuid, [u8; 32])>,
         /// The links it was told ended.
         ended: Vec<Uuid>,
+        /// The events it took, in order, each with its link.
+        events: Vec<(Uuid, LinkEvent)>,
+        /// The event it answers with a final error, whatever comes with it.
+        refused_event: Option<Uuid>,
+        /// The link it says was ended, whatever it is asked of it.
+        gone: Option<Uuid>,
+        /// What it answers about titles, and the batches it was asked for.
+        states: Vec<(LinkTitle, WatchState)>,
+        asked: Vec<Vec<LinkTitle>>,
         calls: usize,
+        /// How many more calls it answers, unless that has no end.
+        calls_left: Option<usize>,
     }
 
     impl InMemoryStacksPeer {
         /// Answer everything with `status` from now on; `None` is to work.
         pub fn fail(&self, status: Option<StatusCode>) {
-            self.0.lock().unwrap().failing = status;
+            let mut state = self.0.lock().unwrap();
+            state.failing = status;
+            state.calls_left = None;
+        }
+
+        /// Answer that many calls, and the later ones with `503`.
+        pub fn fail_after(&self, calls: usize) {
+            self.0.lock().unwrap().calls_left = Some(calls);
         }
 
         /// Answer the end of `link`, and of no other, with `400` from now on.
@@ -449,9 +494,41 @@ pub mod in_memory {
             self.0.lock().unwrap().ended.clone()
         }
 
+        /// Answer that `link` was ended from now on.
+        pub fn has_ended(&self, link: Uuid) {
+            self.0.lock().unwrap().gone = Some(link);
+        }
+
+        /// Answer `400` to a batch with this event in it.
+        pub fn refuse_event(&self, event: Uuid) {
+            self.0.lock().unwrap().refused_event = Some(event);
+        }
+
+        /// Know this of `title` from now on. The index does not matter.
+        pub fn holds(&self, title: LinkTitle, state: WatchState) {
+            self.0.lock().unwrap().states.push((title, state));
+        }
+
+        /// The events that arrived on `link`, in order.
+        pub fn events(&self, link: Uuid) -> Vec<LinkEvent> {
+            let state = self.0.lock().unwrap();
+            let of_link = state.events.iter().filter(|(held, _)| *held == link);
+            of_link.map(|(_, event)| event.clone()).collect()
+        }
+
+        /// The batches of titles it was asked for.
+        pub fn asked(&self) -> Vec<Vec<LinkTitle>> {
+            self.0.lock().unwrap().asked.clone()
+        }
+
         fn called(&self) -> Result<std::sync::MutexGuard<'_, PeerState>, ClientError> {
             let mut state = self.0.lock().unwrap();
             state.calls += 1;
+            match state.calls_left.as_mut() {
+                Some(0) => state.failing = Some(StatusCode::SERVICE_UNAVAILABLE),
+                Some(left) => *left -= 1,
+                None => {}
+            }
             match state.failing {
                 Some(status) => Err(ClientError::Status(status)),
                 None => Ok(state),
@@ -475,6 +552,36 @@ pub mod in_memory {
             }
             state.ended.push(link.link);
             Ok(())
+        }
+
+        async fn deliver(&self, batch: &LinkEventBatch) -> Result<(), ClientError> {
+            let mut state = self.called()?;
+            if state.gone == Some(batch.link) {
+                return Err(ClientError::LinkEnded);
+            }
+            let refused = state.refused_event;
+            if batch.events.iter().any(|event| Some(event.id) == refused) {
+                return Err(ClientError::Status(StatusCode::BAD_REQUEST));
+            }
+            let events = batch.events.iter().cloned();
+            state.events.extend(events.map(|event| (batch.link, event)));
+            Ok(())
+        }
+
+        async fn watch_states(&self, query: &WatchStateQuery) -> Result<WatchStates, ClientError> {
+            let mut state = self.called()?;
+            state.asked.push(query.titles.clone());
+            let held = |title: &LinkTitle| state.states.iter().find(|(held, _)| held == title);
+            let known = (0..).zip(&query.titles).filter_map(|(index, title)| {
+                let (_, state) = held(title)?;
+                Some(WatchState {
+                    index,
+                    ..state.clone()
+                })
+            });
+            Ok(WatchStates {
+                states: known.collect(),
+            })
         }
     }
 

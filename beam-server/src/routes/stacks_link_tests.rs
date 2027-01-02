@@ -11,22 +11,21 @@ use kynos::test::{TestClient, TestResponse};
 use serde_json::json;
 use stacks_link::Token;
 use stacks_link::wire::{
-    EndLink, LinkAccount, LookUpPairing, PairingRequest, RedeemPairing, RedeemedPairing, problems,
+    EndLink, LinkAccount, LinkEvent, LinkEventBatch, LookUpPairing, PairingRequest, RedeemPairing,
+    RedeemedPairing, problems,
 };
 use uuid::Uuid;
 
 use super::*;
 use crate::models::LinkedStacksAccount;
 use crate::models::time::timestamp;
-use crate::routes::peers::{LinkRefused, Signatures, Signed, SignedPeer};
 use crate::routes::stacks_test_support::{Servers, account, browser};
-use crate::routes::tags::Peer;
 use crate::routes::test_support::{make_app_state, signed_in_client};
-use crate::routes::v1_group;
 
 const LOOK_UP: &str = "/v1/peer/pairings/lookup";
 const REDEEM: &str = "/v1/peer/pairings/redeem";
 const END: &str = "/v1/peer/links/end";
+const EVENTS: &str = "/v1/peer/events";
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -122,13 +121,16 @@ impl World {
 
     /// What Stacks is answered when it asks something of `link`.
     async fn used(&self, link: Uuid) -> TestResponse {
-        let router = Router::new().group(
-            v1_group()
-                .mount(kynos::routes![use_link])
-                .intercept(Signatures),
-        );
-        let beam = TestClient::new(router.build(self.state.clone()).unwrap());
-        self.servers.call(&beam, USE_LINK, &EndLink { link }).await
+        let nothing = LinkEvent {
+            id: Uuid::new_v4(),
+            at: timestamp(self.servers.clock.now()),
+            play: None,
+            unwatched: None,
+            progress: None,
+        };
+        let events = vec![nothing];
+        let batch = LinkEventBatch { link, events };
+        self.servers.call(&self.browser, EVENTS, &batch).await
     }
 
     async fn end_from_stacks(&self, link: Uuid) {
@@ -161,23 +163,6 @@ async fn confirm(browser: &TestClient<AppState>, confirmation: &Token) -> TestRe
         .json(&json!({ "confirmation": confirmation.expose() }))
         .send()
         .await
-}
-
-const USE_LINK: &str = "/peer/use-link";
-
-/// Stands for every operation on a link there will be.
-#[kynos::post("/peer/use-link", tag = Peer, operation_id = "useLink")]
-async fn use_link(
-    kynos::security::auth::Auth(_head): SignedPeer,
-    Inject(state): Inject<AppState>,
-    Signed(Json(named)): Signed<Json<EndLink>>,
-) -> Result<NoContent, LinkRefused> {
-    connected(&state)
-        .unwrap()
-        .accounts()
-        .usable(named.link)
-        .await?;
-    Ok(NoContent)
 }
 
 #[track_caller]

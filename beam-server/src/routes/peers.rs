@@ -35,7 +35,9 @@ use kynos::schema::registry::Registry;
 use kynos::security::auth::Auth;
 use kynos::security::carrier::Carries;
 use kynos::security::{Authenticates, Authenticator, SecurityScheme as _};
-use stacks_link::wire::{EndLink, LookUpPairing, PairingRequest, RedeemPairing, RedeemedPairing};
+use stacks_link::wire::{
+    EndLink, LinkEventBatch, LookUpPairing, PairingRequest, RedeemPairing, RedeemedPairing,
+};
 use stacks_link::{PendingRequest, PublicKeyDocument, RequestHead};
 
 use crate::routes::api_error::{ERROR_BASE, INTERNAL_DETAIL, InternalError, ServerFault};
@@ -43,7 +45,7 @@ use crate::routes::rate_limit::{BeamLimiter, BeamRateLimit, Class};
 use crate::routes::tags::Peer;
 use crate::routes::{SameOriginOnWrites, v1_group};
 use crate::services::stacks_link::accounts::{LinkUnusable, PairingError, StacksAccounts};
-use crate::services::stacks_link::{CHECK_COOLDOWN, Refusal};
+use crate::services::stacks_link::{CHECK_COOLDOWN, Refusal, StacksLink};
 use crate::state::AppState;
 
 /// The largest body a peer operation reads: the protocol's largest, a batch of
@@ -448,12 +450,15 @@ impl From<LinkUnusable> for LinkRefused {
     }
 }
 
-/// The links between accounts. A request that passed [`SignedPeer`] came from
-/// a connected server, so there always are.
-fn accounts(state: &AppState) -> Result<&Arc<StacksAccounts>, ServerFault> {
+/// The link to the Stacks server. A request that passed [`SignedPeer`] came
+/// from it, so there always is one.
+fn stacks(state: &AppState) -> Result<&Arc<StacksLink>, ServerFault> {
     let link = state.services.stacks_link.as_ref();
-    link.map(|link| link.accounts())
-        .ok_or_else(|| ServerFault::new(NOT_CONNECTED))
+    link.ok_or_else(|| ServerFault::new(NOT_CONNECTED))
+}
+
+fn accounts(state: &AppState) -> Result<&Arc<StacksAccounts>, ServerFault> {
+    stacks(state).map(|link| link.accounts())
 }
 
 /// Say whose pairing code this is, for the user to check on Stacks. Does not
@@ -506,6 +511,25 @@ pub async fn end_peer_link(
     Ok(NoContent)
 }
 
+/// Take in what a linked user watched and unwatched on the Stacks server,
+/// oldest first.
+///
+/// Succeeds once every event is dealt with: applied, seen before, or dropped
+/// because this server does not have the title. It does not say which, so it
+/// tells nothing of what is in the library. An event of a kind this version
+/// does not know is dropped too, and so are resume positions.
+#[kynos::post("/peer/events", tag = Peer, operation_id = "receivePeerEvents")]
+pub async fn receive_events(
+    Auth(_head): SignedPeer,
+    Inject(state): Inject<AppState>,
+    Signed(Json(batch)): Signed<Json<LinkEventBatch>>,
+) -> Result<NoContent, LinkRefused> {
+    let LinkEventBatch { link, events } = batch;
+    let stacks = stacks(&state).map_err(LinkRefused::Internal)?;
+    stacks.sync().receive(link, events).await?;
+    Ok(NoContent)
+}
+
 /// A `v1_group` with a [`Class::Peer`] limit, as [`key_group`] returns it.
 type KeyScopes = Cons<BeamLimiter, Cons<SameOriginOnWrites, ()>>;
 
@@ -526,7 +550,8 @@ pub(crate) fn signed_group() -> Group<AppState, Propagate, SignedScopes> {
         .mount(kynos::routes![
             look_up_pairing,
             redeem_pairing,
-            end_peer_link
+            end_peer_link,
+            receive_events
         ])
         .intercept(Signatures)
         .intercept(BeamRateLimit::interceptor(Class::Peer))
