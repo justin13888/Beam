@@ -64,6 +64,19 @@ pub(crate) async fn lock_user<C: ConnectionTrait>(
     Ok(link.map(|link| link.id))
 }
 
+/// [`lock_user`] for a merge of two titles, which changes what every user
+/// watched: locks all who have an active link, before anything else is.
+pub(crate) async fn lock_linked_users<C: ConnectionTrait>(txn: &C) -> Result<(), DbErr> {
+    txn.execute_raw(statement(
+        "SELECT id FROM users \
+          WHERE id IN (SELECT user_id FROM stacks_links WHERE ended_at IS NULL) \
+          ORDER BY id FOR NO KEY UPDATE",
+        Vec::new(),
+    ))
+    .await?;
+    Ok(())
+}
+
 /// Those of `targets` -- all movies, or all episodes -- that watching to the
 /// end would not count another play of. Locked, so that stays so.
 pub(crate) async fn at_end<C: ConnectionTrait>(
@@ -204,8 +217,10 @@ pub(crate) async fn begin_link<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Makes what is stored about `from` be about `to`, which the caller merges it
-/// into. Of a title changed as both, the later change counts.
+/// Makes what is stored about `from` be about `to`, which the caller has merged
+/// its watched state into. Of a title changed as both, the later change counts.
+/// `to` is asked for again for each user with a state of it: Stacks may never
+/// have heard of what they watched as `from`.
 pub(crate) async fn carry_sync<C: ConnectionTrait>(
     txn: &C,
     from: WatchTarget,
@@ -228,6 +243,15 @@ pub(crate) async fn carry_sync<C: ConnectionTrait>(
                SET changed_at = greatest(kept.changed_at, excluded.changed_at)"
         ),
         vec![key(from).into(), key(to).into()],
+    ))
+    .await?;
+    txn.execute_raw(statement(
+        format!(
+            "DELETE FROM stacks_asked_titles WHERE {column} = $1 AND link_id IN \
+               (SELECT l.id FROM stacks_links AS l \
+                  JOIN watch_state AS w ON w.user_id = l.user_id WHERE w.{column} = $1)"
+        ),
+        vec![key(to).into()],
     ))
     .await?;
     Ok(())

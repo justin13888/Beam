@@ -52,6 +52,27 @@ async fn a_finished_title_reaches_the_outbox_in_its_own_transaction() {
     assert_eq!(values[4], false.into(), "$5 (by_hand)");
 }
 
+/// A merge locks as a play does: the users first, and a title's watched state
+/// before what is kept of it for Stacks.
+#[tokio::test]
+async fn a_merge_takes_its_locks_in_the_order_of_a_play() {
+    let db = connection(empty_mock());
+    let repo = SqlWatchStateRepository::new(db.clone());
+    let to = WatchTarget::Movie {
+        movie_id: Uuid::from_u128(2),
+    };
+    repo.carry(MOVIE, to).await.unwrap();
+    drop(repo);
+
+    let sql = statements(db);
+    assert_contains(&sql[1], "FROM users");
+    assert_contains(&sql[1], "ORDER BY id FOR NO KEY UPDATE");
+    let first = |start: &str| sql.iter().position(|it| it.sql.starts_with(start));
+    let state = first("UPDATE watch_state").expect("the watched state is merged");
+    let outbox = first("UPDATE stacks_outbox").expect("the outbox is carried");
+    assert!(state < outbox);
+}
+
 /// An event that Stacks sends again is known by its id, which the insert
 /// decides and not a read before it, and it then reads no title.
 #[tokio::test]

@@ -449,6 +449,8 @@ pub mod in_memory {
         events: Vec<(Uuid, LinkEvent)>,
         /// The event it answers with a final error, whatever comes with it.
         refused_event: Option<Uuid>,
+        /// The title it refuses to be asked for, whatever comes with it.
+        refused_title: Option<LinkTitle>,
         /// The link it says was ended, whatever it is asked of it.
         gone: Option<Uuid>,
         /// What it answers about titles, and the batches it was asked for.
@@ -502,6 +504,11 @@ pub mod in_memory {
         /// Answer `400` to a batch with this event in it.
         pub fn refuse_event(&self, event: Uuid) {
             self.0.lock().unwrap().refused_event = Some(event);
+        }
+
+        /// Answer `422` when asked for titles with this one among them.
+        pub fn refuse_title(&self, title: LinkTitle) {
+            self.0.lock().unwrap().refused_title = Some(title);
         }
 
         /// Know this of `title` from now on. The index does not matter.
@@ -571,6 +578,10 @@ pub mod in_memory {
         async fn watch_states(&self, query: &WatchStateQuery) -> Result<WatchStates, ClientError> {
             let mut state = self.called()?;
             state.asked.push(query.titles.clone());
+            let refused = state.refused_title.as_ref();
+            if refused.is_some_and(|title| query.titles.contains(title)) {
+                return Err(ClientError::Status(StatusCode::UNPROCESSABLE_ENTITY));
+            }
             let held = |title: &LinkTitle| state.states.iter().find(|(held, _)| held == title);
             let known = (0..).zip(&query.titles).filter_map(|(index, title)| {
                 let (_, state) = held(title)?;

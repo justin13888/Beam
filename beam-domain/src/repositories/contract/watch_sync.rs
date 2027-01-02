@@ -512,6 +512,32 @@ macro_rules! watch_sync_repository_contract {
             assert_eq!(asked(&fixture, link).await, [movie], "the same id again");
         }
 
+        /// Nothing of the title that goes was ever told, and the one that stays
+        /// was compared before it had that history.
+        #[tokio::test]
+        async fn a_title_is_asked_for_again_with_the_history_of_one_merged_into_it() {
+            let fixture = $setup().await;
+            let (ada, bob) = (fixture.new_session().await, fixture.new_session().await);
+            let kept = new_movie(&fixture, Some(1)).await;
+            let gone = new_movie(&fixture, None).await;
+            let link = linked(&fixture, ada).await;
+            let other = linked(&fixture, bob).await;
+            let at = later(&fixture);
+            fixture.watch().mark_played(ada.0, &[gone]).await.unwrap();
+            let sync = fixture.sync();
+            let made = sync.waiting(link, 100).await.unwrap();
+            let ids: Vec<Uuid> = made.iter().map(|change| change.id).collect();
+            sync.postpone(&ids).await.unwrap();
+            assert_eq!(asked(&fixture, link).await, []);
+
+            fixture.watch().carry(gone, kept).await.unwrap();
+            assert_eq!(asked(&fixture, link).await, [kept]);
+            assert_eq!(asked(&fixture, other).await, [], "Bob watched neither");
+            settled(&fixture, link, None).await;
+            assert_eq!(waiting(&fixture, link).await, [(kept, at, history(1, at))]);
+            assert_eq!(asked(&fixture, link).await, []);
+        }
+
         #[tokio::test]
         async fn an_answer_is_merged_and_what_stacks_lacks_waits() {
             let fixture = $setup().await;

@@ -134,8 +134,14 @@ pub mod in_memory {
         }
 
         /// What [`crate::repositories::WatchStateRepository::carry`] does
-        /// here.
-        pub(crate) fn carry(&mut self, from: WatchTarget, to: WatchTarget) {
+        /// here, once `rows` are merged.
+        pub(crate) fn carry(
+            &mut self,
+            from: WatchTarget,
+            to: WatchTarget,
+            links: &[StacksAccountLink],
+            rows: &[WatchState],
+        ) {
             for (_, waiting) in &mut self.waiting {
                 if key(waiting.target) == key(from) {
                     waiting.target = to;
@@ -148,6 +154,12 @@ pub mod in_memory {
             for ((link, _), at) in gone {
                 let kept = self.changed.entry((link, key(to))).or_insert(at);
                 *kept = (*kept).max(at);
+            }
+            for link in links {
+                let mut of_user = rows.iter().filter(|row| row.user_id == link.user_id);
+                if of_user.any(|row| key(row.target) == key(to)) {
+                    self.asked.remove(&(link.id, key(to)));
+                }
             }
         }
     }

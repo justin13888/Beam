@@ -52,8 +52,9 @@ pub trait WatchStateRepository: Send + Sync + std::fmt::Debug {
     /// otherwise take its viewers' state with it. A user with a row for both
     /// keeps one: the more recently played row's position, duration and file,
     /// played if either was, the plays of both, and the later dismissal. What
-    /// waits for Stacks about `from` is about `to` from then on. Atomic. `from` and `to` must be the same kind; the same target changes
-    /// nothing.
+    /// waits for Stacks about `from` is about `to` from then on, and a linked
+    /// user's `to` is compared with Stacks again. Atomic. `from` and `to` must
+    /// be the same kind; the same target changes nothing.
     async fn carry(&self, from: WatchTarget, to: WatchTarget) -> Result<(), DbErr>;
 
     async fn find(&self, user_id: Uuid, target: WatchTarget) -> Result<Option<WatchState>, DbErr>;
@@ -357,7 +358,6 @@ pub mod in_memory {
                 return Ok(());
             }
             let mut rows = self.rows();
-            self.sync.lock().unwrap().carry(from, to);
             let moving: Vec<WatchState> = rows
                 .iter()
                 .filter(|r| key(r.target) == key(from))
@@ -386,6 +386,8 @@ pub mod in_memory {
                     }
                 }
             }
+            let links = self.links.active();
+            self.sync.lock().unwrap().carry(from, to, &links, &rows);
             Ok(())
         }
 

@@ -880,7 +880,9 @@ A change to `watch_state` and its rows here are one transaction, which first loc
 (`FOR NO KEY UPDATE`). So no play falls between a new link's history and its first event, and a change made
 here and one that arrives are never decided on the same old state. Making a link writes one outbox row for
 each watched title, so a restart does not lose the first merge. Where the indexer merges two titles,
-`WatchStateRepository::carry` moves these rows with the watched state.
+`WatchStateRepository::carry` moves these rows with the watched state, and has the title that stays asked
+for again, because Stacks may never have heard of the other's history. A merge changes every user's rows, so
+it first locks all users with a link.
 
 Both sides' changes meet in `beam_domain::models::watch_sync::SyncedTitle`: a play that is not older than the
 last unwatching counts, and an unwatching that is newer than the last change forgets the title. A whole

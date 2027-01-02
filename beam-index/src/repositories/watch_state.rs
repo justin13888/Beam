@@ -26,7 +26,7 @@ use beam_domain::repositories::WatchStateRepository;
 use beam_domain::repositories::watch_state::carry_kind_mismatch;
 use beam_domain::services::{Clock, RealClock};
 
-use super::watch_sync::{at_end, carry_sync, changed_here, lock_user};
+use super::watch_sync::{at_end, carry_sync, changed_here, lock_linked_users, lock_user};
 
 /// SQL-based implementation of the WatchStateRepository trait.
 #[derive(Debug, Clone)]
@@ -216,13 +216,12 @@ fn split_targets(targets: &[WatchTarget]) -> (Vec<WatchTarget>, Vec<WatchTarget>
 /// [`WatchStateRepository::carry`], shared with the show repository's
 /// re-homing of one episode onto another (issue #334), which runs it inside
 /// its own transaction. The caller has checked `from` and `to` are the same
-/// kind and differ.
+/// kind and differ, and began `txn` with [`lock_linked_users`].
 pub(crate) async fn carry_rows<C: ConnectionTrait>(
     txn: &C,
     from: WatchTarget,
     to: WatchTarget,
 ) -> Result<(), DbErr> {
-    carry_sync(txn, from, to).await?;
     let column = key_column(from);
     let (_, _, show_id) = target_columns(to);
     // A user with a row for both: fold the retired row into the kept one,
@@ -262,7 +261,7 @@ pub(crate) async fn carry_rows<C: ConnectionTrait>(
         vec![key(from).into(), key(to).into(), show_id.into()],
     ))
     .await?;
-    Ok(())
+    carry_sync(txn, from, to).await
 }
 
 #[async_trait]
@@ -428,6 +427,7 @@ impl WatchStateRepository for SqlWatchStateRepository {
             return Ok(());
         }
         let txn = self.db.begin().await?;
+        lock_linked_users(&txn).await?;
         carry_rows(&txn, from, to).await?;
         txn.commit().await
     }

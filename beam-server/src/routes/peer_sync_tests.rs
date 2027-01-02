@@ -337,6 +337,23 @@ async fn what_happens_while_stacks_is_down_arrives_later_in_order() {
 }
 
 #[tokio::test]
+async fn each_wait_for_stacks_is_twice_the_last_up_to_five_minutes() {
+    let world = World::linked().await;
+    let film = world.movie(Some(1)).await;
+    world.marks(film, true).await;
+    let peer = &world.servers.peer;
+    peer.fail(Some(StatusCode::SERVICE_UNAVAILABLE));
+    world.running().await;
+    for (failures, wait) in (1..).zip([10, 20, 40, 80, 160, 300, 300]) {
+        assert_eq!(peer.calls(), failures);
+        world.after(wait - 5).await;
+        assert_eq!(peer.calls(), failures, "before {wait} seconds are over");
+        world.after(5).await;
+        assert_eq!(peer.calls(), failures + 1, "after {wait} seconds");
+    }
+}
+
+#[tokio::test]
 async fn a_play_on_stacks_shows_here_and_counts_once() {
     let world = World::linked().await;
     world.running().await;
@@ -478,6 +495,43 @@ async fn a_change_that_stacks_refuses_does_not_hold_up_the_others() {
     assert!(sync.sync().waiting(world.link).await.is_empty());
 }
 
+/// Each is asked for on its own then, and the refused one counts as unknown to
+/// Stacks.
+#[tokio::test]
+async fn a_title_that_stacks_refuses_does_not_hold_up_the_others() {
+    let world = World::linked().await;
+    world.running().await;
+    let mut films = Vec::new();
+    for id in 1..=3 {
+        films.push(world.movie(Some(id)).await);
+        world.servers.peer.holds(movie(id.into()), seen(&world, 2));
+    }
+    world.servers.peer.refuse_title(movie(2));
+    world.after(60).await;
+
+    let asked = world.servers.peer.asked();
+    let sizes: Vec<_> = asked.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [3, 1, 1, 1]);
+    for (film, plays) in films.into_iter().zip([2, 0, 2]) {
+        assert_eq!(world.play_count(film).await, plays);
+    }
+    world.after(60).await;
+    assert_eq!(world.servers.peer.asked().len(), 4, "none is asked again");
+}
+
+/// What Stacks says of a title watched `plays` times, the last time now.
+fn seen(world: &World, plays: u32) -> WatchState {
+    let now = Some(timestamp(world.now()));
+    WatchState {
+        index: 0,
+        plays,
+        last_watched_at: now,
+        changed_at: now,
+        position: None,
+        position_changed_at: None,
+    }
+}
+
 /// Two titles turn out to be one while an event of the first waits: it is
 /// told as the one that stays.
 #[tokio::test]
@@ -488,6 +542,14 @@ async fn an_event_of_a_merged_episode_is_sent_as_the_one_that_stays() {
     let shows = &world.servers.shows;
     let home = shows.rehome_episode(episodes[0], 1, 2).await.unwrap();
     assert_eq!(home.unwrap().id, episodes[1]);
+    // As Stacks answers once it has the event.
+    let title = LinkTitle::Episode {
+        show: tmdb(7),
+        season: 1,
+        number: 2,
+        air_date: Some("2018-07-02".parse().unwrap()),
+    };
+    world.servers.peer.holds(title, seen(&world, 1));
     world.running().await;
     let [(LinkTitle::Episode { number, .. }, Some(None))] = world.heard()[..] else {
         panic!("one play of an episode: {:?}", world.heard());
@@ -553,14 +615,7 @@ async fn stacks_is_asked_for_titles_that_are_added_or_named() {
     world.running().await;
     assert_eq!(world.heard(), [], "there is no id to tell it by");
 
-    let state = WatchState {
-        index: 0,
-        plays: 3,
-        last_watched_at: Some(timestamp(world.now())),
-        changed_at: Some(timestamp(world.now())),
-        position: None,
-        position_changed_at: None,
-    };
+    let state = seen(&world, 3);
     let only_started = WatchState {
         plays: 0,
         last_watched_at: None,

@@ -5,6 +5,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, 
 use uuid::Uuid;
 
 use super::watch_state::carry_rows;
+use super::watch_sync::lock_linked_users;
 use beam_domain::models::Episode;
 use beam_domain::models::watch_state::WatchTarget;
 
@@ -22,6 +23,8 @@ pub(super) async fn rehome_episode(
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set};
 
     let txn = db.begin().await?;
+    // Before the episode, which a play of it needs once it has its user.
+    lock_linked_users(&txn).await?;
     // Locked, so a concurrent re-home of the same episode waits for this
     // one and then finds it gone or already moved.
     let Some(source) = episode::Entity::find_by_id(episode_id)

@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DbBackend, EntityTrait, Set, Statement, TransactionTrait,
+};
 use uuid::Uuid as FixtureUuid;
 
 use beam_domain::models::watch_state::WatchTarget as FixtureTarget;
@@ -201,5 +203,56 @@ async fn a_play_made_while_a_link_is_made_is_sent_once() {
         marking.await.unwrap().unwrap();
         assert!(linking.await.unwrap().unwrap());
         assert_eq!(waiting(&fixture, link).await.len(), 1);
+    }
+}
+
+/// Plays and merges of one title wait for each other and never deadlock,
+/// because a merge, like a play, has nothing locked before it has the user.
+#[tokio::test]
+async fn a_merge_waits_for_a_play_with_nothing_the_play_needs() {
+    let fixture = setup().await;
+    let ada = fixture.new_session().await;
+    linked(&fixture, ada).await;
+    for rehomed in [false, true] {
+        let (_, episodes) = new_episodes(&fixture, 2).await;
+        let (from, to) = (episodes[0], episodes[1]);
+        let FixtureTarget::Episode { episode_id, .. } = from else {
+            panic!("an episode");
+        };
+        fixture.watch().mark_played(ada.0, &[from]).await.unwrap();
+
+        let db = fixture.schema.db();
+        let play = db.begin().await.unwrap();
+        let run = async |sql: &str, id: FixtureUuid| {
+            let statement = Statement::from_sql_and_values(DbBackend::Postgres, sql, [id.into()]);
+            play.query_all_raw(statement).await.unwrap().len()
+        };
+        run("SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE", ada.0).await;
+
+        let (watch, shows) = (fixture.watch.clone(), SqlShowRepository::new(db.clone()));
+        let merge = tokio::spawn(async move {
+            if rehomed {
+                let home = shows.rehome_episode(episode_id, 1, 2).await;
+                home.map(|home| assert!(home.is_some()))
+            } else {
+                watch.carry(from, to).await
+            }
+        });
+        let blocked = "SELECT FROM pg_stat_activity \
+                        WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)) AND $1::uuid IS NOT NULL";
+        while run(blocked, ada.0).await == 0 {
+            assert!(!merge.is_finished(), "the merge did not wait for the user");
+        }
+
+        // `NOWAIT` fails where the merge already has the row.
+        let state = "SELECT FROM watch_state WHERE episode_id = $1 FOR UPDATE NOWAIT";
+        assert_eq!(run(state, episode_id).await, 1);
+        let changed = "SELECT FROM stacks_title_changes WHERE episode_id = $1 FOR UPDATE NOWAIT";
+        assert_eq!(run(changed, episode_id).await, 1);
+        let title = "SELECT FROM episodes WHERE id = $1 FOR KEY SHARE NOWAIT";
+        assert_eq!(run(title, episode_id).await, 1);
+        play.commit().await.unwrap();
+        merge.await.unwrap().unwrap();
+        assert_eq!(plays(&fixture, ada.0, to).await, 1);
     }
 }
