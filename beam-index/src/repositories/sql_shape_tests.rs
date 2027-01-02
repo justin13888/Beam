@@ -110,6 +110,9 @@ fn assert_bound(statement: &Statement, expected: &str) {
 #[path = "sql_shape/watch_state.rs"]
 mod watch_state;
 
+#[path = "sql_shape/watch_sync.rs"]
+mod watch_sync;
+
 #[path = "sql_shape/file.rs"]
 mod file;
 

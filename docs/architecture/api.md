@@ -94,6 +94,7 @@ queries, so a page still holds `first` items and every `total` counts only what 
 | `/v1/auth/backchannel-logout` | POST | The identity provider's sign-out notice: a form with a `logout_token` (OpenID Connect Back-Channel Logout 1.0). `204` whether or not it ended a session, `400` `logout-token-refused`; no cookie, its own rate limit ([security.md](security.md#provider-logout)) |
 | `/v1/peer/key` | GET | This server's public link key, for the connected Stacks server; anybody may read it. `404` `link-not-configured` without one |
 | `/v1/peer/pairings/lookup`, `/v1/peer/pairings/redeem` | POST | Stacks asking whose a pairing code is, and spending it for a link id. Signed like the next. `404` of the protocol's type `pairing-refused` for a code that is unknown, expired or used; redeeming again for the same link answers the same |
+| `/v1/peer/events` | POST | What a linked user watched and unwatched on Stacks (`LinkEventBatch`, at most 100), signed like the next. `204` once each is applied, was seen before, or is dropped: of a title Beam lacks, a resume position ([#727](https://github.com/justin13888/beam/issues/727)), or a kind it does not know. It does not say which. The protocol's types refuse a link that is not active: `410` `link-ended`, `403` `link-suspended`, `409` `link-pending` |
 | `/v1/peer/links/end` | POST | The Stacks server ending a link between two accounts: signed (`PeerSignature`), never a session. `204` also for a link that never existed. A refused signature is a `401` of the peer protocol's own type, `signature-refused` ([security.md](security.md#the-stacks-server)) |
 | `/v1/sessions`, `/v1/sessions/{id}` | GET, PATCH, DELETE | List (a `SessionConnection`, never paged; `current` marks the caller's own) / rename (`{"name"}`, at most 64 characters, else `422` `validation-failed`) / revoke own sessions; an id naming none of the caller's is `404 #session-not-found`, another user's included |
 | `/v1/admin/problems` | GET | What is insecure or broken now, most severe first: an `AdminProblemConnection`, never paged, each with a `code`, `severity`, explanation and link to its fix. Holds no secret, path or address |
@@ -440,8 +441,8 @@ section describes them; when the two disagree, the test is right:
   continue-watching and history `media_type`, and an enrichment row's `kind`);
 - **R4** every identifier -- a value named `id` or `*_id` -- is `format: uuid`, in a body and in a
   path or query parameter alike, so a malformed path id is the framework's plain `400` on every
-  route. `ExternalIdentifiers` is outside it: its `imdb_id`, `tmdb_id` and `tvdb_id` are other
-  systems' identifiers, in their shapes;
+  route. `ExternalIdentifiers` is outside it: its `imdb_id`, `tmdb_id`, `tvdb_id` and
+  `anilist_id` are other systems' identifiers, in their shapes;
 - **R5** a value is named `*_at` if and only if it is an instant (`format: date-time`); a value
   naming a day (`date`, `*_date`, `*_on`, `*_aired`) is `format: date`, not a date-time at a
   made-up midnight; nothing is an integer epoch or named like one (`timestamp`, `*_time`,

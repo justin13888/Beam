@@ -21,9 +21,12 @@ use uuid::Uuid;
 use beam_domain::models::watch_state::{
     ContinueCandidate, HistoryPosition, RecordProgress, TitleRef, WatchState, WatchTarget,
 };
+use beam_domain::models::watch_sync::WatchChange;
 use beam_domain::repositories::WatchStateRepository;
 use beam_domain::repositories::watch_state::carry_kind_mismatch;
 use beam_domain::services::{Clock, RealClock};
+
+use super::watch_sync::{at_end, carry_sync, changed_here, lock_linked_users, lock_user};
 
 /// SQL-based implementation of the WatchStateRepository trait.
 #[derive(Debug, Clone)]
@@ -50,14 +53,14 @@ const COLUMNS: &str = "id, user_id, movie_id, episode_id, show_id, last_file_id,
 
 /// The unique index a target's row is found by: `(user_id, movie_id)` or
 /// `(user_id, episode_id)`.
-fn key_column(target: WatchTarget) -> &'static str {
+pub(super) fn key_column(target: WatchTarget) -> &'static str {
     match target {
         WatchTarget::Movie { .. } => "movie_id",
         WatchTarget::Episode { .. } => "episode_id",
     }
 }
 
-fn key(target: WatchTarget) -> Uuid {
+pub(super) fn key(target: WatchTarget) -> Uuid {
     match target {
         WatchTarget::Movie { movie_id } => movie_id,
         WatchTarget::Episode { episode_id, .. } => episode_id,
@@ -65,7 +68,7 @@ fn key(target: WatchTarget) -> Uuid {
 }
 
 /// `(movie_id, episode_id, show_id)` for `target`.
-fn target_columns(target: WatchTarget) -> (Option<Uuid>, Option<Uuid>, Option<Uuid>) {
+pub(super) fn target_columns(target: WatchTarget) -> (Option<Uuid>, Option<Uuid>, Option<Uuid>) {
     match target {
         WatchTarget::Movie { movie_id } => (Some(movie_id), None, None),
         WatchTarget::Episode {
@@ -77,9 +80,9 @@ fn target_columns(target: WatchTarget) -> (Option<Uuid>, Option<Uuid>, Option<Uu
 
 /// A row that sits at its end: played, not being rewatched. Reaching the end
 /// again, or marking it played, changes nothing about it.
-const AT_END: &str = "(watch_state.completed AND watch_state.position_secs = 0)";
+pub(super) const AT_END: &str = "(watch_state.completed AND watch_state.position_secs = 0)";
 
-fn statement(sql: impl Into<String>, values: Vec<Value>) -> Statement {
+pub(super) fn statement(sql: impl Into<String>, values: Vec<Value>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
 }
 
@@ -114,7 +117,7 @@ impl LastPlayed {
 }
 
 /// `$first, $first+1, ...` for `count` bound values.
-fn placeholders(first: usize, count: usize) -> String {
+pub(super) fn placeholders(first: usize, count: usize) -> String {
     (first..first + count)
         .map(|n| format!("${n}"))
         .collect::<Vec<_>>()
@@ -123,17 +126,33 @@ fn placeholders(first: usize, count: usize) -> String {
 
 impl SqlWatchStateRepository {
     /// Mark `targets` -- all movies, or all episodes -- played in one
-    /// statement conflicting on their shared unique index.
+    /// statement conflicting on their shared unique index. Each play that
+    /// counts is stored for Stacks when the user has the active `link`.
     async fn mark_kind_played(
         &self,
         db: &impl ConnectionTrait,
         user_id: Uuid,
+        link: Option<Uuid>,
         targets: &[WatchTarget],
         now: DateTime<Utc>,
     ) -> Result<(), DbErr> {
         let Some(first) = targets.first() else {
             return Ok(());
         };
+        if let Some(link) = link {
+            let at_end = at_end(db, user_id, targets).await?;
+            let counted: Vec<_> = targets
+                .iter()
+                .filter(|target| !at_end.contains(&key(**target)))
+                .copied()
+                .collect();
+            let by_hand = WatchChange::Play {
+                watched_at: None,
+                by_hand: true,
+                plays: None,
+            };
+            changed_here(db, link, &counted, now, by_hand).await?;
+        }
         let column = key_column(*first);
         let mut values: Vec<Value> = vec![user_id.into(), now.into()];
         let mut tuples = Vec::with_capacity(targets.len());
@@ -197,7 +216,7 @@ fn split_targets(targets: &[WatchTarget]) -> (Vec<WatchTarget>, Vec<WatchTarget>
 /// [`WatchStateRepository::carry`], shared with the show repository's
 /// re-homing of one episode onto another (issue #334), which runs it inside
 /// its own transaction. The caller has checked `from` and `to` are the same
-/// kind and differ.
+/// kind and differ, and began `txn` with [`lock_linked_users`].
 pub(crate) async fn carry_rows<C: ConnectionTrait>(
     txn: &C,
     from: WatchTarget,
@@ -242,7 +261,7 @@ pub(crate) async fn carry_rows<C: ConnectionTrait>(
         vec![key(from).into(), key(to).into(), show_id.into()],
     ))
     .await?;
-    Ok(())
+    carry_sync(txn, from, to).await
 }
 
 #[async_trait]
@@ -278,6 +297,7 @@ impl WatchStateRepository for SqlWatchStateRepository {
              RETURNING {COLUMNS}",
             column = key_column(target),
         );
+        let now = self.clock.now();
         let values: Vec<Value> = vec![
             Uuid::new_v4().into(),
             user_id.into(),
@@ -288,12 +308,27 @@ impl WatchStateRepository for SqlWatchStateRepository {
             position_secs.into(),
             duration_secs.into(),
             reaches_end.into(),
-            self.clock.now().into(),
+            now.into(),
         ];
-        rows(self.db.as_ref(), sql, values)
-            .await?
-            .pop()
-            .ok_or_else(|| DbErr::RecordNotFound("the upserted watch_state row".to_string()))
+        let missing = || DbErr::RecordNotFound("the upserted watch_state row".to_string());
+        if !reaches_end {
+            let written = rows(self.db.as_ref(), sql, values).await?.pop();
+            return written.ok_or_else(missing);
+        }
+        let txn = self.db.begin().await?;
+        if let Some(link) = lock_user(&txn, user_id).await?
+            && at_end(&txn, user_id, &[target]).await?.is_empty()
+        {
+            let played = WatchChange::Play {
+                watched_at: Some(now),
+                by_hand: false,
+                plays: None,
+            };
+            changed_here(&txn, link, &[target], now, played).await?;
+        }
+        let written = rows(&txn, sql, values).await?.pop().ok_or_else(missing)?;
+        txn.commit().await?;
+        Ok(written)
     }
 
     async fn mark_played(&self, user_id: Uuid, targets: &[WatchTarget]) -> Result<(), DbErr> {
@@ -303,26 +338,47 @@ impl WatchStateRepository for SqlWatchStateRepository {
         }
         let now = self.clock.now();
         let txn = self.db.begin().await?;
-        self.mark_kind_played(&txn, user_id, &movies, now).await?;
-        self.mark_kind_played(&txn, user_id, &episodes, now).await?;
+        let link = lock_user(&txn, user_id).await?;
+        for targets in [movies, episodes] {
+            self.mark_kind_played(&txn, user_id, link, &targets, now)
+                .await?;
+        }
         txn.commit().await
     }
 
     async fn mark_unplayed(&self, user_id: Uuid, targets: &[WatchTarget]) -> Result<(), DbErr> {
+        #[derive(Debug, FromQueryResult)]
+        struct Gone {
+            title: Uuid,
+        }
+
         let (movies, episodes) = split_targets(targets);
-        for (column, list) in [("movie_id", movies), ("episode_id", episodes)] {
+        if movies.is_empty() && episodes.is_empty() {
+            return Ok(());
+        }
+        let now = self.clock.now();
+        let txn = self.db.begin().await?;
+        let link = lock_user(&txn, user_id).await?;
+        for (column, mut list) in [("movie_id", movies), ("episode_id", episodes)] {
             if list.is_empty() {
                 continue;
             }
             let mut values: Vec<Value> = vec![user_id.into()];
             values.extend(list.iter().map(|target| Value::from(key(*target))));
             let sql = format!(
-                "DELETE FROM watch_state WHERE user_id = $1 AND {column} IN ({})",
+                "DELETE FROM watch_state WHERE user_id = $1 AND {column} IN ({}) \
+                 RETURNING {column} AS title",
                 placeholders(2, list.len())
             );
-            self.db.execute_raw(statement(sql, values)).await?;
+            let gone = Gone::find_by_statement(statement(sql, values))
+                .all(&txn)
+                .await?;
+            if let Some(link) = link {
+                list.retain(|target| gone.iter().any(|row| row.title == key(*target)));
+                changed_here(&txn, link, &list, now, WatchChange::Unwatched).await?;
+            }
         }
-        Ok(())
+        txn.commit().await
     }
 
     async fn clear_progress(&self, user_id: Uuid, target: WatchTarget) -> Result<(), DbErr> {
@@ -371,6 +427,7 @@ impl WatchStateRepository for SqlWatchStateRepository {
             return Ok(());
         }
         let txn = self.db.begin().await?;
+        lock_linked_users(&txn).await?;
         carry_rows(&txn, from, to).await?;
         txn.commit().await
     }

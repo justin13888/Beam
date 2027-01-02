@@ -1,7 +1,8 @@
 //! SQL implementation of [`StacksLinkRepository`] (issue #725).
 //!
 //! What ends or replaces a link is one transaction, which takes the user's
-//! pairing before their links, so that two of them never wait for each other.
+//! pairing before the user and their links, so that two of them never wait for
+//! each other.
 
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ use beam_domain::repositories::StacksLinkRepository;
 use beam_entity::{stacks_link, stacks_pairing};
 
 use super::is_unique_violation;
+use super::watch_sync::{begin_link, lock_user};
 
 /// SQL-based implementation of the StacksLinkRepository trait.
 #[derive(Debug, Clone)]
@@ -269,6 +271,7 @@ impl StacksLinkRepository for SqlStacksLinkRepository {
         let Some(RedeemedPairing { link, account }) = pairing.redeemed else {
             return Ok(false);
         };
+        lock_user(&txn, pairing.user_id).await?;
         let replaced = Condition::any()
             .add(Column::UserId.eq(pairing.user_id))
             .add(Column::AccountId.eq(account.id.as_str()));
@@ -284,6 +287,7 @@ impl StacksLinkRepository for SqlStacksLinkRepository {
         stacks_link::Entity::insert(row)
             .exec_without_returning(&txn)
             .await?;
+        begin_link(&txn, link, pairing.user_id).await?;
         txn.commit().await?;
         Ok(true)
     }

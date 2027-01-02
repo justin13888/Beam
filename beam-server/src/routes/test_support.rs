@@ -175,11 +175,22 @@ pub(crate) fn in_memory_playback(
     movies: Arc<InMemoryMovieRepository>,
     shows: Arc<InMemoryShowRepository>,
 ) -> Arc<dyn PlaybackService> {
+    let watch_state = Arc::new(InMemoryWatchStateRepository::new(clock));
+    playback_over(watch_state, files, movies, shows)
+}
+
+/// [`in_memory_playback`] over a watched state the test keeps.
+pub(crate) fn playback_over(
+    watch_state: Arc<InMemoryWatchStateRepository>,
+    files: Arc<InMemoryFileRepository>,
+    movies: Arc<InMemoryMovieRepository>,
+    shows: Arc<InMemoryShowRepository>,
+) -> Arc<dyn PlaybackService> {
     let sources = Arc::new(SourceCatalog::new(crate::services::sources::SourceRepositories {movies: movies.clone(), files: files.clone(), streams: Arc::new(InMemoryMediaStreamRepository::default()), sidecars: Arc::new(
             beam_domain::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository::default(),
         ), chapters: Arc::new(beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default()), trickplay: Arc::new(beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default()), markers: Arc::new(beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository::default()),}));
     Arc::new(DbPlaybackService::new(PlaybackRepositories {
-        watch_state: Arc::new(InMemoryWatchStateRepository::new(clock)),
+        watch_state,
         files,
         movies,
         shows,

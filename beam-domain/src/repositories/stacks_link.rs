@@ -48,6 +48,10 @@ pub trait StacksLinkRepository: Send + Sync + std::fmt::Debug {
     /// answers whether there was one. It replaces any link of the same user or
     /// of the same Stacks account, which is ended and waits for Stacks to be
     /// told.
+    ///
+    /// Everything the user has watched becomes a change waiting for Stacks in
+    /// the same transaction, last played last: see
+    /// [`crate::repositories::WatchSyncRepository`].
     async fn activate(&self, link: Uuid, linked_at: DateTime<Utc>) -> Result<bool, DbErr>;
 
     /// The link with this id, unless it was ended.
@@ -94,6 +98,11 @@ pub mod in_memory {
         /// Whether `activate` fails from now on, as when the database is down.
         pub fn fail_activation(&self, fails: bool) {
             self.0.lock().activation_fails = fails;
+        }
+
+        /// Every active link.
+        pub(crate) fn active(&self) -> Vec<StacksAccountLink> {
+            self.0.lock().links.clone()
         }
     }
 

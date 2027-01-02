@@ -12,6 +12,10 @@ use crate::models::watch_state::{
 /// Per-user watched state, one row per (user, movie) or (user, episode)
 /// (issue #188). Every write stamps `last_played_at` from the injected
 /// [`crate::services::Clock`].
+///
+/// For a user whose account is linked with Stacks, each play that is counted
+/// and each title that is unmarked is also kept for Stacks, in the same
+/// transaction (issue #726): see [`crate::repositories::WatchSyncRepository`].
 #[cfg_attr(any(test, feature = "test-utils"), mockall::automock)]
 #[async_trait]
 pub trait WatchStateRepository: Send + Sync + std::fmt::Debug {
@@ -31,7 +35,8 @@ pub trait WatchStateRepository: Send + Sync + std::fmt::Debug {
     /// An empty slice writes nothing.
     async fn mark_played(&self, user_id: Uuid, targets: &[WatchTarget]) -> Result<(), DbErr>;
 
-    /// Forget `targets` entirely: played, play count and position.
+    /// Forget `targets` entirely: played, play count and position. A target
+    /// without a row is left as it is.
     async fn mark_unplayed(&self, user_id: Uuid, targets: &[WatchTarget]) -> Result<(), DbErr>;
 
     /// Drop the resume position of `target`. A title never played is
@@ -46,9 +51,10 @@ pub trait WatchStateRepository: Send + Sync + std::fmt::Debug {
     /// movies, or two shows' episodes, into one, and the title retired would
     /// otherwise take its viewers' state with it. A user with a row for both
     /// keeps one: the more recently played row's position, duration and file,
-    /// played if either was, the plays of both, and the later dismissal.
-    /// Atomic. `from` and `to` must be the same kind; the same target changes
-    /// nothing.
+    /// played if either was, the plays of both, and the later dismissal. What
+    /// waits for Stacks about `from` is about `to` from then on, and a linked
+    /// user's `to` is compared with Stacks again. Atomic. `from` and `to` must
+    /// be the same kind; the same target changes nothing.
     async fn carry(&self, from: WatchTarget, to: WatchTarget) -> Result<(), DbErr>;
 
     async fn find(&self, user_id: Uuid, target: WatchTarget) -> Result<Option<WatchState>, DbErr>;
@@ -135,8 +141,11 @@ pub fn carry_kind_mismatch() -> DbErr {
 pub mod in_memory {
     use super::*;
     use crate::models::watch_state::Played;
+    use crate::models::watch_sync::WatchChange;
+    use crate::repositories::stacks_link::in_memory::InMemoryStacksLinkRepository;
+    use crate::repositories::watch_sync::in_memory::SyncTables;
     use crate::services::Clock;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     /// In-memory stand-in for the SQL repository, stamping from the same
     /// injected [`Clock`], so the shared contract in [`super::contract`]
@@ -145,13 +154,41 @@ pub mod in_memory {
     pub struct InMemoryWatchStateRepository {
         rows: Mutex<Vec<WatchState>>,
         clock: Arc<dyn Clock>,
+        /// Whose changes are kept for Stacks.
+        pub(crate) links: Arc<InMemoryStacksLinkRepository>,
+        /// Locked after `rows`.
+        pub(crate) sync: Mutex<SyncTables>,
     }
 
     impl InMemoryWatchStateRepository {
         pub fn new(clock: Arc<dyn Clock>) -> Self {
+            Self::syncing(clock, Arc::default())
+        }
+
+        /// A double that keeps the changes of `links`' users for Stacks.
+        pub fn syncing(clock: Arc<dyn Clock>, links: Arc<InMemoryStacksLinkRepository>) -> Self {
             Self {
                 rows: Mutex::new(Vec::new()),
                 clock,
+                links,
+                sync: Mutex::default(),
+            }
+        }
+
+        /// The rows, to be written. What they say of a user who was linked
+        /// since is stored for Stacks first.
+        pub(crate) fn rows(&self) -> MutexGuard<'_, Vec<WatchState>> {
+            let rows = self.rows.lock().unwrap();
+            let links = self.links.active();
+            self.sync.lock().unwrap().begin(&links, &rows);
+            rows
+        }
+
+        /// Keeps a change for Stacks, if its user is linked.
+        fn changed(&self, user: Uuid, target: WatchTarget, at: DateTime<Utc>, change: WatchChange) {
+            let links = self.links.active();
+            if let Some(link) = links.iter().find(|link| link.user_id == user) {
+                self.sync.lock().unwrap().made(link.id, target, at, change);
             }
         }
     }
@@ -163,7 +200,7 @@ pub mod in_memory {
     }
 
     /// The unique key a row is found by: the movie or the episode.
-    fn key(target: WatchTarget) -> Uuid {
+    pub(crate) fn key(target: WatchTarget) -> Uuid {
         match target {
             WatchTarget::Movie { movie_id } => movie_id,
             WatchTarget::Episode { episode_id, .. } => episode_id,
@@ -178,7 +215,7 @@ pub mod in_memory {
         }
     }
 
-    fn fresh(user_id: Uuid, target: WatchTarget, now: DateTime<Utc>) -> WatchState {
+    pub(crate) fn fresh(user_id: Uuid, target: WatchTarget, now: DateTime<Utc>) -> WatchState {
         WatchState {
             id: Uuid::new_v4(),
             user_id,
@@ -201,7 +238,7 @@ pub mod in_memory {
     impl WatchStateRepository for InMemoryWatchStateRepository {
         async fn record_progress(&self, report: RecordProgress) -> Result<WatchState, DbErr> {
             let now = self.clock.now();
-            let mut rows = self.rows.lock().unwrap();
+            let mut rows = self.rows();
             let index = match rows
                 .iter()
                 .position(|r| r.user_id == report.user_id && key(r.target) == key(report.target))
@@ -225,12 +262,20 @@ pub mod in_memory {
             row.last_file_id = Some(report.file_id);
             row.duration_secs = report.duration_secs.or(row.duration_secs);
             row.last_played_at = now;
+            if after.play_count > before.play_count {
+                let change = WatchChange::Play {
+                    watched_at: Some(now),
+                    by_hand: false,
+                    plays: None,
+                };
+                self.changed(report.user_id, report.target, now, change);
+            }
             Ok(row.clone())
         }
 
         async fn mark_played(&self, user_id: Uuid, targets: &[WatchTarget]) -> Result<(), DbErr> {
             let now = self.clock.now();
-            let mut rows = self.rows.lock().unwrap();
+            let mut rows = self.rows();
             for target in targets {
                 match rows
                     .iter_mut()
@@ -254,16 +299,26 @@ pub mod in_memory {
                         rows.push(row);
                     }
                 }
+                let change = WatchChange::Play {
+                    watched_at: None,
+                    by_hand: true,
+                    plays: None,
+                };
+                self.changed(user_id, *target, now, change);
             }
             Ok(())
         }
 
         async fn mark_unplayed(&self, user_id: Uuid, targets: &[WatchTarget]) -> Result<(), DbErr> {
-            let keys: Vec<Uuid> = targets.iter().map(|t| key(*t)).collect();
-            self.rows
-                .lock()
-                .unwrap()
-                .retain(|r| !(r.user_id == user_id && keys.contains(&key(r.target))));
+            let now = self.clock.now();
+            let mut rows = self.rows();
+            for target in targets {
+                let before = rows.len();
+                rows.retain(|r| r.user_id != user_id || key(r.target) != key(*target));
+                if rows.len() < before {
+                    self.changed(user_id, *target, now, WatchChange::Unwatched);
+                }
+            }
             Ok(())
         }
 
@@ -302,7 +357,7 @@ pub mod in_memory {
             if key(from) == key(to) {
                 return Ok(());
             }
-            let mut rows = self.rows.lock().unwrap();
+            let mut rows = self.rows();
             let moving: Vec<WatchState> = rows
                 .iter()
                 .filter(|r| key(r.target) == key(from))
@@ -331,6 +386,8 @@ pub mod in_memory {
                     }
                 }
             }
+            let links = self.links.active();
+            self.sync.lock().unwrap().carry(from, to, &links, &rows);
             Ok(())
         }
 

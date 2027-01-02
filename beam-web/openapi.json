@@ -29821,6 +29821,489 @@
         ]
       }
     },
+    "/v1/peer/events": {
+      "post": {
+        "tags": [
+          "peer"
+        ],
+        "summary": "Take in what a linked user watched and unwatched on the Stacks server, oldest first.",
+        "description": "Succeeds once every event is dealt with: applied, seen before, or dropped\nbecause this server does not have the title. It does not say which, so it\ntells nothing of what is in the library. An event of a kind this version\ndoes not know is dropped too, and so are resume positions.",
+        "operationId": "receivePeerEvents",
+        "parameters": [
+          {
+            "name": "Signature-Input",
+            "in": "header",
+            "description": "What the `ed25519` and `ml-dsa-65` signatures cover, and their\nparameters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Content-Digest",
+            "in": "header",
+            "description": "The SHA-256 of the body: `sha-256=:…:`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Stacks-Link-Receiver",
+            "in": "header",
+            "description": "The key fingerprint of the server the request is for.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkEventBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized; Signature refused",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Signature"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#signature-refused"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Link ended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#link-ended"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Link suspended; Cross-origin request rejected; Malformed Origin/Referer header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#link-suspended"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Cross-origin request rejected"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Malformed Origin/Referer header"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Link pending",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#link-pending"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#rate-limited"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "PeerSignature": []
+          }
+        ]
+      }
+    },
     "/metrics": {
       "get": {
         "tags": [
@@ -30196,6 +30679,16 @@
             "minimum": 0.0,
             "format": "uint32",
             "description": "TVDb ID (e.g., 12345)"
+          },
+          "anilist_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "AniList ID (e.g., 12345)"
           }
         },
         "type": "object"
@@ -35737,6 +36230,288 @@
           "link"
         ],
         "description": "Tell the other server that a link was ended. Succeeds for one that was\nalready ended or never existed."
+      },
+      "LinkTitleIds": {
+        "properties": {
+          "tmdb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0.0,
+            "format": "uint64"
+          },
+          "imdb": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 16,
+            "description": "With its prefix, e.g. `tt0137523`."
+          },
+          "tvdb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0.0,
+            "format": "uint64"
+          },
+          "anilist": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0.0,
+            "format": "uint64"
+          }
+        },
+        "type": "object",
+        "description": "The ids of one movie or show. A receiver matches by any it knows, exactly;\nwith none the title matches nothing."
+      },
+      "LinkTitle": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "movie"
+              },
+              "ids": {
+                "$ref": "#/components/schemas/LinkTitleIds"
+              }
+            },
+            "type": "object",
+            "required": [
+              "kind",
+              "ids"
+            ]
+          },
+          {
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "show"
+              },
+              "ids": {
+                "$ref": "#/components/schemas/LinkTitleIds"
+              }
+            },
+            "type": "object",
+            "required": [
+              "kind",
+              "ids"
+            ]
+          },
+          {
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "episode"
+              },
+              "show": {
+                "$ref": "#/components/schemas/LinkTitleIds",
+                "description": "The show's ids, not the episode's."
+              },
+              "season": {
+                "type": "integer",
+                "maximum": 4294967295.0,
+                "minimum": 0.0,
+                "format": "uint32",
+                "description": "0 holds the specials."
+              },
+              "number": {
+                "type": "integer",
+                "maximum": 4294967295.0,
+                "minimum": 0.0,
+                "format": "uint32"
+              },
+              "air_date": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date",
+                "description": "When it first aired, which tells apart two numberings of a season."
+              }
+            },
+            "type": "object",
+            "required": [
+              "kind",
+              "show",
+              "season",
+              "number"
+            ]
+          }
+        ],
+        "description": "A title, named by what it is and every external id the sender knows.",
+        "discriminator": {
+          "propertyName": "kind"
+        }
+      },
+      "LinkPlay": {
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/LinkTitle"
+          },
+          "watched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was watched; absent when the user marked it without saying."
+          },
+          "by_hand": {
+            "type": "boolean",
+            "description": "Marked watched by hand, rather than played to the end."
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "How many plays this stands for, when a first merge sends a total.\nAbsent for a single play."
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "description": "A movie or an episode was watched."
+      },
+      "LinkUnwatched": {
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/LinkTitle"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "description": "A movie or an episode is no longer watched."
+      },
+      "LinkPosition": {
+        "properties": {
+          "position_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64"
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "The length of that file. Another cut of the title has another length."
+          }
+        },
+        "type": "object",
+        "required": [
+          "position_ms"
+        ],
+        "description": "Where to resume, in the file it was measured against."
+      },
+      "LinkProgress": {
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/LinkTitle"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkPosition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when the user cleared it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "description": "The resume position of a movie or an episode changed."
+      },
+      "LinkEvent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Unique within the link: a second event with this id adds nothing."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change happened. The most recent change to a title wins."
+          },
+          "play": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkPlay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unwatched": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkUnwatched"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at"
+        ],
+        "description": "One change. Exactly one of `play`, `unwatched` and `progress` is present;\nan event with none is of a kind this version does not know, and is\nacknowledged and ignored."
+      },
+      "LinkEventBatch": {
+        "properties": {
+          "link": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/LinkEvent"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "link",
+          "events"
+        ],
+        "description": "Changes to a linked user's watch data, oldest first."
       }
     },
     "securitySchemes": {

@@ -6,20 +6,28 @@
 use std::sync::Arc;
 
 use beam_auth::utils::models::{CreateUser, User};
+use beam_auth::utils::repository::in_memory::InMemoryUserRepository;
 use beam_auth::utils::session_store::SessionData;
 use beam_domain::repositories::LinkNonceRepository;
+use beam_domain::repositories::file::in_memory::InMemoryFileRepository;
 use beam_domain::repositories::link_nonce::in_memory::InMemoryLinkNonceRepository;
+use beam_domain::repositories::movie::in_memory::InMemoryMovieRepository;
+use beam_domain::repositories::show::in_memory::InMemoryShowRepository;
 use beam_domain::repositories::stacks_link::in_memory::InMemoryStacksLinkRepository;
+use beam_domain::repositories::watch_state::in_memory::InMemoryWatchStateRepository;
+use beam_domain::repositories::watch_sync::in_memory::InMemoryWatchSyncRepository;
 use beam_domain::services::{Clock as _, TestClock};
 use kynos::http::{HeaderMap, Method, Uri};
 use kynos::test::{TestClient, TestResponse};
 use stacks_link::{Fingerprint, PeerAddress, RequestHead, SecretKey};
 
-use super::test_support::{WithSession, make_app_state_with_clock, served_client};
+use super::test_support::{WithSession, make_app_state_with_clock, playback_over, served_client};
 use crate::models::time::timestamp;
 use crate::services::stacks_link::in_memory::{InMemoryStacksKeySource, InMemoryStacksPeer};
-use crate::services::stacks_link::{StacksDependencies, StacksLink, StacksSettings};
-use crate::state::AppState;
+use crate::services::stacks_link::{
+    StacksDependencies, StacksLink, StacksRepositories, StacksSettings,
+};
+use crate::state::{AppServices, AppState};
 
 /// See the module documentation.
 pub(crate) struct Servers {
@@ -28,7 +36,13 @@ pub(crate) struct Servers {
     pub(crate) source: Arc<InMemoryStacksKeySource>,
     pub(crate) peer: Arc<InMemoryStacksPeer>,
     pub(crate) nonces: Arc<dyn LinkNonceRepository>,
+    pub(crate) users: Arc<InMemoryUserRepository>,
     pub(crate) links: Arc<InMemoryStacksLinkRepository>,
+    pub(crate) files: Arc<InMemoryFileRepository>,
+    pub(crate) movies: Arc<InMemoryMovieRepository>,
+    pub(crate) shows: Arc<InMemoryShowRepository>,
+    /// What everybody watched.
+    pub(crate) watch: Arc<InMemoryWatchStateRepository>,
     pub(crate) clock: Arc<TestClock>,
 }
 
@@ -40,14 +54,24 @@ impl Servers {
     pub(crate) fn with_nonces(nonces: Arc<dyn LinkNonceRepository>) -> Self {
         let (beam, _) = SecretKey::generate().unwrap();
         let (stacks, _) = SecretKey::generate().unwrap();
+        let clock = Arc::new(TestClock::new());
+        let links: Arc<InMemoryStacksLinkRepository> = Arc::default();
+        let watch = InMemoryWatchStateRepository::syncing(clock.clone(), links.clone());
+        let watch = Arc::new(watch);
+        let shows = InMemoryShowRepository::default().linking_watch_state(watch.clone());
         Self {
             source: Arc::new(InMemoryStacksKeySource::showing(stacks.public_key())),
             peer: Arc::default(),
             beam: Arc::new(beam),
             stacks,
             nonces,
-            links: Arc::default(),
-            clock: Arc::new(TestClock::new()),
+            users: Arc::default(),
+            links,
+            files: Arc::default(),
+            movies: Arc::default(),
+            shows: Arc::new(shows),
+            watch,
+            clock,
         }
     }
 
@@ -63,16 +87,39 @@ impl Servers {
             fingerprint: self.stacks.fingerprint(),
         };
         let base = make_app_state_with_clock(|_| {}, self.clock.clone());
-        let mut services = base.services.clone();
+        let sync = InMemoryWatchSyncRepository::new(
+            self.watch.clone(),
+            self.movies.clone(),
+            self.shows.clone(),
+        );
+        let repositories = StacksRepositories {
+            nonces: self.nonces.clone(),
+            links: self.links.clone(),
+            sync: Arc::new(sync),
+            users: self.users.clone(),
+            movies: self.movies.clone(),
+            shows: self.shows.clone(),
+        };
         let dependencies = StacksDependencies {
             source: self.source.clone(),
             peer: self.peer.clone(),
-            nonces: self.nonces.clone(),
-            links: self.links.clone(),
-            users: services.user_repo.clone(),
+            repositories,
             clock: self.clock.clone(),
         };
-        services.stacks_link = Some(Arc::new(StacksLink::new(settings, dependencies)));
+        let services = AppServices {
+            stacks_link: Some(Arc::new(StacksLink::new(settings, dependencies))),
+            user_repo: self.users.clone(),
+            file_repo: self.files.clone(),
+            movie_repo: self.movies.clone(),
+            show_repo: self.shows.clone(),
+            playback: playback_over(
+                self.watch.clone(),
+                self.files.clone(),
+                self.movies.clone(),
+                self.shows.clone(),
+            ),
+            ..base.services.clone()
+        };
         AppState::with_clock(
             base.config.clone(),
             services,

@@ -134,8 +134,9 @@ another source ([#142](https://github.com/justin13888/beam/issues/142)).
   ([ADR-0019](../architecture/decisions/ADR-0019-telemetry-posture.md)).
 - Syncing watch history with trackers (Trakt, AniList, SIMKL and the like), and importing it from
   another media server. Tracking belongs to Beam's sister project,
-  [Stacks](https://github.com/justin13888/Stacks), and requests for either go there. Stacks cannot
-  sync with Beam yet ([Stacks#13](https://github.com/justin13888/Stacks/issues/13)).
+  [Stacks](https://github.com/justin13888/Stacks), and requests for either go there. Beam syncs
+  with one Stacks server and nothing else: a user who linked their accounts has the same watched titles on
+  both ([ADR-0030](../architecture/decisions/ADR-0030-stacks-link.md)).
 - A Jellyfin-compatible API. Jellyfin's clients put a long-lived access token in media URLs, which
   NFR-102 forbids. Beam's own clients use the domain API, and a player Beam does not drive gets a
   media grant for one file

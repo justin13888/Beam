@@ -3,7 +3,10 @@
 
 use beam_auth::utils::repository::in_memory::InMemoryUserRepository;
 use beam_domain::repositories::link_nonce::in_memory::InMemoryLinkNonceRepository;
+use beam_domain::repositories::movie::in_memory::InMemoryMovieRepository;
+use beam_domain::repositories::show::in_memory::InMemoryShowRepository;
 use beam_domain::repositories::stacks_link::in_memory::InMemoryStacksLinkRepository;
+use beam_domain::repositories::watch_sync::in_memory::InMemoryWatchSyncRepository;
 use beam_domain::services::TestClock;
 use stacks_link::SecretKey;
 
@@ -25,6 +28,16 @@ fn fixture() -> Fixture {
     let source = Arc::new(InMemoryStacksKeySource::showing(stacks.public_key()));
     let nonces = Arc::new(InMemoryLinkNonceRepository::default());
     let clock = Arc::new(TestClock::new());
+    let (movies, shows) = (Arc::default(), Arc::default());
+    let sync = InMemoryWatchSyncRepository::new(Arc::default(), movies, shows);
+    let repositories = StacksRepositories {
+        nonces: nonces.clone(),
+        links: Arc::new(InMemoryStacksLinkRepository::default()),
+        sync: Arc::new(sync),
+        users: Arc::new(InMemoryUserRepository::default()),
+        movies: Arc::new(InMemoryMovieRepository::default()),
+        shows: Arc::new(InMemoryShowRepository::default()),
+    };
     let settings = StacksSettings {
         key: Arc::new(key),
         address: address.clone(),
@@ -37,9 +50,7 @@ fn fixture() -> Fixture {
             StacksDependencies {
                 source: source.clone(),
                 peer: Arc::new(InMemoryStacksPeer::default()),
-                nonces: nonces.clone(),
-                links: Arc::new(InMemoryStacksLinkRepository::default()),
-                users: Arc::new(InMemoryUserRepository::default()),
+                repositories,
                 clock: clock.clone(),
             },
         )),

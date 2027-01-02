@@ -848,6 +848,47 @@ until Stacks has heard that it ended.
 Indexes: unique on `user_id` and on `account_id` where `ended_at IS NULL`, so an account on either side has one
 active link.
 
+### `stacks_outbox` / `stacks_title_changes` / `stacks_seen_events` / `stacks_asked_titles`
+What keeps a linked user's watched titles the same on both servers
+([#726](https://github.com/justin13888/beam/issues/726)). Every row belongs to a link (`link_id`, FK →
+`stacks_links.id` CASCADE), so a user without one has none. A title is a `movie_id` or an `episode_id`,
+exactly one by a CHECK, and its rows go with it (CASCADE).
+
+**`stacks_outbox`**: the changes Stacks has yet to hear of, deleted once it has.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `seq` | BIGINT | no | PK, identity; the order they are sent in |
+| `id` | UUID | no | unique; the event's id, the same each time it is sent |
+| `movie_id`, `episode_id`, `show_id` | UUID | yes | the title; `show_id` with an episode only |
+| `at` | TIMESTAMPTZ | no | when it changed |
+| `is_play` | BOOLEAN | no | played, or else unwatched |
+| `watched_at` | TIMESTAMPTZ | yes | when it was played; NULL when that is not known, as for a mark by hand |
+| `by_hand` | BOOLEAN | no | default `false` |
+| `plays` | INTEGER | yes | `CHECK > 0`; the title's total, as a new link sends it. NULL for one play |
+
+**`stacks_title_changes`**: `changed_at`, when the title was last watched or unwatched, unique per link and
+title. It outlives the `watch_state` row, so an older play that arrives late does not undo an unwatching.
+
+**`stacks_seen_events`** (PK `(link_id, event_id)`): the events of Stacks that were dealt with.
+
+**`stacks_asked_titles`**: the titles both servers have compared, unique per link and title, with the
+external ids each had then (`named`). A title without a row, or with other ids now, is asked for. That
+covers every way a title is added, matched or merged, without any of them knowing of Stacks.
+
+A change to `watch_state` and its rows here are one transaction, which first locks the user's row
+(`FOR NO KEY UPDATE`). So no play falls between a new link's history and its first event, and a change made
+here and one that arrives are never decided on the same old state. Making a link writes one outbox row for
+each watched title, so a restart does not lose the first merge. Where the indexer merges two titles,
+`WatchStateRepository::carry` moves these rows with the watched state, and has the title that stays asked
+for again, because Stacks may never have heard of the other's history. A merge changes every user's rows, so
+it first locks all users with a link.
+
+Both sides' changes meet in `beam_domain::models::watch_sync::SyncedTitle`: a play that is not older than the
+last unwatching counts, and an unwatching that is newer than the last change forgets the title. A whole
+history, as a first link sends it, is taken only by a server where the title is not watched: added to
+another, the same plays could count twice.
+
 ## Invariants
 
 - **Files dual-FK CHECK:** a `files` row has `movie_entry_id` XOR `episode_id` set, unless

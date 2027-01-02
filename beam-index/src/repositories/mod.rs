@@ -27,6 +27,7 @@ pub mod title_report;
 pub mod trickplay;
 pub mod upload_limits;
 pub mod watch_state;
+pub mod watch_sync;
 
 // SQL implementations
 pub use access_policy::SqlAccessPolicyRepository;
@@ -54,6 +55,7 @@ pub use title_report::SqlTitleReportRepository;
 pub use trickplay::SqlTrickplayRepository;
 pub use upload_limits::SqlUploadLimitsRepository;
 pub use watch_state::SqlWatchStateRepository;
+pub use watch_sync::SqlWatchSyncRepository;
 
 /// Whether `err` is a unique-index violation.
 pub(crate) fn is_unique_violation(err: &sea_orm::DbErr) -> bool {

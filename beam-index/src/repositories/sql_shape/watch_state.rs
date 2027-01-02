@@ -97,11 +97,13 @@ async fn a_report_past_the_end_writes_the_start_and_played() {
     drop(repo);
 
     let sql = statements(db);
-    assert_contains(&sql[0], "position_secs, duration_secs, completed");
-    assert_contains(&sql[0], "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,");
+    let writes = writes(&sql);
+    assert_eq!(writes.len(), 1, "nothing is kept for Stacks: {sql:?}");
+    assert_contains(writes[0], "position_secs, duration_secs, completed");
+    assert_contains(writes[0], "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,");
     // By position, not by substring: the row id and the clock are bound
     // too, and either can contain any digit run.
-    let values = &sql[0]
+    let values = &writes[0]
         .values
         .as_ref()
         .expect("the upsert binds its values")

@@ -162,9 +162,11 @@ async fn main() -> Result<()> {
     }
     // Checks the connected Stacks server once a minute, beside the server: one
     // that is down delays nothing (ADR-0030). Nor does telling it which links
-    // between accounts have ended.
+    // between accounts have ended, and what their users watched.
     if let Some(stacks_link) = services.stacks_link.clone() {
         let accounts = stacks_link.accounts().clone();
+        let sync = stacks_link.sync().clone();
+        tokio::spawn(async move { sync.run().await });
         tokio::spawn(async move { accounts.run().await });
         tokio::spawn(async move { stacks_link.run().await });
     }

@@ -58,8 +58,10 @@
 //! SSE payload -- its `id` is the event-stream field of that name, not a Beam
 //! identifier; the payload inside it is a component and is read.
 //!
-//! There are no exceptions: a schema that cannot comply is changed, not
-//! listed here. The rules are pure functions over a JSON document, so each is
+//! There are no exceptions in Beam's own types: a schema that cannot comply is
+//! changed, not listed here. The Stacks peer protocol is specified in the
+//! Stacks repository (ADR-0030), so its [`PROTOCOL_EVENT`] is outside R5 and
+//! R9, and its operations name its problem types under R10. The rules are pure functions over a JSON document, so each is
 //! also shown to catch a violation in a small document built for the purpose;
 //! a rule that could not fail would pass the real document for free.
 //!
@@ -384,12 +386,20 @@ mod tests {
                 .any(|suffix| name.ends_with(suffix))
     }
 
+    /// A change as the Stacks peer protocol writes it: its instant is `at`, and
+    /// each kind of change is an optional member, so that a new kind is added
+    /// without breaking the other server.
+    const PROTOCOL_EVENT: &str = "LinkEvent";
+
     /// R5: every `*_at` that is not always an instant, every instant not named
     /// `*_at`, every day not a `format: date`, and every epoch-named value.
     fn r5_violations(document: &Value) -> Vec<String> {
         let mut violations = Vec::new();
         for named in named_values(document) {
             let Named { pointer, name, .. } = &named;
+            if named.component.as_deref() == Some(PROTOCOL_EVENT) {
+                continue;
+            }
             if name.ends_with("_at") && !always_formatted(document, &named, "date-time") {
                 violations.push(format!("{pointer}: named *_at but not a date-time"));
             }
@@ -547,6 +557,9 @@ mod tests {
             for named in problem_branch_types(document, schema) {
                 match named.as_deref() {
                     Some(uri) if uri.starts_with(ERROR_BASE) => {}
+                    Some(uri)
+                        if uri.starts_with(stacks_link::wire::problems::BASE)
+                            && pointer.starts_with("/paths/~1v1~1peer~1") => {}
                     Some("about:blank") if status == "422" && takes_a_body => {}
                     Some(other) => violations.push(format!("{pointer}: {other}")),
                     None => violations.push(format!("{pointer}: an open problem type")),
@@ -614,6 +627,8 @@ mod tests {
 
         let mut found = Vec::new();
         walk(document, document, "", &mut found);
+        let protocols = format!("/components/schemas/{PROTOCOL_EVENT}/");
+        found.retain(|pointer| !pointer.starts_with(&protocols));
         found
     }
 

@@ -23,9 +23,7 @@ use beam_index::providers::cameo::{CameoEnrichmentProvider, CameoWiringConfig};
 use beam_index::providers::composite::CompositeEnrichmentProvider;
 use beam_index::providers::telemetry::ReqwestTelemetrySink;
 use beam_index::providers::tvdb::{TvdbEnrichmentProvider, TvdbWiringConfig};
-use beam_index::repositories::{
-    SqlLibraryRepository, SqlLinkNonceRepository, SqlMovieRepository, SqlStacksLinkRepository,
-};
+use beam_index::repositories::{SqlLibraryRepository, SqlMovieRepository};
 use beam_index::runtime::LibraryWatches;
 use beam_index::services::enrichment::control::{EnrichmentControl, EnrichmentControlDeps};
 use beam_index::services::enrichment::{EnrichmentPolicy, MetadataEnrichmentService};
@@ -37,6 +35,7 @@ use beam_index::services::watch_status::WatchStatus;
 use metrics_exporter_prometheus::PrometheusHandle;
 
 use crate::{
+    bootstrap::stacks_repositories,
     config::ServerConfig,
     services::{
         access::{AccessRepositories, AccessService},
@@ -676,9 +675,7 @@ impl AppServices {
         let services = Self {
             stacks_link: StacksLink::from_config(
                 &config.stacks,
-                Arc::new(SqlLinkNonceRepository::new(db.clone())),
-                Arc::new(SqlStacksLinkRepository::new(db.clone())),
-                user_repo.clone(),
+                stacks_repositories(&db, &user_repo, &movie_repo, &show_repo),
                 clock.clone(),
             )?,
             access,

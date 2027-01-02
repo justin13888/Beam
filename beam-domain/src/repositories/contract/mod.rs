@@ -45,6 +45,7 @@ mod title_report;
 mod trickplay;
 mod upload_limits;
 mod watch_state;
+mod watch_sync;
 
 /// Fixtures the shared contracts are written against. Gated behind
 /// `test-utils`: only test code builds one.
@@ -414,6 +415,28 @@ pub mod fixture {
 
         /// A new user, and a session of theirs.
         async fn new_session(&self) -> (Uuid, Uuid);
+    }
+
+    /// Everything the [`crate::watch_sync_repository_contract`] suite needs: a
+    /// store of its own -- the titles to ask for are any that exist -- and the
+    /// repositories that change what is synced.
+    #[async_trait::async_trait]
+    pub trait WatchSyncFixture: Send + Sync {
+        /// The repository under contract, over the same store as the others.
+        fn sync(&self) -> &dyn crate::repositories::WatchSyncRepository;
+        fn watch(&self) -> &dyn WatchStateRepository;
+        fn links(&self) -> &dyn crate::repositories::StacksLinkRepository;
+        fn movies(&self) -> &dyn crate::repositories::MovieRepository;
+        fn shows(&self) -> &dyn crate::repositories::ShowRepository;
+
+        /// The clock watched state is stamped from.
+        fn clock(&self) -> &TestClock;
+
+        /// A new user, and a session of theirs.
+        async fn new_session(&self) -> (Uuid, Uuid);
+
+        /// A media file a report can name.
+        async fn new_file(&self) -> Uuid;
     }
 
     /// Everything the [`crate::library_repository_contract`] suite needs: a

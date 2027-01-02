@@ -37,6 +37,14 @@ pub(crate) fn timestamp(value: DateTime<Utc>) -> Timestamp {
     })
 }
 
+/// A wire instant as the domain takes it. chrono reaches further than jiff both
+/// ways, so this cannot fail.
+pub(crate) fn instant(value: Timestamp) -> DateTime<Utc> {
+    DateTime::from_timestamp(value.as_second(), 0)
+        .expect("every jiff instant is within chrono's range")
+        + chrono::TimeDelta::nanoseconds(value.subsec_nanosecond().into())
+}
+
 /// A domain calendar date as the wire carries it, saturating at jiff's year
 /// bounds exactly as [`timestamp`] does.
 pub(crate) fn date(value: NaiveDate) -> Date {
@@ -115,6 +123,7 @@ mod tests {
             prop_assert_eq!(read_old, wire);
             let read_new: DateTime<Utc> = serde_json::from_value(new_text.clone()).expect("chrono reads jiff's text");
             prop_assert_eq!(read_new, domain);
+            prop_assert_eq!(instant(wire), domain);
 
             let old_text = old_text.as_str().expect("a string").to_owned();
             let new_text = new_text.as_str().expect("a string").to_owned();

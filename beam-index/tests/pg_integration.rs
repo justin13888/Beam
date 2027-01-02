@@ -67,3 +67,6 @@ mod title_report;
 mod upload_limits;
 #[path = "pg_integration/watch_state.rs"]
 mod watch_state;
+
+#[path = "pg_integration/watch_sync.rs"]
+mod watch_sync;

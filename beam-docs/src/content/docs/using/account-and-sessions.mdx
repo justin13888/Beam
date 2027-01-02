@@ -53,10 +53,21 @@ in Beam or in Stacks.
 Stacks asks about you, and tells Stacks as soon as it can. To link another Stacks account, disconnect the
 first. If an administrator disables your Beam account, the link rests until the account is enabled again.
 
-<Aside type="note" title="Nothing is shared yet">
-A link does not share anything by itself. Watch history comes next:
-[#726](https://github.com/justin13888/beam/issues/726).
-</Aside>
+### What is shared
+
+What you finish, mark as watched or mark as unwatched in Beam shows in Stacks within moments, and the
+reverse. When you link, each server first sends the other what you had already watched. With a long history
+that takes a while, in the background.
+
+- Watching a title again counts again, on both.
+- If you changed the same title on both, the newest change stays.
+- Beam keeps nothing about titles it does not have. When one is added later, Beam asks Stacks whether you
+  watched it.
+- Where you stopped in a title is not shared yet:
+  [#727](https://github.com/justin13888/beam/issues/727).
+
+Both servers keep their own copy, so disconnecting deletes nothing on either. What an administrator lets
+you see in Beam stays the same too.
 
 ## Signing out everywhere
 
