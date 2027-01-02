@@ -5,6 +5,21 @@ Conventional Commit messages on `master`. Do not edit it by hand — write a goo
 instead, and `convco` will hold you to the grammar. See
 [ADR-0009](docs/architecture/decisions/ADR-0009-release-engineering.md) for how a release is cut.
 
+## [0.2.0-rc.4](https://github.com/justin13888/Beam/compare/v0.2.0-rc.3...v0.2.0-rc.4) (2027-01-02)
+
+
+### Features
+
+* connect a Stacks server by address and key ([#790](https://github.com/justin13888/Beam/issues/790)) ([91bbf7a](https://github.com/justin13888/Beam/commit/91bbf7a2f1fe44eadfaaeb6238be29aac8d894f7))
+* link a Beam account to a Stacks account in the browser ([#794](https://github.com/justin13888/Beam/issues/794)) ([a8f41b9](https://github.com/justin13888/Beam/commit/a8f41b999a36bc9a97a3f7355bed34289c8180ca))
+* sync watched and unwatched titles with Stacks ([#795](https://github.com/justin13888/Beam/issues/795)) ([2422c7d](https://github.com/justin13888/Beam/commit/2422c7d75d02f4288d4e9fee99d8f9a5ce96a39b))
+
+
+### Documentation
+
+* decline a built-in direct path behind NAT ([#789](https://github.com/justin13888/Beam/issues/789)) ([2451ab2](https://github.com/justin13888/Beam/commit/2451ab20d71c1bb8a7673c27ff494e738ff2a31a))
+* measure which containers and codecs browsers play ([#793](https://github.com/justin13888/Beam/issues/793)) ([bdb428f](https://github.com/justin13888/Beam/commit/bdb428f4ae02e07151ac5d890f255af3edc6a339))
+
 ## [0.2.0-rc.3](https://github.com/justin13888/Beam/compare/v0.2.0-rc.2...v0.2.0-rc.3) (2026-12-29)
 
 
