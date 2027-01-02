@@ -806,6 +806,20 @@ again upserts on; `(reported_at DESC, id DESC)` for the administrator's pages; `
 `show_id` for the cascades. A report goes with its title, so one of two titles a scan merges loses
 its reports.
 
+### `link_nonces`
+The nonces that the linked Stacks server's signed requests have spent
+([ADR-0030](decisions/ADR-0030-stacks-link.md)). Kept here and not in memory, so that a request
+cannot be replayed across a restart.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `fingerprint` | TEXT | no | PK with `nonce`; the key fingerprint of the server that signed |
+| `nonce` | TEXT | no | |
+| `keep_until` | TIMESTAMPTZ | no | when the request is refused for its age instead, and the row may go |
+
+Index: `keep_until`, for deleting the rows that have passed it, once a minute. Only a request whose
+signatures and body were verified adds a row.
+
 ## Invariants
 
 - **Files dual-FK CHECK:** a `files` row has `movie_entry_id` XOR `episode_id` set, unless

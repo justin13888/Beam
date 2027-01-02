@@ -41,3 +41,33 @@ fn a_published_database_password_stops_the_server_and_says_how_to_change_it() {
         assert!(said.contains("ALTER ROLE"), "{said}");
     }
 }
+
+/// Half a link would look connected and do nothing, so it stops the server,
+/// which names what is missing.
+#[test]
+fn an_incomplete_stacks_link_stops_the_server_by_name() {
+    let said = refusal(&[("BEAM_STACKS_URL", "https://stacks.example.com")]);
+    assert!(said.contains("BEAM_STACKS_LINK_KEY"), "{said}");
+    assert!(said.contains("BEAM_STACKS_FINGERPRINT"), "{said}");
+}
+
+/// The key comes before the configuration it goes into.
+#[test]
+fn a_link_key_is_made_before_anything_is_configured() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let output = Command::new(env!("CARGO_BIN_EXE_beam-server"))
+        .env_clear()
+        .envs(std::env::var_os("LD_LIBRARY_PATH").map(|path| ("LD_LIBRARY_PATH", path)))
+        .current_dir(dir.path())
+        .arg("generate-link-key")
+        .output()
+        .expect("run beam-server");
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8(output.stdout).expect("text");
+    let secret = said
+        .split_whitespace()
+        .find(|word| word.starts_with("stacks-link-sk1_"))
+        .expect("a secret");
+    let key = stacks_link::SecretKey::from_encoded(secret).expect("a usable secret");
+    assert!(said.contains(&key.fingerprint().to_string()), "{said}");
+}

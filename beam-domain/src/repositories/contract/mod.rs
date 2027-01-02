@@ -32,6 +32,7 @@ mod genre;
 mod language_preference;
 mod library;
 mod library_shape;
+mod link_nonce;
 mod markers;
 mod media_stream;
 mod movie;

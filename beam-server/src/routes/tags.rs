@@ -41,6 +41,15 @@ pub struct Playback;
 )]
 pub struct Admin;
 
+/// What the connected Stacks server calls, signed with its link key
+/// (ADR-0030).
+#[derive(Tag)]
+#[tag(
+    name = "peer",
+    description = "What the connected Stacks server calls, signed with its link key. Not for clients"
+)]
+pub struct Peer;
+
 /// Operations the `/v1` client contract does not include.
 ///
 /// `/metrics` is the only member: a scrape target the reverse proxy does not

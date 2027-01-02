@@ -3138,7 +3138,7 @@ promtool test rules "$out/prometheusrule-test.yaml"
 
 [tasks."check:chart-invariants"]
 depends = ["check:chart-rules"]
-description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, image tags that default to the release, one public URL behind every default, a private CA mounted and trusted by every pod that needs it, host aliases, scrub-preview and skip-marker settings that reach the server, chart, app and documented versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
+description = "Assert the rendered Helm chart keeps at most one Recreate replica, read-only libraries, a hardened pod meeting the restricted Pod Security Standard, an opt-in drain-blocking PodDisruptionBudget and least-privilege NetworkPolicies, a liveness probe that ignores the database, an ingress that exposes only the API, a forwarded-for trust that needs the ingress, a grace period longer than the drain, the image's user with the configured supplemental groups, each monitoring object only when enabled, an opt-in migration Job that shares the server's image, database Secret and security settings, an opt-in backup CronJob that dumps the server's database to a kept claim with retention, image tags that default to the release, one public URL behind every default, a private CA mounted and trusted by every pod that needs it, host aliases, scrub-preview and skip-marker settings that reach the server, a Stacks connection that is complete or refused and keeps its key in a Secret, chart, app and documented versions equal to version.txt, and a FluxCD example that installs a rendered scenario with its hooks"
 # The properties Beam's design depends on that neither the schema nor
 # kubeconform can see, asserted over what the chart actually renders for every
 # scenario in ci/ -- never over the templates' text:
@@ -3270,6 +3270,12 @@ description = "Assert the rendered Helm chart keeps at most one Recreate replica
 #      BEAM_MARKERS_ENABLED.
 #  27. server.env takes the proxy variables, in either case, and still refuses
 #      a name that is neither Beam's nor one of them.
+#  28. The Stacks connection is all or nothing. The chart refuses part of the
+#      `stacks` values, a linkKey beside an existingSecret, and an http://
+#      address without allowHttp, each with a message naming the values. An
+#      inline linkKey is rendered into the chart's Secret alone, and the server
+#      reads BEAM_STACKS_LINK_KEY from there; an existingSecret is read at
+#      existingSecretKey, and the chart then keeps no link key.
 #
 # The directory argument points the gate at a copy of the chart; that is how
 # its negative cases are exercised without editing the tracked one.
@@ -3434,6 +3440,75 @@ for name in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all
     status=1
   fi
 done
+
+# 28: each refusal is one change to a complete connection or to none, both of
+# which must render. The schema refuses some of these first, so the message is
+# read from the template with the schema off.
+cat > "$out/stacks.yaml" << 'EOF'
+stacks:
+  url: https://stacks.example.test
+  fingerprint: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  linkKey: inline-link-key
+EOF
+stacks_refused() {
+  values="$1"
+  want="$2"
+  shift 2
+  if helm template beam "$chart" -f "$base" -f "$values" "$@" > /dev/null 2>&1; then
+    echo "FAIL  the chart renders the Stacks connection of $(basename "$values") with $*"
+    status=1
+  elif refusal="$(helm template beam "$chart" -f "$base" -f "$values" "$@" --skip-schema-validation 2>&1 > /dev/null)" \
+    || ! printf '%s' "$refusal" | grep -qF "$want"; then
+    echo "FAIL  the chart does not say '$want' of the Stacks connection of $(basename "$values") with $*: $refusal"
+    status=1
+  else
+    echo "ok    the chart refuses the Stacks connection of $(basename "$values") with $*"
+  fi
+}
+for missing in url fingerprint linkKey; do
+  stacks_refused "$out/stacks.yaml" "stacks needs url, fingerprint and one of" --set-string "stacks.$missing="
+done
+for alone in serverUrl=https://stacks.internal.test allowHttp=true existingSecret=beam-stacks; do
+  stacks_refused "$base" "stacks needs url, fingerprint and one of" --set "stacks.$alone"
+done
+stacks_refused "$out/stacks.yaml" "set only one of stacks.linkKey and stacks.existingSecret" \
+  --set stacks.existingSecret=beam-stacks
+for address in url serverUrl; do
+  stacks_refused "$out/stacks.yaml" "must be https:// unless stacks.allowHttp is true" \
+    --set "stacks.$address=http://stacks.example.test"
+done
+
+# 28, rendering half: every place the link key is kept or read from, a line
+# each, is exactly the expected ones.
+stacks_key_is() {
+  what="$1"
+  want="$2"
+  shift 2
+  if helm template beam "$chart" -f "$base" -f "$out/stacks.yaml" "$@" > "$out/stacks.rendered" && got="$(bun -e '
+    const text = await Bun.file(process.argv[1]).text();
+    const docs = [Bun.YAML.parse(text)].flat().filter(Boolean);
+    for (const { kind, metadata, data } of docs)
+      if (kind === "Secret" && data?.["stacks-link-key"] !== undefined)
+        console.log(`kept in ${metadata.name}: ${atob(data["stacks-link-key"])}`);
+    for (const doc of docs)
+      for (const container of doc.spec?.template?.spec?.containers ?? [])
+        for (const { name, valueFrom } of container.env ?? [])
+          if (name === "BEAM_STACKS_LINK_KEY")
+            console.log(`read from ${valueFrom?.secretKeyRef?.name}: ${valueFrom?.secretKeyRef?.key}`);
+    if (text.includes("inline-link-key")) console.log("in plain text");
+  ' "$out/stacks.rendered")" && [ "$got" = "$want" ]; then
+    echo "ok    $what"
+  else
+    echo "FAIL  $what (got: ${got:-nothing})"
+    status=1
+  fi
+}
+stacks_key_is "an inline stacks.linkKey is in the chart's Secret alone, where the server reads it" \
+  "kept in beam: inline-link-key
+read from beam: stacks-link-key"
+stacks_key_is "the server reads the link key from stacks.existingSecret, and the chart keeps none" \
+  "read from beam-stacks: custom-key" \
+  --set stacks.linkKey=,stacks.existingSecret=beam-stacks,stacks.existingSecretKey=custom-key
 
 # 20: the chart is published at its own version, so that version and the
 # appVersion the release's images are tagged from must both be version.txt.

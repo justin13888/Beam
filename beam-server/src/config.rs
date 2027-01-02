@@ -8,7 +8,9 @@ use thiserror::Error;
 
 use crate::bootstrap::{origin_setting, url_origin};
 
+mod normalize;
 mod redact;
+use normalize::{empty_to_none, without_blanks};
 use redact::{redact_option, redact_url_password};
 
 /// Configuration error type
@@ -416,6 +418,10 @@ pub struct ServerConfig {
     /// How fast files may leave this server.
     #[config(nested)]
     pub upload: crate::services::bandwidth::UploadConfig,
+
+    /// The Stacks server this one is linked with.
+    #[config(nested)]
+    pub stacks: crate::services::stacks_link::StacksConfig,
 }
 
 /// Hand-written so the startup "Configuration loaded" log line can never
@@ -483,6 +489,7 @@ impl fmt::Debug for ServerConfig {
             markers,
             release_check,
             upload,
+            stacks,
         } = self;
         f.debug_struct("ServerConfig")
             .field("bind_address", bind_address)
@@ -559,6 +566,7 @@ impl fmt::Debug for ServerConfig {
             .field("markers", markers)
             .field("release_check", release_check)
             .field("upload", upload)
+            .field("stacks", stacks)
             .finish()
     }
 }
@@ -740,28 +748,12 @@ impl ServerConfig {
     /// parses a set-but-empty optional env var as `Some("")`, which this
     /// undoes.
     fn normalize_values(&mut self) {
-        fn empty_to_none(value: Option<String>) -> Option<String> {
-            value
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        }
-
         self.metadata_language = empty_to_none(self.metadata_language.take());
         self.content_rating_country = empty_to_none(self.content_rating_country.take());
         self.tvdb_api_key = empty_to_none(self.tvdb_api_key.take());
         self.tvdb_pin = empty_to_none(self.tvdb_pin.take());
-        // `list_by_comma` splits without trimming: `a, b` is `["a", " b"]`,
-        // and a trailing comma leaves an empty pattern.
-        self.scan_ignore = std::mem::take(&mut self.scan_ignore)
-            .into_iter()
-            .map(|pattern| pattern.trim().to_string())
-            .filter(|pattern| !pattern.is_empty())
-            .collect();
-        self.trusted_proxies = std::mem::take(&mut self.trusted_proxies)
-            .into_iter()
-            .map(|network| network.trim().to_string())
-            .filter(|network| !network.is_empty())
-            .collect();
+        self.scan_ignore = without_blanks(std::mem::take(&mut self.scan_ignore));
+        self.trusted_proxies = without_blanks(std::mem::take(&mut self.trusted_proxies));
         self.oidc_admin_claim = empty_to_none(self.oidc_admin_claim.take());
         self.oidc_admin_value = empty_to_none(self.oidc_admin_value.take());
         self.telemetry_url = empty_to_none(self.telemetry_url.take());
@@ -834,6 +826,7 @@ impl ServerConfig {
         self.response_headers.validate()?;
         self.oidc_credential()?;
         self.upload.validate()?;
+        self.stacks.settings()?;
 
         // An expected admin-claim value is meaningless without the claim to
         // read it from -- reject the half-configured combination up front

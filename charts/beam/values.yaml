@@ -169,6 +169,30 @@ telemetry:
   existingSecret: ""
   existingSecretKey: url
 
+# The Stacks server Beam is connected to (docs/operations/configuration.md,
+# "Stacks"). All of it or nothing: url, fingerprint and a link key. Empty, the
+# default, connects none.
+stacks:
+  # BEAM_STACKS_URL: the address people open Stacks at.
+  url: ""
+  # BEAM_STACKS_SERVER_URL: the address Beam calls Stacks at, where that is
+  # another one, such as a Service in this cluster. With
+  # networkPolicy.enabled, a port outside networkPolicy.egress.httpsPorts needs
+  # a rule in networkPolicy.egress.extra.
+  serverUrl: ""
+  # BEAM_STACKS_FINGERPRINT: what the Stacks administrator sees as its link
+  # fingerprint, "sha256:..." in full.
+  fingerprint: ""
+  # BEAM_STACKS_ALLOW_HTTP: whether the two addresses may be http://. Only for
+  # a network that encrypts by itself: anybody on the way reads what the
+  # servers say to each other.
+  allowHttp: false
+  # BEAM_STACKS_LINK_KEY: Beam's own secret, as `beam-server generate-link-key`
+  # prints it. Kept in a Secret: inline here, or an existing Secret.
+  linkKey: ""
+  existingSecret: ""
+  existingSecretKey: link-key
+
 # Media libraries. Each is mounted read-only at /videos/<name> (Beam never
 # writes under a library root, FR-202) and declared to the server as
 # BEAM_LIBRARIES, so Beam creates the library `name` at that path when it starts

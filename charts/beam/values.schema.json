@@ -197,6 +197,11 @@
                 "BEAM_TVDB_API_KEY",
                 "BEAM_TVDB_PIN",
                 "BEAM_TELEMETRY_URL",
+                "BEAM_STACKS_LINK_KEY",
+                "BEAM_STACKS_URL",
+                "BEAM_STACKS_SERVER_URL",
+                "BEAM_STACKS_FINGERPRINT",
+                "BEAM_STACKS_ALLOW_HTTP",
                 "RUST_LOG"
               ]
             }
@@ -375,6 +380,32 @@
           "existingSecret": { "minLength": 1 }
         },
         "required": ["url", "existingSecret"]
+      }
+    },
+    "stacks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "description": "BEAM_STACKS_URL; empty connects no Stacks server",
+          "anyOf": [{ "const": "" }, { "$ref": "#/definitions/origin" }]
+        },
+        "serverUrl": {
+          "description": "BEAM_STACKS_SERVER_URL; empty means url",
+          "anyOf": [{ "const": "" }, { "$ref": "#/definitions/origin" }]
+        },
+        "fingerprint": { "type": "string", "pattern": "^$|^sha256:[0-9a-f]{64}$" },
+        "allowHttp": { "type": "boolean" },
+        "linkKey": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "existingSecretKey": { "$ref": "#/definitions/nonEmptyString" }
+      },
+      "not": {
+        "properties": {
+          "linkKey": { "minLength": 1 },
+          "existingSecret": { "minLength": 1 }
+        },
+        "required": ["linkKey", "existingSecret"]
       }
     },
     "libraries": {

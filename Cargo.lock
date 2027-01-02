@@ -770,12 +770,14 @@ dependencies = [
  "mutants",
  "proptest",
  "rand 0.10.5",
+ "reqwest",
  "rustix",
  "sea-orm",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "stacks-link",
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
@@ -3016,6 +3018,7 @@ dependencies = [
  "kynos-macros",
  "kynos-openapi",
  "matchit",
+ "multer",
  "percent-encoding",
  "rust_decimal",
  "rustix",
@@ -3445,6 +3448,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "multer"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83e87776546dc87511aa5ee218730c92b666d7264ab6ed41f9d215af9cd5224b"
+dependencies = [
+ "bytes",
+ "encoding_rs",
+ "futures-util",
+ "http",
+ "httparse",
+ "memchr",
+ "mime",
+ "spin",
+ "version_check",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3762,6 +3782,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "ordermap"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6881983c52c2be976c49e2392997568cbc9a976c7d31462cb969fa058c3d486b"
+dependencies = [
+ "indexmap 2.15.0",
 ]
 
 [[package]]
@@ -5247,6 +5276,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sfv"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2f5da0bc47d47695d52d9edddfc354dff81088534e3551f66b675bc4ad9baee"
+dependencies = [
+ "base64 0.23.1",
+ "ordermap",
+ "ref-cast",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5620,6 +5660,27 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stacks-link"
+version = "0.2.0-rc.2"
+source = "git+https://github.com/justin13888/Stacks?rev=079aba145d3f95d0d1b1beac7d47ca55c2b2bba1#079aba145d3f95d0d1b1beac7d47ca55c2b2bba1"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "hex",
+ "http",
+ "jiff 1.1.1",
+ "kynos",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sfv",
+ "thiserror 2.0.27",
+ "url",
+ "uuid",
+ "zeroize",
+]
 
 [[package]]
 name = "static_assertions"

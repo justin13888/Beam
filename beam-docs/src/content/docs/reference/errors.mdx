@@ -512,6 +512,15 @@ expired, or used already. The response does not say which; the server's log does
 **What to do.** Look for `refused a logout token` in the server's log. The usual cause is a clock
 that differs from the provider's by more than a minute.
 
+### link-not-configured
+
+**404.** This server is connected to no Stacks server, so it has no public link key to show. Only the
+administrator can change that: see [Connecting Stacks](/operate/stacks/).
+
+The other operations under `/v1/peer` answer `401` instead, with the type `signature-refused` of the
+[Stacks peer protocol](https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#signature-refused).
+No client calls them.
+
 ### stream-stopped
 
 **409.** From `/v1/files/{file_id}/stream`, `/download` and `/grant`. An administrator stopped this

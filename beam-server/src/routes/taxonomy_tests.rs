@@ -5,7 +5,8 @@
 //! and neither is checked by anything else:
 //!
 //! * every code shares [`ERROR_BASE`], so one typo cannot publish an
-//!   identifier under an origin nobody serves;
+//!   identifier under an origin nobody serves -- but on `/v1/peer`, whose
+//!   caller acts on the types of the Stacks peer protocol (ADR-0030);
 //! * every code has a section on the error reference, and the reference
 //!   describes no code the server cannot emit.
 //!
@@ -117,12 +118,20 @@ mod tests {
             .collect()
     }
 
+    /// Whether `uri` is the peer protocol's, declared by a peer operation.
+    fn is_protocols(pointer: &str, uri: &str) -> bool {
+        use stacks_link::wire::problems;
+
+        pointer.starts_with("#/paths/~1v1~1peer~1")
+            && uri == format!("{}{}", problems::BASE, problems::SIGNATURE_REFUSED)
+    }
+
     /// One typo would publish an identifier under an origin nobody serves.
     #[test]
     fn every_problem_type_hangs_under_the_published_base() {
         let stray: Vec<_> = declared_type_uris()
             .into_iter()
-            .filter(|(_, uri)| !uri.starts_with(ERROR_BASE))
+            .filter(|(pointer, uri)| !uri.starts_with(ERROR_BASE) && !is_protocols(pointer, uri))
             .collect();
 
         assert!(

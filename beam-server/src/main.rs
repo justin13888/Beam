@@ -12,6 +12,12 @@ use beam_server::routes::create_router;
 #[tokio::main]
 async fn main() -> Result<()> {
     color_eyre::install()?;
+    // Before anything is read: whoever makes the key has yet to configure the
+    // server with it.
+    if std::env::args().nth(1).as_deref() == Some("generate-link-key") {
+        print!("{}", beam_server::services::stacks_link::new_link_key()?);
+        return Ok(());
+    }
     // Load environment variables from .env file if present
     dotenvy::dotenv().ok();
 
@@ -153,6 +159,11 @@ async fn main() -> Result<()> {
     {
         let release_check = services.release_check.clone();
         tokio::spawn(async move { release_check.run().await });
+    }
+    // Checks the connected Stacks server once a minute, beside the server: one
+    // that is down delays nothing (ADR-0030).
+    if let Some(stacks_link) = services.stacks_link.clone() {
+        tokio::spawn(async move { stacks_link.run().await });
     }
     // Trickplay sheets are made in the background for every file that needs
     // them, one file at a time (issue #265).

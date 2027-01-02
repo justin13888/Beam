@@ -5,6 +5,7 @@ import {
 	BarChart3,
 	Flag,
 	Gauge,
+	Link2,
 	MonitorPlay,
 	PlayCircle,
 	ScrollText,
@@ -22,6 +23,7 @@ import {
 import { PlaybackTab } from "@/components/admin/PlaybackTab";
 import { ProblemsTab } from "@/components/admin/ProblemsTab";
 import { ReportsTab } from "@/components/admin/ReportsTab";
+import { StacksLinkTab } from "@/components/admin/StacksLinkTab";
 import { StatusTab } from "@/components/admin/StatusTab";
 import { StreamsTab } from "@/components/admin/StreamsTab";
 import { UploadLimitsTab } from "@/components/admin/UploadLimitsTab";
@@ -43,6 +45,7 @@ export type AdminTab =
 	| "reports"
 	| "playback"
 	| "report"
+	| "stacks"
 	| "logs";
 
 export interface AdminSearch {
@@ -68,6 +71,7 @@ const ADMIN_TABS: readonly {
 	{ id: "reports", label: "Title reports", icon: Flag },
 	{ id: "playback", label: "Playback", icon: PlayCircle },
 	{ id: "report", label: "Library report", icon: BarChart3 },
+	{ id: "stacks", label: "Stacks", icon: Link2 },
 	{ id: "logs", label: "Logs", icon: ScrollText },
 ];
 
@@ -158,7 +162,8 @@ export function AdminPage({
 							</h1>
 							<p className="text-muted-foreground text-sm mt-1">
 								Problems, users, streams, upload limits, system status,
-								metadata, title reports, playback, and administrative logs
+								metadata, title reports, playback, Stacks, and administrative
+								logs
 							</p>
 						</div>
 					</div>
@@ -190,6 +195,7 @@ export function AdminPage({
 				{tab === "reports" && <ReportsTab />}
 				{tab === "report" && <LibraryReportTab />}
 				{tab === "playback" && <PlaybackTab />}
+				{tab === "stacks" && <StacksLinkTab />}
 				{tab === "logs" && <LogsTab />}
 			</div>
 		</div>

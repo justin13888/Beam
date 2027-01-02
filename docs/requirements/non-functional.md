@@ -6,12 +6,13 @@ requirements (referenced below as FR-xxx).
 
 ## NFR-1xx — Security
 
-- **NFR-101**: The server MUST support exactly one authentication mechanism: OIDC via the
-  backend-for-frontend pattern (FR-101–FR-111,
+- **NFR-101**: The server MUST support exactly one authentication mechanism for users: OIDC via
+  the backend-for-frontend pattern (FR-101–FR-111,
   [ADR-0003](../architecture/decisions/ADR-0003-oidc-bff-auth.md)). No alternate auth mechanism
   (password, API key, bearer token issued to the browser) is offered as a login path. The device
   authorization grant (FR-111) is not an alternate mechanism: it is the same OIDC identity, verified
-  by the server, minting the same session.
+  by the server, minting the same session. The connected Stacks server's signature (FR-618) is not a
+  login path either: it is accepted on the peer operations alone and opens no session.
 - **NFR-102**: No bearer token, session token, or other credential MUST ever appear in a URL, query
   string, or Referer-visible location, for any endpoint including streaming and download (FR-504).
   The one exception is a media grant (FR-504), which names one file, expires within hours, and

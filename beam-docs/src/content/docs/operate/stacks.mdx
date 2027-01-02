@@ -1,0 +1,86 @@
+---
+title: Connecting Stacks
+description: Connect Beam to one Stacks server, by address and key, and check that it works.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+[Stacks](https://github.com/justin13888/Stacks) is Beam's sister project, for tracking what you watch.
+An administrator can connect one Stacks server to Beam.
+
+<Aside type="note" title="Nothing is shared yet">
+This connects the two servers. Linking your Beam account with your Stacks account, and sharing watch
+history, come later: [#725](https://github.com/justin13888/beam/issues/725) is next.
+</Aside>
+
+Each server has a key of its own. You give the other administrator your key's **fingerprint**, they give
+you theirs, and each server then accepts only the other.
+
+## Before you start
+
+Put both servers on a private network or a tunnel, such as WireGuard or Tailscale, if you can. They then
+need not reach each other over the internet. Otherwise each must reach the other over HTTPS.
+
+Keep both servers' clocks right, with NTP. More than 30 seconds apart, they refuse each other.
+
+## Connect
+
+1. Make a key for Beam:
+
+   ```bash
+   docker compose run --rm --no-deps server beam-server generate-link-key
+   ```
+
+   It prints a secret and a fingerprint. Keep the secret like a password: it is not shown again.
+
+2. Ask the Stacks administrator for the address of their server and its link fingerprint. Get the
+   fingerprint some way you already trust, as it is what proves the server is theirs.
+
+3. Set all three, and restart Beam:
+
+   ```bash
+   BEAM_STACKS_LINK_KEY=...        # the secret from step 1
+   BEAM_STACKS_URL=https://stacks.example.com
+   BEAM_STACKS_FINGERPRINT=sha256:...
+   ```
+
+   If Beam should call Stacks at another address, such as one on your private network, add
+   `BEAM_STACKS_SERVER_URL`. On Kubernetes, use the chart's `stacks` values, which keep the key in a
+   Secret.
+
+4. Give the Stacks administrator Beam's address and the fingerprint from step 1. **Admin → Stacks** shows it
+   too.
+
+Beam does not start with only part of this set, or with a value it cannot use. The message names the
+variable.
+
+<Aside type="caution" title="Plain HTTP">
+Addresses must start with `https://`. `BEAM_STACKS_ALLOW_HTTP=true` also allows `http://`, and then anybody
+between the servers can read what they say. Use it only where the network itself encrypts, as a tunnel
+does.
+</Aside>
+
+## Check that it works
+
+**Admin → Stacks** shows whether the Stacks server answers, when it last did, how far apart the clocks are,
+and why the last check failed. Beam checks once a minute.
+
+| It says | What to do |
+| --- | --- |
+| Stacks could not be reached, or did not answer | Check the address, and that Beam's host can open it. |
+| The server answered with status 404 | Stacks has no link key yet, or this is another server. |
+| The server's answer is not a link key | The address is of something else, often a proxy's sign-in page. |
+| The key has fingerprint …, not the expected … | Ask the administrator for the fingerprint again. If theirs is the one you set, something between you is answering in its place. |
+| The clocks are more than 30 seconds apart | Turn on NTP on both hosts. |
+
+Stacks being down never stops Beam from starting or playing.
+
+If a proxy in front of Beam asks for a sign-in of its own, let `/v1/peer` through: the Stacks server cannot
+sign in there, and Beam checks every request itself.
+
+## Change the key, or disconnect
+
+To replace Beam's key, make a new one as in step 1 and give its fingerprint to the Stacks administrator.
+
+To disconnect, remove every `BEAM_STACKS_` variable and restart. Ask the Stacks administrator to remove
+Beam too.

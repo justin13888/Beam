@@ -125,6 +125,12 @@ sea-orm-migration = { version = "2.0.3", features = [
     "runtime-tokio-rustls",
 ] }
 serde = "1.0.229"
+# The signed link to a Stacks server (ADR-0030): keys, signatures, wire types
+# and the client, shared with the server at the other end so that neither side
+# has a second implementation. Pinned by commit, since Stacks publishes no
+# crates; raise it on purpose, with the protocol's own changes in hand.
+# `schema` derives Kynos's `Schema` for the wire types.
+stacks-link = { git = "https://github.com/justin13888/Stacks", rev = "079aba145d3f95d0d1b1beac7d47ca55c2b2bba1", features = ["schema"] }
 serde_json = "1.0.151"
 thiserror = "2.0.20"
 # Title identity keys fold accents via NFKD (issue #183).
