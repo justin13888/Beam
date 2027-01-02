@@ -128,6 +128,9 @@ export const handlers = [
 			factory.connection([]),
 		),
 	),
+	http.get(`${BASE_URL}/v1/admin/stacks`, () =>
+		HttpResponse.json<Schemas["StacksConnection"]>({ server: null }),
+	),
 	http.get(`${BASE_URL}/v1/admin/streams`, () =>
 		HttpResponse.json<Schemas["AdminStreamConnection"]>(factory.connection([])),
 	),

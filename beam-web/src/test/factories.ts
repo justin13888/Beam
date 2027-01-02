@@ -27,6 +27,7 @@ export type AdminUser = Schemas["AdminUser"];
 export type AdminLogEntry = Schemas["AdminLogEntry"];
 export type AdminEvent = Schemas["AdminEvent"];
 export type AdminStatus = Schemas["AdminStatus"];
+export type StacksServer = Schemas["StacksServer"];
 export type SessionSummary = Schemas["SessionSummary"];
 
 export type SeasonMetadata = Schemas["SeasonMetadata"];
@@ -290,6 +291,25 @@ export function adminStatus(overrides: Partial<AdminStatus> = {}): AdminStatus {
 			watch_limit_count: null,
 			libraries: [],
 		},
+		...overrides,
+	};
+}
+
+/** A connected Stacks server that answered its last check. */
+export function stacksServer(
+	overrides: Partial<StacksServer> = {},
+): StacksServer {
+	return {
+		own_fingerprint: `sha256:${"b".repeat(64)}`,
+		fingerprint: `sha256:${"5".repeat(64)}`,
+		url: "https://stacks.example.com",
+		server_url: "https://stacks.example.com",
+		state: "reachable",
+		checked_at: "2027-01-01T12:00:00Z",
+		last_contact_at: "2027-01-01T12:00:00Z",
+		clock_difference_secs: 0,
+		clock_tolerance_secs: 30,
+		last_failure: null,
 		...overrides,
 	};
 }

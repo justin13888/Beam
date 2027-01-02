@@ -1479,6 +1479,101 @@ describe("/admin library report tab", () => {
 	});
 });
 
+describe("/admin Stacks tab", () => {
+	function serveStacks(found: factory.StacksServer | null) {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/stacks`, () =>
+				HttpResponse.json<components["schemas"]["StacksConnection"]>({
+					server: found,
+				}),
+			),
+		);
+	}
+
+	it("says how to connect a server when none is", async () => {
+		serveStacks(null);
+		renderRoute("/admin?tab=stacks");
+		expect(
+			await screen.findByRole("link", { name: "How to connect one" }),
+		).toHaveAttribute("href", "https://beam.justinchung.net/operate/stacks/");
+	});
+
+	it("shows a connected server, both fingerprints, and an old problem as past", async () => {
+		const found = factory.stacksServer({
+			server_url: "https://10.0.0.2:3000",
+			clock_difference_secs: -1,
+			last_failure: {
+				failed_at: "2026-12-31T12:00:00Z",
+				reason: "Stacks did not answer within 15 seconds",
+			},
+		});
+		serveStacks(found);
+		renderRoute("/admin?tab=stacks");
+
+		expect(await screen.findByText("Connected")).toBeInTheDocument();
+		for (const shown of [
+			found.url,
+			found.server_url,
+			found.own_fingerprint,
+			found.fingerprint,
+			"1 second behind",
+		]) {
+			expect(screen.getByText(shown)).toBeInTheDocument();
+		}
+		expect(screen.getByText(/did not answer/)).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("says why a server is not connected, and that the clocks are too far apart", async () => {
+		const reason = "Stacks could not be reached: connection refused";
+		serveStacks(
+			factory.stacksServer({
+				state: "unreachable",
+				last_contact_at: null,
+				clock_difference_secs: 31,
+				last_failure: { failed_at: "2027-01-01T12:00:00Z", reason },
+			}),
+		);
+		renderRoute("/admin?tab=stacks");
+
+		expect(await screen.findByText("Not connected")).toBeInTheDocument();
+		const [why, clocks] = screen.getAllByRole("alert");
+		expect(why).toHaveTextContent(reason);
+		expect(clocks).toHaveTextContent("more than 30 seconds apart");
+		expect(screen.getByText("31 seconds ahead")).toBeInTheDocument();
+		expect(screen.getByText("None since Beam started")).toBeInTheDocument();
+	});
+
+	it("claims nothing about a server that has not been checked", async () => {
+		serveStacks(
+			factory.stacksServer({
+				state: "unchecked",
+				checked_at: null,
+				last_contact_at: null,
+				clock_difference_secs: null,
+			}),
+		);
+		renderRoute("/admin?tab=stacks");
+		expect(await screen.findByText("Not checked yet")).toBeInTheDocument();
+		expect(screen.getByText("Not known yet")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("says so when it cannot be read", async () => {
+		serveAdmin();
+		server.use(
+			http.get(`${BASE_URL}/v1/admin/stacks`, () =>
+				problem(500, "boom", "#internal"),
+			),
+		);
+		renderRoute("/admin?tab=stacks");
+		expect(
+			await screen.findByText("Failed to load the Stacks server"),
+		).toBeInTheDocument();
+	});
+});
+
 describe("/admin upload limits tab", () => {
 	const PATH = "/v1/admin/upload-limits";
 	const configured = { server_kbps: 20_000, per_user_kbps: 4_000 };
