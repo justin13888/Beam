@@ -277,6 +277,18 @@ receives:
 - **Ending one** holds at once, whether or not Stacks can be reached. Beam tells it each minute until it
   hears. Signing out does not end a link.
 
+Over a link, each server tells the other what its user watched
+([#726](https://github.com/justin13888/beam/issues/726), `beam-server/src/services/stacks_link/sync.rs`):
+
+- **What leaves Beam** is which titles a linked user played or unwatched, when and how often, and the external
+  ids of titles that are added, asked about for each linked user. Never a file, a library or an address.
+  Stacks can so learn which titles the server has, including ones the user may not see.
+- **What arrives** changes the watched state of the link's own user only, and never what they may see. It is
+  kept for a title they may not see, where nothing shows it. The answer is the same whether or not Beam has
+  the title, so it tells nothing of the library.
+- **An event counts once**, by its id, besides its request being accepted once. A time in the future counts
+  as the time of arrival, so a wrong clock cannot make a change win for ever.
+
 ### Recent sign-in
 
 Deleting a library, changing a user's access or disabling them, and ending another user's sessions
@@ -648,6 +660,14 @@ Take media only from sources you trust, and upgrade when a release updates FFmpe
 | A code or confirmation is guessed, or used again | 256 random bits, one use, ten minutes, only the code's hash stored | `a_code_that_is_unknown_expired_or_used_is_refused`, the `StacksLinkRepository` contract |
 | A confirmation leaks from the browser's address or history | It is in the fragment, and removed before anything is sent | `connect.stacks.test.tsx` |
 | Stacks keeps reading after a user disconnected or was disabled | The link is looked up for every request, and ends here first | `a_disconnect_holds_at_once_and_stacks_hears_of_it_when_it_is_back`, `disabling_a_user_suspends_their_link` |
+
+### Added for issue #726
+
+| Threat | What stands against it | Evidence |
+|---|---|---|
+| An event reveals whether Beam has a title, or gives access to it | One answer for every event, and access is never read or written | `what_beam_cannot_use_is_acknowledged_and_dropped` |
+| An event is sent twice, late, or with a time in the future | Its id is kept, the newest change wins, and no time is later than its arrival | `peer_sync_tests`, the `WatchSyncRepository` contract |
+| Stacks being down loses a change or delays playback | Each is stored with the watched state, and sent from the background | `what_happens_while_stacks_is_down_arrives_later_in_order` |
 
 Filed as follow-up:
 

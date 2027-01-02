@@ -8,10 +8,10 @@ import { Aside } from "@astrojs/starlight/components";
 [Stacks](https://github.com/justin13888/Stacks) is Beam's sister project, for tracking what you watch.
 An administrator can connect one Stacks server to Beam.
 
-<Aside type="note" title="Nothing is shared yet">
-This connects the two servers. Each user then links
-[their own accounts](/using/account-and-sessions/#your-stacks-account) from their profile. Sharing watch
-history comes later: [#726](https://github.com/justin13888/beam/issues/726) is next.
+<Aside type="note" title="Each user decides">
+Connecting the servers shares nobody's history. Each user links
+[their own accounts](/using/account-and-sessions/#your-stacks-account) from their profile, and only then
+are the titles they watched kept the same on both.
 </Aside>
 
 Each server has a key of its own. You give the other administrator your key's **fingerprint**, they give
@@ -74,7 +74,11 @@ and why the last check failed. Beam checks once a minute.
 | The key has fingerprint …, not the expected … | Ask the administrator for the fingerprint again. If theirs is the one you set, something between you is answering in its place. |
 | The clocks are more than 30 seconds apart | Turn on NTP on both hosts. |
 
-Stacks being down never stops Beam from starting or playing.
+Stacks being down never stops Beam from starting or playing. What linked users watch meanwhile is kept in
+Beam's database, and sent when Stacks is back.
+
+Titles are matched by their TMDB, IMDb, TVDB or AniList id. One that Beam has no such id for is not
+synced until it has: see [Metadata and artwork](/operate/metadata/).
 
 If a proxy in front of Beam asks for a sign-in of its own, let `/v1/peer` through: the Stacks server cannot
 sign in there, and Beam checks every request itself.
