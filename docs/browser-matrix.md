@@ -16,6 +16,7 @@ measured; nothing here is taken from a vendor's documentation, and what nobody h
 
 A browser on Linux says little about the same browser elsewhere: on other systems, and on a machine
 with a GPU, it can hand a codec to the system or the hardware. HEVC is where that matters most.
+Measuring the rest is [#792](https://github.com/justin13888/beam/issues/792).
 
 ## How to read it
 
