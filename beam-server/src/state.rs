@@ -24,7 +24,7 @@ use beam_index::providers::composite::CompositeEnrichmentProvider;
 use beam_index::providers::telemetry::ReqwestTelemetrySink;
 use beam_index::providers::tvdb::{TvdbEnrichmentProvider, TvdbWiringConfig};
 use beam_index::repositories::{
-    SqlLinkNonceRepository, SqlMovieRepository, SqlStacksLinkRepository,
+    SqlLibraryRepository, SqlLinkNonceRepository, SqlMovieRepository, SqlStacksLinkRepository,
 };
 use beam_index::runtime::LibraryWatches;
 use beam_index::services::enrichment::control::{EnrichmentControl, EnrichmentControlDeps};
@@ -368,9 +368,7 @@ impl AppServices {
         let hash_config = HashConfig::default();
 
         // Create repository implementations
-        let library_repo = Arc::new(beam_index::repositories::SqlLibraryRepository::new(
-            db.clone(),
-        ));
+        let library_repo = Arc::new(SqlLibraryRepository::new(db.clone()));
         let file_repo: Arc<dyn beam_domain::repositories::FileRepository> =
             Arc::new(beam_index::repositories::SqlFileRepository::new(db.clone()));
 
