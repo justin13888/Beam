@@ -313,6 +313,126 @@ describe("/profile", () => {
 		});
 	});
 
+	describe("Stacks", () => {
+		const SERVER = "https://stacks.example.com";
+		const linked = {
+			account_name: "ada reads",
+			linked_at: "2023-11-14T22:13:20Z",
+		};
+
+		/** Serve `link` until a test ends it. */
+		function serveStacks(
+			link: components["schemas"]["LinkedStacksAccount"] | null,
+		) {
+			serveSessions();
+			let current = link;
+			server.use(
+				http.get(`${BASE_URL}/v1/me/stacks`, () =>
+					HttpResponse.json<components["schemas"]["StacksAccountStatus"]>({
+						server_url: SERVER,
+						link: current,
+					}),
+				),
+				http.delete(`${BASE_URL}/v1/me/stacks/link`, () => {
+					current = null;
+					return new HttpResponse(null, { status: 204 });
+				}),
+			);
+		}
+
+		it("is not mentioned without a Stacks server", async () => {
+			serveSessions();
+			const requests = recordRequests();
+			renderRoute("/profile");
+			await screen.findByText("Firefox on Linux");
+			expect(requests.matching("GET", "/v1/me/stacks")).toHaveLength(1);
+			expect(screen.queryByText(/Stacks/)).not.toBeInTheDocument();
+		});
+
+		it("sends the browser to Stacks to have a link approved", async () => {
+			serveStacks(null);
+			const approval = `${SERVER}/connect/beam#peer=p&code=c`;
+			server.use(
+				http.post(`${BASE_URL}/v1/me/stacks/pairing`, () =>
+					HttpResponse.json({ approval_url: approval }),
+				),
+			);
+			const assign = vi.fn();
+			vi.stubGlobal("location", { ...window.location, assign });
+			renderRoute("/profile");
+			await userEvent.click(
+				await screen.findByRole("button", { name: "Connect Stacks" }),
+			);
+			await waitFor(() => expect(assign).toHaveBeenCalledWith(approval));
+		});
+
+		it("says why no link could begin", async () => {
+			serveStacks(null);
+			server.use(
+				http.post(`${BASE_URL}/v1/me/stacks/pairing`, () =>
+					problem(404, "no Stacks server", "#link-not-configured"),
+				),
+			);
+			renderRoute("/profile");
+			await userEvent.click(
+				await screen.findByRole("button", { name: "Connect Stacks" }),
+			);
+			expect(
+				await screen.findByText(/Failed to connect Stacks: no Stacks server/),
+			).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Connect Stacks" }),
+			).toBeEnabled();
+		});
+
+		it("disconnects the linked account once the user agrees", async () => {
+			serveStacks(linked);
+			const agree = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+			vi.stubGlobal("confirm", agree);
+			const requests = recordRequests();
+			renderRoute("/profile");
+			expect(await screen.findByText("ada reads")).toBeInTheDocument();
+			expect(screen.getByText(/^Connected since/)).toBeInTheDocument();
+
+			const disconnect = screen.getByRole("button", { name: "Disconnect" });
+			await userEvent.click(disconnect);
+			expect(requests.matching("DELETE", "/v1/me/stacks/link")).toEqual([]);
+			await userEvent.click(disconnect);
+			expect(
+				await screen.findByRole("button", { name: "Connect Stacks" }),
+			).toBeInTheDocument();
+		});
+
+		it("shows a link Stacks has yet to confirm, which can be given up", async () => {
+			serveStacks({ ...linked, linked_at: null });
+			renderRoute("/profile");
+			expect(
+				await screen.findByText(/Waiting for Stacks to confirm/),
+			).toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+			expect(
+				await screen.findByRole("button", { name: "Connect Stacks" }),
+			).toBeInTheDocument();
+		});
+
+		it("can be asked for again when it does not load", async () => {
+			serveStacks(linked);
+			server.use(
+				http.get(
+					`${BASE_URL}/v1/me/stacks`,
+					() => problem(500, "boom", "#internal"),
+					{ once: true },
+				),
+			);
+			renderRoute("/profile");
+			expect(
+				await screen.findByText(/Failed to load your Stacks account/),
+			).toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+			expect(await screen.findByText("ada reads")).toBeInTheDocument();
+		});
+	});
+
 	it("shows an error state when the sessions request fails", async () => {
 		serveSessions(500);
 		renderRoute("/profile");
