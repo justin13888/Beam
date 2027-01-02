@@ -638,6 +638,7 @@ Take media only from sources you trust, and upgrade when a release updates FFmpe
 | A request is altered, sent to another server or sent again, also after a restart | The signed digest, receiver and time, and the nonce in PostgreSQL | `peers_tests`, the `LinkNonceRepository` contract |
 | A stolen session calls a peer operation, or a signature reads a user's data | Two schemes, neither read where the other is expected | `peers_tests` |
 | A flood of signatures or large bodies exhausts the server | Its own rate limit, the head checked before the body, 256 KiB at most | `peers_tests` |
+| The link key leaks through a log or a page | Redacted in `Debug` and in errors; only fingerprints are shown | `settings_tests` |
 
 ### Added for issue #725
 
@@ -647,7 +648,6 @@ Take media only from sources you trust, and upgrade when a release updates FFmpe
 | A code or confirmation is guessed, or used again | 256 random bits, one use, ten minutes, only the code's hash stored | `a_code_that_is_unknown_expired_or_used_is_refused`, the `StacksLinkRepository` contract |
 | A confirmation leaks from the browser's address or history | It is in the fragment, and removed before anything is sent | `connect.stacks.test.tsx` |
 | Stacks keeps reading after a user disconnected or was disabled | The link is looked up for every request, and ends here first | `a_disconnect_holds_at_once_and_stacks_hears_of_it_when_it_is_back`, `disabling_a_user_suspends_their_link` |
-| The link key leaks through a log or a page | Redacted in `Debug` and in errors; only fingerprints are shown | `settings_tests` |
 
 Filed as follow-up:
 
