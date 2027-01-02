@@ -1,4 +1,4 @@
-//! Syncing watched titles through the served router, from both sides: what a
+//! Syncing watched titles and resume positions through the served router, from both sides: what a
 //! user does in their browser, and events of a Stacks server that are signed
 //! for real. The stores keep what a restart would.
 
@@ -27,8 +27,11 @@ use stacks_link::wire::{
 use uuid::Uuid;
 
 use super::stacks_test_support::{Servers, account, browser};
-use crate::models::time::timestamp;
+use crate::models::time::{instant, timestamp};
 use crate::state::AppState;
+
+#[path = "peer_position_tests.rs"]
+mod positions;
 
 const EVENTS: &str = "/v1/peer/events";
 
@@ -73,6 +76,18 @@ fn play(title: LinkTitle, at: DateTime<Utc>) -> LinkEvent {
 
 fn unwatched(title: LinkTitle, at: DateTime<Utc>) -> LinkEvent {
     let change = LinkChange::Unwatched(LinkUnwatched { title });
+    LinkEvent::new(Uuid::new_v4(), timestamp(at), change)
+}
+
+fn position(position_secs: u64, duration_secs: u64) -> LinkPosition {
+    LinkPosition {
+        position_ms: position_secs * 1000,
+        duration_ms: Some(duration_secs * 1000),
+    }
+}
+
+fn progress(title: LinkTitle, at: DateTime<Utc>, position: Option<LinkPosition>) -> LinkEvent {
+    let change = LinkChange::Progress(LinkProgress { title, position });
     LinkEvent::new(Uuid::new_v4(), timestamp(at), change)
 }
 
@@ -171,8 +186,14 @@ impl World {
 
     /// Play a movie to `position_secs` of 100.
     async fn plays(&self, movie_id: Uuid, position_secs: f64) {
+        let file = self.file(movie_id, 100, None).await;
+        self.reports(file, position_secs).await;
+    }
+
+    /// Put in a file of a movie, or one part of it.
+    async fn file(&self, movie_id: Uuid, secs: u64, part_number: Option<u32>) -> Uuid {
         let entry = CreateMovieEntry {
-            library_id: Uuid::new_v4(),
+            library_id: Uuid::nil(),
             movie_id,
             edition: None,
         };
@@ -180,17 +201,17 @@ impl World {
         let mut file = beam_domain::test_utils::media_file(Uuid::new_v4(), "/media/film.mkv");
         file.content = Some(MediaFileContent::Movie {
             movie_entry_id: entry.unwrap().id,
-            part_number: None,
+            part_number,
         });
-        file.duration = Some(Duration::from_secs(100));
-        let path = format!("/v1/files/{}/progress", file.id);
-        self.servers
-            .files
-            .files
-            .lock()
-            .unwrap()
-            .insert(file.id, file);
-        let report = json!({ "position_secs": position_secs, "duration_secs": 100.0 });
+        file.duration = Some(Duration::from_secs(secs));
+        let id = file.id;
+        self.servers.files.files.lock().unwrap().insert(id, file);
+        id
+    }
+
+    async fn reports(&self, file: Uuid, position_secs: f64) {
+        let path = format!("/v1/files/{file}/progress");
+        let report = json!({ "position_secs": position_secs });
         let response = self.browser.put(&path).json(&report).send().await;
         response.assert_status(StatusCode::OK);
     }
@@ -202,6 +223,29 @@ impl World {
             false => self.browser.delete(&path),
         };
         request.send().await.assert_status(StatusCode::NO_CONTENT);
+    }
+
+    /// What Beam's continue watching offers: each title's file and where in it.
+    async fn resumes(&self) -> Vec<(Uuid, Uuid, f64)> {
+        let request = self.browser.get("/v1/continue-watching");
+        let shelf: Value = request.send().await.json();
+        let items = shelf["items"].as_array().unwrap().iter();
+        items
+            .map(|item| {
+                let id = |name: &str| item[name].as_str().unwrap().parse().unwrap();
+                let position = item["position_secs"].as_f64().unwrap();
+                (id("media_id"), id("file_id"), position)
+            })
+            .collect()
+    }
+
+    /// The positions Stacks was told of, each with when it was reached.
+    fn positions(&self) -> Vec<(DateTime<Utc>, LinkTitle, Option<LinkPosition>)> {
+        let events = self.servers.peer.events(self.link).into_iter();
+        let progress = events.filter_map(|event| Some((event.at, event.progress?)));
+        progress
+            .map(|(at, it)| (instant(at), it.title, it.position))
+            .collect()
     }
 
     /// How often Beam shows a title as played.
@@ -425,26 +469,19 @@ async fn a_time_in_the_future_counts_as_the_time_of_arrival() {
 async fn what_beam_cannot_use_is_acknowledged_and_dropped() {
     let world = World::linked().await;
     let film = world.movie(Some(1)).await;
+    world.file(film, 100, None).await;
     let now = world.now();
-    let position = LinkPosition {
-        position_ms: 1000,
-        duration_ms: None,
-    };
-    let change = LinkChange::Progress(LinkProgress {
-        title: movie(1),
-        position: Some(position),
-    });
-    let progress = LinkEvent::new(Uuid::new_v4(), timestamp(now), change);
     let unknown = LinkEvent {
         progress: None,
-        ..progress.clone()
+        ..progress(movie(1), now, None)
     };
     let whole_show = LinkTitle::Show { ids: tmdb(7) };
     let unnamed = LinkTitle::Movie {
         ids: LinkTitleIds::default(),
     };
     for event in [
-        progress,
+        progress(movie(2), now, Some(position(10, 100))),
+        progress(movie(1), now, Some(position(10, 150))),
         unknown,
         play(whole_show, now),
         play(unnamed, now),
@@ -455,6 +492,7 @@ async fn what_beam_cannot_use_is_acknowledged_and_dropped() {
         response.assert_status(StatusCode::NO_CONTENT);
     }
     assert_eq!(world.play_count(film).await, 0);
+    assert_eq!(world.resumes().await, []);
 }
 
 /// Each side changed both titles while they could not reach each other. The

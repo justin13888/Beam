@@ -1,5 +1,6 @@
-//! Keeping what linked users watched the same here and on the Stacks server
-//! (issue #726): "Syncing watch data" and "Watch states" in the peer protocol.
+//! Keeping what linked users watched, and where they stopped, the same here and
+//! on the Stacks server (issues #726 and #727): "Syncing watch data" and "Watch
+//! states" in the peer protocol.
 //!
 //! What a user does here is stored for Stacks by the store that keeps it, in
 //! the same transaction, and sent from the background ([`StacksSync::run`]):
@@ -10,22 +11,26 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use beam_domain::models::watch_state::WatchTarget;
 use beam_domain::models::watch_sync::{
     ReceivedChange, StacksWatchState, TitleAnswer, TitleToAsk, WaitingChange, WatchChange,
+    WatchPosition,
 };
 use beam_domain::repositories::{MovieRepository, ShowRepository, WatchSyncRepository};
 use beam_domain::services::Clock;
+use chrono::{DateTime, Utc};
 use jiff::Timestamp;
 use kynos::http::StatusCode;
 use sea_orm::DbErr;
 use stacks_link::ClientError;
 use stacks_link::wire::{
-    LinkChange, LinkEvent, LinkEventBatch, LinkPlay, LinkTitle, LinkUnwatched, WatchState,
-    WatchStateQuery, WatchStates,
+    LinkChange, LinkEvent, LinkEventBatch, LinkPlay, LinkProgress, LinkTitle, LinkUnwatched,
+    WatchState, WatchStateQuery, WatchStates,
 };
 use uuid::Uuid;
 
 use super::accounts::{LinkUnusable, StacksAccounts, StacksPeer, is_unanswered};
+use super::positions::Positions;
 use super::titles::Titles;
 use crate::models::time::{instant, timestamp};
 
@@ -53,6 +58,7 @@ pub struct StacksSync {
     store: Arc<dyn WatchSyncRepository>,
     movies: Arc<dyn MovieRepository>,
     shows: Arc<dyn ShowRepository>,
+    positions: Positions,
     clock: Arc<dyn Clock>,
     /// The links whose last request failed.
     failing: StdMutex<HashMap<Uuid, Failing>>,
@@ -91,23 +97,6 @@ fn is_invalid(error: &ClientError) -> bool {
     )
 }
 
-fn event(waiting: &WaitingChange, title: LinkTitle) -> LinkEvent {
-    let change = match waiting.change {
-        WatchChange::Play {
-            watched_at,
-            by_hand,
-            plays,
-        } => LinkChange::Play(LinkPlay {
-            title,
-            watched_at: watched_at.map(timestamp),
-            by_hand,
-            count: plays,
-        }),
-        WatchChange::Unwatched => LinkChange::Unwatched(LinkUnwatched { title }),
-    };
-    LinkEvent::new(waiting.id, timestamp(waiting.at), change)
-}
-
 /// What Stacks says of a title, or `None` when it knows only its position.
 fn state_of(state: &WatchState, now: Timestamp) -> Option<StacksWatchState> {
     let changed_at = state.changed_at.or(state.last_watched_at)?;
@@ -125,6 +114,7 @@ impl StacksSync {
         store: Arc<dyn WatchSyncRepository>,
         movies: Arc<dyn MovieRepository>,
         shows: Arc<dyn ShowRepository>,
+        positions: Positions,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
@@ -133,6 +123,7 @@ impl StacksSync {
             store,
             movies,
             shows,
+            positions,
             clock,
             failing: StdMutex::default(),
         }
@@ -141,7 +132,8 @@ impl StacksSync {
     /// What `link` has yet to send.
     #[cfg(test)]
     pub(crate) async fn waiting(&self, link: Uuid) -> Vec<WaitingChange> {
-        self.store.waiting(link, u64::MAX).await.unwrap()
+        let now = self.clock.now();
+        self.store.waiting(link, now, u64::MAX).await.unwrap()
     }
 
     fn titles(&self) -> Titles<'_> {
@@ -159,13 +151,14 @@ impl StacksSync {
     ///
     /// Why none of them was.
     pub async fn receive(&self, link: Uuid, events: Vec<LinkEvent>) -> Result<(), LinkUnusable> {
-        self.accounts.usable(link).await?;
+        let user = self.accounts.usable(link).await?.user_id;
         let now = timestamp(self.clock.now());
         let mut titles = self.titles();
         let mut changes = Vec::with_capacity(events.len());
         for event in events {
             let (event_id, at) = (event.id, event.effective_at(now));
-            let (title, change) = match event.into_change() {
+            let mut at_position = None;
+            let (title, mut change) = match event.into_change() {
                 Some(LinkChange::Play(play)) => {
                     let LinkPlay {
                         title,
@@ -183,13 +176,22 @@ impl StacksSync {
                 Some(LinkChange::Unwatched(LinkUnwatched { title })) => {
                     (title, WatchChange::Unwatched)
                 }
-                // Positions are not synced yet (#727), and neither is what
-                // this version does not know.
-                Some(LinkChange::Progress(_)) | None => continue,
+                Some(LinkChange::Progress(LinkProgress { title, position })) => {
+                    at_position = position.filter(|it| it.position_ms > 0);
+                    (title, WatchChange::Progress(None))
+                }
+                // This version does not know it.
+                None => continue,
             };
+            let mut target = titles.find(&title).await?;
+            if let (Some(theirs), Some(title)) = (at_position, target) {
+                let position = self.positions.place(user, title, theirs).await?;
+                change = WatchChange::Progress(position);
+                target = target.filter(|_| position.is_some());
+            }
             changes.push(ReceivedChange {
                 event_id,
-                target: titles.find(&title).await?,
+                target,
                 at: instant(at),
                 change,
             });
@@ -275,7 +277,7 @@ impl StacksSync {
     /// Make the next request for `link`, if there is one to make. Returns
     /// whether there may be another.
     async fn serve(&self, link: Uuid, ask: bool) -> Result<bool, Failure> {
-        let waiting = self.store.waiting(link, BATCH).await?;
+        let waiting = self.store.waiting(link, self.clock.now(), BATCH).await?;
         let titles = if waiting.is_empty() && ask {
             self.store.titles_to_ask(link, BATCH).await?
         } else {
@@ -284,16 +286,16 @@ impl StacksSync {
         if waiting.is_empty() && titles.is_empty() {
             return Ok(false);
         }
-        match self.accounts.usable(link).await {
-            Ok(_) => {}
+        let user = match self.accounts.usable(link).await {
+            Ok(link) => link.user_id,
             Err(LinkUnusable::Db(error)) => return Err(error.into()),
             // What a disabled user did waits until they are enabled.
             Err(LinkUnusable::Ended | LinkUnusable::Suspended | LinkUnusable::Pending) => {
                 return Ok(false);
             }
-        }
+        };
         if waiting.is_empty() {
-            self.ask(link, titles).await
+            self.ask(link, user, titles).await
         } else {
             self.deliver(link, waiting).await?;
             Ok(true)
@@ -302,14 +304,21 @@ impl StacksSync {
 
     async fn deliver(&self, link: Uuid, waiting: Vec<WaitingChange>) -> Result<(), Failure> {
         let mut titles = self.titles();
-        let (mut events, mut unnamed) = (Vec::new(), Vec::new());
-        for change in &waiting {
-            match titles.name(change.target).await? {
-                Some(title) => events.push(event(change, title)),
-                None => unnamed.push(change.id),
+        let (mut events, mut unnamed, mut untold) = (Vec::new(), Vec::new(), Vec::new());
+        for waiting in &waiting {
+            let Some(title) = titles.name(waiting.target).await? else {
+                unnamed.push(waiting.id);
+                continue;
+            };
+            match self.change(waiting, title).await? {
+                Some(change) => {
+                    events.push(LinkEvent::new(waiting.id, timestamp(waiting.at), change));
+                }
+                None => untold.push(waiting.id),
             }
         }
         self.store.postpone(&unnamed).await?;
+        self.store.forget_waiting(&untold).await?;
         if events.is_empty() {
             return Ok(());
         }
@@ -337,8 +346,40 @@ impl StacksSync {
         Ok(())
     }
 
+    /// What to tell Stacks of a change, or `None` for a position that is not
+    /// known well enough.
+    async fn change(
+        &self,
+        waiting: &WaitingChange,
+        title: LinkTitle,
+    ) -> Result<Option<LinkChange>, DbErr> {
+        Ok(Some(match waiting.change {
+            WatchChange::Play {
+                watched_at,
+                by_hand,
+                plays,
+            } => LinkChange::Play(LinkPlay {
+                title,
+                watched_at: watched_at.map(timestamp),
+                by_hand,
+                count: plays,
+            }),
+            WatchChange::Unwatched => LinkChange::Unwatched(LinkUnwatched { title }),
+            WatchChange::Progress(position) => {
+                let position = match position {
+                    None => None,
+                    Some(ours) => match self.positions.whole(waiting.target, ours).await? {
+                        None => return Ok(None),
+                        told => told,
+                    },
+                };
+                LinkChange::Progress(LinkProgress { title, position })
+            }
+        }))
+    }
+
     /// Ask Stacks for the state of titles, and merge it.
-    async fn ask(&self, link: Uuid, asked: Vec<TitleToAsk>) -> Result<bool, Failure> {
+    async fn ask(&self, link: Uuid, user: Uuid, asked: Vec<TitleToAsk>) -> Result<bool, Failure> {
         let mut names = self.titles();
         let (mut titles, mut named) = (Vec::new(), Vec::new());
         for title in asked {
@@ -357,7 +398,7 @@ impl StacksSync {
         };
         match self.peer.watch_states(&query).await {
             Ok(states) => {
-                self.settle(link, titles, &states).await?;
+                self.settle(link, user, titles, &states).await?;
                 return Ok(true);
             }
             Err(error) if is_invalid(&error) => {}
@@ -378,7 +419,7 @@ impl StacksSync {
                 }
                 Err(error) => return Err(Failure::Stacks(error)),
             };
-            self.settle(link, vec![title], &states).await?;
+            self.settle(link, user, vec![title], &states).await?;
         }
         Ok(true)
     }
@@ -386,19 +427,49 @@ impl StacksSync {
     async fn settle(
         &self,
         link: Uuid,
+        user: Uuid,
         asked: Vec<TitleToAsk>,
         states: &WatchStates,
     ) -> Result<(), DbErr> {
-        let now = timestamp(self.clock.now());
+        let arrived = self.clock.now();
+        let now = timestamp(arrived);
         let by_index: HashMap<u32, &WatchState> = states
             .states
             .iter()
             .map(|state| (state.index, state))
             .collect();
-        let answers = (0..).zip(asked).map(|(index, asked)| TitleAnswer {
-            asked,
-            state: by_index.get(&index).and_then(|state| state_of(state, now)),
-        });
-        self.store.settle(link, answers.collect()).await
+        let mut answers = Vec::with_capacity(asked.len());
+        for (index, asked) in (0..).zip(asked) {
+            let state = by_index.get(&index);
+            let position = match state {
+                Some(state) => self.position_of(user, asked.target, state, now).await?,
+                None => None,
+            };
+            answers.push(TitleAnswer {
+                asked,
+                state: state.and_then(|state| state_of(state, now)),
+                position,
+            });
+        }
+        self.store.settle(link, arrived, answers).await
+    }
+
+    /// The position in Stacks' answer, as [`TitleAnswer::position`] has it.
+    async fn position_of(
+        &self,
+        user: Uuid,
+        target: WatchTarget,
+        state: &WatchState,
+        now: Timestamp,
+    ) -> Result<Option<(DateTime<Utc>, Option<WatchPosition>)>, DbErr> {
+        let Some(changed_at) = state.position_changed_at else {
+            return Ok(None);
+        };
+        let at = instant(changed_at.min(now));
+        let Some(theirs) = state.position.filter(|it| it.position_ms > 0) else {
+            return Ok(Some((at, None)));
+        };
+        let position = self.positions.place(user, target, theirs).await?;
+        Ok(position.map(|position| (at, Some(position))))
     }
 }

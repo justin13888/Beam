@@ -13,9 +13,10 @@ use crate::models::watch_state::{
 /// (issue #188). Every write stamps `last_played_at` from the injected
 /// [`crate::services::Clock`].
 ///
-/// For a user whose account is linked with Stacks, each play that is counted
-/// and each title that is unmarked is also kept for Stacks, in the same
-/// transaction (issue #726): see [`crate::repositories::WatchSyncRepository`].
+/// For a user whose account is linked with Stacks, each play that is counted,
+/// each title that is unmarked and each position that is set or cleared is also
+/// kept for Stacks, in the same transaction (issues #726 and #727): see
+/// [`crate::repositories::WatchSyncRepository`].
 #[cfg_attr(any(test, feature = "test-utils"), mockall::automock)]
 #[async_trait]
 pub trait WatchStateRepository: Send + Sync + std::fmt::Debug {
@@ -141,7 +142,7 @@ pub fn carry_kind_mismatch() -> DbErr {
 pub mod in_memory {
     use super::*;
     use crate::models::watch_state::Played;
-    use crate::models::watch_sync::WatchChange;
+    use crate::models::watch_sync::{WatchChange, WatchPosition};
     use crate::repositories::stacks_link::in_memory::InMemoryStacksLinkRepository;
     use crate::repositories::watch_sync::in_memory::SyncTables;
     use crate::services::Clock;
@@ -269,6 +270,11 @@ pub mod in_memory {
                     plays: None,
                 };
                 self.changed(report.user_id, report.target, now, change);
+            } else if !report.reaches_end() {
+                let position =
+                    WatchPosition::at(row.last_file_id, row.position_secs, row.duration_secs);
+                let change = WatchChange::Progress(position);
+                self.changed(report.user_id, report.target, now, change);
             }
             Ok(row.clone())
         }
@@ -323,16 +329,23 @@ pub mod in_memory {
         }
 
         async fn clear_progress(&self, user_id: Uuid, target: WatchTarget) -> Result<(), DbErr> {
-            let mut rows = self.rows.lock().unwrap();
-            rows.retain(|r| {
-                !(r.user_id == user_id && key(r.target) == key(target) && !r.completed)
-            });
-            for row in rows
-                .iter_mut()
-                .filter(|r| r.user_id == user_id && key(r.target) == key(target))
-            {
-                row.position_secs = 0.0;
+            let now = self.clock.now();
+            let mut rows = self.rows();
+            let Some(index) = rows
+                .iter()
+                .position(|r| r.user_id == user_id && key(r.target) == key(target))
+            else {
+                return Ok(());
+            };
+            if rows[index].is_finished() {
+                return Ok(());
             }
+            if rows[index].completed {
+                rows[index].position_secs = 0.0;
+            } else {
+                rows.remove(index);
+            }
+            self.changed(user_id, target, now, WatchChange::Progress(None));
             Ok(())
         }
 

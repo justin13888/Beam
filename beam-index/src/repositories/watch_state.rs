@@ -2,7 +2,8 @@
 //!
 //! The writes are single `INSERT ... ON CONFLICT` statements, so a report,
 //! a mark and a concurrent report for the same title cannot race a
-//! read-modify-write. The sticky-played rules of
+//! read-modify-write. Each is in one transaction with what is kept of it for
+//! Stacks ([`super::watch_sync`]), which has the user locked. The sticky-played rules of
 //! [`beam_domain::models::watch_state::Played`] are restated here as `CASE`
 //! expressions over the old row; the shared contract holds this and the
 //! in-memory double to the same outcomes.
@@ -21,7 +22,7 @@ use uuid::Uuid;
 use beam_domain::models::watch_state::{
     ContinueCandidate, HistoryPosition, RecordProgress, TitleRef, WatchState, WatchTarget,
 };
-use beam_domain::models::watch_sync::WatchChange;
+use beam_domain::models::watch_sync::{WatchChange, WatchPosition};
 use beam_domain::repositories::WatchStateRepository;
 use beam_domain::repositories::watch_state::carry_kind_mismatch;
 use beam_domain::services::{Clock, RealClock};
@@ -310,13 +311,10 @@ impl WatchStateRepository for SqlWatchStateRepository {
             reaches_end.into(),
             now.into(),
         ];
-        let missing = || DbErr::RecordNotFound("the upserted watch_state row".to_string());
-        if !reaches_end {
-            let written = rows(self.db.as_ref(), sql, values).await?.pop();
-            return written.ok_or_else(missing);
-        }
         let txn = self.db.begin().await?;
-        if let Some(link) = lock_user(&txn, user_id).await?
+        let link = lock_user(&txn, user_id).await?;
+        if let Some(link) = link
+            && reaches_end
             && at_end(&txn, user_id, &[target]).await?.is_empty()
         {
             let played = WatchChange::Play {
@@ -326,7 +324,20 @@ impl WatchStateRepository for SqlWatchStateRepository {
             };
             changed_here(&txn, link, &[target], now, played).await?;
         }
+        let missing = || DbErr::RecordNotFound("the upserted watch_state row".to_string());
         let written = rows(&txn, sql, values).await?.pop().ok_or_else(missing)?;
+        if let Some(link) = link
+            && !reaches_end
+        {
+            let WatchState {
+                last_file_id,
+                position_secs,
+                duration_secs,
+                ..
+            } = written;
+            let position = WatchPosition::at(last_file_id, position_secs, duration_secs);
+            changed_here(&txn, link, &[target], now, WatchChange::Progress(position)).await?;
+        }
         txn.commit().await?;
         Ok(written)
     }
@@ -384,21 +395,31 @@ impl WatchStateRepository for SqlWatchStateRepository {
     async fn clear_progress(&self, user_id: Uuid, target: WatchTarget) -> Result<(), DbErr> {
         let column = key_column(target);
         let values = || -> Vec<Value> { vec![user_id.into(), key(target).into()] };
+        let now = self.clock.now();
         let txn = self.db.begin().await?;
-        txn.execute_raw(statement(
-            format!(
-                "DELETE FROM watch_state WHERE user_id = $1 AND {column} = $2 AND NOT completed"
-            ),
-            values(),
-        ))
-        .await?;
-        txn.execute_raw(statement(
-            format!(
-                "UPDATE watch_state SET position_secs = 0 WHERE user_id = $1 AND {column} = $2"
-            ),
-            values(),
-        ))
-        .await?;
+        let link = lock_user(&txn, user_id).await?;
+        let forgotten = txn
+            .execute_raw(statement(
+                format!(
+                    "DELETE FROM watch_state WHERE user_id = $1 AND {column} = $2 AND NOT completed"
+                ),
+                values(),
+            ))
+            .await?;
+        let rewound = txn
+            .execute_raw(statement(
+                format!(
+                    "UPDATE watch_state SET position_secs = 0 \
+                     WHERE user_id = $1 AND {column} = $2 AND position_secs > 0"
+                ),
+                values(),
+            ))
+            .await?;
+        if let Some(link) = link
+            && forgotten.rows_affected() + rewound.rows_affected() > 0
+        {
+            changed_here(&txn, link, &[target], now, WatchChange::Progress(None)).await?;
+        }
         txn.commit().await
     }
 

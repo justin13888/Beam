@@ -88,7 +88,8 @@ budget. The Stacks server batches what it sends, so this is no setting.
 - `GET /v1/peer/key` and `POST /v1/peer/links/end` exist. Users link their accounts since
   [#725](https://github.com/justin13888/beam/issues/725), which added the pairing operations, and watched
   titles are kept the same over a link since [#726](https://github.com/justin13888/beam/issues/726), which
-  added `POST /v1/peer/events`.
+  added `POST /v1/peer/events`. Resume positions are since
+  [#727](https://github.com/justin13888/beam/issues/727).
 - The crate brings `aws-lc-rs`, which Beam already links for TLS.
 - The protocol changes in the Stacks repository. Beam follows by moving the pin.
 - Replacing either key means configuring both servers again. The links between accounts are not affected.

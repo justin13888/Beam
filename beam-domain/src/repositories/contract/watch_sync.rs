@@ -1,5 +1,5 @@
 /// Behavioural contract for [`crate::repositories::WatchSyncRepository`], and
-/// for what the repositories it is fed by keep for it (issue #726).
+/// for what the repositories it is fed by keep for it (issues #726 and #727).
 ///
 /// `$setup` names an `async fn() -> impl WatchSyncFixture`, whose clock shows
 /// a whole second.
@@ -14,9 +14,10 @@ macro_rules! watch_sync_repository_contract {
         use $crate::models::movie::CreateMovie;
         use $crate::models::show::{CreateEpisode, CreateShow};
         use $crate::models::stacks_link::{NewStacksPairing, RedeemedPairing, StacksAccount};
-        use $crate::models::watch_state::{RecordProgress, WatchState, WatchTarget};
+        use $crate::models::watch_state::{RecordProgress, TitleRef, WatchState, WatchTarget};
         use $crate::models::watch_sync::{
-            ReceivedChange, StacksWatchState, TitleAnswer, TitleToAsk, WaitingChange, WatchChange,
+            BEFORE_POSITION, ReceivedChange, StacksWatchState, TitleAnswer, TitleToAsk,
+            WaitingChange, WatchChange, WatchPosition,
         };
         use $crate::providers::enrichment::MovieEnrichment;
         use $crate::repositories::contract::fixture::WatchSyncFixture;
@@ -43,6 +44,17 @@ macro_rules! watch_sync_repository_contract {
                 by_hand: false,
                 plays: Some(plays),
             }
+        }
+
+        const CLEARED: WatchChange = WatchChange::Progress(None);
+
+        /// Stopped at `secs` of 100, in `file`.
+        fn stopped(file: Uuid, secs: u64) -> WatchChange {
+            WatchChange::Progress(Some(WatchPosition {
+                file_id: Some(file),
+                position_ms: secs * 1000,
+                duration_ms: Some(100_000),
+            }))
         }
 
         fn event(target: WatchTarget, at: DateTime<Utc>, change: WatchChange) -> ReceivedChange {
@@ -145,24 +157,37 @@ macro_rules! watch_sync_repository_contract {
             user_id: Uuid,
             target: WatchTarget,
             position_secs: f64,
-        ) {
+        ) -> Uuid {
+            let file_id = fixture.new_file().await;
             let report = RecordProgress {
                 user_id,
                 target,
-                file_id: fixture.new_file().await,
+                file_id,
                 position_secs,
                 duration_secs: Some(100.0),
                 finishes_title: true,
             };
             fixture.watch().record_progress(report).await.unwrap();
+            file_id
+        }
+
+        /// What may be sent now, which leaves it there.
+        async fn due(fixture: &impl WatchSyncFixture, link: Uuid) -> Vec<WaitingChange> {
+            let now = fixture.clock().now();
+            fixture.sync().waiting(link, now, 100).await.unwrap()
+        }
+
+        async fn sent(fixture: &impl WatchSyncFixture, changes: &[WaitingChange]) {
+            let ids: Vec<Uuid> = changes.iter().map(|change| change.id).collect();
+            fixture.sync().forget_waiting(&ids).await.unwrap();
         }
 
         async fn waiting(
             fixture: &impl WatchSyncFixture,
             link: Uuid,
         ) -> Vec<(WatchTarget, DateTime<Utc>, WatchChange)> {
-            let waiting = fixture.sync().waiting(link, 100).await.unwrap();
-            waiting
+            due(fixture, link)
+                .await
                 .into_iter()
                 .map(
                     |WaitingChange {
@@ -198,12 +223,26 @@ macro_rules! watch_sync_repository_contract {
             link: Uuid,
             state: Option<StacksWatchState>,
         ) {
+            answered(fixture, link, state, None).await;
+        }
+
+        async fn answered(
+            fixture: &impl WatchSyncFixture,
+            link: Uuid,
+            state: Option<StacksWatchState>,
+            position: Option<(DateTime<Utc>, Option<WatchPosition>)>,
+        ) {
             let titles = fixture.sync().titles_to_ask(link, 100).await.unwrap();
             let answers = titles
                 .into_iter()
-                .map(|asked| TitleAnswer { asked, state })
+                .map(|asked| TitleAnswer {
+                    asked,
+                    state,
+                    position,
+                })
                 .collect();
-            fixture.sync().settle(link, answers).await.unwrap();
+            let now = fixture.clock().now();
+            fixture.sync().settle(link, now, answers).await.unwrap();
         }
 
         #[tokio::test]
@@ -214,7 +253,7 @@ macro_rules! watch_sync_repository_contract {
             let movie = new_movie(&fixture, None).await;
 
             let finished = later(&fixture);
-            report(&fixture, ada.0, movie, 40.0).await;
+            let file = report(&fixture, ada.0, movie, 40.0).await;
             report(&fixture, ada.0, movie, 96.0).await;
             report(&fixture, bob.0, movie, 96.0).await;
             // Neither of these is another play.
@@ -230,8 +269,9 @@ macro_rules! watch_sync_repository_contract {
             fixture.watch().mark_unplayed(ada.0, &all).await.unwrap();
             fixture.watch().mark_unplayed(ada.0, &all).await.unwrap();
 
-            let changes = waiting(&fixture, link).await;
-            assert_eq!(changes.len(), 6, "{changes:?}");
+            let mut changes = waiting(&fixture, link).await;
+            assert_eq!(changes.len(), 7, "{changes:?}");
+            assert_eq!(changes.remove(0), (movie, finished, stopped(file, 40)));
             assert_eq!(changes[0], (movie, finished, watched(finished)));
             for episode in &episodes {
                 assert!(changes[1..3].contains(&(*episode, by_hand, BY_HAND)));
@@ -253,13 +293,14 @@ macro_rules! watch_sync_repository_contract {
                 later(&fixture);
             }
             let sync = fixture.sync();
-            let all = sync.waiting(link, 100).await.unwrap();
+            let now = fixture.clock().now();
+            let all = sync.waiting(link, now, 100).await.unwrap();
             assert_eq!(all.len(), 3);
-            let first = sync.waiting(link, 2).await.unwrap();
+            let first = sync.waiting(link, now, 2).await.unwrap();
             assert_eq!(first, all[..2]);
             let ids: Vec<Uuid> = first.iter().map(|change| change.id).collect();
             sync.forget_waiting(&ids).await.unwrap();
-            assert_eq!(sync.waiting(link, 2).await.unwrap(), all[2..]);
+            assert_eq!(sync.waiting(link, now, 2).await.unwrap(), all[2..]);
         }
 
         #[tokio::test]
@@ -269,7 +310,8 @@ macro_rules! watch_sync_repository_contract {
             let (_, episodes) = new_episodes(&fixture, 1).await;
             let movie = new_movie(&fixture, None).await;
             let started = new_movie(&fixture, None).await;
-            report(&fixture, ada.0, started, 40.0).await;
+            let begun = fixture.clock().now();
+            let file = report(&fixture, ada.0, started, 40.0).await;
             let first = later(&fixture);
             report(&fixture, ada.0, movie, 96.0).await;
             report(&fixture, bob.0, started, 96.0).await;
@@ -278,18 +320,249 @@ macro_rules! watch_sync_repository_contract {
             report(&fixture, ada.0, episodes[0], 5.0).await;
             let last = later(&fixture);
             report(&fixture, ada.0, episodes[0], 96.0).await;
+            let again = later(&fixture);
+            let second = report(&fixture, ada.0, movie, 20.0).await;
 
             later(&fixture);
             let link = linked(&fixture, ada).await;
+            // When it was finished is not known, only that it was before.
+            let finished = again - BEFORE_POSITION;
+            assert!(first < finished);
             let expected = [
-                (movie, first, history(1, first)),
                 (episodes[0], last, history(2, last)),
+                (movie, finished, history(1, finished)),
+                (started, begun, stopped(file, 40)),
+                (movie, again, stopped(second, 20)),
             ];
             assert_eq!(waiting(&fixture, link).await, expected);
 
             // A new link has told Stacks nothing yet.
             let again = linked(&fixture, ada).await;
             assert_eq!(waiting(&fixture, again).await, expected);
+        }
+
+        /// Reported every ten seconds, and then no more.
+        #[tokio::test]
+        async fn a_position_waits_thirty_seconds_for_the_ones_after_it() {
+            let fixture = $setup().await;
+            let (ada, bob) = (fixture.new_session().await, fixture.new_session().await);
+            let link = linked(&fixture, ada).await;
+            let movie = new_movie(&fixture, None).await;
+            let begun = fixture.clock().now();
+            let mut told = Vec::new();
+            for tick in 1..=7 {
+                fixture.clock().advance(Duration::from_secs(10));
+                report(&fixture, ada.0, movie, f64::from(tick)).await;
+                report(&fixture, bob.0, movie, 50.0).await;
+                for change in due(&fixture, link).await {
+                    let WatchChange::Progress(Some(position)) = change.change else {
+                        panic!("a position: {change:?}");
+                    };
+                    told.push(((change.at - begun).num_seconds(), position.position_ms));
+                    sent(&fixture, &[change]).await;
+                }
+            }
+            assert_eq!(told, [(40, 4000)], "the last of thirty seconds");
+            fixture.clock().advance(Duration::from_secs(9));
+            assert_eq!(due(&fixture, link).await, []);
+            fixture.clock().advance(Duration::from_secs(1));
+            let last = due(&fixture, link).await;
+            assert_eq!(last.len(), 1);
+            assert_eq!((last[0].at - begun).num_seconds(), 70, "where it stopped");
+        }
+
+        #[tokio::test]
+        async fn a_position_on_its_way_is_not_taken_for_the_one_after_it() {
+            let fixture = $setup().await;
+            let ada = fixture.new_session().await;
+            let link = linked(&fixture, ada).await;
+            let movie = new_movie(&fixture, None).await;
+            report(&fixture, ada.0, movie, 10.0).await;
+            later(&fixture);
+            let first = due(&fixture, link).await;
+            assert_eq!(first.len(), 1);
+            let at = fixture.clock().now();
+            let file = report(&fixture, ada.0, movie, 20.0).await;
+            sent(&fixture, &first).await;
+            assert_eq!(due(&fixture, link).await, [], "another was just sent");
+
+            fixture.clock().advance(Duration::from_secs(30));
+            let second = due(&fixture, link).await;
+            assert_ne!(
+                second[0].id, first[0].id,
+                "Stacks ignores an id it has seen"
+            );
+            let expected = (movie, at, stopped(file, 20));
+            assert_eq!((second[0].target, second[0].at, second[0].change), expected);
+
+            // It was not delivered, and is due again after as long.
+            assert_eq!(due(&fixture, link).await, []);
+            fixture.clock().advance(Duration::from_secs(30));
+            assert_eq!(due(&fixture, link).await, second);
+        }
+
+        #[tokio::test]
+        async fn clearing_a_position_is_told_once_and_holds_against_an_older_one() {
+            let fixture = $setup().await;
+            let ada = fixture.new_session().await;
+            let link = linked(&fixture, ada).await;
+            let started = new_movie(&fixture, None).await;
+            let finished = new_movie(&fixture, None).await;
+            let untouched = new_movie(&fixture, None).await;
+            let titles = [started, finished, untouched];
+            report(&fixture, ada.0, finished, 96.0).await;
+            sent(&fixture, &due(&fixture, link).await).await;
+            report(&fixture, ada.0, started, 40.0).await;
+            report(&fixture, ada.0, finished, 40.0).await;
+            let between = later(&fixture);
+            let cleared = later(&fixture);
+            for title in titles.into_iter().chain([finished]) {
+                let watch = fixture.watch();
+                watch.clear_progress(ada.0, title).await.unwrap();
+            }
+            let expected = [(started, cleared, CLEARED), (finished, cleared, CLEARED)];
+            assert_eq!(waiting(&fixture, link).await, expected);
+
+            let file = fixture.new_file().await;
+            let older = titles.map(|title| event(title, between, stopped(file, 70)));
+            let sync = fixture.sync();
+            assert!(sync.receive(link, older.to_vec()).await.unwrap());
+            assert_eq!(state(&fixture, ada.0, started).await, None);
+            let row = state(&fixture, ada.0, finished).await.unwrap();
+            assert!(row.is_finished());
+            let row = state(&fixture, ada.0, untouched).await.unwrap();
+            assert_eq!(row.position_secs, 70.0);
+        }
+
+        #[tokio::test]
+        async fn a_position_from_stacks_is_where_the_title_resumes() {
+            let fixture = $setup().await;
+            let ada = fixture.new_session().await;
+            let link = linked(&fixture, ada).await;
+            let movie = new_movie(&fixture, None).await;
+            let file = fixture.new_file().await;
+            let (first, second) = (later(&fixture), later(&fixture));
+            let sync = fixture.sync();
+            for (at, secs, expected) in [(second, 50, 50.0), (first, 20, 50.0)] {
+                let theirs = event(movie, at, stopped(file, secs));
+                assert!(sync.receive(link, vec![theirs]).await.unwrap());
+                let row = state(&fixture, ada.0, movie).await.unwrap();
+                assert_eq!((row.position_secs, row.completed), (expected, false));
+                assert_eq!((row.last_played_at, row.last_file_id), (second, Some(file)));
+                assert_eq!(row.duration_secs, Some(100.0));
+            }
+
+            // Of a file that is not known, the one played last stays.
+            let at = later(&fixture);
+            let elsewhere = WatchChange::Progress(Some(WatchPosition {
+                file_id: None,
+                position_ms: 60_500,
+                duration_ms: None,
+            }));
+            let theirs = event(movie, at, elsewhere);
+            assert!(sync.receive(link, vec![theirs]).await.unwrap());
+            let row = state(&fixture, ada.0, movie).await.unwrap();
+            assert_eq!((row.position_secs, row.last_file_id), (60.5, Some(file)));
+
+            let at = later(&fixture);
+            let theirs = event(movie, at, CLEARED);
+            assert!(sync.receive(link, vec![theirs]).await.unwrap());
+            assert_eq!(state(&fixture, ada.0, movie).await, None);
+            later(&fixture);
+            assert_eq!(due(&fixture, link).await, [], "nothing is sent back");
+        }
+
+        #[tokio::test]
+        async fn a_dismissed_title_comes_back_only_with_a_position_reached_since() {
+            let fixture = $setup().await;
+            let ada = fixture.new_session().await;
+            let link = linked(&fixture, ada).await;
+            let movie = new_movie(&fixture, None).await;
+            let (show, episodes) = new_episodes(&fixture, 2).await;
+            report(&fixture, ada.0, movie, 10.0).await;
+            report(&fixture, ada.0, episodes[0], 10.0).await;
+            let before = later(&fixture);
+            later(&fixture);
+            let watch = fixture.watch();
+            for title in [movie.title(), TitleRef::Show(show)] {
+                watch.dismiss(ada.0, title).await.unwrap();
+            }
+            let since = later(&fixture);
+            let file = fixture.new_file().await;
+            for (at, shown) in [(before, 0), (since, 2)] {
+                // Of the show, another episode than the one that was there.
+                let theirs = [movie, episodes[1]].map(|it| event(it, at, stopped(file, 50)));
+                let received = fixture.sync().receive(link, theirs.to_vec()).await;
+                assert!(received.unwrap());
+                let listed = watch.find_continue_candidates(ada.0, None, 10).await;
+                assert_eq!(listed.unwrap().len(), shown);
+            }
+        }
+
+        #[tokio::test]
+        async fn an_answer_settles_the_position_too() {
+            let fixture = $setup().await;
+            let ada = fixture.new_session().await;
+            let link = linked(&fixture, ada).await;
+            let reached = later(&fixture);
+            let movie = new_movie(&fixture, Some(1)).await;
+            let ours = report(&fixture, ada.0, movie, 40.0).await;
+            let newer = later(&fixture);
+            sent(&fixture, &due(&fixture, link).await).await;
+
+            answered(&fixture, link, None, None).await;
+            assert_eq!(due(&fixture, link).await, [], "one was just sent");
+            fixture.clock().advance(Duration::from_secs(30));
+            let told = due(&fixture, link).await;
+            assert_eq!(told.len(), 1);
+            let expected = (movie, reached, stopped(ours, 40));
+            assert_eq!((told[0].target, told[0].at, told[0].change), expected);
+            sent(&fixture, &told).await;
+
+            let WatchTarget::Movie { movie_id } = movie else {
+                panic!("a movie");
+            };
+            identify(&fixture, movie_id, Some(2)).await;
+            let file = fixture.new_file().await;
+            let WatchChange::Progress(theirs) = stopped(file, 70) else {
+                panic!("a position");
+            };
+            answered(&fixture, link, None, Some((newer, theirs))).await;
+            let row = state(&fixture, ada.0, movie).await.unwrap();
+            assert_eq!((row.position_secs, row.last_played_at), (70.0, newer));
+            later(&fixture);
+            assert_eq!(due(&fixture, link).await, []);
+        }
+
+        #[tokio::test]
+        async fn of_two_positions_of_merged_titles_the_later_waits() {
+            let fixture = $setup().await;
+            let ada = fixture.new_session().await;
+            let link = linked(&fixture, ada).await;
+            let (from, to) = (
+                new_movie(&fixture, None).await,
+                new_movie(&fixture, None).await,
+            );
+            report(&fixture, ada.0, to, 10.0).await;
+            let at = later(&fixture);
+            let file = report(&fixture, ada.0, from, 20.0).await;
+            fixture.watch().carry(from, to).await.unwrap();
+            later(&fixture);
+            let expected = [(to, at, stopped(file, 20))];
+            assert_eq!(waiting(&fixture, link).await, expected);
+
+            // So does when one was cleared.
+            let gone = new_movie(&fixture, None).await;
+            report(&fixture, ada.0, gone, 30.0).await;
+            let between = later(&fixture);
+            later(&fixture);
+            let watch = fixture.watch();
+            watch.clear_progress(ada.0, gone).await.unwrap();
+            let kept = new_movie(&fixture, None).await;
+            watch.carry(gone, kept).await.unwrap();
+            let older = event(kept, between, stopped(file, 50));
+            assert!(fixture.sync().receive(link, vec![older]).await.unwrap());
+            assert_eq!(state(&fixture, ada.0, kept).await, None);
         }
 
         #[tokio::test]
@@ -300,6 +573,8 @@ macro_rules! watch_sync_repository_contract {
             report(&fixture, ada.0, movie, 40.0).await;
             let link = linked(&fixture, ada).await;
             let at = later(&fixture);
+            let first = due(&fixture, link).await;
+            sent(&fixture, &first).await;
 
             let play = event(movie, at, watched(at));
             let sync = fixture.sync();
@@ -473,9 +748,14 @@ macro_rules! watch_sync_repository_contract {
             identify(&fixture, movie_id, Some(5)).await;
             let answers = stale
                 .into_iter()
-                .map(|asked| TitleAnswer { asked, state: None })
+                .map(|asked| TitleAnswer {
+                    asked,
+                    state: None,
+                    position: None,
+                })
                 .collect();
-            fixture.sync().settle(link, answers).await.unwrap();
+            let now = fixture.clock().now();
+            fixture.sync().settle(link, now, answers).await.unwrap();
             assert_eq!(asked(&fixture, link).await, [unnamed], "renamed meanwhile");
             settled(&fixture, link, None).await;
 
@@ -502,7 +782,7 @@ macro_rules! watch_sync_repository_contract {
             identify(&fixture, movie_id, None).await;
             fixture.watch().mark_played(ada.0, &[movie]).await.unwrap();
             let sync = fixture.sync();
-            let made = sync.waiting(link, 100).await.unwrap();
+            let made = due(&fixture, link).await;
             let ids: Vec<Uuid> = made.iter().map(|change| change.id).collect();
             sync.postpone(&ids).await.unwrap();
             assert_eq!(waiting(&fixture, link).await, []);
@@ -525,7 +805,7 @@ macro_rules! watch_sync_repository_contract {
             let at = later(&fixture);
             fixture.watch().mark_played(ada.0, &[gone]).await.unwrap();
             let sync = fixture.sync();
-            let made = sync.waiting(link, 100).await.unwrap();
+            let made = due(&fixture, link).await;
             let ids: Vec<Uuid> = made.iter().map(|change| change.id).collect();
             sync.postpone(&ids).await.unwrap();
             assert_eq!(asked(&fixture, link).await, []);
@@ -559,7 +839,7 @@ macro_rules! watch_sync_repository_contract {
 
             let ours = new_movie(&fixture, Some(2)).await;
             fixture.watch().mark_played(ada.0, &[ours]).await.unwrap();
-            let made = sync.waiting(link, 100).await.unwrap();
+            let made = due(&fixture, link).await;
             let ids: Vec<Uuid> = made.iter().map(|change| change.id).collect();
             sync.forget_waiting(&ids).await.unwrap();
             settled(&fixture, link, None).await;
@@ -573,10 +853,11 @@ macro_rules! watch_sync_repository_contract {
                 .map(|asked: TitleToAsk| TitleAnswer {
                     asked,
                     state: Some(state_of_theirs),
+                    position: None,
                 })
                 .collect();
             fixture.links().end_for_user(ada.0, at).await.unwrap();
-            sync.settle(link, answers).await.unwrap();
+            sync.settle(link, at, answers).await.unwrap();
             assert_eq!(state(&fixture, ada.0, other).await, None);
         }
     };

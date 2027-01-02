@@ -1,4 +1,4 @@
-//! The shared `WatchSyncRepository` contract (issue #726), run against real
+//! The shared `WatchSyncRepository` contract (issues #726 and #727), run against real
 //! SQL: the outbox written in the transactions of the repositories that feed
 //! it, and the locks that keep a play and a new link from missing each other.
 //!
@@ -136,6 +136,30 @@ async fn what_waits_goes_with_its_title() {
         .await
         .unwrap();
     assert_eq!(waiting(&fixture, link).await, []);
+}
+
+/// A file can be purged while a position in it waits. The position stays, and
+/// is told without it.
+#[tokio::test]
+async fn a_position_outlives_its_file() {
+    let fixture = setup().await;
+    let ada = fixture.new_session().await;
+    let link = linked(&fixture, ada).await;
+    let movie = new_movie(&fixture, None).await;
+    let at = fixture.clock.now();
+    let file = report(&fixture, ada.0, movie, 40.0).await;
+    beam_entity::Files::delete_by_id(file)
+        .exec(fixture.schema.db().as_ref())
+        .await
+        .unwrap();
+    later(&fixture);
+    let position = WatchPosition {
+        file_id: None,
+        position_ms: 40_000,
+        duration_ms: Some(100_000),
+    };
+    let expected = [(movie, at, WatchChange::Progress(Some(position)))];
+    assert_eq!(waiting(&fixture, link).await, expected);
 }
 
 /// Two episodes the indexer finds to be one: the one that goes takes nothing

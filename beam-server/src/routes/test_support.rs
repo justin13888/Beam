@@ -179,6 +179,16 @@ pub(crate) fn in_memory_playback(
     playback_over(watch_state, files, movies, shows)
 }
 
+/// The sources of `movies` and of episodes, from `files`, with nothing probed.
+pub(crate) fn sources_over(
+    files: &Arc<InMemoryFileRepository>,
+    movies: &Arc<InMemoryMovieRepository>,
+) -> Arc<SourceCatalog> {
+    Arc::new(SourceCatalog::new(crate::services::sources::SourceRepositories {movies: movies.clone(), files: files.clone(), streams: Arc::new(InMemoryMediaStreamRepository::default()), sidecars: Arc::new(
+            beam_domain::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository::default(),
+        ), chapters: Arc::new(beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default()), trickplay: Arc::new(beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default()), markers: Arc::new(beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository::default()),}))
+}
+
 /// [`in_memory_playback`] over a watched state the test keeps.
 pub(crate) fn playback_over(
     watch_state: Arc<InMemoryWatchStateRepository>,
@@ -186,9 +196,7 @@ pub(crate) fn playback_over(
     movies: Arc<InMemoryMovieRepository>,
     shows: Arc<InMemoryShowRepository>,
 ) -> Arc<dyn PlaybackService> {
-    let sources = Arc::new(SourceCatalog::new(crate::services::sources::SourceRepositories {movies: movies.clone(), files: files.clone(), streams: Arc::new(InMemoryMediaStreamRepository::default()), sidecars: Arc::new(
-            beam_domain::repositories::sidecar_subtitle::in_memory::InMemorySidecarSubtitleRepository::default(),
-        ), chapters: Arc::new(beam_domain::repositories::chapter::in_memory::InMemoryChapterRepository::default()), trickplay: Arc::new(beam_domain::repositories::trickplay::in_memory::InMemoryTrickplayRepository::default()), markers: Arc::new(beam_domain::repositories::markers::in_memory::InMemoryMarkerRepository::default()),}));
+    let sources = sources_over(&files, &movies);
     Arc::new(DbPlaybackService::new(PlaybackRepositories {
         watch_state,
         files,

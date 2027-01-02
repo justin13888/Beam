@@ -556,7 +556,7 @@ impl AppServices {
             Arc::new(DbMetadataService::new(MetadataRepositories {
                 movies: movie_repo.clone(),
                 shows: show_repo.clone(),
-                sources,
+                sources: sources.clone(),
                 catalog: Arc::new(beam_index::repositories::SqlCatalogRepository::new(
                     db.clone(),
                 )),
@@ -675,7 +675,7 @@ impl AppServices {
         let services = Self {
             stacks_link: StacksLink::from_config(
                 &config.stacks,
-                stacks_repositories(&db, &user_repo, &movie_repo, &show_repo),
+                stacks_repositories(&db, &user_repo, &movie_repo, &show_repo, &sources),
                 clock.clone(),
             )?,
             access,

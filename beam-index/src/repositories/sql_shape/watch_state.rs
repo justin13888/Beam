@@ -46,18 +46,20 @@ async fn a_report_is_one_upsert_on_the_titles_unique_index() {
             .await;
         drop(repo);
 
-        let sql = statements(db);
-        assert_eq!(sql.len(), 1, "a report must be a single statement");
+        let all = statements(db);
+        // With no link, nothing is kept for Stacks.
+        let sql = writes(&all);
+        assert_eq!(sql.len(), 1, "a report must write in a single statement");
         assert_contains(
-            &sql[0],
+            sql[0],
             &format!("ON CONFLICT (user_id, {column}) DO UPDATE"),
         );
         // Played is sticky and a play is counted only off the end.
         assert_contains(
-            &sql[0],
+            sql[0],
             "completed = watch_state.completed OR excluded.completed",
         );
-        assert_contains(&sql[0], "THEN watch_state.play_count + 1");
+        assert_contains(sql[0], "THEN watch_state.play_count + 1");
         assert!(
             !sql[0].sql.contains("id = excluded.id"),
             "the primary key must survive the conflict:\n{}",

@@ -1,4 +1,5 @@
-//! When a title of a linked user was last watched or unwatched (issue #726).
+//! When a title of a linked user was last watched or unwatched (issue #726),
+//! and when its resume position was last cleared (issue #727).
 
 use sea_orm::entity::prelude::*;
 
@@ -11,7 +12,9 @@ pub struct Model {
     /// Exactly one of `movie_id` and `episode_id` is set.
     pub movie_id: Option<Uuid>,
     pub episode_id: Option<Uuid>,
-    pub changed_at: DateTimeWithTimeZone,
+    /// At least one of `changed_at` and `cleared_at` is set.
+    pub changed_at: Option<DateTimeWithTimeZone>,
+    pub cleared_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

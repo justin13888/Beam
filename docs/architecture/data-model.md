@@ -626,7 +626,7 @@ has played or marked, whichever of the title's files they played.
 
 `CHECK ((movie_id IS NULL) <> (episode_id IS NULL))` and `CHECK ((episode_id IS NULL) = (show_id IS
 NULL))`. Unique indexes on `(user_id, movie_id)` and `(user_id, episode_id)` -- the conflict targets
-of the single-statement upserts -- and indexes on `(user_id, last_played_at DESC, id DESC)` for
+of the upserts -- and indexes on `(user_id, last_played_at DESC, id DESC)` for
 history's keyset pages and `(user_id, show_id)`.
 
 A report reaching 95% of the duration (`COMPLETED_THRESHOLD`) sets `completed`, puts the position
@@ -849,8 +849,9 @@ Indexes: unique on `user_id` and on `account_id` where `ended_at IS NULL`, so an
 active link.
 
 ### `stacks_outbox` / `stacks_title_changes` / `stacks_seen_events` / `stacks_asked_titles`
-What keeps a linked user's watched titles the same on both servers
-([#726](https://github.com/justin13888/beam/issues/726)). Every row belongs to a link (`link_id`, FK →
+What keeps a linked user's watched titles and resume positions the same on both servers
+([#726](https://github.com/justin13888/beam/issues/726),
+[#727](https://github.com/justin13888/beam/issues/727)). Every row belongs to a link (`link_id`, FK →
 `stacks_links.id` CASCADE), so a user without one has none. A title is a `movie_id` or an `episode_id`,
 exactly one by a CHECK, and its rows go with it (CASCADE).
 
@@ -862,13 +863,25 @@ exactly one by a CHECK, and its rows go with it (CASCADE).
 | `id` | UUID | no | unique; the event's id, the same each time it is sent |
 | `movie_id`, `episode_id`, `show_id` | UUID | yes | the title; `show_id` with an episode only |
 | `at` | TIMESTAMPTZ | no | when it changed |
-| `is_play` | BOOLEAN | no | played, or else unwatched |
+| `is_play` | BOOLEAN | no | played |
+| `is_progress` | BOOLEAN | no | default `false`; its resume position changed. Never with `is_play`; with neither, the title was unwatched |
 | `watched_at` | TIMESTAMPTZ | yes | when it was played; NULL when that is not known, as for a mark by hand |
 | `by_hand` | BOOLEAN | no | default `false` |
 | `plays` | INTEGER | yes | `CHECK > 0`; the title's total, as a new link sends it. NULL for one play |
+| `position_ms` | BIGINT | yes | `CHECK > 0`; where the title was stopped, in `file_id`. NULL when the position was cleared |
+| `duration_ms` | BIGINT | yes | `CHECK > 0`; the length `position_ms` was measured against |
+| `file_id` | UUID | yes | FK → `files.id`, `ON DELETE SET NULL` |
+| `not_before` | TIMESTAMPTZ | yes | set for a position and nothing else, by a CHECK: when it may be sent |
 
-**`stacks_title_changes`**: `changed_at`, when the title was last watched or unwatched, unique per link and
-title. It outlives the `watch_state` row, so an older play that arrives late does not undo an unwatching.
+One position waits per title. A new one takes the old one's place, under an id of its own, and its
+`not_before`; the first waits 30 seconds (`POSITION_INTERVAL`). Handing a position out to be sent moves its
+`not_before` 30 seconds on. So a title being played is sent at most that often, a later report never puts it
+off, and the place where it was stopped is sent in the end.
+
+**`stacks_title_changes`**: `changed_at`, when the title was last watched or unwatched, and `cleared_at`, when
+its resume position was last cleared, unique per link and title. At least one is set. They outlive the
+`watch_state` row, so an older play or position that arrives late does not undo an unwatching or a clearing.
+When a position was reached is the row's `last_played_at`.
 
 **`stacks_seen_events`** (PK `(link_id, event_id)`): the events of Stacks that were dealt with.
 
@@ -879,7 +892,10 @@ covers every way a title is added, matched or merged, without any of them knowin
 A change to `watch_state` and its rows here are one transaction, which first locks the user's row
 (`FOR NO KEY UPDATE`). So no play falls between a new link's history and its first event, and a change made
 here and one that arrives are never decided on the same old state. Making a link writes one outbox row for
-each watched title, so a restart does not lose the first merge. Where the indexer merges two titles,
+each watched title and then one for each position, so a restart does not lose the first merge. Links made
+before positions were synced have none of those: the migration that added them
+(`m20270102_000002_stacks_positions`) empties `stacks_asked_titles` instead, and comparing every title again
+exchanges them both ways. Where the indexer merges two titles,
 `WatchStateRepository::carry` moves these rows with the watched state, and has the title that stays asked
 for again, because Stacks may never have heard of the other's history. A merge changes every user's rows, so
 it first locks all users with a link.
@@ -887,7 +903,15 @@ it first locks all users with a link.
 Both sides' changes meet in `beam_domain::models::watch_sync::SyncedTitle`: a play that is not older than the
 last unwatching counts, and an unwatching that is newer than the last change forgets the title. A whole
 history, as a first link sends it, is taken only by a server where the title is not watched: added to
-another, the same plays could count twice.
+another, the same plays could count twice. A position is taken only when it is newer than everything done to
+the title here, and finishing or unwatching a title clears an older one. When the two compare a title and
+Stacks still has a position that is older than its clearing here, Beam tells it of the clearing.
+
+Stacks is told a position in the whole title, with the title's length, and answers in the same terms
+(`beam-server/src/services/stacks_link/positions.rs`); for a movie in parts, Beam converts it from and to one
+part. One that arrives is placed in a source whose length differs by at most 5% of the longer, the last
+played if it fits and else the closest, and no further than its end. If no source fits, it is from another cut
+and is dropped.
 
 ## Invariants
 
