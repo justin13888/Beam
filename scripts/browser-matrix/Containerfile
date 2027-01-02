@@ -30,5 +30,5 @@ RUN apt-get update \
 WORKDIR /probe
 COPY cases.mjs make-media.mjs ./
 RUN node make-media.mjs /media
-COPY probe.html probe.mjs serve.mjs ./
+COPY name.mjs probe.html probe.mjs serve.mjs ./
 ENTRYPOINT ["node", "serve.mjs"]

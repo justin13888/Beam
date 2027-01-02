@@ -59,7 +59,7 @@ function combine(container, video, audio) {
         video,
         audio,
         type: `${mime}; ${codecs}`,
-        // What beam-web asks when it would repackage a Matroska file as MP4.
+        // The same tracks as the MP4 beam-web would repackage a Matroska file as.
         repackagedType: container === "mp4" ? null : `video/mp4; ${codecs}`,
     }];
 }

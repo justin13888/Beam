@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { AUDIO, CASES, CONTAINER, DEEP, PLAIN, VIDEO } from "./cases.mjs";
+import { isResultName } from "./name.mjs";
 
 const RESULTS = join(import.meta.dirname, "results");
 const DOCUMENT = join(import.meta.dirname, "../../docs/browser-matrix.md");
@@ -12,7 +13,7 @@ const BEGIN = "<!-- begin: written by scripts/browser-matrix/report.mjs -->";
 const END = "<!-- end: written by scripts/browser-matrix/report.mjs -->";
 
 function save({ name, results, ...about }) {
-    if (!/^[a-z0-9-]+$/.test(name ?? ""))
+    if (!isResultName(name))
         throw new Error(`a result needs a ?name= of a-z, 0-9 and -, not ${JSON.stringify(name)}`);
     const lines = Object.entries(results).map(
         ([id, result]) => `        ${JSON.stringify(id)}: ${JSON.stringify(result)}`);

@@ -6,6 +6,7 @@ import { createReadStream, existsSync, mkdtempSync, readFileSync, statSync, writ
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isResultName } from "./name.mjs";
 
 const PORT = 8139;
 const LIMIT_MS = 30 * 60_000;
@@ -94,6 +95,11 @@ const server = createServer(async (request, response) => {
     const { pathname, searchParams } = new URL(request.url, "http://probe");
     const media = /^\/media\/([\w-]+\.\w+)$/.exec(pathname);
     if (media) return sendMedia(media[1], request, response);
+    // Before the files play, not after: report.mjs cannot save a result without one.
+    if (mode === "serve" && ["/", "/result"].includes(pathname) && !isResultName(searchParams.get("name"))) {
+        response.writeHead(400, { "Content-Type": "text/plain" });
+        return response.end("Name this browser in the address, in a-z, 0-9 and -: /?name=safari-macos\n");
+    }
     if (request.method === "POST" && pathname === "/result") {
         try {
             const { userAgent, results } = JSON.parse(await body(request));
