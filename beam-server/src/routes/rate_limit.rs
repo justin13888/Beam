@@ -3,7 +3,7 @@
 //!
 //! # Scope (deliberate)
 //!
-//! Five limiter *classes*, each keyed per client:
+//! Six limiter *classes*, each keyed per client:
 //!
 //! * **auth** — `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/device`,
 //!   `/v1/auth/app/confirm` and `/v1/auth/app/token`. These carry a sign-in and are the classic credential-stuffing /
@@ -24,6 +24,10 @@
 //! * **link_probe** — `GET /v1/link-probe`. Each answer is megabytes the server
 //!   makes for the asking. Not a setting: a client measures once for each
 //!   network it is on, and one refused plays as if it had never asked.
+//! * **peer** — `/v1/peer`, what the connected Stacks server calls (ADR-0029):
+//!   one budget for its signed operations, another for the public key. Not a
+//!   setting: Stacks batches what it sends and stays far below it. What it caps
+//!   is how many signatures a stranger can have checked.
 //!
 //! Everything else is intentionally *not* limited:
 //!
@@ -102,6 +106,8 @@ pub enum Class {
     BackchannelLogout,
     /// `GET /v1/link-probe`.
     LinkProbe,
+    /// `/v1/peer`.
+    Peer,
 }
 
 /// [`Class::BackchannelLogout`]'s requests per minute.
@@ -109,6 +115,9 @@ pub(crate) const BACKCHANNEL_LOGOUTS_PER_MINUTE: u32 = 300;
 
 /// [`Class::LinkProbe`]'s requests per minute, for everybody at one address.
 pub(crate) const LINK_PROBES_PER_MINUTE: u32 = 30;
+
+/// [`Class::Peer`]'s requests per minute.
+pub(crate) const PEER_REQUESTS_PER_MINUTE: u32 = 300;
 
 impl Class {
     /// The name this class reports in `X-RateLimit-*`.
@@ -119,6 +128,7 @@ impl Class {
             Self::DevicePoll => "device_poll",
             Self::BackchannelLogout => "backchannel_logout",
             Self::LinkProbe => "link_probe",
+            Self::Peer => "peer",
         }
     }
 
@@ -130,6 +140,7 @@ impl Class {
             Self::DevicePoll => config.rate_limit_device_poll_per_minute,
             Self::BackchannelLogout => BACKCHANNEL_LOGOUTS_PER_MINUTE,
             Self::LinkProbe => LINK_PROBES_PER_MINUTE,
+            Self::Peer => PEER_REQUESTS_PER_MINUTE,
         }
         .max(1)
     }

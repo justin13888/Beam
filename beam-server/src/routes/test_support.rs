@@ -766,6 +766,7 @@ fn services_over(
             crate::services::release_check::ReleaseCheck::running_version(),
         )),
         markers: idle_markers(),
+        stacks_link: None,
     }
 }
 

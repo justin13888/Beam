@@ -25,7 +25,7 @@ use crate::models::{
     AdminStatusCounts, AdminUser, AdminUserConnection, CreateLibraryRequest, EnrichmentQueueCounts,
     FieldError, Library, LibraryConnection, LibraryFile, LibraryFileConnection,
     LibraryTelemetryPreview, LogLevel, PageInfo, PlaybackTelemetryReport, RecentScan, ScanJob,
-    UpdateAdminUserRequest, UserAccess, WatcherStatus,
+    StacksConnection, UpdateAdminUserRequest, UserAccess, WatcherStatus,
 };
 use crate::routes::access::caller_access;
 use crate::routes::admin_sessions::require_recent_sign_in;
@@ -907,6 +907,21 @@ pub async fn set_admin_user_access(
     )
     .await;
     Ok(Json(stored))
+}
+
+/// The connected Stacks server and how it is doing, with this server's link
+/// fingerprint.
+///
+/// What was last seen of it is kept in memory, so it starts over with this
+/// server.
+#[kynos::get("/admin/stacks", tag = Admin, operation_id = "getStacksConnection")]
+pub async fn get_stacks_connection(
+    _auth: AdminAuth,
+    Inject(state): Inject<AppState>,
+) -> Json<StacksConnection> {
+    Json(StacksConnection {
+        server: state.services.stacks_link.as_deref().map(Into::into),
+    })
 }
 
 // ── Admin system status (admin only, issue #85) ─────────────────────────────

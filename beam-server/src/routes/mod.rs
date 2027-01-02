@@ -20,6 +20,7 @@ pub mod media;
 pub mod metrics_mw;
 pub mod middleware;
 mod origin;
+pub mod peers;
 pub mod people;
 pub mod playback;
 pub mod rate_limit;
@@ -89,12 +90,29 @@ pub type SameOriginOnWrites = When<UnsafeMethods, middleware::EnforceSameOrigin>
 /// return type that silently widens. The last group mounted comes first, and
 /// within a group its last interceptor does.
 pub type RestScopes = Cons<
+    // What the Stacks server signs.
+    BeamLimiter,
+    Cons<
+        peers::Signatures,
+        Cons<
+            SameOriginOnWrites,
+            Cons<
+                // The link key.
+                BeamLimiter,
+                Cons<SameOriginOnWrites, LinkProbeScopes>,
+            >,
+        >,
+    >,
+>;
+
+/// [`RestScopes`] beneath the peer operations.
+type LinkProbeScopes = Cons<
     // The link probe.
     BeamLimiter,
     Cons<SameOriginOnWrites, SignInScopes>,
 >;
 
-/// [`RestScopes`] beneath its last group.
+/// [`LinkProbeScopes`] beneath its last group.
 type SignInScopes = Cons<
     // The identity provider's logouts.
     BeamLimiter,
@@ -210,6 +228,10 @@ pub fn rest_routes() -> Router<AppState, Propagate, (), RestScopes> {
                 .mount(kynos::routes![link_probe::probe_link])
                 .intercept(BeamRateLimit::interceptor(Class::LinkProbe)),
         )
+        // What the connected Stacks server calls (ADR-0029): its own rate
+        // limit, and its own credential where it signs.
+        .group(peers::key_group())
+        .group(peers::signed_group())
 }
 
 /// The catalogue reads, mounted ahead of the search group.
@@ -306,6 +328,7 @@ fn member_routes() -> Group<AppState, Propagate, Cons<SameOriginOnWrites, ()>> {
             admin_sessions::stop_admin_stream,
             admin_sessions::list_admin_problems,
         ])
+        .mount(kynos::routes![admin::get_stacks_connection])
         .mount(kynos::routes![
             upload_limits::get_upload_limits,
             upload_limits::set_upload_limits,

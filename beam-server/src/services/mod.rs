@@ -18,6 +18,7 @@ pub mod problems;
 pub mod provider_status;
 pub mod release_check;
 pub mod sources;
+pub mod stacks_link;
 pub mod stream_access;
 pub mod stream_cache;
 pub mod stream_registry;

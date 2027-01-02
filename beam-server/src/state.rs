@@ -55,6 +55,7 @@ use crate::{
         playback_telemetry::PlaybackTelemetryService,
         release_check::ReleaseCheck,
         sources::{SourceCatalog, SourceRepositories},
+        stacks_link::StacksLink,
         stream_cache::BoundedStreamGrantCache,
         subtitle::{DbSubtitleService, SubtitleService},
         telemetry::LibraryReportService,
@@ -311,6 +312,8 @@ pub struct AppServices {
     /// by `/v1/admin/files/{file_id}/markers`, and detected in the
     /// background by the pass loop `main` always runs.
     pub markers: Arc<MarkerService>,
+    /// The Stacks server the operator connected (ADR-0029), if any.
+    pub stacks_link: Option<Arc<StacksLink>>,
 }
 
 /// What [`AppServices::build`] builds: the services, and what the process
@@ -736,6 +739,11 @@ impl AppServices {
             trickplay,
             release_check,
             markers: Arc::new(markers),
+            stacks_link: StacksLink::from_config(
+                &config.stacks,
+                Arc::new(beam_index::repositories::SqlLinkNonceRepository::new(db)),
+                clock,
+            )?,
         };
 
         Ok(BuiltServices {

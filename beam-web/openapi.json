@@ -18971,6 +18971,143 @@
         ]
       }
     },
+    "/v1/admin/stacks": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The connected Stacks server and how it is doing, with this server's link fingerprint.",
+        "description": "What was last seen of it is kept in memory, so it starts over with this\nserver.",
+        "operationId": "getStacksConnection",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#admin-required"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StacksConnection"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BeamSession": [
+              "admin"
+            ]
+          },
+          {
+            "BeamSessionPlainHttp": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/admin/upload-limits": {
       "get": {
         "tags": [
@@ -27389,6 +27526,520 @@
         ]
       }
     },
+    "/v1/peer/key": {
+      "get": {
+        "tags": [
+          "peer"
+        ],
+        "summary": "This server's public link key, for the Stacks server to check its requests with.",
+        "description": "Anybody may read it. It proves nothing until its fingerprint is the one an\nadministrator was given.",
+        "operationId": "getLinkKey",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicKeyDocument"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Link not configured",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#link-not-configured"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#rate-limited"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/peer/links/end": {
+      "post": {
+        "tags": [
+          "peer"
+        ],
+        "summary": "End a link between two accounts, because the Stacks server ended its side.",
+        "description": "Succeeds for a link that has already ended or never existed. This server\nkeeps no links between accounts yet, so every link is one that never\nexisted.",
+        "operationId": "endPeerLink",
+        "parameters": [
+          {
+            "name": "Signature-Input",
+            "in": "header",
+            "description": "What the `ed25519` and `ml-dsa-65` signatures cover, and their\nparameters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Content-Digest",
+            "in": "header",
+            "description": "The SHA-256 of the body: `sha-256=:…:`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Stacks-Link-Receiver",
+            "in": "header",
+            "description": "The key fingerprint of the server the request is for.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized; Signature refused",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Signature"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/peer-protocol.md#signature-refused"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request rejected; Malformed Origin/Referer header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#cross-origin-rejected"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Cross-origin request rejected"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://beam.justinchung.net/reference/errors/#malformed-origin"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Malformed Origin/Referer header"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://beam.justinchung.net/reference/errors/#rate-limited"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "PeerSignature": []
+          }
+        ]
+      }
+    },
     "/metrics": {
       "get": {
         "tags": [
@@ -32171,6 +32822,123 @@
         ],
         "description": "Everything wrong now: what `GET /v1/admin/problems` returns, the most\nsevere first, always as one complete page."
       },
+      "StacksServerState": {
+        "type": "string",
+        "enum": [
+          "unchecked",
+          "reachable",
+          "unreachable"
+        ],
+        "description": "Whether the Stacks server is there."
+      },
+      "StacksFailure": {
+        "properties": {
+          "failed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in a sentence for the administrator."
+          }
+        },
+        "type": "object",
+        "required": [
+          "failed_at",
+          "reason"
+        ],
+        "description": "A check of the Stacks server that failed."
+      },
+      "StacksServer": {
+        "properties": {
+          "own_fingerprint": {
+            "type": "string",
+            "description": "The fingerprint of this server's own link key, for the administrator of\nthe Stacks server."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The fingerprint the Stacks server's link key has to have."
+          },
+          "url": {
+            "type": "string",
+            "description": "The address users open Stacks at."
+          },
+          "server_url": {
+            "type": "string",
+            "description": "The address this server calls Stacks at."
+          },
+          "state": {
+            "$ref": "#/components/schemas/StacksServerState"
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last checked."
+          },
+          "last_contact_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it last passed a check, or sent a request that was accepted."
+          },
+          "clock_difference_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many seconds its clock is ahead of this server's; negative when it\nis behind."
+          },
+          "clock_tolerance_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How far apart the clocks may be before signed requests are refused."
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StacksFailure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last check that failed, kept once the server is back."
+          }
+        },
+        "type": "object",
+        "required": [
+          "own_fingerprint",
+          "fingerprint",
+          "url",
+          "server_url",
+          "state",
+          "clock_tolerance_secs"
+        ],
+        "description": "The connected Stacks server, and how it is doing since this server started."
+      },
+      "StacksConnection": {
+        "properties": {
+          "server": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StacksServer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` when the operator configured none."
+          }
+        },
+        "type": "object",
+        "description": "The Stacks server this one is connected to, if any."
+      },
       "UploadLimitKbps": {
         "type": [
           "integer",
@@ -32978,6 +33746,47 @@
           "logout_token"
         ],
         "description": "The form an identity provider posts to `/v1/auth/backchannel-logout`."
+      },
+      "PublicKeyDocument": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "The version of this document and of the key's encoding: 1."
+          },
+          "ed25519": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The Ed25519 public key: 32 bytes, base64url without padding."
+          },
+          "ml_dsa_65": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "The ML-DSA-65 public key: 1952 bytes, base64url without padding."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "ed25519",
+          "ml_dsa_65"
+        ],
+        "description": "A server's public key, as it publishes it. Anyone may read it, and it\nproves nothing until it matches a fingerprint an administrator configured."
+      },
+      "EndLink": {
+        "properties": {
+          "link": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "link"
+        ],
+        "description": "Tell the other server that a link was ended. Succeeds for one that was\nalready ended or never existed."
       }
     },
     "securitySchemes": {
@@ -32998,6 +33807,12 @@
         "name": "grant",
         "in": "query",
         "description": "Short-lived signature over one file, one user and one session, issued by `POST /v1/files/{file_id}/grant` (ADR-0022). Fetches that file's bytes and nothing else, under the user's access policy, and stops working when the session ends."
+      },
+      "PeerSignature": {
+        "type": "apiKey",
+        "name": "Signature",
+        "in": "header",
+        "description": "The Stacks server's hybrid Ed25519 and ML-DSA-65 signatures over the request (HTTP Message Signatures, RFC 9421), as the Stacks peer protocol specifies (ADR-0029). Only the server the administrator connected is accepted. Not for clients: they present a session."
       }
     }
   },
@@ -33021,6 +33836,10 @@
     {
       "name": "auth",
       "description": "Sign-in, sessions, and the current user"
+    },
+    {
+      "name": "peer",
+      "description": "What the connected Stacks server calls, signed with its link key. Not for clients"
     },
     {
       "name": "internal",
