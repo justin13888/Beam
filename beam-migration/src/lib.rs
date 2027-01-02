@@ -48,6 +48,7 @@ mod m20261229_000001_language_filter_indexes;
 mod m20261229_000001_title_reports;
 mod m20270101_000001_link_nonces;
 mod m20270101_000001_stacks_account_links;
+mod m20270102_000001_stacks_watch_sync;
 
 pub use m20261008_000001_tracks_subtitles::RENAMED_FFMPEG_CODECS;
 
@@ -102,6 +103,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261229_000001_title_reports::Migration),
             Box::new(m20270101_000001_link_nonces::Migration),
             Box::new(m20270101_000001_stacks_account_links::Migration),
+            Box::new(m20270102_000001_stacks_watch_sync::Migration),
         ]
     }
 }

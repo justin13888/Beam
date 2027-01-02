@@ -23,6 +23,7 @@ pub mod title_report;
 pub mod trickplay;
 pub mod upload_limits;
 pub mod watch_state;
+pub mod watch_sync;
 
 pub use access::*;
 pub use admin_log::*;
@@ -52,3 +53,4 @@ pub use title_report::*;
 pub use trickplay::*;
 pub use upload_limits::*;
 pub use watch_state::*;
+pub use watch_sync::*;

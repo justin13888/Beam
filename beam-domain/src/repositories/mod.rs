@@ -29,6 +29,7 @@ pub mod title_report;
 pub mod trickplay;
 pub mod upload_limits;
 pub mod watch_state;
+pub mod watch_sync;
 
 pub use access_policy::AccessPolicyRepository;
 pub use admin_log::AdminLogRepository;
@@ -55,3 +56,4 @@ pub use title_report::TitleReportRepository;
 pub use trickplay::TrickplayRepository;
 pub use upload_limits::UploadLimitsRepository;
 pub use watch_state::WatchStateRepository;
+pub use watch_sync::WatchSyncRepository;
