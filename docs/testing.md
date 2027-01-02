@@ -424,9 +424,8 @@ Two gaps are deliberate:
   output, under the image's Content-Security-Policy, which `vite.config.ts` reads from the
   `Caddyfile`; what the suite does not exercise is the rest of the image's Caddy configuration.
   Switching to the `web` service is now possible and not yet done.
-- **One browser engine.** Chromium only. Whether a title direct-plays is decided by the browser's
-  decoders, and the cross-browser matrix is a separate question
-  ([#139](https://github.com/justin13888/beam/issues/139)). For repackaged Matroska, **Safari,
+- **One browser engine.** Chromium only. Which files each browser opens by itself is measured apart
+  from this suite, in the [browser matrix](browser-matrix.md). For repackaged Matroska, **Safari,
   Firefox and HEVC in any browser are unverified**: the code asks each browser what it decodes, but
   only Chromium on Linux, with H.264 and VP9, has been seen to play it. The same goes for the sound
   the page decodes and the subtitles it draws: no phone, tablet or television has been tried, nor how
@@ -582,6 +581,14 @@ that host was under, so they catch a server that got twice as slow, not one that
 slower. That is the trade the tier makes to stay green on a shared machine. It needs a container
 runtime, an FFmpeg CLI and Dex's port 5556, and it is only meaningful on a host whose capacity is
 known, so it sits outside `ci` (NFR-201) and, unlike `e2e:server`, no CI job runs it.
+
+## The browser matrix
+
+`mise run browser:matrix` plays a short file of every container, video codec and audio codec Beam
+meets in the current Chrome and Firefox, and writes [`browser-matrix.md`](browser-matrix.md), which
+says how each answer is reached and how to measure a browser on another machine. It reports and judges
+nothing, and needs a container runtime, so it is outside `ci` and no CI job runs it. It fails only
+when a browser gives no result or plays no file at all. The probe has no tests of its own.
 
 ## The long-distance tier
 

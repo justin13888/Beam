@@ -847,6 +847,17 @@ arg "[mode]" help="web (default), verify, android or tcp"
 '''
 run = 'scripts/netbench/run.sh ${usage_mode:-web}'
 
+[tasks."browser:matrix"]
+description = "Opt-in: play every container and codec in Chrome and Firefox, and write docs/browser-matrix.md (needs a container runtime)"
+# The browser capability matrix (#139). Deliberately outside `ci` and every CI
+# job: it needs a container runtime (NFR-201), downloads both browsers, and
+# reports what they do rather than passing or failing. `serve` measures a browser
+# on another machine or a phone; docs/browser-matrix.md says how.
+usage = '''
+arg "[mode]" help="all (default), chrome, firefox, serve or report"
+'''
+run = 'scripts/browser-matrix/run.sh ${usage_mode:-all}'
+
 [tasks."k8s:smoke"]
 description = "Opt-in: install the Helm chart into a throwaway k3d cluster, run e2e-server tests through its ingress, upgrade it and check again (needs a container runtime)"
 depends = ["deps:ffmpeg-build"]
