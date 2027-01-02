@@ -1551,3 +1551,89 @@ async fn the_user_lists_migration_drops_entries_and_reverses_to_an_empty_table()
 
     scoped.drop_schema().await.expect("drop schema");
 }
+
+/// Links made before positions were synced exchange them by comparing every
+/// title again, and what already waits for Stacks stays as it is. `down()`
+/// keeps that too, and drops the positions the old schema has no place for.
+#[tokio::test]
+async fn the_stacks_positions_migration_compares_every_title_again_and_reverses() {
+    use sea_orm_migration::sea_orm::ConnectionTrait;
+
+    let scoped = ScopedSchema::create("stacks_positions")
+        .await
+        .expect("create schema");
+    let db = scoped.db();
+    let db = db.as_ref();
+    up_to_just_before(db, "m20270102_000002_stacks_positions").await;
+
+    let id = |n: u32| format!("'00000000-0000-0000-0000-{n:012}'");
+    let (user, movie, link) = (id(1), id(2), id(3));
+    for seed in [
+        format!(
+            "INSERT INTO users (id, display_name, is_admin, oidc_issuer, oidc_subject, \
+                                created_at, updated_at) \
+             VALUES ({user}, 'one', false, 'iss', 'one', now(), now())"
+        ),
+        format!(
+            "INSERT INTO movies (id, title, identity_key, created_at, updated_at) \
+             VALUES ({movie}, 'One', 'one|', now(), now())"
+        ),
+        format!(
+            "INSERT INTO stacks_links (id, user_id, account_id, account_name, linked_at) \
+             VALUES ({link}, {user}, 'a', 'Ada', now())"
+        ),
+        format!(
+            "INSERT INTO stacks_outbox (link_id, movie_id, at, is_play) \
+             VALUES ({link}, {movie}, now(), false)"
+        ),
+        format!(
+            "INSERT INTO stacks_asked_titles (link_id, movie_id, named) \
+             VALUES ({link}, {movie}, '1')"
+        ),
+    ] {
+        db.execute_unprepared(&seed).await.expect("seed");
+    }
+
+    up_all_or_nothing::<beam_migration::Migrator, _>(db, Some(1))
+        .await
+        .expect("the migration applies");
+    let asked = "SELECT named AS v FROM stacks_asked_titles";
+    assert_eq!(text_rows(db, asked).await, Vec::<String>::new());
+    let waiting = "SELECT concat(is_play, is_progress, not_before) AS v FROM stacks_outbox";
+    assert_eq!(text_rows(db, waiting).await, ["ff"]);
+
+    for refused in [
+        // A position always has a time it waits for, and nothing else has one.
+        format!(
+            "INSERT INTO stacks_outbox (link_id, movie_id, at, is_play, is_progress) \
+             VALUES ({link}, {movie}, now(), false, true)"
+        ),
+        "UPDATE stacks_outbox SET not_before = now()".to_owned(),
+        "UPDATE stacks_outbox SET position_ms = 1".to_owned(),
+        format!("INSERT INTO stacks_title_changes (link_id, movie_id) VALUES ({link}, {movie})"),
+    ] {
+        let result = db.execute_unprepared(&refused).await;
+        assert!(result.is_err(), "{refused}");
+    }
+
+    for seed in [
+        format!(
+            "INSERT INTO stacks_outbox (link_id, movie_id, at, is_play, is_progress, \
+                                        position_ms, not_before) \
+             VALUES ({link}, {movie}, now(), false, true, 1, now())"
+        ),
+        format!(
+            "INSERT INTO stacks_title_changes (link_id, movie_id, cleared_at) \
+             VALUES ({link}, {movie}, now())"
+        ),
+    ] {
+        db.execute_unprepared(&seed).await.expect("seed a position");
+    }
+    beam_migration::Migrator::down(db, Some(1))
+        .await
+        .expect("the migration reverses");
+    let waiting = "SELECT is_play::text AS v FROM stacks_outbox";
+    assert_eq!(text_rows(db, waiting).await, ["false"]);
+    let changes = "SELECT link_id::text AS v FROM stacks_title_changes";
+    assert_eq!(text_rows(db, changes).await, Vec::<String>::new());
+}

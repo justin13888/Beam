@@ -18,12 +18,24 @@ pub struct Model {
     pub episode_id: Option<Uuid>,
     pub show_id: Option<Uuid>,
     pub at: DateTimeWithTimeZone,
-    /// The title was watched; if not, it was unwatched.
+    /// The title was watched. If neither this nor `is_progress` is set, it was
+    /// unwatched.
     pub is_play: bool,
     pub watched_at: Option<DateTimeWithTimeZone>,
     pub by_hand: bool,
     /// Set for a whole history told at once: how often it was watched.
     pub plays: Option<i32>,
+    /// The title's resume position was set or cleared (issue #727). One of
+    /// these waits per title.
+    pub is_progress: bool,
+    /// Where it is, in the file it was measured in; `None` when it was
+    /// cleared.
+    pub position_ms: Option<i64>,
+    pub duration_ms: Option<i64>,
+    /// Set to NULL when that file is purged.
+    pub file_id: Option<Uuid>,
+    /// When a position may be sent; set for one and nothing else.
+    pub not_before: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

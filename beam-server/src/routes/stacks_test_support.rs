@@ -21,7 +21,9 @@ use kynos::http::{HeaderMap, Method, Uri};
 use kynos::test::{TestClient, TestResponse};
 use stacks_link::{Fingerprint, PeerAddress, RequestHead, SecretKey};
 
-use super::test_support::{WithSession, make_app_state_with_clock, playback_over, served_client};
+use super::test_support::{
+    WithSession, make_app_state_with_clock, playback_over, served_client, sources_over,
+};
 use crate::models::time::timestamp;
 use crate::services::stacks_link::in_memory::{InMemoryStacksKeySource, InMemoryStacksPeer};
 use crate::services::stacks_link::{
@@ -99,6 +101,8 @@ impl Servers {
             users: self.users.clone(),
             movies: self.movies.clone(),
             shows: self.shows.clone(),
+            watch: self.watch.clone(),
+            sources: sources_over(&self.files, &self.movies),
         };
         let dependencies = StacksDependencies {
             source: self.source.clone(),

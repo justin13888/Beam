@@ -1,18 +1,24 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use sea_orm::DbErr;
 use uuid::Uuid;
 
 use crate::models::watch_sync::{ReceivedChange, TitleAnswer, TitleToAsk, WaitingChange};
 
-/// What keeps linked users' watched titles the same on Beam and on Stacks
-/// (issue #726).
+/// What keeps linked users' watched titles and resume positions the same on
+/// Beam and on Stacks (issues #726 and #727).
 ///
 /// The other half of it is in the writes themselves. For a user with an
 /// active link, [`crate::repositories::WatchStateRepository`] stores each play
-/// it counts and each title it unmarks as a [`WaitingChange`], in the
-/// transaction that writes the row, and
+/// it counts, each title it unmarks and each position it sets or clears as a
+/// [`WaitingChange`], in the transaction that writes the row, and
 /// [`crate::repositories::StacksLinkRepository::activate`] stores one for
-/// every title its user has watched.
+/// every title its user has watched and then one for every position.
+///
+/// One position waits per title, the last: for
+/// [`POSITION_INTERVAL`](crate::models::watch_sync::POSITION_INTERVAL) from the
+/// first it took the place of, so that a title being played is sent at most
+/// that often, and where it was stopped is sent in the end.
 ///
 /// Nothing here is for a link that was ended, and no method looks at what the
 /// user may see: nothing of it is shown to them.
@@ -21,9 +27,15 @@ pub trait WatchSyncRepository: Send + Sync + std::fmt::Debug {
     /// The active links.
     async fn links(&self) -> Result<Vec<Uuid>, DbErr>;
 
-    /// At most `limit` of the changes the peer of `link` has yet to hear of,
-    /// first made first.
-    async fn waiting(&self, link: Uuid, limit: u64) -> Result<Vec<WaitingChange>, DbErr>;
+    /// At most `limit` of the changes the peer of `link` has yet to hear of
+    /// and that may be sent at `now`, first made first. Each position among
+    /// them, and any that takes its place, then waits as long again.
+    async fn waiting(
+        &self,
+        link: Uuid,
+        now: DateTime<Utc>,
+        limit: u64,
+    ) -> Result<Vec<WaitingChange>, DbErr>;
 
     /// Forgets those of the waiting changes that `ids` names: they were
     /// delivered, or never can be.
@@ -52,9 +64,15 @@ pub trait WatchSyncRepository: Send + Sync + std::fmt::Debug {
 
     /// Merges what Stacks answered for titles, as
     /// [`crate::models::watch_sync::SyncedTitle::settle`] says, and does not
-    /// ask for them again. What Stacks has to hear becomes a waiting change.
+    /// ask for them again. What Stacks has to hear becomes a waiting change,
+    /// a position as if it was reached at `now`: one may just have been sent.
     /// Nothing is kept for a link that is not active.
-    async fn settle(&self, link: Uuid, answers: Vec<TitleAnswer>) -> Result<(), DbErr>;
+    async fn settle(
+        &self,
+        link: Uuid,
+        now: DateTime<Utc>,
+        answers: Vec<TitleAnswer>,
+    ) -> Result<(), DbErr>;
 }
 
 /// Test doubles. Gated behind `test-utils` so downstream crates can depend on
@@ -67,12 +85,10 @@ pub mod in_memory {
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
 
-    use chrono::{DateTime, Utc};
-
     use super::*;
     use crate::models::stacks_link::StacksAccountLink;
     use crate::models::watch_state::{WatchState, WatchTarget};
-    use crate::models::watch_sync::{SyncedRow, SyncedTitle, WatchChange};
+    use crate::models::watch_sync::{POSITION_INTERVAL, SyncedRow, SyncedTitle, WatchChange};
     use crate::repositories::movie::in_memory::InMemoryMovieRepository;
     use crate::repositories::show::in_memory::InMemoryShowRepository;
     use crate::repositories::watch_state::in_memory::{InMemoryWatchStateRepository, fresh, key};
@@ -85,40 +101,80 @@ pub mod in_memory {
         merging: HashSet<Uuid>,
         /// The links whose titles were noted in `asked` as they were made.
         noted: HashSet<Uuid>,
-        waiting: Vec<(Uuid, WaitingChange)>,
+        waiting: Vec<Waiting>,
         changed: HashMap<(Uuid, Uuid), DateTime<Utc>>,
+        cleared: HashMap<(Uuid, Uuid), DateTime<Utc>>,
         seen: HashSet<(Uuid, Uuid)>,
         asked: HashMap<(Uuid, Uuid), String>,
     }
 
+    #[derive(Debug)]
+    struct Waiting {
+        link: Uuid,
+        change: WaitingChange,
+        /// Set for a position only.
+        not_before: Option<DateTime<Utc>>,
+    }
+
+    impl Waiting {
+        fn is_position_of(&self, link: Uuid, title: Uuid) -> bool {
+            self.link == link
+                && key(self.change.target) == title
+                && matches!(self.change.change, WatchChange::Progress(_))
+        }
+    }
+
     impl SyncTables {
         /// What activating each of `links` stores: a change for every title
-        /// its user has watched. Called before anything else is written.
+        /// its user has watched, and for every position. Called before
+        /// anything else is written.
         pub(crate) fn begin(&mut self, links: &[StacksAccountLink], rows: &[WatchState]) {
             for link in links {
                 if !self.merging.insert(link.id) {
                     continue;
                 }
-                let mut watched: Vec<_> = rows
-                    .iter()
-                    .filter(|row| row.user_id == link.user_id)
-                    .filter_map(|row| Some((row.target, synced(row).history()?)))
-                    .collect();
-                watched.sort_by_key(|(target, (at, _))| (*at, key(*target)));
-                for (target, (at, change)) in watched {
-                    self.queue(link.id, target, at, change);
+                let of_user = rows.iter().filter(|row| row.user_id == link.user_id);
+                for told in [SyncedTitle::history, SyncedTitle::progress] {
+                    let mut titles: Vec<_> = of_user
+                        .clone()
+                        .filter_map(|row| Some((row.target, told(&synced(row))?)))
+                        .collect();
+                    titles.sort_by_key(|(target, (at, _))| (*at, key(*target)));
+                    for (target, (at, change)) in titles {
+                        self.queue(link.id, target, at, change, at);
+                    }
                 }
             }
         }
 
-        fn queue(&mut self, link: Uuid, target: WatchTarget, at: DateTime<Utc>, c: WatchChange) {
-            let waiting = WaitingChange {
+        /// A position waits from `since`.
+        fn queue(
+            &mut self,
+            link: Uuid,
+            target: WatchTarget,
+            at: DateTime<Utc>,
+            c: WatchChange,
+            since: DateTime<Utc>,
+        ) {
+            let mut not_before = None;
+            if matches!(c, WatchChange::Progress(_)) {
+                let replaced = self
+                    .waiting
+                    .extract_if(.., |it| it.is_position_of(link, key(target)))
+                    .filter_map(|it| it.not_before);
+                not_before = replaced.max().or(Some(since + POSITION_INTERVAL));
+            }
+            let change = WaitingChange {
                 id: Uuid::new_v4(),
                 target,
                 at,
                 change: c,
             };
-            self.waiting.push((link, waiting));
+            self.waiting.push(Waiting {
+                link,
+                change,
+                not_before,
+            });
         }
 
         /// A change the user of `link` made here.
@@ -129,8 +185,17 @@ pub mod in_memory {
             at: DateTime<Utc>,
             change: WatchChange,
         ) {
-            self.queue(link, target, at, change);
-            self.changed.insert((link, key(target)), at);
+            self.queue(link, target, at, change, at);
+            match change {
+                WatchChange::Play { .. } | WatchChange::Unwatched => {
+                    self.changed.insert((link, key(target)), at);
+                }
+                WatchChange::Progress(None) => {
+                    self.cleared.insert((link, key(target)), at);
+                }
+                // The row says when.
+                WatchChange::Progress(Some(_)) => {}
+            }
         }
 
         /// What [`crate::repositories::WatchStateRepository::carry`] does
@@ -142,20 +207,27 @@ pub mod in_memory {
             links: &[StacksAccountLink],
             rows: &[WatchState],
         ) {
-            for (_, waiting) in &mut self.waiting {
-                if key(waiting.target) == key(from) {
-                    waiting.target = to;
+            for Waiting { change, .. } in &mut self.waiting {
+                if key(change.target) == key(from) {
+                    change.target = to;
                 }
             }
-            let gone: Vec<_> = self
-                .changed
-                .extract_if(|(_, title), _| *title == key(from))
-                .collect();
-            for ((link, _), at) in gone {
-                let kept = self.changed.entry((link, key(to))).or_insert(at);
-                *kept = (*kept).max(at);
+            for times in [&mut self.changed, &mut self.cleared] {
+                let gone: Vec<_> = times
+                    .extract_if(|(_, title), _| *title == key(from))
+                    .collect();
+                for ((link, _), at) in gone {
+                    let kept = times.entry((link, key(to))).or_insert(at);
+                    *kept = (*kept).max(at);
+                }
             }
             for link in links {
+                let positions = self.waiting.iter();
+                let positions = positions.filter(|it| it.is_position_of(link.id, key(to)));
+                if let Some(last) = positions.map(|it| it.change.at).max() {
+                    self.waiting
+                        .retain(|it| !it.is_position_of(link.id, key(to)) || it.change.at == last);
+                }
                 let mut of_user = rows.iter().filter(|row| row.user_id == link.user_id);
                 if of_user.any(|row| key(row.target) == key(to)) {
                     self.asked.remove(&(link.id, key(to)));
@@ -171,8 +243,10 @@ pub mod in_memory {
                 completed: row.completed,
                 play_count: row.play_count,
                 last_played_at: row.last_played_at,
+                duration_secs: row.duration_secs,
+                last_file_id: row.last_file_id,
             }),
-            changed_at: None,
+            ..SyncedTitle::default()
         }
     }
 
@@ -278,10 +352,14 @@ pub mod in_memory {
         let mut title = SyncedTitle {
             row: found.and_then(|index| synced(&rows[index]).row),
             changed_at: tables.changed.get(&title_key).copied(),
+            cleared_at: tables.cleared.get(&title_key).copied(),
         };
         let result = f(&mut title);
         if let Some(at) = title.changed_at {
             tables.changed.insert(title_key, at);
+        }
+        if let Some(at) = title.cleared_at {
+            tables.cleared.insert(title_key, at);
         }
         match (title.row, found) {
             (None, None) => {}
@@ -298,6 +376,8 @@ pub mod in_memory {
                 row.completed = after.completed;
                 row.play_count = after.play_count;
                 row.last_played_at = after.last_played_at;
+                row.duration_secs = after.duration_secs;
+                row.last_file_id = after.last_file_id;
             }
         }
         result
@@ -309,28 +389,38 @@ pub mod in_memory {
             Ok(self.with(|_, _, links| links.iter().map(|link| link.id).collect()))
         }
 
-        async fn waiting(&self, link: Uuid, limit: u64) -> Result<Vec<WaitingChange>, DbErr> {
+        async fn waiting(
+            &self,
+            link: Uuid,
+            now: DateTime<Utc>,
+            limit: u64,
+        ) -> Result<Vec<WaitingChange>, DbErr> {
             Ok(self.with(|_, tables, _| {
-                let of_link = tables.waiting.iter().filter(|(held, _)| *held == link);
-                of_link
-                    .take(limit as usize)
-                    .map(|(_, waiting)| waiting.clone())
+                let due = tables
+                    .waiting
+                    .iter_mut()
+                    .filter(|it| it.link == link && it.not_before.is_none_or(|at| at <= now));
+                due.take(limit as usize)
+                    .map(|it| {
+                        it.not_before = it.not_before.map(|_| now + POSITION_INTERVAL);
+                        it.change.clone()
+                    })
                     .collect()
             }))
         }
 
         async fn forget_waiting(&self, ids: &[Uuid]) -> Result<(), DbErr> {
-            self.with(|_, tables, _| tables.waiting.retain(|(_, it)| !ids.contains(&it.id)));
+            self.with(|_, tables, _| tables.waiting.retain(|it| !ids.contains(&it.change.id)));
             Ok(())
         }
 
         async fn postpone(&self, ids: &[Uuid]) -> Result<(), DbErr> {
             self.with(|_, tables, _| {
-                for (link, gone) in tables
+                for gone in tables
                     .waiting
-                    .extract_if(.., |(_, it)| ids.contains(&it.id))
+                    .extract_if(.., |it| ids.contains(&it.change.id))
                 {
-                    tables.asked.remove(&(link, key(gone.target)));
+                    tables.asked.remove(&(gone.link, key(gone.change.target)));
                 }
             });
             Ok(())
@@ -371,18 +461,28 @@ pub mod in_memory {
             Ok(titles)
         }
 
-        async fn settle(&self, link: Uuid, answers: Vec<TitleAnswer>) -> Result<(), DbErr> {
+        async fn settle(
+            &self,
+            link: Uuid,
+            now: DateTime<Utc>,
+            answers: Vec<TitleAnswer>,
+        ) -> Result<(), DbErr> {
             self.with(|rows, tables, links| {
                 let Some(link) = active(links, link) else {
                     return;
                 };
-                for TitleAnswer { asked, state } in answers {
+                for answer in answers {
+                    let TitleAnswer {
+                        asked,
+                        state,
+                        position,
+                    } = answer;
                     let TitleToAsk { target, named } = asked;
                     let told = update(rows, tables, link, target, |title| {
-                        title.settle(state, link.linked_at)
+                        title.settle(state, position, link.linked_at)
                     });
-                    if let Some((at, change)) = told {
-                        tables.queue(link.id, target, at, change);
+                    for (at, change) in told {
+                        tables.queue(link.id, target, at, change, now);
                     }
                     tables.asked.insert((link.id, key(target)), named);
                 }

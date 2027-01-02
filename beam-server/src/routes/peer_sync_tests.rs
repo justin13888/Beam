@@ -1,4 +1,4 @@
-//! Syncing watched titles through the served router, from both sides: what a
+//! Syncing watched titles and resume positions through the served router, from both sides: what a
 //! user does in their browser, and events of a Stacks server that are signed
 //! for real. The stores keep what a restart would.
 
@@ -27,7 +27,7 @@ use stacks_link::wire::{
 use uuid::Uuid;
 
 use super::stacks_test_support::{Servers, account, browser};
-use crate::models::time::timestamp;
+use crate::models::time::{instant, timestamp};
 use crate::state::AppState;
 
 const EVENTS: &str = "/v1/peer/events";
@@ -73,6 +73,18 @@ fn play(title: LinkTitle, at: DateTime<Utc>) -> LinkEvent {
 
 fn unwatched(title: LinkTitle, at: DateTime<Utc>) -> LinkEvent {
     let change = LinkChange::Unwatched(LinkUnwatched { title });
+    LinkEvent::new(Uuid::new_v4(), timestamp(at), change)
+}
+
+fn position(position_secs: u64, duration_secs: u64) -> LinkPosition {
+    LinkPosition {
+        position_ms: position_secs * 1000,
+        duration_ms: Some(duration_secs * 1000),
+    }
+}
+
+fn progress(title: LinkTitle, at: DateTime<Utc>, position: Option<LinkPosition>) -> LinkEvent {
+    let change = LinkChange::Progress(LinkProgress { title, position });
     LinkEvent::new(Uuid::new_v4(), timestamp(at), change)
 }
 
@@ -171,8 +183,14 @@ impl World {
 
     /// Play a movie to `position_secs` of 100.
     async fn plays(&self, movie_id: Uuid, position_secs: f64) {
+        let file = self.file(movie_id, 100, None).await;
+        self.reports(file, position_secs).await;
+    }
+
+    /// Put in a file of a movie, or one part of it.
+    async fn file(&self, movie_id: Uuid, secs: u64, part_number: Option<u32>) -> Uuid {
         let entry = CreateMovieEntry {
-            library_id: Uuid::new_v4(),
+            library_id: Uuid::nil(),
             movie_id,
             edition: None,
         };
@@ -180,17 +198,17 @@ impl World {
         let mut file = beam_domain::test_utils::media_file(Uuid::new_v4(), "/media/film.mkv");
         file.content = Some(MediaFileContent::Movie {
             movie_entry_id: entry.unwrap().id,
-            part_number: None,
+            part_number,
         });
-        file.duration = Some(Duration::from_secs(100));
-        let path = format!("/v1/files/{}/progress", file.id);
-        self.servers
-            .files
-            .files
-            .lock()
-            .unwrap()
-            .insert(file.id, file);
-        let report = json!({ "position_secs": position_secs, "duration_secs": 100.0 });
+        file.duration = Some(Duration::from_secs(secs));
+        let id = file.id;
+        self.servers.files.files.lock().unwrap().insert(id, file);
+        id
+    }
+
+    async fn reports(&self, file: Uuid, position_secs: f64) {
+        let path = format!("/v1/files/{file}/progress");
+        let report = json!({ "position_secs": position_secs });
         let response = self.browser.put(&path).json(&report).send().await;
         response.assert_status(StatusCode::OK);
     }
@@ -202,6 +220,29 @@ impl World {
             false => self.browser.delete(&path),
         };
         request.send().await.assert_status(StatusCode::NO_CONTENT);
+    }
+
+    /// What Beam's continue watching offers: each title's file and where in it.
+    async fn resumes(&self) -> Vec<(Uuid, Uuid, f64)> {
+        let request = self.browser.get("/v1/continue-watching");
+        let shelf: Value = request.send().await.json();
+        let items = shelf["items"].as_array().unwrap().iter();
+        items
+            .map(|item| {
+                let id = |name: &str| item[name].as_str().unwrap().parse().unwrap();
+                let position = item["position_secs"].as_f64().unwrap();
+                (id("media_id"), id("file_id"), position)
+            })
+            .collect()
+    }
+
+    /// The positions Stacks was told of, each with when it was reached.
+    fn positions(&self) -> Vec<(DateTime<Utc>, LinkTitle, Option<LinkPosition>)> {
+        let events = self.servers.peer.events(self.link).into_iter();
+        let progress = events.filter_map(|event| Some((event.at, event.progress?)));
+        progress
+            .map(|(at, it)| (instant(at), it.title, it.position))
+            .collect()
     }
 
     /// How often Beam shows a title as played.
@@ -425,26 +466,19 @@ async fn a_time_in_the_future_counts_as_the_time_of_arrival() {
 async fn what_beam_cannot_use_is_acknowledged_and_dropped() {
     let world = World::linked().await;
     let film = world.movie(Some(1)).await;
+    world.file(film, 100, None).await;
     let now = world.now();
-    let position = LinkPosition {
-        position_ms: 1000,
-        duration_ms: None,
-    };
-    let change = LinkChange::Progress(LinkProgress {
-        title: movie(1),
-        position: Some(position),
-    });
-    let progress = LinkEvent::new(Uuid::new_v4(), timestamp(now), change);
     let unknown = LinkEvent {
         progress: None,
-        ..progress.clone()
+        ..progress(movie(1), now, None)
     };
     let whole_show = LinkTitle::Show { ids: tmdb(7) };
     let unnamed = LinkTitle::Movie {
         ids: LinkTitleIds::default(),
     };
     for event in [
-        progress,
+        progress(movie(2), now, Some(position(10, 100))),
+        progress(movie(1), now, Some(position(10, 150))),
         unknown,
         play(whole_show, now),
         play(unnamed, now),
@@ -455,6 +489,7 @@ async fn what_beam_cannot_use_is_acknowledged_and_dropped() {
         response.assert_status(StatusCode::NO_CONTENT);
     }
     assert_eq!(world.play_count(film).await, 0);
+    assert_eq!(world.resumes().await, []);
 }
 
 /// Each side changed both titles while they could not reach each other. The
@@ -664,4 +699,200 @@ async fn a_link_that_stacks_ended_ends_here() {
     world.running().await;
     assert_eq!(world.servers.links.find(world.link).await.unwrap(), None);
     assert_eq!(world.play_count(film).await, 1, "history stays");
+}
+
+/// A player reports every ten seconds and then stops.
+#[tokio::test]
+async fn where_a_linked_user_is_reaches_stacks_every_thirty_seconds_and_once_they_stop() {
+    let world = World::linked().await;
+    world.running().await;
+    let film = world.movie(Some(1)).await;
+    let file = world.file(film, 100, None).await;
+    let begun = world.now();
+    for tick in 1..=9 {
+        world.reports(file, f64::from(tick * 10)).await;
+        for _ in 0..2 {
+            world.after(5).await;
+        }
+    }
+    for _ in 0..12 {
+        world.after(5).await;
+    }
+    let sent = |secs, reached| {
+        let at = begun + TimeDelta::seconds(secs);
+        (at, movie(1), Some(position(reached, 100)))
+    };
+    // The last of each thirty seconds, and then where they stopped.
+    let expected = [sent(20, 30), sent(50, 60), sent(80, 90)];
+    assert_eq!(world.positions(), expected);
+
+    let path = format!("/v1/media/{film}/progress");
+    let cleared = world.now();
+    let response = world.browser.delete(&path).send().await;
+    response.assert_status(StatusCode::NO_CONTENT);
+    for _ in 0..6 {
+        world.after(5).await;
+    }
+    let last = world.positions().pop().unwrap();
+    assert_eq!(last, (cleared, movie(1), None));
+}
+
+#[tokio::test]
+async fn watching_goes_on_while_stacks_is_down_and_only_the_last_position_is_sent() {
+    let world = World::linked().await;
+    let film = world.movie(Some(1)).await;
+    let file = world.file(film, 100, None).await;
+    world
+        .servers
+        .peer
+        .fail(Some(StatusCode::SERVICE_UNAVAILABLE));
+    world.running().await;
+    for secs in 1..=90 {
+        world.reports(file, f64::from(secs)).await;
+        world.after(5).await;
+    }
+    let reached = world.now() - TimeDelta::seconds(5);
+    assert!(world.servers.peer.calls() > 1);
+    assert_eq!(world.resumes().await, [(film, file, 90.0)]);
+
+    world.servers.peer.fail(None);
+    world.after(300).await;
+    let last = (reached, movie(1), Some(position(90, 100)));
+    assert_eq!(world.positions(), [last]);
+}
+
+#[tokio::test]
+async fn a_position_on_stacks_resumes_here_unless_something_newer_was_done() {
+    let world = World::linked().await;
+    let film = world.movie(Some(1)).await;
+    let file = world.file(film, 100, None).await;
+    let times: Vec<_> = (0..5)
+        .map(|_| {
+            world.servers.clock.advance(Duration::from_secs(60));
+            world.now()
+        })
+        .collect();
+    let at = |index: usize, secs| progress(movie(1), times[index], Some(position(secs, 100)));
+
+    world.stacks_sends(vec![at(1, 40)]).await;
+    assert_eq!(world.resumes().await, [(film, file, 40.0)]);
+    world.stacks_sends(vec![at(0, 20)]).await;
+    assert_eq!(world.resumes().await, [(film, file, 40.0)], "older");
+
+    // Finished there, and what was reached before that arrives late.
+    world.stacks_sends(vec![play(movie(1), times[3])]).await;
+    world.stacks_sends(vec![at(2, 60)]).await;
+    assert_eq!(world.resumes().await, []);
+    world.stacks_sends(vec![at(4, 10)]).await;
+    assert_eq!(world.resumes().await, [(film, file, 10.0)], "watched again");
+    assert_eq!(world.play_count(film).await, 1);
+
+    world.servers.clock.advance(Duration::from_secs(60));
+    let cleared = progress(movie(1), world.now(), None);
+    world.stacks_sends(vec![cleared]).await;
+    assert_eq!(world.resumes().await, []);
+    world.running().await;
+    world.after(60).await;
+    assert_eq!(world.heard(), [], "nothing is sent back");
+}
+
+#[tokio::test]
+async fn a_position_is_kept_within_a_file_of_the_same_cut() {
+    let world = World::linked().await;
+    let film = world.movie(Some(1)).await;
+    let theatrical = world.file(film, 100, None).await;
+    let extended = world.file(film, 130, None).await;
+    world.reports(theatrical, 30.0).await;
+    for (theirs, expected) in [
+        (position(50, 115), (theatrical, 30.0)),
+        (position(103, 104), (theatrical, 100.0)),
+        (position(50, 131), (extended, 50.0)),
+    ] {
+        world.servers.clock.advance(Duration::from_secs(60));
+        let event = progress(movie(1), world.now(), Some(theirs));
+        world.stacks_sends(vec![event]).await;
+        let (file, secs) = expected;
+        assert_eq!(world.resumes().await, [(film, file, secs)], "{theirs:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_dismissed_title_returns_with_a_position_reached_after_that() {
+    let world = World::linked().await;
+    let film = world.movie(Some(1)).await;
+    let file = world.file(film, 100, None).await;
+    world.reports(file, 30.0).await;
+    world.servers.clock.advance(Duration::from_secs(60));
+    let before = world.now();
+    world.servers.clock.advance(Duration::from_secs(60));
+    let path = format!("/v1/continue-watching/{film}");
+    let response = world.browser.delete(&path).send().await;
+    response.assert_status(StatusCode::NO_CONTENT);
+
+    let theirs = progress(movie(1), before, Some(position(40, 100)));
+    world.stacks_sends(vec![theirs]).await;
+    assert_eq!(world.resumes().await, []);
+    world.servers.clock.advance(Duration::from_secs(60));
+    let theirs = progress(movie(1), world.now(), Some(position(50, 100)));
+    world.stacks_sends(vec![theirs]).await;
+    assert_eq!(world.resumes().await, [(film, file, 50.0)]);
+}
+
+/// The two servers compare a title when Beam adds it: whichever position is
+/// newer stands, and one in another cut is not taken.
+#[tokio::test]
+async fn a_title_that_is_added_resumes_where_stacks_knows_it_was_stopped() {
+    let world = World::linked().await;
+    world.running().await;
+    let now = Some(timestamp(world.now()));
+    let only_started = |theirs| WatchState {
+        index: 0,
+        plays: 0,
+        last_watched_at: None,
+        changed_at: None,
+        position: Some(theirs),
+        position_changed_at: now,
+    };
+    let peer = &world.servers.peer;
+    peer.holds(movie(1), only_started(position(40, 100)));
+    peer.holds(movie(2), only_started(position(40, 150)));
+    peer.holds(movie(3), only_started(position(40, 100)));
+    let mut files = Vec::new();
+    for id in 1..=3 {
+        let film = world.movie(Some(id)).await;
+        files.push((film, world.file(film, 100, None).await));
+    }
+    world.servers.clock.advance(Duration::from_secs(1));
+    let reached = world.now();
+    world.reports(files[2].1, 70.0).await;
+    world.after(60).await;
+
+    let (first, third) = (files[0], files[2]);
+    let expected = [(third.0, third.1, 70.0), (first.0, first.1, 40.0)];
+    assert_eq!(world.resumes().await, expected);
+    let told = (reached, movie(3), Some(position(70, 100)));
+    assert!(world.positions().iter().all(|it| *it == told));
+    assert!(!world.positions().is_empty());
+}
+
+/// A movie in two files is one title to Stacks, and a position in the second
+/// is beyond the first.
+#[tokio::test]
+async fn a_position_in_a_part_is_told_and_taken_as_one_in_the_movie() {
+    let world = World::linked().await;
+    let film = world.movie(Some(1)).await;
+    let first = world.file(film, 100, Some(1)).await;
+    let second = world.file(film, 60, Some(2)).await;
+    world.reports(second, 20.0).await;
+    world.servers.clock.advance(Duration::from_secs(30));
+    world.running().await;
+    let told: Vec<_> = world.positions().into_iter().map(|(_, _, it)| it).collect();
+    assert_eq!(told, [Some(position(120, 160))]);
+
+    for (secs, file, in_file) in [(90, first, 90.0), (130, second, 30.0)] {
+        world.servers.clock.advance(Duration::from_secs(1));
+        let theirs = progress(movie(1), world.now(), Some(position(secs, 161)));
+        world.stacks_sends(vec![theirs]).await;
+        assert_eq!(world.resumes().await, [(film, file, in_file)]);
+    }
 }

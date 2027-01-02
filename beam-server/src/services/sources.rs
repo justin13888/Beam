@@ -25,6 +25,7 @@ use beam_domain::models::chapter::{
 use beam_domain::models::language_preferences::LanguagePreferences;
 use beam_domain::models::sidecar::{SidecarSubtitle, SubtitleFormat};
 use beam_domain::models::trickplay::TrickplayRecord;
+use beam_domain::models::watch_state::WatchTarget;
 use beam_domain::models::{Episode, MediaFile, MediaFileContent, MediaStream, StreamMetadata};
 use beam_domain::repositories::{
     ChapterRepository, FileRepository, MarkerRepository, MediaStreamRepository, MovieRepository,
@@ -305,6 +306,19 @@ impl SourceCatalog {
             &self.ranked_episode_sources(episode.id).await?,
             Some(episode.episode_number),
         ))
+    }
+
+    /// The title's sources, the primary first, each as the files it plays in
+    /// order.
+    pub async fn cuts(&self, target: WatchTarget) -> Result<Vec<Vec<PlayableFile>>, DbErr> {
+        let ranked = match target {
+            WatchTarget::Movie { movie_id } => self.ranked_movie_sources(movie_id).await?,
+            WatchTarget::Episode { episode_id, .. } => {
+                self.ranked_episode_sources(episode_id).await?
+            }
+        };
+        let files = |source| playable(std::slice::from_ref(source), None);
+        Ok(ranked.iter().map(files).collect())
     }
 
     async fn build_all(

@@ -13,6 +13,7 @@
 
 pub mod accounts;
 mod key_source;
+mod positions;
 mod settings;
 pub mod sync;
 mod titles;
@@ -22,7 +23,8 @@ use std::time::{Duration, Instant};
 
 use beam_auth::utils::repository::UserRepository;
 use beam_domain::repositories::{
-    LinkNonceRepository, MovieRepository, ShowRepository, StacksLinkRepository, WatchSyncRepository,
+    LinkNonceRepository, MovieRepository, ShowRepository, StacksLinkRepository,
+    WatchStateRepository, WatchSyncRepository,
 };
 use beam_domain::services::Clock;
 use chrono::{DateTime, Utc};
@@ -38,10 +40,12 @@ use tokio::sync::Mutex;
 
 use accounts::{StacksAccounts, StacksPeer};
 pub use key_source::{Answer, CheckError, HttpStacksKeySource, StacksKeySource};
+use positions::Positions;
 pub use settings::{StacksConfig, StacksSettings};
 use sync::StacksSync;
 
 use crate::models::time::timestamp;
+use crate::services::sources::SourceCatalog;
 
 /// How often the Stacks server is checked.
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
@@ -105,6 +109,8 @@ pub struct StacksRepositories {
     pub users: Arc<dyn UserRepository>,
     pub movies: Arc<dyn MovieRepository>,
     pub shows: Arc<dyn ShowRepository>,
+    pub watch: Arc<dyn WatchStateRepository>,
+    pub sources: Arc<SourceCatalog>,
 }
 
 /// What a [`StacksLink`] is built on.
@@ -170,6 +176,8 @@ impl StacksLink {
             users,
             movies,
             shows,
+            watch,
+            sources,
         } = repositories;
         let accounts = Arc::new(StacksAccounts::new(
             settings.key.fingerprint(),
@@ -179,7 +187,15 @@ impl StacksLink {
             users,
             clock.clone(),
         ));
-        let sync = StacksSync::new(accounts.clone(), peer, sync, movies, shows, clock.clone());
+        let sync = StacksSync::new(
+            accounts.clone(),
+            peer,
+            sync,
+            movies,
+            shows,
+            Positions::new(sources, watch),
+            clock.clone(),
+        );
         Self {
             settings,
             accounts,
@@ -226,7 +242,7 @@ impl StacksLink {
         &self.accounts
     }
 
-    /// What linked users watched, kept the same on both servers.
+    /// What linked users watched and where they stopped, kept the same on both servers.
     pub fn sync(&self) -> &Arc<StacksSync> {
         &self.sync
     }

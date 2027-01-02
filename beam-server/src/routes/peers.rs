@@ -511,13 +511,14 @@ pub async fn end_peer_link(
     Ok(NoContent)
 }
 
-/// Take in what a linked user watched and unwatched on the Stacks server,
-/// oldest first.
+/// Take in what a linked user watched and unwatched on the Stacks server, and
+/// where they stopped, oldest first.
 ///
 /// Succeeds once every event is dealt with: applied, seen before, or dropped
 /// because this server does not have the title. It does not say which, so it
 /// tells nothing of what is in the library. An event of a kind this version
-/// does not know is dropped too, and so are resume positions.
+/// does not know is dropped too, and so is a position in a cut of the title
+/// this server does not have.
 #[kynos::post("/peer/events", tag = Peer, operation_id = "receivePeerEvents")]
 pub async fn receive_events(
     Auth(_head): SignedPeer,

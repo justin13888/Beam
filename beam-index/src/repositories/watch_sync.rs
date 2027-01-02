@@ -1,6 +1,6 @@
-//! SQL implementation of [`WatchSyncRepository`] (issue #726), and what the
-//! repositories that change watched state and links store for it, each in its
-//! own transaction.
+//! SQL implementation of [`WatchSyncRepository`] (issues #726 and #727), and
+//! what the repositories that change watched state and links store for it, each
+//! in its own transaction.
 //!
 //! Every one of those transactions locks the row of the user it is about
 //! first. So a play is either in the history a new link starts with, or finds
@@ -20,7 +20,8 @@ use uuid::Uuid;
 
 use beam_domain::models::watch_state::WatchTarget;
 use beam_domain::models::watch_sync::{
-    ReceivedChange, SyncedRow, SyncedTitle, TitleAnswer, TitleToAsk, WaitingChange, WatchChange,
+    BEFORE_POSITION, POSITION_INTERVAL, ReceivedChange, SyncedRow, SyncedTitle, TitleAnswer,
+    TitleToAsk, WaitingChange, WatchChange, WatchPosition,
 };
 use beam_domain::repositories::WatchSyncRepository;
 
@@ -113,17 +114,26 @@ pub(crate) async fn changed_here<C: ConnectionTrait>(
     if targets.is_empty() {
         return Ok(());
     }
-    queue(txn, link, targets, at, change).await?;
-    note_changed(txn, link, targets, at).await
+    queue(txn, link, targets, at, change, at).await?;
+    match change {
+        WatchChange::Play { .. } | WatchChange::Unwatched => {
+            note(txn, link, targets, CHANGED_AT, at).await
+        }
+        WatchChange::Progress(None) => note(txn, link, targets, CLEARED_AT, at).await,
+        // The row says when.
+        WatchChange::Progress(Some(_)) => Ok(()),
+    }
 }
 
-/// Puts `change` in the outbox of `link` for each of `targets`.
+/// Puts `change` in the outbox of `link` for each of `targets`. A position
+/// waits from `since`.
 async fn queue<C: ConnectionTrait>(
     txn: &C,
     link: Uuid,
     targets: &[WatchTarget],
     at: DateTime<Utc>,
     change: WatchChange,
+    since: DateTime<Utc>,
 ) -> Result<(), DbErr> {
     let (is_play, watched_at, by_hand, plays) = match change {
         WatchChange::Play {
@@ -132,6 +142,12 @@ async fn queue<C: ConnectionTrait>(
             plays,
         } => (true, watched_at, by_hand, plays.map(to_i32)),
         WatchChange::Unwatched => (false, None, false, None),
+        WatchChange::Progress(position) => {
+            for target in targets {
+                queue_position(txn, link, *target, at, position, since).await?;
+            }
+            return Ok(());
+        }
     };
     let mut values: Vec<Value> = vec![
         link.into(),
@@ -162,11 +178,61 @@ async fn queue<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Stores that each of `targets` was watched or unwatched at `at`.
-async fn note_changed<C: ConnectionTrait>(
+/// Puts a position in the outbox of `link`, in place of the one of `target`
+/// that waits there. It waits no longer than that one would have, so a title
+/// that is being played is not put off for ever.
+///
+/// It has an id of its own: the one it replaces may be on its way to Stacks,
+/// which ignores an id it has seen.
+async fn queue_position<C: ConnectionTrait>(
+    txn: &C,
+    link: Uuid,
+    target: WatchTarget,
+    at: DateTime<Utc>,
+    position: Option<WatchPosition>,
+    since: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    let ms = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
+    let (movie_id, episode_id, show_id) = target_columns(target);
+    let sql = format!(
+        "WITH replaced AS (DELETE FROM stacks_outbox \
+                            WHERE link_id = $1 AND {} = $2 AND is_progress \
+                            RETURNING not_before) \
+         INSERT INTO stacks_outbox (link_id, movie_id, episode_id, show_id, at, is_play, \
+                                    is_progress, position_ms, duration_ms, file_id, not_before) \
+         SELECT $1, $3, $4, $5, $6, false, true, $7, $8, $9, \
+                coalesce((SELECT max(not_before) FROM replaced), $10)",
+        key_column(target)
+    );
+    txn.execute_raw(statement(
+        sql,
+        vec![
+            link.into(),
+            key(target).into(),
+            movie_id.into(),
+            episode_id.into(),
+            show_id.into(),
+            at.into(),
+            position.map(|it| ms(it.position_ms)).into(),
+            position.and_then(|it| it.duration_ms).map(ms).into(),
+            position.and_then(|it| it.file_id).into(),
+            (since + POSITION_INTERVAL).into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+/// The columns of `stacks_title_changes` that say when.
+const CHANGED_AT: &str = "changed_at";
+const CLEARED_AT: &str = "cleared_at";
+
+/// Stores `at` in the column `when` of each of `targets`.
+async fn note<C: ConnectionTrait>(
     txn: &C,
     link: Uuid,
     targets: &[WatchTarget],
+    when: &str,
     at: DateTime<Utc>,
 ) -> Result<(), DbErr> {
     let Some(first) = targets.first() else {
@@ -179,8 +245,8 @@ async fn note_changed<C: ConnectionTrait>(
         .map(|n| format!("($1, $2, ${n})"))
         .collect();
     let sql = format!(
-        "INSERT INTO stacks_title_changes (link_id, changed_at, {column}) VALUES {} \
-         ON CONFLICT (link_id, {column}) DO UPDATE SET changed_at = excluded.changed_at",
+        "INSERT INTO stacks_title_changes (link_id, {when}, {column}) VALUES {} \
+         ON CONFLICT (link_id, {column}) DO UPDATE SET {when} = excluded.{when}",
         tuples.join(", ")
     );
     txn.execute_raw(statement(sql, values)).await?;
@@ -188,8 +254,8 @@ async fn note_changed<C: ConnectionTrait>(
 }
 
 /// What a link starts with: everything its user has watched goes in the
-/// outbox, last played last, and no title there is now is asked for, because
-/// Stacks sends its own history.
+/// outbox, last played last, and then every position. No title there is now is
+/// asked for, because Stacks sends its own.
 pub(crate) async fn begin_link<C: ConnectionTrait>(
     txn: &C,
     link: Uuid,
@@ -198,10 +264,32 @@ pub(crate) async fn begin_link<C: ConnectionTrait>(
     txn.execute_raw(statement(
         "INSERT INTO stacks_outbox (link_id, movie_id, episode_id, show_id, at, is_play, \
                                     watched_at, plays) \
-         SELECT $1, movie_id, episode_id, show_id, last_played_at, true, last_played_at, \
+         SELECT $1, movie_id, episode_id, show_id, finished_at, true, finished_at, \
                 greatest(play_count, 1) \
-           FROM watch_state WHERE user_id = $2 AND completed ORDER BY last_played_at, id",
-        vec![link.into(), user_id.into()],
+           FROM watch_state, LATERAL (SELECT CASE WHEN round(position_secs * 1000) > 0 \
+                                                  THEN last_played_at - make_interval(secs => $3) \
+                                                  ELSE last_played_at END AS finished_at) AS it \
+          WHERE user_id = $2 AND completed ORDER BY finished_at, id",
+        vec![
+            link.into(),
+            user_id.into(),
+            BEFORE_POSITION.as_seconds_f64().into(),
+        ],
+    ))
+    .await?;
+    txn.execute_raw(statement(
+        "INSERT INTO stacks_outbox (link_id, movie_id, episode_id, show_id, at, is_play, \
+                                    is_progress, position_ms, duration_ms, file_id, not_before) \
+         SELECT $1, movie_id, episode_id, show_id, last_played_at, false, true, \
+                round(position_secs * 1000), nullif(round(duration_secs * 1000), 0), \
+                last_file_id, last_played_at + make_interval(secs => $3) \
+           FROM watch_state WHERE user_id = $2 AND round(position_secs * 1000) > 0 \
+          ORDER BY last_played_at, id",
+        vec![
+            link.into(),
+            user_id.into(),
+            POSITION_INTERVAL.as_seconds_f64().into(),
+        ],
     ))
     .await?;
     for (column, _, titles) in named_titles() {
@@ -218,7 +306,8 @@ pub(crate) async fn begin_link<C: ConnectionTrait>(
 }
 
 /// Makes what is stored about `from` be about `to`, which the caller has merged
-/// its watched state into. Of a title changed as both, the later change counts.
+/// its watched state into. Of a title changed as both, the later change counts,
+/// and of two positions that wait, the later is kept.
 /// `to` is asked for again for each user with a state of it: Stacks may never
 /// have heard of what they watched as `from`.
 pub(crate) async fn carry_sync<C: ConnectionTrait>(
@@ -235,12 +324,25 @@ pub(crate) async fn carry_sync<C: ConnectionTrait>(
     .await?;
     txn.execute_raw(statement(
         format!(
+            "DELETE FROM stacks_outbox AS older USING stacks_outbox AS newer \
+              WHERE older.{column} = $1 AND newer.{column} = $1 \
+                AND older.link_id = newer.link_id AND older.is_progress AND newer.is_progress \
+                AND older.at < newer.at"
+        ),
+        vec![key(to).into()],
+    ))
+    .await?;
+    // `greatest` passes over what is NULL.
+    txn.execute_raw(statement(
+        format!(
             "WITH gone AS (DELETE FROM stacks_title_changes WHERE {column} = $1 \
-                           RETURNING link_id, changed_at) \
-             INSERT INTO stacks_title_changes AS kept (link_id, changed_at, {column}) \
-             SELECT link_id, changed_at, $2 FROM gone \
+                           RETURNING link_id, changed_at, cleared_at) \
+             INSERT INTO stacks_title_changes AS kept \
+                         (link_id, changed_at, cleared_at, {column}) \
+             SELECT link_id, changed_at, cleared_at, $2 FROM gone \
              ON CONFLICT (link_id, {column}) DO UPDATE \
-               SET changed_at = greatest(kept.changed_at, excluded.changed_at)"
+               SET changed_at = greatest(kept.changed_at, excluded.changed_at), \
+                   cleared_at = greatest(kept.cleared_at, excluded.cleared_at)"
         ),
         vec![key(from).into(), key(to).into()],
     ))
@@ -336,8 +438,20 @@ fn waiting_of(row: beam_entity::stacks_outbox::Model) -> Result<WaitingChange, D
         watched_at,
         by_hand,
         plays,
+        is_progress,
+        position_ms,
+        duration_ms,
+        file_id,
+        not_before: _,
     } = row;
-    let change = if is_play {
+    let change = if is_progress {
+        let ms = |ms: i64| u64::try_from(ms).unwrap_or(0);
+        WatchChange::Progress(position_ms.map(|position_ms| WatchPosition {
+            file_id,
+            position_ms: ms(position_ms),
+            duration_ms: duration_ms.map(ms),
+        }))
+    } else if is_play {
         WatchChange::Play {
             watched_at: watched_at.map(Into::into),
             by_hand,
@@ -384,8 +498,13 @@ impl Owned {
         let before = self.read(txn, target).await?;
         let mut after = before;
         let result = f(&mut after);
-        if let Some(at) = after.changed_at.filter(|_| after != before) {
-            note_changed(txn, self.id, &[target], at).await?;
+        for (when, before, after) in [
+            (CHANGED_AT, before.changed_at, after.changed_at),
+            (CLEARED_AT, before.cleared_at, after.cleared_at),
+        ] {
+            if let Some(at) = after.filter(|_| after != before) {
+                note(txn, self.id, &[target], when, at).await?;
+            }
         }
         if after.row != before.row {
             self.write(txn, target, after.row).await?;
@@ -404,31 +523,39 @@ impl Owned {
             completed: bool,
             play_count: i32,
             last_played_at: DateTimeWithTimeZone,
+            duration_secs: Option<f64>,
+            last_file_id: Option<Uuid>,
         }
-        #[derive(Debug, FromQueryResult)]
+        #[derive(Debug, Default, FromQueryResult)]
         struct Changed {
-            changed_at: DateTimeWithTimeZone,
+            changed_at: Option<DateTimeWithTimeZone>,
+            cleared_at: Option<DateTimeWithTimeZone>,
         }
 
         let column = key_column(target);
         let row = Row::find_by_statement(statement(
             format!(
-                "SELECT position_secs, completed, play_count, last_played_at FROM watch_state \
+                "SELECT position_secs, completed, play_count, last_played_at, duration_secs, \
+                        last_file_id FROM watch_state \
                  WHERE user_id = $1 AND {column} = $2 FOR UPDATE"
             ),
             vec![self.user_id.into(), key(target).into()],
         ))
         .one(txn)
         .await?;
-        let changed = Changed::find_by_statement(statement(
+        let Changed {
+            changed_at,
+            cleared_at,
+        } = Changed::find_by_statement(statement(
             format!(
-                "SELECT changed_at FROM stacks_title_changes \
+                "SELECT changed_at, cleared_at FROM stacks_title_changes \
                  WHERE link_id = $1 AND {column} = $2"
             ),
             vec![self.id.into(), key(target).into()],
         ))
         .one(txn)
-        .await?;
+        .await?
+        .unwrap_or_default();
         Ok(SyncedTitle {
             row: row.map(
                 |Row {
@@ -436,14 +563,19 @@ impl Owned {
                      completed,
                      play_count,
                      last_played_at,
+                     duration_secs,
+                     last_file_id,
                  }| SyncedRow {
                     position_secs,
                     completed,
                     play_count: to_u32(play_count),
                     last_played_at: last_played_at.into(),
+                    duration_secs,
+                    last_file_id,
                 },
             ),
-            changed_at: changed.map(|it| it.changed_at.into()),
+            changed_at: changed_at.map(Into::into),
+            cleared_at: cleared_at.map(Into::into),
         })
     }
 
@@ -459,6 +591,8 @@ impl Owned {
             completed,
             play_count,
             last_played_at,
+            duration_secs,
+            last_file_id,
         }) = row
         else {
             txn.execute_raw(statement(
@@ -469,21 +603,21 @@ impl Owned {
             return Ok(());
         };
         let (movie_id, episode_id, show_id) = target_columns(target);
-        // The row was locked, unless there was none: a report may have made
-        // one since, and the position it stored is newer.
+        // Whoever writes a position has the user locked, so none was written
+        // since this one was read.
         txn.execute_raw(statement(
             format!(
                 "INSERT INTO watch_state (id, user_id, movie_id, episode_id, show_id, \
-                                          position_secs, completed, play_count, last_played_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+                                          position_secs, completed, play_count, last_played_at, \
+                                          duration_secs, last_file_id) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
                  ON CONFLICT (user_id, {column}) DO UPDATE SET \
-                   position_secs = CASE \
-                     WHEN watch_state.last_played_at > excluded.last_played_at \
-                     THEN watch_state.position_secs ELSE excluded.position_secs END, \
+                   position_secs = excluded.position_secs, \
                    completed = excluded.completed, \
                    play_count = excluded.play_count, \
-                   last_played_at = \
-                     greatest(watch_state.last_played_at, excluded.last_played_at)"
+                   last_played_at = excluded.last_played_at, \
+                   duration_secs = excluded.duration_secs, \
+                   last_file_id = excluded.last_file_id"
             ),
             vec![
                 Uuid::new_v4().into(),
@@ -495,6 +629,8 @@ impl Owned {
                 completed.into(),
                 to_i32(play_count).into(),
                 last_played_at.into(),
+                duration_secs.into(),
+                last_file_id.into(),
             ],
         ))
         .await?;
@@ -514,16 +650,42 @@ impl WatchSyncRepository for SqlWatchSyncRepository {
         Ok(links.into_iter().map(|link| link.id).collect())
     }
 
-    async fn waiting(&self, link: Uuid, limit: u64) -> Result<Vec<WaitingChange>, DbErr> {
+    async fn waiting(
+        &self,
+        link: Uuid,
+        now: DateTime<Utc>,
+        limit: u64,
+    ) -> Result<Vec<WaitingChange>, DbErr> {
         use beam_entity::stacks_outbox::{Column, Entity};
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+        use sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect};
 
-        let rows = Entity::find()
+        let mut rows = Entity::find()
             .filter(Column::LinkId.eq(link))
+            .filter(Column::NotBefore.is_null().or(Column::NotBefore.lte(now)))
             .order_by_asc(Column::Seq)
             .limit(limit)
             .all(self.db.as_ref())
             .await?;
+        let positions = rows.iter().filter(|row| row.is_progress);
+        let positions: Vec<Value> = positions.map(|row| row.id.into()).collect();
+        if !positions.is_empty() {
+            let txn = self.db.begin().await?;
+            if Owned::lock(&txn, link).await?.is_none() {
+                return Ok(Vec::new());
+            }
+            let sql = format!(
+                "UPDATE stacks_outbox SET not_before = $1 WHERE id IN ({}) RETURNING id",
+                placeholders(2, positions.len())
+            );
+            let values = std::iter::once((now + POSITION_INTERVAL).into());
+            let held = Id::find_by_statement(statement(sql, values.chain(positions).collect()))
+                .all(&txn)
+                .await?;
+            txn.commit().await?;
+            // One that was replaced since is left to the one in its place.
+            let held: HashSet<Uuid> = held.into_iter().map(|row| row.id).collect();
+            rows.retain(|row| !row.is_progress || held.contains(&row.id));
+        }
         rows.into_iter().map(waiting_of).collect()
     }
 
@@ -627,19 +789,31 @@ impl WatchSyncRepository for SqlWatchSyncRepository {
         Ok(titles)
     }
 
-    async fn settle(&self, link: Uuid, answers: Vec<TitleAnswer>) -> Result<(), DbErr> {
+    async fn settle(
+        &self,
+        link: Uuid,
+        now: DateTime<Utc>,
+        answers: Vec<TitleAnswer>,
+    ) -> Result<(), DbErr> {
         let txn = self.db.begin().await?;
         let Some(owned) = Owned::lock(&txn, link).await? else {
             return Ok(());
         };
         let linked_at: DateTime<Utc> = owned.linked_at.into();
-        for TitleAnswer { asked, state } in answers {
+        for answer in answers {
+            let TitleAnswer {
+                asked,
+                state,
+                position,
+            } = answer;
             let TitleToAsk { target, named } = asked;
             let told = owned
-                .update(&txn, target, |title| title.settle(state, linked_at))
+                .update(&txn, target, |title| {
+                    title.settle(state, position, linked_at)
+                })
                 .await?;
-            if let Some((at, change)) = told {
-                queue(&txn, link, &[target], at, change).await?;
+            for (at, change) in told {
+                queue(&txn, link, &[target], at, change, now).await?;
             }
             let column = key_column(target);
             txn.execute_raw(statement(

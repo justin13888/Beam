@@ -29826,8 +29826,8 @@
         "tags": [
           "peer"
         ],
-        "summary": "Take in what a linked user watched and unwatched on the Stacks server, oldest first.",
-        "description": "Succeeds once every event is dealt with: applied, seen before, or dropped\nbecause this server does not have the title. It does not say which, so it\ntells nothing of what is in the library. An event of a kind this version\ndoes not know is dropped too, and so are resume positions.",
+        "summary": "Take in what a linked user watched and unwatched on the Stacks server, and where they stopped, oldest first.",
+        "description": "Succeeds once every event is dealt with: applied, seen before, or dropped\nbecause this server does not have the title. It does not say which, so it\ntells nothing of what is in the library. An event of a kind this version\ndoes not know is dropped too, and so is a position in a cut of the title\nthis server does not have.",
         "operationId": "receivePeerEvents",
         "parameters": [
           {

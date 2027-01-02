@@ -11,7 +11,8 @@ use std::sync::Arc;
 use beam_auth::utils::repository::UserRepository;
 use beam_domain::repositories::{MovieRepository, ShowRepository};
 use beam_index::repositories::{
-    SqlLinkNonceRepository, SqlStacksLinkRepository, SqlWatchSyncRepository,
+    SqlLinkNonceRepository, SqlStacksLinkRepository, SqlWatchStateRepository,
+    SqlWatchSyncRepository,
 };
 use kynos::middleware::cors::Cors;
 use sea_orm::DatabaseConnection;
@@ -21,6 +22,7 @@ use tracing::{error, info, warn};
 
 use crate::config::{ConfigError, CookieSecurityVerdict, ServerConfig};
 use crate::services::library::{LibraryDeclared, LibraryError, LibraryService};
+use crate::services::sources::SourceCatalog;
 use crate::services::stacks_link::StacksRepositories;
 
 /// What the startup cookie-security gate decided.
@@ -452,6 +454,7 @@ pub(crate) fn stacks_repositories(
     users: &Arc<dyn UserRepository>,
     movies: &Arc<dyn MovieRepository>,
     shows: &Arc<dyn ShowRepository>,
+    sources: &Arc<SourceCatalog>,
 ) -> StacksRepositories {
     StacksRepositories {
         nonces: Arc::new(SqlLinkNonceRepository::new(db.clone())),
@@ -460,6 +463,8 @@ pub(crate) fn stacks_repositories(
         users: users.clone(),
         movies: movies.clone(),
         shows: shows.clone(),
+        watch: Arc::new(SqlWatchStateRepository::new(db.clone())),
+        sources: sources.clone(),
     }
 }
 

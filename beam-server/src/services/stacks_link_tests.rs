@@ -6,12 +6,14 @@ use beam_domain::repositories::link_nonce::in_memory::InMemoryLinkNonceRepositor
 use beam_domain::repositories::movie::in_memory::InMemoryMovieRepository;
 use beam_domain::repositories::show::in_memory::InMemoryShowRepository;
 use beam_domain::repositories::stacks_link::in_memory::InMemoryStacksLinkRepository;
+use beam_domain::repositories::watch_state::in_memory::InMemoryWatchStateRepository;
 use beam_domain::repositories::watch_sync::in_memory::InMemoryWatchSyncRepository;
 use beam_domain::services::TestClock;
 use stacks_link::SecretKey;
 
 use super::in_memory::{InMemoryStacksKeySource, InMemoryStacksPeer};
 use super::*;
+use crate::routes::test_support::sources_over;
 
 struct Fixture {
     link: Arc<StacksLink>,
@@ -37,6 +39,8 @@ fn fixture() -> Fixture {
         users: Arc::new(InMemoryUserRepository::default()),
         movies: Arc::new(InMemoryMovieRepository::default()),
         shows: Arc::new(InMemoryShowRepository::default()),
+        watch: Arc::new(InMemoryWatchStateRepository::default()),
+        sources: sources_over(&Arc::default(), &Arc::default()),
     };
     let settings = StacksSettings {
         key: Arc::new(key),
