@@ -38,7 +38,8 @@ trap 'rm -rf "$work"' EXIT
 
 for what in "$@"; do
     if [ "$what" = serve ]; then
-        "$engine" run --rm --init --interactive --publish "${BEAM_BROWSER_MATRIX_PORT:-8139}:8139" \
+        port=${BEAM_BROWSER_MATRIX_PORT:-8139}
+        "$engine" run --rm --init --publish "$port:8139" --env "PUBLISHED_PORT=$port" \
             localhost/beam-browser-matrix:latest serve |
             while IFS= read -r line; do printf '%s\n' "$line" | node report.mjs; done
     else

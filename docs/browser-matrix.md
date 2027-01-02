@@ -46,6 +46,20 @@ answers, and asks about the types `scripts/browser-matrix/cases.mjs` names. Ever
 `scripts/browser-matrix/results/`, among them what the browser says of each Matroska file repackaged
 as MP4 (`repackaged`).
 
+A file with one undecodable track gave no error in either browser: the other track played. Only
+*nothing* came with one. That is why a viewer sees a silent film and not a message.
+
+### Firefox on Linux depends on the system's FFmpeg
+
+Firefox below was measured with Debian's `libavcodec` installed. With that library deleted from the
+same container, on 2027-01-02, no H.264 or HEVC file played at all, whatever its sound, and AAC was
+silent beside VP9 and AV1. VP9 and AV1 with Opus or FLAC still played. To see it again, after a run:
+
+```sh
+podman run --rm --init --entrypoint sh localhost/beam-browser-matrix:latest \
+    -c 'rm /usr/lib/x86_64-linux-gnu/libavcodec.so*; exec node serve.mjs firefox'
+```
+
 ## Measuring again
 
 `mise run browser:matrix` builds a container with the releases of Chrome and Firefox that
@@ -57,8 +71,7 @@ For any other browser, run `mise run browser:matrix serve` and open the address 
 device, with a name for the result: `http://<this machine>:8139/?name=safari-macos`. Press **Start** and
 keep the page in front until it says it is done. Its result is saved and its tables added below; update
 the table at the top by hand, and say there which device it was and whether it decodes in hardware,
-which the page cannot tell. A browser gives `decodingInfo` only to a secure page, so over plain HTTP from another
-machine that answer is missing.
+which the page cannot tell.
 
 ## Results
 
@@ -102,6 +115,46 @@ Where its answers and its playback differ:
 - **Both refuse it, and it plays:** none.
 - **`decodingInfo` says supported, and it does not play:** none.
 - **`decodingInfo` says unsupported, and it plays:** none.
+- **`decodingInfo` refuses the question:** none.
+
+### Mozilla Firefox 162.0.2
+
+Debian GNU/Linux 13 (trixie), in a container (x64); GPU: none; system libavcodec 7:7.1.6-0+deb13u1; measured 2027-01-02; `Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0`.
+
+| Container | Video | AAC | Opus | FLAC | AC-3 | E-AC-3 | DTS | TrueHD |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| MP4 | H.264 | plays | plays | plays | no sound | no sound | no sound | no sound |
+| MP4 | HEVC | plays | plays | plays | no sound | no sound | no sound | no sound |
+| MP4 | VP9 | plays | plays | plays | no sound | no sound | no sound | no sound |
+| MP4 | AV1 | plays | plays | plays | no sound | no sound | no sound | no sound |
+| MKV | H.264 | plays | plays | plays | no sound | no sound | no sound | no sound |
+| MKV | HEVC | plays | plays | plays | no sound | no sound | no sound | no sound |
+| MKV | VP9 | plays | plays | plays | no sound | no sound | no sound | no sound |
+| MKV | AV1 | plays | plays | plays | no sound | no sound | no sound | no sound |
+| WebM | VP9 | – | plays | – | – | – | – | – |
+| WebM | AV1 | – | plays | – | – | – | – | – |
+
+10-bit and HDR, with AAC in MP4 and MKV and Opus in WebM:
+
+| Video | MP4 | MKV | WebM |
+| --- | --- | --- | --- |
+| H.264, 10-bit | plays | plays | – |
+| HEVC, 10-bit | plays | plays | – |
+| HEVC, HDR10 | plays | plays | – |
+| HEVC, HLG | plays | plays | – |
+| VP9, 10-bit | plays | plays | plays |
+| VP9, HDR10 | plays | plays | plays |
+| VP9, HLG | plays | plays | plays |
+| AV1, 10-bit | plays | plays | plays |
+| AV1, HDR10 | plays | plays | plays |
+| AV1, HLG | plays | plays | plays |
+
+Where its answers and its playback differ:
+
+- **`canPlayType` or `isTypeSupported` accepts it, and it does not play:** none.
+- **Both refuse it, and it plays:** `h264-10bit-aac.mp4`, `h264-10bit-aac.mkv`.
+- **`decodingInfo` says supported, and it does not play:** none.
+- **`decodingInfo` says unsupported, and it plays:** `h264-10bit-aac.mp4`, `h264-10bit-aac.mkv`.
 - **`decodingInfo` refuses the question:** none.
 
 <!-- end: written by scripts/browser-matrix/report.mjs -->

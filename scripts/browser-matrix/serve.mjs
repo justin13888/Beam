@@ -119,7 +119,7 @@ const server = createServer(async (request, response) => {
 
 server.listen(PORT, () => {
     if (mode === "serve") {
-        console.error(`Open http://<this machine>:${PORT}/?name=safari-macos on the device, and press Start.`);
+        console.error(`Open http://<this machine>:${process.env.PUBLISHED_PORT ?? PORT}/?name=safari-macos on the device, and press Start.`);
         return;
     }
     execFileSync("pulseaudio", ["--daemonize=yes", "--exit-idle-time=-1"], { stdio: "ignore" });
